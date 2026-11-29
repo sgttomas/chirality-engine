@@ -32,6 +32,8 @@ which.
 - Do not commit secrets, Codex homes, session records or downloaded binaries.
 - Any change to repository settings, branch protection, rulesets, or required
   checks requires the owner's approval first.
+- Agents may read GitHub issues but never write them: no opening, commenting,
+  labelling, reopening or closing.
 
 ## Git and pull requests
 
