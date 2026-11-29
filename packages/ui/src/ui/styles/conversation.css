@@ -81,6 +81,7 @@
 :where(.chirality) .md th { font-weight: 600; color: var(--ink-soft); border-bottom-color: var(--rule-strong); }
 :where(.chirality) .md blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid color-mix(in srgb, var(--accent) 35%, transparent); color: var(--ink-soft); }
 :where(.chirality) .md strong { font-weight: 600; }
+:where(.chirality) .md .md-ref { color: var(--ink-soft); }
 
 :where(.chirality) .work { border-left: 2px solid var(--rule); padding: 1px 0 1px 12px; color: var(--ink-soft); font-size: 12.5px; }
 :where(.chirality) .work > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 7px; min-width: 0; }

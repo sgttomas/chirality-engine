@@ -233,6 +233,63 @@ describe("a workflow's instructions", () => {
     expect(screen.queryByRole("button", { name: "Read estimate" })).not.toBeInTheDocument();
   });
 
+  it("are read again each time Read is chosen, the latest read kept", async () => {
+    const engine = recording();
+    const original = engine.invoke.bind(engine);
+    let holdNext = false;
+    const held: (() => void)[] = [];
+    const reads = vi.spyOn(engine, "invoke").mockImplementation(async (command, args) => {
+      if (command !== "read_workflow" || !holdNext) return original(command, args);
+      // This read answers with the text as it is now, but only once let go.
+      holdNext = false;
+      const answer = await original(command, args);
+      await new Promise<void>((go) => held.push(go));
+      return answer;
+    });
+    const readCount = () => reads.mock.calls.filter(([command]) => command === "read_workflow").length;
+    const edit = (summary: string, step: string) => {
+      engine.data.workflows = engine.data.workflows.map((w) => (w.id === own.id ? { ...w, summary } : w));
+      engine.data.instructions[own.id] = recorded.instructions[own.id].replace("List the parts, then cost each.", step);
+    };
+    const readAgain = async () => {
+      await userEvent.click(screen.getByRole("button", { name: /Workflow/ }));
+      await userEvent.click(within(await openPicker()).getByRole("button", { name: "Read estimate (Project)" }));
+      await settle();
+    };
+
+    await inNewThread(engine);
+    await userEvent.click(within(await openPicker()).getByRole("button", { name: "Read estimate (Project)" }));
+    await settle();
+    expect(readCount()).toBe(1);
+    expect(within(panel()).getByText("Estimate the work.")).toBeInTheDocument();
+    expect(within(panel()).getByText("List the parts, then cost each.")).toBeInTheDocument();
+
+    // Its WORKFLOW.md changed on disk; the picker, opened again, lists the new summary.
+    edit("Estimate the work, priced.", "List the parts, then price each.");
+    await readAgain();
+    expect(readCount()).toBe(2);
+    expect(within(panel()).getByText("Estimate the work, priced.")).toBeInTheDocument();
+    expect(within(panel()).getByText("List the parts, then price each.")).toBeInTheDocument();
+    expect(within(panel()).queryByText("List the parts, then cost each.")).not.toBeInTheDocument();
+
+    // A slow read, overtaken by a later one, does not replace it; until either answers, the
+    // instructions read before stay shown.
+    edit("Estimate the work, slowly.", "List the parts, slowly.");
+    holdNext = true;
+    await readAgain();
+    expect(readCount()).toBe(3);
+    expect(within(panel()).getByText("List the parts, then price each.")).toBeInTheDocument();
+    edit("Estimate the work, lately.", "List the parts, lately.");
+    await readAgain();
+    expect(readCount()).toBe(4);
+    expect(within(panel()).getByText("List the parts, lately.")).toBeInTheDocument();
+    await act(async () => held.forEach((go) => go()));
+    await settle();
+    expect(within(panel()).getByText("Estimate the work, lately.")).toBeInTheDocument();
+    expect(within(panel()).getByText("List the parts, lately.")).toBeInTheDocument();
+    expect(within(panel()).queryByText("List the parts, slowly.")).not.toBeInTheDocument();
+  });
+
   it("leave the picker by Escape, back to its button", async () => {
     await inNewThread();
     await openPicker();

@@ -10,8 +10,9 @@ export function shownWorkflow(view: ThreadView | undefined, workflows: Workflow[
   return (opened ? workflows?.find((w) => w.id === opened) : undefined) ?? workflowInUse(view, workflows);
 }
 
-/** A workflow's name, summary and source, and its instructions. */
-export function WorkflowTab({ workflow }: { workflow: Workflow | undefined }) {
+/** A workflow's name, summary and source, and its instructions: read again each time `readSeq`
+ * changes, the ones read before shown until then. */
+export function WorkflowTab({ workflow, readSeq }: { workflow: Workflow | undefined; readSeq?: number }) {
   const store = useStoreHandle();
   const project = useStore((s) => s.project);
   const id = workflow?.id;
@@ -27,7 +28,7 @@ export function WorkflowTab({ workflow }: { workflow: Workflow | undefined }) {
     return () => {
       current = false;
     };
-  }, [store, project, id]);
+  }, [store, project, id, readSeq]);
 
   if (!workflow) return <p className="panel-empty">No workflow in this thread</p>;
   const shown = read?.id === workflow.id ? read : null;
