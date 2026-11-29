@@ -25,7 +25,9 @@ export const slug = (text: string) =>
 /** Marks each heading with its slug, a repeated one numbered as GitHub numbers it, and moves each
  * `id` (a footnote's and its reference's) to `data-fragment-target`, so a `#fragment` link finds its
  * target within the one Markdown block and two blocks never repeat an `id`. The footnotes' heading,
- * which each footnote reference names in `aria-describedby`, takes the block's own `labelId`. */
+ * which each footnote reference names in `aria-describedby`, takes the block's own `labelId`, and is
+ * a target as `footnote-label` too. Each target but a link (already focusable) takes `tabIndex: -1`,
+ * so focus can move to it. */
 function fragmentTargets(labelId: string) {
   return (tree: Node) => {
     const used = new Map<string, number>();
@@ -39,11 +41,12 @@ function fragmentTargets(labelId: string) {
           name = `${base}-${n}`;
         }
         used.set(name, 0);
-        node.properties = { ...node.properties, dataHeadingSlug: name };
+        node.properties = { ...node.properties, dataHeadingSlug: name, tabIndex: -1 };
       }
       if (node.type === "element" && node.properties?.id !== undefined) {
         const { id, ...rest } = node.properties;
-        node.properties = id === "footnote-label" ? { ...rest, id: labelId } : { ...rest, dataFragmentTarget: String(id) };
+        const focusable = node.tagName === "a" ? {} : { tabIndex: -1 };
+        node.properties = { ...rest, ...focusable, dataFragmentTarget: String(id), ...(id === "footnote-label" ? { id: labelId } : {}) };
       }
       const described = node.properties?.ariaDescribedBy;
       if (Array.isArray(described)) {
@@ -57,7 +60,8 @@ function fragmentTargets(labelId: string) {
 
 const web = (href: string) => /^https?:\/\//i.test(href);
 
-/** Scrolls to what a `#fragment` link names, a footnote or a heading, in the link's own Markdown block. */
+/** Scrolls to what a `#fragment` link names, a footnote or a heading, in the link's own Markdown
+ * block, and moves focus there. A target named exactly as written comes before one named as decoded. */
 function toTarget(e: MouseEvent<HTMLAnchorElement>, href: string) {
   e.preventDefault();
   // A footnote's target keeps its percent-encoding (`[^café]`); a heading's slug does not.
@@ -70,12 +74,11 @@ function toTarget(e: MouseEvent<HTMLAnchorElement>, href: string) {
   }
   const targets = [...(e.currentTarget.closest(".md")?.querySelectorAll("[data-fragment-target], [data-heading-slug]") ?? [])];
   const target =
-    targets.find((t) => {
-      const at = t.getAttribute("data-fragment-target");
-      return at === raw || at === name;
-    }) ??
+    targets.find((t) => t.getAttribute("data-fragment-target") === raw) ??
+    targets.find((t) => t.getAttribute("data-fragment-target") === name) ??
     targets.find((t) => t.getAttribute("data-heading-slug") === name.toLowerCase());
   target?.scrollIntoView?.({ block: "start" });
+  if (target instanceof HTMLElement && (target.tabIndex >= 0 || target.hasAttribute("tabindex"))) target.focus({ preventScroll: true });
 }
 
 /** The agent's text as Markdown: web links open in the browser, `#fragment` links go to their

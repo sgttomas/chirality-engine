@@ -41,4 +41,5 @@ export type { TurnId } from "./bindings/TurnId";
 export type { TurnSettings } from "./bindings/TurnSettings";
 export type { TurnState } from "./bindings/TurnState";
 export type { Workflow } from "./bindings/Workflow";
+export type { WorkflowDocument } from "./bindings/WorkflowDocument";
 export type { WorkflowId } from "./bindings/WorkflowId";

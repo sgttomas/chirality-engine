@@ -103,7 +103,17 @@ pub async fn workflow_turn(ctx: &mut Ctx) {
 /// The person reads a workflow's instructions; only one of the project's workflows is read.
 async fn read_workflow(ctx: &Ctx, project: &Project, estimate: &Workflow) {
     let body = std::fs::read_to_string(&estimate.path).unwrap();
-    assert_eq!(ctx.engine.read_workflow(&project.id, &estimate.id).await.unwrap(), body);
+    let doc = ctx.engine.read_workflow(&project.id, &estimate.id).await.unwrap();
+    assert_eq!(doc.workflow, *estimate);
+    assert_eq!((doc.workflow.name.as_str(), doc.workflow.summary.as_str(), doc.workflow.source.as_str()), ("estimate", "Estimate the work.", "project"));
+    assert_eq!(doc.body, body);
+    // Changed on disk since it was listed: the name, summary and text read together.
+    let changed = "---\nname: estimate-v2\ndescription: Estimate the work again.\n---\n# Estimate\nCost each part twice.\n";
+    std::fs::write(&estimate.path, changed).unwrap();
+    let doc = ctx.engine.read_workflow(&project.id, &estimate.id).await.unwrap();
+    assert_eq!((doc.workflow.id.clone(), doc.workflow.path.clone()), (estimate.id.clone(), estimate.path.clone()));
+    assert_eq!((doc.workflow.name.as_str(), doc.workflow.summary.as_str(), doc.body.as_str()), ("estimate-v2", "Estimate the work again.", changed));
+    std::fs::write(&estimate.path, &body).unwrap();
     let elsewhere = ctx.run.project().join("notes/WORKFLOW.md");
     std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
     std::fs::write(&elsewhere, "# Not a workflow folder\n").unwrap();

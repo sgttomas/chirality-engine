@@ -148,9 +148,10 @@ impl Engine {
         self.inner.workflows(project)
     }
 
-    /// A workflow's instructions, its `WORKFLOW.md`, for the person to read; only one of the
-    /// project's workflows (the configured roots and its own) is read.
-    pub async fn read_workflow(&self, project: &ProjectId, workflow: &WorkflowId) -> Result<String> {
+    /// A workflow's instructions, its `WORKFLOW.md`, for the person to read, with its name, summary
+    /// and source from the same read; only one of the project's workflows (the configured roots and
+    /// its own) is read.
+    pub async fn read_workflow(&self, project: &ProjectId, workflow: &WorkflowId) -> Result<WorkflowDocument> {
         self.inner.read_workflow(project, workflow)
     }
 

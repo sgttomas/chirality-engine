@@ -123,7 +123,11 @@ async fn capture(name: &str) -> Value {
     for project in &after.projects {
         // The project's own, not a Library edition a run may name.
         for workflow in ctx.engine.workflows(&project.id).await.unwrap().into_iter().filter(|w| w.source == "project") {
-            instructions.insert(workflow.id.0.clone(), json!(ctx.engine.read_workflow(&project.id, &workflow.id).await.unwrap()));
+            // The listed workflow and the text are what one read returns, so the interface's replay
+            // builds each `WorkflowDocument` from them.
+            let doc = ctx.engine.read_workflow(&project.id, &workflow.id).await.unwrap();
+            assert_eq!(doc.workflow, workflow);
+            instructions.insert(workflow.id.0.clone(), json!(doc.body));
             workflows.push(workflow);
         }
     }

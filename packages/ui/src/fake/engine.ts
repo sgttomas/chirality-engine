@@ -156,7 +156,7 @@ export class FakeEngine implements EngineClient {
   async readWorkflow(project: ProjectId, workflow: WorkflowId) {
     const found = (await this.workflows(project)).find((w) => w.id === workflow);
     if (!found) return fail({ kind: "notFound", what: `workflow ${workflow}` });
-    return workflowText(found);
+    return { workflow: found, body: workflowText(found) };
   }
 
   async readThread(thread: ThreadId) {

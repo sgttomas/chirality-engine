@@ -437,7 +437,7 @@ pub enum Answer {
     Answers { answers: Vec<(String, String)> },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct Workflow {
@@ -447,6 +447,15 @@ pub struct Workflow {
     /// Where it was found: a workflow root, or the project's own.
     pub source: String,
     pub path: PathBuf,
+}
+
+/// A workflow's metadata and full `WORKFLOW.md` text from one read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowDocument {
+    pub workflow: Workflow,
+    pub body: String,
 }
 
 /// A change to the [`Snapshot`] or to a thread being shown.
