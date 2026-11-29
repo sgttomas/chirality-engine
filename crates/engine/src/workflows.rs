@@ -41,10 +41,12 @@ fn found(roots: &[PathBuf], project: &Path, wanted: Option<&WorkflowId>) -> Vec<
             all.extend(in_root(root, &within, &root.display().to_string(), wanted));
         }
     }
-    // The project's own folder only while it, links resolved, is inside the project.
+    // The project's own folder only while it, links resolved, is inside the project as it was
+    // added: `project` is the path resolved then (see `projects::project_for`), not resolved again,
+    // so a project folder since replaced by a link elsewhere shows nothing from there.
     let own = project.join(PROJECT_FOLDER);
-    if let (Ok(project), Ok(within)) = (std::fs::canonicalize(project), std::fs::canonicalize(&own)) {
-        if within.starts_with(&project) {
+    if let Ok(within) = std::fs::canonicalize(&own) {
+        if within.starts_with(project) {
             all.extend(in_root(&own, &within, PROJECT_SOURCE, wanted));
         }
     }
@@ -52,8 +54,9 @@ fn found(roots: &[PathBuf], project: &Path, wanted: Option<&WorkflowId>) -> Vec<
 }
 
 /// The workflows in `root`, whose resolved path is `within`: each `WORKFLOW.md` read from its
-/// resolved path, and only when that is inside `within`. With `wanted`, only that workflow is read,
-/// and its text kept; otherwise each text is let go once its name and summary are taken.
+/// resolved path, and only when that is a `WORKFLOW.md` inside `within`. With `wanted`, only that
+/// workflow is read, and its text kept; otherwise each text is let go once its name and summary are
+/// taken.
 fn in_root(root: &Path, within: &Path, source: &str, wanted: Option<&WorkflowId>) -> Vec<Found> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     let mut found: Vec<Found> = entries
@@ -64,8 +67,7 @@ fn in_root(root: &Path, within: &Path, source: &str, wanted: Option<&WorkflowId>
             if wanted.is_some_and(|w| w != &id) {
                 return None;
             }
-            let resolved = std::fs::canonicalize(&path).ok().filter(|p| p.starts_with(within))?;
-            let text = std::fs::read_to_string(&resolved).ok()?;
+            let text = read(&path, within)?;
             let (name, summary) = front_matter(&text);
             let folder_name = folder.file_name()?.to_string_lossy().into_owned();
             let workflow = Workflow { id, name: name.unwrap_or(folder_name), summary: summary.unwrap_or_default(), source: source.to_string(), path };
@@ -74,6 +76,23 @@ fn in_root(root: &Path, within: &Path, source: &str, wanted: Option<&WorkflowId>
         .collect();
     found.sort_by(|a, b| a.workflow.name.cmp(&b.workflow.name));
     found
+}
+
+/// The text of the `WORKFLOW.md` at `path`, read only when, links resolved, it is a regular file
+/// named `WORKFLOW.md` inside `within` (the check `projects::read_file` makes), and read from the
+/// file then opened.
+fn read(path: &Path, within: &Path) -> Option<String> {
+    let resolved = std::fs::canonicalize(path).ok()?;
+    if !resolved.starts_with(within) || resolved.file_name() != Some(std::ffi::OsStr::new(FILE)) {
+        return None;
+    }
+    let mut file = std::fs::File::open(&resolved).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut file, &mut text).ok()?;
+    Some(text)
 }
 
 /// `name` and `description` from a `---` front matter block of single-line
@@ -134,6 +153,17 @@ mod tests {
 
     struct TempDir(PathBuf);
 
+    impl TempDir {
+        /// An empty folder named for `name`, its path resolved as `projects::project_for` resolves
+        /// a project's.
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            TempDir(std::fs::canonicalize(&path).unwrap())
+        }
+    }
+
     impl Drop for TempDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -142,8 +172,7 @@ mod tests {
 
     #[test]
     fn the_library_and_a_projects_own_workflows_are_listed() {
-        let temp = TempDir(std::env::temp_dir().join(format!("chirality-workflows-{}", std::process::id())));
-        let _ = std::fs::remove_dir_all(&temp.0);
+        let temp = TempDir::new("chirality-workflows");
 
         let project = temp.0.join("project");
         let own = project.join(PROJECT_FOLDER).join("estimate");
@@ -207,8 +236,7 @@ mod tests {
     fn links_out_of_a_root_or_the_project_are_not_followed() {
         use std::os::unix::fs::symlink;
 
-        let temp = TempDir(std::env::temp_dir().join(format!("chirality-workflow-links-{}", std::process::id())));
-        let _ = std::fs::remove_dir_all(&temp.0);
+        let temp = TempDir::new("chirality-workflow-links");
         let write = |folder: &Path, name: &str| {
             std::fs::create_dir_all(folder).unwrap();
             std::fs::write(folder.join(FILE), format!("---\nname: {name}\n---\n# {name}\n")).unwrap();
@@ -261,6 +289,77 @@ mod tests {
         names.sort();
         assert_eq!(names, ["kept", "kept"]);
         assert!(pick(&id(&linked_root.join("linked-file")), &[linked_root], &project).is_err());
+    }
+
+    /// A `WORKFLOW.md` linked to another file in the same root is not a workflow: neither listed
+    /// nor read.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflow_md_linked_to_another_file_in_its_root_is_not_read() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new("chirality-workflow-other-file");
+        let library = temp.0.join("library");
+        let kept = library.join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join(FILE), "---\nname: kept\n---\n# kept\n").unwrap();
+        std::fs::write(library.join("catalog.yaml"), "---\nname: catalog\n---\n# catalog\n").unwrap();
+        std::fs::write(kept.join("secret.txt"), "---\nname: secret\n---\n# secret\n").unwrap();
+        for (folder, target) in [("to-catalog", library.join("catalog.yaml")), ("to-secret", kept.join("secret.txt"))] {
+            std::fs::create_dir_all(library.join(folder)).unwrap();
+            symlink(target, library.join(folder).join(FILE)).unwrap();
+        }
+        // A WORKFLOW.md that is a folder.
+        std::fs::create_dir_all(library.join("folder").join(FILE)).unwrap();
+
+        // The same in the project's own workflows.
+        let project = temp.0.join("project");
+        let own = project.join(PROJECT_FOLDER);
+        std::fs::create_dir_all(own.join("linked")).unwrap();
+        std::fs::write(project.join("notes.md"), "---\nname: notes\n---\n# notes\n").unwrap();
+        symlink(project.join("notes.md"), own.join("linked").join(FILE)).unwrap();
+
+        let roots = vec![library.clone()];
+        let names: Vec<String> = list(&roots, &project).into_iter().map(|w| w.name).collect();
+        assert_eq!(names, ["kept"]);
+        let id = |folder: &Path| WorkflowId(folder.join(FILE).display().to_string());
+        assert!(pick(&id(&kept), &roots, &project).is_ok());
+        for folder in [library.join("to-catalog"), library.join("to-secret"), library.join("folder"), own.join("linked")] {
+            assert!(pick(&id(&folder), &roots, &project).is_err(), "{}", folder.display());
+        }
+    }
+
+    /// A project folder replaced, after it was added, by a link to another folder: that folder's
+    /// workflows are not the project's.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_replaced_by_a_link_shows_none_of_where_it_leads() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new("chirality-workflow-moved-project");
+        let project = temp.0.join("project");
+        let write = |root: &Path, name: &str| {
+            let folder = root.join(PROJECT_FOLDER).join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(FILE), format!("---\nname: {name}\n---\n# {name}\n")).unwrap();
+        };
+        write(&project, "own");
+        let added = crate::projects::project_for(&project).unwrap().path;
+        assert_eq!(added, project);
+        let id = WorkflowId(added.join(PROJECT_FOLDER).join("own").join(FILE).display().to_string());
+        assert_eq!(list(&[], &added).into_iter().map(|w| w.name).collect::<Vec<_>>(), ["own"]);
+        assert!(pick(&id, &[], &added).is_ok());
+
+        let elsewhere = temp.0.join("elsewhere");
+        write(&elsewhere, "own");
+        write(&elsewhere, "other");
+        std::fs::remove_dir_all(&project).unwrap();
+        symlink(&elsewhere, &project).unwrap();
+
+        assert!(list(&[], &added).is_empty());
+        assert!(pick(&id, &[], &added).is_err());
+        let other = WorkflowId(added.join(PROJECT_FOLDER).join("other").join(FILE).display().to_string());
+        assert!(pick(&other, &[], &added).is_err());
     }
 
     #[test]

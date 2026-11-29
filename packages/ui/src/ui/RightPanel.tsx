@@ -19,6 +19,8 @@ export interface PanelView {
   file: string | null;
   /** The workflow opened to read, if any. */
   workflow?: WorkflowId | null;
+  /** Counts each time a workflow is opened to read (see `Panel.workflowRead`). */
+  workflowRead?: number;
 }
 
 export interface PanelTabSpec {
@@ -35,7 +37,7 @@ const pathsOf = (changes: Change[]) => [...new Set(changes.map((c) => c.path))];
  * thread's in use), and a preview of a file it changed. */
 export const standardTabs: PanelTabSpec[] = [
   { tab: "changes", label: "Changes", count: (p) => pathsOf(p.changes).length, render: (p) => <Changes changes={p.changes} file={p.file} /> },
-  { tab: "workflow", label: "Workflow", render: (p) => <WorkflowTab workflow={shownWorkflow(p.view, p.workflows, p.workflow ?? null)} /> },
+  { tab: "workflow", label: "Workflow", render: (p) => <WorkflowTab workflow={shownWorkflow(p.view, p.workflows, p.workflow ?? null)} readSeq={p.workflowRead} /> },
   { tab: "preview", label: "Preview", render: (p) => <Preview changes={p.changes} file={p.file} /> },
 ];
 
@@ -49,7 +51,7 @@ export function RightPanel({ tabs = standardTabs }: { tabs?: PanelTabSpec[] }) {
   const { panel, show, toggle } = control;
   // A workflow opened for another thread (or project) than the one in view is not shown.
   const workflow = panel.workflowScope === undefined || panel.workflowScope === inView ? (panel.workflow ?? null) : null;
-  const shown: PanelView = { view, workflows, changes: changesOf(view), file: panel.file, workflow };
+  const shown: PanelView = { view, workflows, changes: changesOf(view), file: panel.file, workflow, workflowRead: workflow ? panel.workflowRead : undefined };
   const current = tabs.find((t) => t.tab === panel.tab) ?? tabs[0];
   return (
     <aside className="panel" aria-label="Side panel">

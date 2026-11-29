@@ -1,6 +1,6 @@
 // The side panel's state, shared so a file change in the conversation can open
 // it. Absent when the application shows no side panel.
-import { createContext, useContext, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { WorkflowId } from "../engine/types";
 import { StoreContext } from "../state/store";
@@ -19,6 +19,8 @@ export interface Panel {
   /** The thread (or project) `workflow` was opened for, when known: the Workflow tab shows it only
    * while that one is in view. */
   workflowScope?: string | null;
+  /** Counts each time a workflow is opened to read, so opening the same one again reads it again. */
+  workflowRead?: number;
 }
 
 export interface PanelControl {
@@ -65,19 +67,25 @@ export function usePanelState(initial?: PanelTab, { workflowTab = true }: PanelO
   const store = useContext(StoreContext);
   // Inside an `EngineProvider` the panel knows what is in view; above one, the scope it is given.
   const inView = useInView();
-  const [panel, setPanel] = useState<Omit<Panel, "workflow" | "workflowScope">>({ open: !!initial, tab: initial ?? "changes", file: null });
-  const [opened, setOpened] = useState<{ in: string | null | undefined; workflow: WorkflowId } | null>(null);
+  const [panel, setPanel] = useState<Omit<Panel, "workflow" | "workflowScope" | "workflowRead">>({ open: !!initial, tab: initial ?? "changes", file: null });
+  const [opened, setOpened] = useState<{ in: string | null | undefined; workflow: WorkflowId; read: number } | null>(null);
+  const reads = useRef(0);
   const kept = opened && (!store || opened.in === inView) ? opened : null;
   if (opened && !kept) setOpened(null);
   return useMemo(() => {
     const control: PanelControl = {
-      panel: { ...panel, workflow: kept?.workflow ?? null, ...(kept && kept.in !== undefined ? { workflowScope: kept.in } : {}) },
+      panel: {
+        ...panel,
+        workflow: kept?.workflow ?? null,
+        ...(kept && kept.in !== undefined ? { workflowScope: kept.in } : {}),
+        workflowRead: kept?.read,
+      },
       show: (tab: PanelTab, file: string | null = null) => setPanel((p) => ({ ...p, open: true, tab, file })),
       toggle: () => setPanel((p) => ({ ...p, open: !p.open })),
     };
     if (workflowTab) {
       control.showWorkflow = (next: WorkflowId | null, scope?: string | null) => {
-        setOpened(next ? { in: store ? inView : scope, workflow: next } : null);
+        setOpened(next ? { in: store ? inView : scope, workflow: next, read: ++reads.current } : null);
         if (next) setPanel((p) => ({ ...p, open: true, tab: "workflow" }));
       };
     }
