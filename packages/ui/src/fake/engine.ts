@@ -151,12 +151,12 @@ export class FakeEngine implements EngineClient {
   async workflows(project: ProjectId) {
     const found = this.snap.projects.find((p) => p.id === project);
     if (!found) return fail({ kind: "notFound", what: `project ${project}` });
-    return [...libraryWorkflows, projectWorkflow(found)];
+    return [...libraryWorkflows, projectWorkflow(found)].map((w) => ({ ...w }));
   }
   async readWorkflow(project: ProjectId, workflow: WorkflowId) {
     const found = (await this.workflows(project)).find((w) => w.id === workflow);
     if (!found) return fail({ kind: "notFound", what: `workflow ${workflow}` });
-    return { workflow: found, body: workflowText(found) };
+    return { workflow: { ...found }, body: workflowText(found) };
   }
 
   async readThread(thread: ThreadId) {
