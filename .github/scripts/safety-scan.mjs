@@ -264,8 +264,9 @@ function expandUseTree(treeText, prefixSegments) {
     }
     return results;
   }
-  // Drop trailing `as <alias>` so `state as assignment` resolves to `state`, not `assignment`.
-  const withoutAlias = trimmed.replace(/\s+as\s+[A-Za-z0-9_]+\s*$/, '').trim();
+  // Drop trailing `as <alias>` (including raw identifiers like `as r#assign`)
+  // so `state as assignment` resolves to `state`, while `assignment as r#assign` resolves to `assignment`.
+  const withoutAlias = trimmed.replace(/\s+as\s+(?:r#)?[A-Za-z0-9_]+\s*$/, '').trim();
   const segs = withoutAlias.split('::').map((s) => s.trim()).filter(Boolean);
   if (segs.length === 1 && segs[0] === 'self') {
     return [prefixSegments];
@@ -274,10 +275,11 @@ function expandUseTree(treeText, prefixSegments) {
 }
 
 function isForbiddenAssignmentImport(segments) {
-  if (segments.length >= 2 && (segments[0] === 'crate' || segments[0] === 'super' || segments[0] === 'self')) {
-    return segments[1] === 'assignment';
+  let i = 0;
+  while (i < segments.length && (segments[i] === 'crate' || segments[i] === 'super' || segments[i] === 'self')) {
+    i += 1;
   }
-  return segments.length >= 2 && segments[0] === 'assignment';
+  return segments.length >= 2 && (segments[i] === 'assignment' || segments[i] === 'r#assignment');
 }
 
 function findCoreLayeringViolations(file, text) {
