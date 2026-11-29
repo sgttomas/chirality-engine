@@ -197,10 +197,13 @@ impl EngineHooks for Assignments {
         Assignments::started(self, thread, turn);
     }
 
-    fn turn_ended(&self, inner: &Arc<Inner>, thread: ThreadId, turn: TurnId, state: TurnState) {
+    fn turn_ended(&self, inner: &Arc<Inner>, thread: ThreadId, turn: TurnId, state: TurnState, known: bool) {
         // A turn the engine started with another thread's message reports back to it; an
         // assigned thread's turn is looked at for its assigner however it began.
         let opened = self.take_opened(&thread, &turn);
+        if !known {
+            return;
+        }
         let recipient = opened.clone().or_else(|| inner.store.thread(&thread).and_then(|e| e.assigned_by));
         if let Some(recipient) = recipient {
             self.report_in_order(inner, thread, turn, state, recipient, opened.is_some());

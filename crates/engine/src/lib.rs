@@ -220,13 +220,14 @@ mod embedded_reexport_tests {
 
 #[cfg(test)]
 mod layering_tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     fn strip_comments(source: &str) -> String {
         let mut out = String::with_capacity(source.len());
         let bytes = source.as_bytes();
         let mut i = 0;
         let mut block_depth = 0usize;
+        let mut in_string = false;
         while i < bytes.len() {
             if block_depth > 0 {
                 if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
@@ -241,6 +242,23 @@ mod layering_tests {
                     }
                     i += 1;
                 }
+            } else if in_string {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    out.push(bytes[i] as char);
+                    out.push(bytes[i + 1] as char);
+                    i += 2;
+                } else {
+                    let ch = source[i..].chars().next().unwrap();
+                    if ch == '"' {
+                        in_string = false;
+                    }
+                    out.push(ch);
+                    i += ch.len_utf8();
+                }
+            } else if bytes[i] == b'"' {
+                in_string = true;
+                out.push('"');
+                i += 1;
             } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
                 while i < bytes.len() && bytes[i] != b'\n' {
                     i += 1;
@@ -257,24 +275,35 @@ mod layering_tests {
         out
     }
 
+    fn collect_core_rs(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read src dir") {
+            let path = entry.expect("dir entry").path();
+            let name = path.file_name().and_then(|n| n.to_str());
+            if path.is_dir() {
+                if dir == root && matches!(name, Some("assignment" | "testkit")) {
+                    continue;
+                }
+                collect_core_rs(&path, root, out);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                if dir == root && name == Some("lib.rs") {
+                    continue;
+                }
+                out.push(path);
+            }
+        }
+    }
+
     #[test]
     fn core_modules_do_not_reference_assignment() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut checked = 0usize;
-        for entry in std::fs::read_dir(&src).expect("read src dir") {
-            let path = entry.expect("dir entry").path();
-            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("rs") {
-                continue;
-            }
-            if path.file_name().and_then(|n| n.to_str()) == Some("lib.rs") {
-                continue;
-            }
-            let content = std::fs::read_to_string(&path).expect("read core file");
+        let mut files = Vec::new();
+        collect_core_rs(&src, &src, &mut files);
+        for path in &files {
+            let content = std::fs::read_to_string(path).expect("read core file");
             let code = strip_comments(&content);
             assert!(!code.contains("crate::assignment"), "{} must not reference crate::assignment", path.display());
             assert!(!code.contains("assignment::"), "{} must not reference assignment::", path.display());
-            checked += 1;
         }
-        assert!(checked >= 15, "expected to check all core modules, checked {checked}");
+        assert!(files.len() >= 16, "expected to check all core modules, checked {}", files.len());
     }
 }

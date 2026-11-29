@@ -104,8 +104,8 @@ impl Inner {
                 });
                 if known.is_some() {
                     self.store.emit(Event::TurnEnded { thread: thread.clone(), turn: turn.clone(), state: state.clone() });
-                    self.hooks.turn_ended(self, thread, turn, state);
                 }
+                self.hooks.turn_ended(self, thread, turn, state, known.is_some());
             }
             "item/started" | "item/completed" => {
                 let Some(note) = decode::<p::ItemNote>(params) else { return };

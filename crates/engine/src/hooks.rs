@@ -50,8 +50,8 @@ pub(crate) trait EngineHooks: Send + Sync + 'static {
     /// Codex answered that `turn/start` (with its turn, unless it already ended or failed).
     fn turn_started(&self, _thread: &ThreadId, _turn: Option<&TurnId>) {}
 
-    /// A known thread's turn ended, after the snapshot and [`crate::api::Event::TurnEnded`] updated.
-    fn turn_ended(&self, _inner: &Arc<Inner>, _thread: ThreadId, _turn: TurnId, _state: TurnState) {}
+    /// A turn ended, after the snapshot and (when `known`) [`crate::api::Event::TurnEnded`] updated.
+    fn turn_ended(&self, _inner: &Arc<Inner>, _thread: ThreadId, _turn: TurnId, _state: TurnState, _known: bool) {}
 
     #[cfg(test)]
     fn as_any(&self) -> &dyn std::any::Any;

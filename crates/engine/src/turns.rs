@@ -44,7 +44,7 @@ pub(crate) enum Start {
     Started,
     /// A turn runs there.
     Busy,
-    /// Its sender is gone, or the assignment it reports on is closed.
+    /// The turn's preparation declined to start it.
     Dropped,
 }
 
