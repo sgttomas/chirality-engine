@@ -17,13 +17,14 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::marker::{self, Marker};
-use super::tools::lower;
+use super::Assignments;
+use super::tools::{lower, settings_of};
 use crate::api::*;
+use crate::marker::{self, Marker};
 use crate::protocol as p;
 use crate::session::{Inner, Session};
 use crate::store::{ThreadEntry, is_idle};
-use crate::turns::{NotStarted, Sent, Start};
+use crate::turns::{NotStarted, PreparedTurn, Sent, Start};
 
 /// How long a waiting delivery sleeps between looks when no event comes.
 const RECHECK: Duration = Duration::from_millis(500);
@@ -212,19 +213,19 @@ enum Step {
     Gone,
 }
 
-impl Inner {
+impl Assignments {
     /// Posts a message to a thread: delivered here and now when nothing waits
     /// before it and no turn runs there (so the turn's start comes before the
     /// caller goes on), else by the thread's deliverer once that turn ends.
-    pub(crate) async fn post(self: &Arc<Self>, thread: ThreadId, delivery: Delivery) -> Posted {
-        let (first, own) = self.assignments.deliveries.push(&thread, delivery);
+    pub(crate) async fn post(&self, inner: &Arc<Inner>, thread: ThreadId, delivery: Delivery) -> Posted {
+        let (first, own) = self.deliveries.push(&thread, delivery);
         if !first {
             return Posted::Later;
         }
-        let (step, took) = self.step(&thread).await;
+        let (step, took) = self.step(inner, &thread).await;
         if !matches!(step, Step::Empty | Step::Gone) {
             // More may have come meanwhile; the deliverer takes them, or ends.
-            tokio::spawn(self.clone().deliver(thread));
+            tokio::spawn(self.clone().deliver(inner.clone(), thread));
         }
         // What became of another delivery says nothing of this one.
         if took != Some(own) {
@@ -240,13 +241,13 @@ impl Inner {
 
     /// Delivers the thread's waiting messages one at a time, each once no turn
     /// runs there. A turn Codex refuses is told on the thread.
-    async fn deliver(self: Arc<Self>, thread: ThreadId) {
-        let mut events = self.store.subscribe();
+    async fn deliver(self, inner: Arc<Inner>, thread: ThreadId) {
+        let mut events = inner.store.subscribe();
         loop {
-            match self.step(&thread).await.0 {
+            match self.step(&inner, &thread).await.0 {
                 Step::Empty | Step::Gone => return,
                 Step::Started | Step::Dropped => {}
-                Step::Refused(message) => self.not_delivered(&thread, &message),
+                Step::Refused(message) => not_delivered(&inner, &thread, &message),
                 Step::Wait => {
                     let _ = tokio::time::timeout(RECHECK, events.recv()).await;
                 }
@@ -254,45 +255,31 @@ impl Inner {
         }
     }
 
-    /// A report owed and not made, said in the turn: neither the turn nor the thread changes.
-    fn not_reported(&self, thread: &ThreadId, turn: &TurnId, why: &str) {
-        if self.store.thread(thread).is_some() {
-            let body = ItemBody::Error { message: format!("This turn's reply was not reported back: {why}.") };
-            let item = Item { id: ItemId(format!("report-{}", turn.0)), body, done: true };
-            self.store.emit(Event::Item { thread: thread.clone(), turn: turn.clone(), item });
-        }
-    }
-
-    fn not_delivered(&self, thread: &ThreadId, message: &str) {
-        self.store.update_thread(thread, |e| e.failed = Some(format!("A message from another thread was not delivered: {message}")));
-    }
-
     /// Whether a delivery from `from` still has a place: its sender is still there, and a
     /// report from a thread this one assigned comes while the assignment is open.
-    pub(crate) fn still_holds(&self, thread: &ThreadId, from: &Marker) -> bool {
-        let Some(sender) = self.store.thread(&from.from) else { return false };
-        from.report.is_none() || sender.assigned_by.as_ref() != Some(thread) || !self.assignments.is_closed(thread, &from.from)
+    fn still_holds(&self, inner: &Inner, thread: &ThreadId, from: &Marker) -> bool {
+        let Some(sender) = inner.store.thread(&from.from) else { return false };
+        from.report.is_none() || sender.assigned_by.as_ref() != Some(thread) || !self.is_closed(thread, &from.from)
     }
 
     /// One step, and the id of the delivery it took, if it took one.
-    async fn step(self: &Arc<Self>, thread: &ThreadId) -> (Step, Option<u64>) {
-        let deliveries = &self.assignments.deliveries;
-        let Some(next) = deliveries.next(thread) else { return (Step::Empty, None) };
-        (self.step_with(thread, &next).await, Some(next.id))
+    async fn step(&self, inner: &Arc<Inner>, thread: &ThreadId) -> (Step, Option<u64>) {
+        let Some(next) = self.deliveries.next(thread) else { return (Step::Empty, None) };
+        (self.step_with(inner, thread, &next).await, Some(next.id))
     }
 
-    async fn step_with(self: &Arc<Self>, thread: &ThreadId, next: &Delivery) -> Step {
-        let deliveries = &self.assignments.deliveries;
+    async fn step_with(&self, inner: &Arc<Inner>, thread: &ThreadId, next: &Delivery) -> Step {
+        let deliveries = &self.deliveries;
         // Archived, or the engine has stopped: the assignment has ended.
         let gone = || {
             deliveries.clear(thread);
             Step::Gone
         };
-        if self.is_shut_down() {
+        if inner.is_shut_down() {
             return gone();
         }
-        let Some(entry) = self.store.thread(thread) else { return gone() };
-        if !self.still_holds(thread, &next.from) {
+        let Some(entry) = inner.store.thread(thread) else { return gone() };
+        if !self.still_holds(inner, thread, &next.from) {
             deliveries.remove(thread, next.id);
             return Step::Dropped;
         }
@@ -300,7 +287,7 @@ impl Inner {
             return Step::Wait;
         }
         if let Some(sent) = &next.uncertain {
-            match self.delivered_already(thread, next, sent).await {
+            match delivered_already(inner, thread, next, sent).await {
                 Some(true) => {
                     deliveries.remove(thread, next.id);
                     return Step::Started;
@@ -309,7 +296,25 @@ impl Inner {
                 None => return Step::Wait,
             }
         }
-        match self.start_if_idle(thread, next).await {
+        let (assignments, delivery, target) = (self.clone(), next.clone(), thread.clone());
+        let started = inner
+            .start_if_idle(thread, move |inner, entry| async move {
+                // Its sender, or the assignment it reports on, may have gone while it waited for the thread.
+                if !assignments.still_holds(&inner, &target, &delivery.from) {
+                    return Ok(None);
+                }
+                let session = inner.session()?;
+                let resumed = inner.load(&session, &target).await?;
+                let after = match entry.last_ended.clone() {
+                    Some(turn) => Some(turn),
+                    None => latest_turn(&session, &target).await?,
+                };
+                let settings = resolve(&entry, resumed, delivery.bound, &delivery.fallback);
+                let message = Message { text: delivery.text, attachments: Vec::new(), workflow: None, threads: Vec::new() };
+                Ok(Some(PreparedTurn { message, settings, from: Some(delivery.from), after }))
+            })
+            .await;
+        match started {
             Ok(Start::Started) => {
                 deliveries.remove(thread, next.id);
                 Step::Started
@@ -334,32 +339,22 @@ impl Inner {
         }
     }
 
-    /// Whether a turn of the thread's after those it had when the delivery was
-    /// sent opens with it; `None` while Codex cannot say.
-    async fn delivered_already(&self, thread: &ThreadId, delivery: &Delivery, sent: &Sent) -> Option<bool> {
-        let session = self.session().ok()?;
-        let params = json!({ "threadId": thread.0, "limit": 2, "sortDirection": "desc", "itemsView": "summary" });
-        let page = session.call::<p::TurnsListResponse>("thread/turns/list", params).await.ok()?;
-        let newer = page.data.iter().take_while(|t| sent.after.as_ref().is_none_or(|after| t.id != after.0));
-        Some(newer.filter_map(opened_with).any(|(mark, text)| mark == delivery.from && text == delivery.text))
-    }
-
     /// A turn that may report to `recipient` ended (the thread whose message the engine started it
     /// with, when `opened`, or else its assigner): the report is looked at after the recipient's
     /// earlier ones, so a thread's reports come in the order their turns ended, and no recipient
     /// waits on another's.
-    pub(crate) fn report_in_order(self: &Arc<Self>, thread: ThreadId, turn: TurnId, state: TurnState, recipient: ThreadId, opened: bool) {
-        let (before, done) = self.assignments.reserve_report(&recipient);
+    pub(crate) fn report_in_order(&self, inner: &Arc<Inner>, thread: ThreadId, turn: TurnId, state: TurnState, recipient: ThreadId, opened: bool) {
+        let (before, done) = self.reserve_report(&recipient);
         // Counted from now, so a thread gone while the report waits is seen.
-        let generations = self.assignments.begin_report(&thread, &recipient);
-        let inner = self.clone();
+        let generations = self.begin_report(&thread, &recipient);
+        let (assignments, inner) = (self.clone(), inner.clone());
         tokio::spawn(async move {
             if let Some(before) = before {
                 let _ = before.await;
             }
             let ended = Ended { thread, turn, state, recipient, opened, generations };
-            inner.report(&ended).await;
-            inner.assignments.end_report(&ended.thread, &ended.recipient);
+            assignments.report(&inner, &ended).await;
+            assignments.end_report(&ended.thread, &ended.recipient);
             let _ = done.send(());
         });
     }
@@ -368,27 +363,27 @@ impl Inner {
     /// assigned this one did, its last reply and how it ended go back to that thread, unless
     /// it assigned this one and has closed the assignment. Only the reads of history have a
     /// deadline: a report found is posted, and delivered, as any message is.
-    async fn report(self: &Arc<Self>, ended: &Ended) {
-        let looked = tokio::time::timeout(REPORT_LIMIT, self.look(ended)).await.unwrap_or_else(|_| Err("Codex did not answer in time".into()));
+    async fn report(&self, inner: &Arc<Inner>, ended: &Ended) {
+        let looked = tokio::time::timeout(REPORT_LIMIT, self.look(inner, ended)).await.unwrap_or_else(|_| Err("Codex did not answer in time".into()));
         match looked {
-            Ok(Some(found)) => self.post_report(ended, found).await,
+            Ok(Some(found)) => self.post_report(inner, ended, found).await,
             Ok(None) => {}
             // Said only where a report was owed: a turn the engine started with the recipient's message.
-            Err(why) if ended.opened => self.not_reported(&ended.thread, &ended.turn, &why),
+            Err(why) if ended.opened => not_reported(inner, &ended.thread, &ended.turn, &why),
             Err(_) => {}
         }
         #[cfg(test)]
-        self.assignments.reports.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.reports.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// The ended turn as Codex keeps it, if it reports to the recipient.
-    async fn look(&self, ended: &Ended) -> std::result::Result<Option<Found>, String> {
+    async fn look(&self, inner: &Inner, ended: &Ended) -> std::result::Result<Option<Found>, String> {
         let thread = &ended.thread;
-        let (Some(entry), Some(end)) = (self.store.thread(thread), end_of(&ended.state)) else { return Ok(None) };
+        let (Some(entry), Some(end)) = (inner.store.thread(thread), end_of(&ended.state)) else { return Ok(None) };
         if entry.subagent.is_some() {
             return Ok(None);
         }
-        let session = self.session().map_err(|e| e.to_string())?;
+        let session = inner.session().map_err(|e| e.to_string())?;
         // Its first message and its last reply.
         let kept = find_turn(&session, thread, &ended.turn).await.map_err(|e| e.to_string())?.ok_or("its turn is not among the thread's latest")?;
         // A report's turn reports nothing, so exchanges of reports cannot go on.
@@ -405,34 +400,57 @@ impl Inner {
         Ok(Some(Found { entry, end, kept }))
     }
 
-    async fn post_report(self: &Arc<Self>, ended: &Ended, Found { entry, end, kept }: Found) {
+    async fn post_report(&self, inner: &Arc<Inner>, ended: &Ended, Found { entry, end, kept }: Found) {
         let (thread, recipient) = (&ended.thread, &ended.recipient);
         // Either thread gone from the engine since the turn ended (archived, its project removed).
-        if ended.generations != self.assignments.generations(thread, recipient) {
+        if ended.generations != self.generations(thread, recipient) {
             return;
         }
         let bound = if entry.access_known { entry.settings.as_ref().map_or(Access::ReadOnly, |s| s.access) } else { Access::ReadOnly };
-        let Some(fallback) = self.settings_of(recipient).or(entry.settings.clone()) else { return };
+        let Some(fallback) = settings_of(inner, recipient).or(entry.settings.clone()) else { return };
         let from = Marker { from: thread.clone(), title: entry.title, report: Some(end) };
-        if let Posted::Refused(message) = self.post(recipient.clone(), Delivery::new(from, last_reply(&kept), bound, fallback)).await {
-            self.not_delivered(recipient, &message);
+        if let Posted::Refused(message) = self.post(inner, recipient.clone(), Delivery::new(from, last_reply(&kept), bound, fallback)).await {
+            not_delivered(inner, recipient, &message);
         }
     }
 
     /// Whether the assigner has closed the assignment: this run, or by its own call in its history.
     async fn closed(&self, session: &Session, assigner: &ThreadId, assigned: &ThreadId) -> Result<bool> {
-        if self.assignments.is_closed(assigner, assigned) {
+        if self.is_closed(assigner, assigned) {
             return Ok(true);
         }
-        let turns = crate::threads::list_turns(session, assigner).await.map_err(crate::session::engine_error)?;
+        let turns = crate::threads::list_turns(session, assigner, self).await.map_err(crate::session::engine_error)?;
         let closed = turns.iter().flat_map(|t| &t.items).any(|i| {
             matches!(&i.body, ItemBody::ThreadTool { tool: ThreadTool::Close, thread: Some(t), status: ToolCallStatus::Completed, .. } if t == assigned)
         });
         if closed {
-            self.assignments.close(assigner, assigned);
+            self.close(assigner, assigned);
         }
         Ok(closed)
     }
+}
+
+/// A report owed and not made, said in the turn: neither the turn nor the thread changes.
+fn not_reported(inner: &Inner, thread: &ThreadId, turn: &TurnId, why: &str) {
+    if inner.store.thread(thread).is_some() {
+        let body = ItemBody::Error { message: format!("This turn's reply was not reported back: {why}.") };
+        let item = Item { id: ItemId(format!("report-{}", turn.0)), body, done: true };
+        inner.store.emit(Event::Item { thread: thread.clone(), turn: turn.clone(), item });
+    }
+}
+
+fn not_delivered(inner: &Inner, thread: &ThreadId, message: &str) {
+    inner.store.update_thread(thread, |e| e.failed = Some(format!("A message from another thread was not delivered: {message}")));
+}
+
+/// Whether a turn of the thread's after those it had when the delivery was
+/// sent opens with it; `None` while Codex cannot say.
+async fn delivered_already(inner: &Inner, thread: &ThreadId, delivery: &Delivery, sent: &Sent) -> Option<bool> {
+    let session = inner.session().ok()?;
+    let params = json!({ "threadId": thread.0, "limit": 2, "sortDirection": "desc", "itemsView": "summary" });
+    let page = session.call::<p::TurnsListResponse>("thread/turns/list", params).await.ok()?;
+    let newer = page.data.iter().take_while(|t| sent.after.as_ref().is_none_or(|after| t.id != after.0));
+    Some(newer.filter_map(opened_with).any(|(mark, text)| mark == delivery.from && text == delivery.text))
 }
 
 /// What a look at an ended turn found that reports.

@@ -13,7 +13,7 @@ use super::harness::{settings, text};
 use crate::Engine;
 use crate::api::*;
 use crate::assignment::delivery::{Delivery, Posted};
-use crate::assignment::marker::{self, Marker};
+use crate::marker::{self, Marker};
 
 pub(super) fn thread(id: &str, cwd: &str, preview: &str) -> Value {
     json!({"id": id, "status": {"type": "idle"}, "cwd": cwd, "preview": preview})
@@ -195,7 +195,7 @@ async fn archiving_the_assigned_thread_drops_its_waiting_report() {
     });
     wire.answer("thread/archive", json!({})).await;
     archiving.await.unwrap().unwrap();
-    assert_eq!(engine.inner().assignments.deliveries.waiting(&id("a")), 0);
+    assert_eq!(engine.inner().assignments().deliveries.waiting(&id("a")), 0);
     wire.send(note("turn/completed", "a", "t1", "completed"));
     quiet_for(&mut wire, 3).await;
     engine.shutdown().await;
@@ -270,7 +270,7 @@ async fn a_start_whose_answer_was_lost_is_not_sent_again_when_history_has_it() {
         }
     }
     assert!(looked, "the history was read before trying again");
-    assert_eq!(engine.inner().assignments.deliveries.waiting(&id("b")), 0);
+    assert_eq!(engine.inner().assignments().deliveries.waiting(&id("b")), 0);
     engine.shutdown().await;
 }
 
@@ -358,6 +358,6 @@ async fn a_start_never_sent_is_sent_when_codex_is_back_though_its_text_repeats()
         }
     };
     assert_eq!(started["params"]["input"][1]["text"], "Go.", "{started}");
-    until("the delivery to be taken out", || engine.inner().assignments.deliveries.waiting(&id("b")) == 0).await;
+    until("the delivery to be taken out", || engine.inner().assignments().deliveries.waiting(&id("b")) == 0).await;
     engine.shutdown().await;
 }

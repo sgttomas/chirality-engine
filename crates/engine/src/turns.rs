@@ -9,11 +9,11 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::api::*;
-use crate::assignment::delivery::Delivery;
-use crate::assignment::marker::Marker;
 use crate::mapping;
+use crate::marker::{Marker, Mention};
 use crate::protocol as p;
 use crate::session::Inner;
+use crate::store::ThreadEntry;
 
 /// How long a Stop holds the thread for Codex to answer it and end the turn
 /// it stopped (Codex answers `turn/interrupt` before it ends the turn, or,
@@ -62,6 +62,15 @@ pub(crate) struct Sent {
     pub after: Option<TurnId>,
 }
 
+/// A turn prepared under a thread's admission lock, ready to send to Codex.
+pub(crate) struct PreparedTurn {
+    pub message: Message,
+    pub settings: TurnSettings,
+    pub from: Option<Marker>,
+    /// The thread's latest turn before `turn/start`, carried back in [`NotStarted::sent`] on failure.
+    pub after: Option<TurnId>,
+}
+
 /// Runs `op` as the engine's own task; the caller only waits for it.
 async fn owned<F>(op: F) -> Result<()>
 where
@@ -86,44 +95,43 @@ impl Inner {
         .await
     }
 
-    /// Starts a turn with another thread's message if the engine has seen no
-    /// turn run there since the last ended (none steered) and the message still
-    /// has a place. Its settings are the thread's own as they are now, under
-    /// its admission (see [`crate::assignment::delivery::resolve`]).
-    pub(crate) async fn start_if_idle(self: &Arc<Self>, thread: &ThreadId, delivery: &Delivery) -> std::result::Result<Start, NotStarted> {
-        let (inner, thread, delivery) = (self.clone(), thread.clone(), delivery.clone());
+    /// Starts a turn on `thread` if the engine has seen no turn run there since
+    /// the last ended (never steering). `prepare` runs under the thread's
+    /// admission lock once it is confirmed idle: `Ok(None)` drops the start;
+    /// `Ok(Some(turn))` sends `turn/start`.
+    pub(crate) async fn start_if_idle<F, Fut>(self: &Arc<Self>, thread: &ThreadId, prepare: F) -> std::result::Result<Start, NotStarted>
+    where
+        F: FnOnce(Arc<Self>, ThreadEntry) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Option<PreparedTurn>>> + Send + 'static,
+    {
+        let (inner, thread) = (self.clone(), thread.clone());
         let (tx, rx) = tokio::sync::oneshot::channel();
         let ran = owned(async move {
             let _admitted = inner.admission.admit(&thread).await;
-            let _ = tx.send(inner.start_admitted(&thread, &delivery).await);
+            let _ = tx.send(inner.start_admitted(&thread, prepare).await);
             Ok(())
         })
         .await;
         rx.await.unwrap_or_else(|_| Err(NotStarted { error: ran.err().unwrap_or(EngineError::Invalid { message: "the engine's task ended".into() }), sent: None }))
     }
 
-    async fn start_admitted(&self, thread: &ThreadId, delivery: &Delivery) -> std::result::Result<Start, NotStarted> {
+    async fn start_admitted<F, Fut>(self: &Arc<Self>, thread: &ThreadId, prepare: F) -> std::result::Result<Start, NotStarted>
+    where
+        F: FnOnce(Arc<Self>, ThreadEntry) -> Fut,
+        Fut: Future<Output = Result<Option<PreparedTurn>>>,
+    {
         let unsent = |error| NotStarted { error, sent: None };
         let entry = self.known_thread(thread).map_err(unsent)?;
         if !crate::store::is_idle(&entry) {
             return Ok(Start::Busy);
         }
-        // Its sender, or the assignment it reports on, may have gone while it waited for the thread.
-        if !self.still_holds(thread, &delivery.from) {
+        let Some(prepared) = prepare(self.clone(), entry).await.map_err(unsent)? else {
             return Ok(Start::Dropped);
-        }
-        let session = self.session().map_err(unsent)?;
-        let resumed = self.load(&session, thread).await.map_err(unsent)?;
-        let after = match entry.last_ended.clone() {
-            Some(turn) => Some(turn),
-            None => crate::assignment::delivery::latest_turn(&session, thread).await.map_err(unsent)?,
         };
-        let settings = crate::assignment::delivery::resolve(&entry, resumed, delivery.bound, &delivery.fallback);
-        let message = Message { text: delivery.text.clone(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
         let mut sent = false;
-        match self.send_admitted(thread, message, settings, Some(&delivery.from), false, &mut sent).await {
+        match self.send_admitted(thread, prepared.message, prepared.settings, prepared.from.as_ref(), false, &mut sent).await {
             Ok(()) => Ok(Start::Started),
-            Err(error) => Err(NotStarted { error, sent: sent.then_some(Sent { after }) }),
+            Err(error) => Err(NotStarted { error, sent: sent.then_some(Sent { after: prepared.after }) }),
         }
     }
 
@@ -179,13 +187,13 @@ impl Inner {
         // A turn started with another thread's message (not a report) reports back to it.
         let reports = from.filter(|m| m.report.is_none());
         if let Some(sender) = reports {
-            self.assignments.starting(thread, &sender.from);
+            self.hooks.turn_starting(thread, &sender.from);
         }
         let started: p::TurnResponse = match session.call("turn/start", params).await {
             Ok(started) => started,
             Err(e) => {
                 if reports.is_some() {
-                    self.assignments.started(thread, None);
+                    self.hooks.turn_started(thread, None);
                 }
                 self.store.update_thread(thread, |entry| entry.starting = None);
                 return Err(e);
@@ -195,7 +203,7 @@ impl Inner {
         if reports.is_some() {
             // Unless Codex has told of the turn's end already.
             let ended = self.store.thread(thread).is_some_and(|e| e.last_ended.as_ref() == Some(&turn));
-            self.assignments.started(thread, (!ended).then_some(&turn));
+            self.hooks.turn_started(thread, (!ended).then_some(&turn));
         }
         self.store.update_thread(thread, |e| {
             if let Some(settings) = e.starting.take() {
@@ -260,7 +268,7 @@ impl Inner {
 
     /// The threads a message mentions, each with its title now (the one it was mentioned with if the
     /// engine has none) and its project's name, as the agent reads them.
-    fn mentions(&self, threads: &[ThreadRef]) -> Vec<crate::assignment::marker::Mention> {
+    fn mentions(&self, threads: &[ThreadRef]) -> Vec<Mention> {
         let projects = self.store.projects();
         threads
             .iter()
@@ -268,7 +276,7 @@ impl Inner {
                 let entry = self.store.thread(&r.thread);
                 let title = entry.as_ref().and_then(|e| e.title.clone()).or_else(|| r.title.clone());
                 let project = entry.and_then(|e| projects.iter().find(|p| p.id == e.project).map(|p| p.name.clone()));
-                crate::assignment::marker::Mention { thread: ThreadRef { thread: r.thread.clone(), title }, project }
+                Mention { thread: ThreadRef { thread: r.thread.clone(), title }, project }
             })
             .collect()
     }

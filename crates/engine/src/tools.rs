@@ -17,9 +17,9 @@ use crate::session::{Inner, Session};
 
 pub(crate) const TOOL_CALL: &str = "item/tool/call";
 
-/// The engine's tools, and the application's, as `thread/start` takes them.
-pub(crate) fn specs(tools: Option<&AppTools>) -> Vec<p::DynamicToolSpec> {
-    let mut specs = vec![crate::assignment::tools::spec()];
+/// The engine's built-in tools (if any), and the application's, as `thread/start` takes them.
+pub(crate) fn specs(builtin: Option<p::DynamicToolSpec>, tools: Option<&AppTools>) -> Vec<p::DynamicToolSpec> {
+    let mut specs: Vec<p::DynamicToolSpec> = builtin.into_iter().collect();
     specs.extend(tools.map(app_spec));
     specs
 }
@@ -59,12 +59,12 @@ pub(crate) const RESERVED_NAMESPACES: [&str; 17] = [
 /// What Codex 0.171.0 refuses at `thread/start`, refused when the engine
 /// starts instead. The tools are always in a namespace, so none can clash with
 /// one of Codex's own (which Codex skips without saying).
-pub(crate) fn validate(tools: &AppTools) -> Result<()> {
+pub(crate) fn validate(tools: &AppTools, builtin_namespace: Option<&str>) -> Result<()> {
     let invalid = |message: String| Err(EngineError::Invalid { message });
     let identifier = |name: &str, max: usize| !name.is_empty() && name.chars().count() <= max && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     let reserved = |name: &str| name == "mcp" || name.starts_with("mcp__");
     let ns = &tools.namespace;
-    if !identifier(&ns.name, 64) || reserved(&ns.name) || RESERVED_NAMESPACES.contains(&ns.name.as_str()) || ns.name == crate::assignment::NAMESPACE {
+    if !identifier(&ns.name, 64) || reserved(&ns.name) || RESERVED_NAMESPACES.contains(&ns.name.as_str()) || builtin_namespace == Some(ns.name.as_str()) {
         return invalid(format!("tool namespace {:?} must be at most 64 letters, digits, _ or -, and not one Codex or the engine keeps", ns.name));
     }
     if ns.description.chars().count() > 1024 {
@@ -131,13 +131,13 @@ impl Inner {
         let call = serde_json::from_value::<p::DynamicToolCall>(params).ok();
         let thread = call.as_ref().map(|c| c.thread_id.clone());
         let ask = match (tools, call) {
-            (_, Some(call)) if call.namespace.as_deref() == Some(crate::assignment::NAMESPACE) => {
+            (_, Some(call)) if self.hooks.namespace().is_some_and(|ns| call.namespace.as_deref() == Some(ns)) => {
                 let place = Place { thread: call.thread_id.clone(), turn: call.turn_id.clone(), item: call.call_id.clone() };
                 // The thread that made the call, a subagent's own too (the engine refuses one).
                 let thread = ThreadId(call.thread_id);
                 let project = self.store.thread(&thread).map(|e| e.project);
                 let call = ToolCall { thread, project, turn: TurnId(call.turn_id), item: ItemId(call.call_id), namespace: call.namespace, tool: call.tool, arguments: call.arguments };
-                Ask::Call { place, call: Box::new(call), handler: self.engine_tools() }
+                Ask::Call { place, call: Box::new(call), handler: self.hooks.tool_handler(self) }
             }
             (None, _) => Ask::Unsupported,
             (Some(_), None) => Ask::Invalid,
@@ -191,30 +191,32 @@ mod tests {
 
     #[test]
     fn tools_are_given_as_codex_takes_them() {
-        let spec = serde_json::to_value(specs(Some(&tools("estimate", &["check"])))).unwrap();
+        let builtin = || p::DynamicToolSpec::Namespace { name: "builtin".into(), description: "Built-in.".into(), tools: Vec::new() };
+        let spec = serde_json::to_value(specs(Some(builtin()), Some(&tools("estimate", &["check"])))).unwrap();
         let function = json!({"type": "function", "name": "check", "description": "Does it.", "inputSchema": {"type": "object"}});
-        assert_eq!(spec[0]["name"], "chirality", "the engine's own come first");
+        assert_eq!(spec[0]["name"], "builtin", "the engine's own come first");
         assert_eq!(spec[1], json!({"type": "namespace", "name": "estimate", "description": "The estimate.", "tools": [function]}));
-        assert_eq!(serde_json::to_value(specs(None)).unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(serde_json::to_value(specs(Some(builtin()), None)).unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(serde_json::to_value(specs(None, None)).unwrap().as_array().unwrap().len(), 0);
     }
 
     #[test]
     fn catalogs_codex_refuses_are_refused() {
-        assert!(validate(&tools("estimate", &["check", "build-network"])).is_ok());
+        assert!(validate(&tools("estimate", &["check", "build-network"]), Some("builtin")).is_ok());
         for bad in [tools("estimate", &["check", "check"]), tools("estimate", &["check estimate"]), tools("estimate", &["mcp__x"]), tools("estimate", &[])] {
-            assert!(validate(&bad).is_err(), "{bad:?}");
+            assert!(validate(&bad, Some("builtin")).is_err(), "{bad:?}");
         }
-        for namespace in ["a.b", "", "web", "functions", "clock", "mcp", "mcp__x", "chirality", &"n".repeat(65)] {
-            assert!(validate(&tools(namespace, &["check"])).is_err(), "{namespace}");
+        for namespace in ["a.b", "", "web", "functions", "clock", "mcp", "mcp__x", "builtin", &"n".repeat(65)] {
+            assert!(validate(&tools(namespace, &["check"]), Some("builtin")).is_err(), "{namespace}");
         }
         let mut long = tools("estimate", &["check"]);
         long.namespace.description = "d".repeat(1025);
-        assert!(validate(&long).is_err());
+        assert!(validate(&long, Some("builtin")).is_err());
         // The cases checked against the pinned Codex (`testkit::catalog`).
         for (namespace, name, schema, ok) in crate::testkit::catalog::cases() {
             let mut tools = tools(namespace, &[name]);
             tools.tools[0].input_schema = schema.clone();
-            assert_eq!(validate(&tools).is_ok(), ok, "{namespace}.{name} {schema}");
+            assert_eq!(validate(&tools, Some("builtin")).is_ok(), ok, "{namespace}.{name} {schema}");
         }
     }
 

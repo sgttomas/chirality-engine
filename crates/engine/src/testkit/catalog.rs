@@ -75,7 +75,7 @@ async fn the_catalog_check_matches_codex() {
     let mut differ = Vec::new();
     for (namespace, tool, schema, expected) in cases() {
         let tools = catalog(namespace, tool, schema.clone());
-        let engine = crate::tools::validate(&tools).is_ok();
+        let engine = crate::tools::validate(&tools, Some(crate::assignment::NAMESPACE)).is_ok();
         let codex = match codex_takes(tools).await {
             Ok(offered) => offered,
             // A schema Codex refuses reaches the application as Codex's own message.

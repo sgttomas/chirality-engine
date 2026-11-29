@@ -84,7 +84,7 @@ pub(super) async fn until(ctx: &Ctx, what: &str, done: impl Fn(&Ctx) -> bool) {
 }
 
 pub(super) fn reports(ctx: &Ctx) -> usize {
-    ctx.engine.inner().assignments.reports.load(std::sync::atomic::Ordering::SeqCst)
+    ctx.engine.inner().assignments().reports.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 pub(super) fn idle(ctx: &Ctx, threads: &[&ThreadId]) -> bool {
@@ -185,7 +185,7 @@ pub async fn assignment_waits(ctx: &mut Ctx) {
     ctx.script("counted", says("counted", "Thanks."));
     let sender = ctx.engine.start_thread(&project.id, text("STUB[nudge] Tell the other thread."), settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&sender).await.1, TurnState::Completed);
-    assert_eq!(ctx.engine.inner().assignments.deliveries.waiting(&busy), 1, "it waits");
+    assert_eq!(ctx.engine.inner().assignments().deliveries.waiting(&busy), 1, "it waits");
     assert_eq!(summary(ctx, &busy).status, ThreadStatus::NeedsApproval);
 
     ctx.engine.answer(&pending.id, Answer::Allow).await.unwrap();
@@ -308,7 +308,7 @@ pub async fn assignment_person(ctx: &mut Ctx) {
     until(ctx, "the person's turn looked at", |ctx| reports(ctx) == 2).await;
     let lead_view = ctx.read_thread(&lead).await;
     assert_eq!(lead_view.turns.len(), 2, "the person's turn reported nothing");
-    assert_eq!(ctx.engine.inner().assignments.deliveries.waiting(&lead), 0);
+    assert_eq!(ctx.engine.inner().assignments().deliveries.waiting(&lead), 0);
     assert_eq!(summary(ctx, &lead).status, ThreadStatus::Idle);
 }
 
@@ -387,7 +387,7 @@ async fn messages_and_reports_keep_their_order() {
     let engine = ctx.engine.clone();
     let queued: Script = Arc::new(move |request| {
         for _ in 0..1500 {
-            if engine.inner().assignments.deliveries.waiting_anywhere() >= 2 {
+            if engine.inner().assignments().deliveries.waiting_anywhere() >= 2 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));

@@ -14,9 +14,8 @@ use super::assignment_paths::{add_listing, delivered_after_loading, engine_with,
 use super::harness::settings;
 use crate::Engine;
 use crate::api::*;
-use crate::assignment::delivery::{Delivery, Posted};
-use crate::assignment::delivery::REPORT_LIMIT;
-use crate::assignment::marker;
+use crate::assignment::delivery::{Delivery, Posted, REPORT_LIMIT};
+use crate::marker;
 
 /// A turn as Codex keeps it: opened by `from`'s message, with `reply` its last.
 fn kept(turn_id: &str, from: &str, reply: &str) -> Value {
@@ -48,7 +47,7 @@ async fn start_within(wire: &mut super::fake::Wire, within: Duration, turn_id: &
 }
 
 fn reports(engine: &Engine) -> usize {
-    engine.inner().assignments.reports.load(std::sync::atomic::Ordering::SeqCst)
+    engine.inner().assignments().reports.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Two threads a assigned end turns close together: b's report, whose look reads a's history for a
@@ -70,10 +69,10 @@ async fn reports_to_one_thread_come_in_the_order_their_turns_ended() {
     assert_eq!(first["params"]["input"][1]["text"], "B done.", "{first}");
     wire.answer("thread/turns/list", json!({"data": [kept("tc", "a", "C done.")], "nextCursor": null})).await;
     wire.answer("thread/turns/list", json!({"data": [], "nextCursor": null})).await;
-    until("c's report to wait for a's turn", || engine.inner().assignments.deliveries.waiting(&id("a")) == 1).await;
+    until("c's report to wait for a's turn", || engine.inner().assignments().deliveries.waiting(&id("a")) == 1).await;
     engine.shutdown().await;
     // Nothing is kept after shutdown.
-    until("the reports to be over", || engine.inner().assignments.held() == (0, 0, 0)).await;
+    until("the reports to be over", || engine.inner().assignments().held() == (0, 0, 0)).await;
 }
 
 /// b's look at a's history gets no answer: c's report to d, which ended after it, is made all the same.
@@ -241,8 +240,8 @@ async fn a_report_looked_at_across_a_removal_is_not_made() {
     wire.answer("thread/turns/list", json!({"data": [], "nextCursor": null})).await;
     until("the report to be looked at", || reports(&engine) == 1).await;
     quiet_for(&mut wire, 2).await;
-    assert_eq!(engine.inner().assignments.deliveries.waiting_anywhere(), 0);
+    assert_eq!(engine.inner().assignments().deliveries.waiting_anywhere(), 0);
     // Nothing kept of the report, or of the threads that went.
-    until("the report to be over", || engine.inner().assignments.held() == (0, 0, 0)).await;
+    until("the report to be over", || engine.inner().assignments().held() == (0, 0, 0)).await;
     engine.shutdown().await;
 }

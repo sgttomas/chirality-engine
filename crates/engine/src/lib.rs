@@ -10,7 +10,9 @@ mod account;
 mod assignment;
 mod calls;
 mod events;
+mod hooks;
 mod mapping;
+mod marker;
 mod projects;
 mod protocol;
 mod rpc;
@@ -73,11 +75,12 @@ impl Engine {
     /// The engine with its projects, before Codex has started: it can be
     /// shut down from here on, which ends a Codex still starting.
     pub fn new(config: EngineConfig) -> Result<Engine> {
+        let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
         if let Some(tools) = &config.tools {
-            tools::validate(tools)?;
+            tools::validate(tools, hooks.namespace())?;
         }
         let launch = Launch { bin: config.codex_bin.clone(), home: config.codex_home.clone(), settings: transport::settings(&config), env: None, cwd: None };
-        Ok(Engine { inner: Inner::new(config, Arc::new(ProcessConnector { launch }), None)? })
+        Ok(Engine { inner: Inner::new(config, Arc::new(ProcessConnector { launch }), None, hooks)? })
     }
 
     /// Starts Codex and reads the account, models and threads, once: every
@@ -88,7 +91,8 @@ impl Engine {
 
     #[cfg(test)]
     pub(crate) async fn start_with(config: EngineConfig, connector: Arc<dyn transport::Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
-        Engine { inner: Inner::new(config, connector, tap)? }.connected().await
+        let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
+        Engine { inner: Inner::new(config, connector, tap, hooks)? }.connected().await
     }
 
     #[cfg(test)]
@@ -211,5 +215,66 @@ mod embedded_reexport_tests {
     fn embedded_types_are_reexported() {
         let limits = EmbeddedLimits { pending_calls: 1, calls_per_turn: 1, argument_bytes: 1024, result_bytes: 1024, event_bytes: 256 * 1024 };
         assert!(EmbeddedEngine::max_bytes(&limits) > 0);
+    }
+}
+
+#[cfg(test)]
+mod layering_tests {
+    use std::path::Path;
+
+    fn strip_comments(source: &str) -> String {
+        let mut out = String::with_capacity(source.len());
+        let bytes = source.as_bytes();
+        let mut i = 0;
+        let mut block_depth = 0usize;
+        while i < bytes.len() {
+            if block_depth > 0 {
+                if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    block_depth += 1;
+                    i += 2;
+                } else if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    block_depth -= 1;
+                    i += 2;
+                } else {
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                block_depth = 1;
+                i += 2;
+            } else {
+                let ch = source[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn core_modules_do_not_reference_assignment() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut checked = 0usize;
+        for entry in std::fs::read_dir(&src).expect("read src dir") {
+            let path = entry.expect("dir entry").path();
+            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            if path.file_name().and_then(|n| n.to_str()) == Some("lib.rs") {
+                continue;
+            }
+            let content = std::fs::read_to_string(&path).expect("read core file");
+            let code = strip_comments(&content);
+            assert!(!code.contains("crate::assignment"), "{} must not reference crate::assignment", path.display());
+            assert!(!code.contains("assignment::"), "{} must not reference assignment::", path.display());
+            checked += 1;
+        }
+        assert!(checked >= 15, "expected to check all core modules, checked {checked}");
     }
 }

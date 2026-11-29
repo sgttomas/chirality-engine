@@ -156,8 +156,8 @@ async fn going_on_after_new_turns_came_starts_where_the_last_answer_stopped() {
 
 #[tokio::test]
 async fn ids_are_cut_and_an_item_that_cannot_fit_is_not_shown() {
-    let from = crate::assignment::marker::Marker { from: ThreadId("i".repeat(30_000)), title: None, report: None };
-    let marked = json!({"type": "userMessage", "id": "u", "content": [{"type": "text", "text": crate::assignment::marker::render(&from)}, {"type": "text", "text": "Go."}]});
+    let from = crate::marker::Marker { from: ThreadId("i".repeat(30_000)), title: None, report: None };
+    let marked = json!({"type": "userMessage", "id": "u", "content": [{"type": "text", "text": crate::marker::render(&from)}, {"type": "text", "text": "Go."}]});
     let read = read_flat(&args(View::Messages, None, None), &[turn("1", "completed", json!([marked]))]).await.unwrap();
     assert!(read["items"][0]["from"]["thread"].as_str().unwrap().ends_with("[cut: 29800 more characters]"), "{}", read["items"][0]);
     let one = turn("1", "completed", json!([said("r", &"x".repeat(5000), None)]));
