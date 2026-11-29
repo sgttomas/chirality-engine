@@ -100,7 +100,9 @@ cut short) is in the view while it is open, and not when the thread is read
 again. `@chirality/engine-ui/fake` runs an interface in a
 browser on a scripted engine; `@chirality/engine-ui/testing` (with
 `@testing-library/react`) has the data the engine produced from recorded Codex
-sessions and a transport that replays it.
+sessions and a transport that replays it. The IBM Plex font licence is shipped
+at the package root as `@chirality/engine-ui/LICENSE-IBM-Plex-OFL.txt` for
+applications bundling the fonts.
 
 ## Checks
 
