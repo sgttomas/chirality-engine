@@ -2,7 +2,7 @@
 // transcripts (crates/engine/src/testkit/export.rs) to the real client.
 import { createEngineClient, type EngineClient, type Transport } from "../engine/client";
 import { engineEvent, type EngineCommand } from "../engine/commands";
-import type { Answer, EngineError, Event, Numbered, ProjectId, Snapshot, ThreadView, Workflow, WorkflowId } from "../engine/types";
+import type { Answer, EngineError, Event, Numbered, ProjectId, Snapshot, ThreadView, Workflow, WorkflowDocument, WorkflowId } from "../engine/types";
 import { threadOf } from "../state/reduce";
 
 export interface EngineData {
@@ -104,17 +104,17 @@ export class ReplayTransport implements Transport {
     return started.thread.id;
   }
 
-  /** A recorded workflow's instructions, as the engine reads them: only for one of the recording's
-   * projects, and a project's own workflow only for that project, from its own `.chirality/workflows`
-   * (not that of a project inside it). */
-  private readWorkflow(project: ProjectId, workflow: WorkflowId): string {
+  /** A recorded workflow and its instructions, as the engine reads them together: only for one of
+   * the recording's projects, and a project's own workflow only for that project, from its own
+   * `.chirality/workflows` (not that of a project inside it). */
+  private readWorkflow(project: ProjectId, workflow: WorkflowId): WorkflowDocument {
     const owner = [...this.data.before.projects, ...this.data.after.projects].find((p) => p.id === project);
     if (!owner) throw { kind: "notFound", what: `project ${project}` };
     const own = `${owner.path}/.chirality/workflows/`;
     const found = this.data.workflows.find((w) => w.id === workflow && (w.source !== "project" || w.path.startsWith(own)));
-    const text = found && this.data.instructions[workflow];
-    if (text === undefined) throw { kind: "notFound", what: `workflow ${workflow}` };
-    return text;
+    const body = found && this.data.instructions[workflow];
+    if (!found || body === undefined) throw { kind: "notFound", what: `workflow ${workflow}` };
+    return { workflow: structuredClone(found), body };
   }
 
   /** The engine's own read when there is one by now, or the next one when only summaries come

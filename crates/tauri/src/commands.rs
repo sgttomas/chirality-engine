@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use chirality_engine::{Answer, Message, Project, ProjectId, RequestId, Result, Snapshot, ThreadId, ThreadView, TurnId, TurnSettings, Workflow, WorkflowId};
+use chirality_engine::{Answer, Message, Project, ProjectId, RequestId, Result, Snapshot, ThreadId, ThreadView, TurnId, TurnSettings, Workflow, WorkflowDocument, WorkflowId};
 use tauri::ipc::Invoke;
 use tauri::{Runtime, State};
 
@@ -64,7 +64,7 @@ async fn workflows(s: S<'_>, project: ProjectId) -> Result<Vec<Workflow>> {
     started(&s).await?.workflows(&project).await
 }
 #[tauri::command(rename = "engine:read_workflow")]
-async fn read_workflow(s: S<'_>, project: ProjectId, workflow: WorkflowId) -> Result<String> {
+async fn read_workflow(s: S<'_>, project: ProjectId, workflow: WorkflowId) -> Result<WorkflowDocument> {
     started(&s).await?.read_workflow(&project, &workflow).await
 }
 #[tauri::command(rename = "engine:read_thread")]

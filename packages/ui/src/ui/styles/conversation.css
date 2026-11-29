@@ -78,6 +78,7 @@
 :where(.chirality) .md pre code { padding: 0; border: 0; background: none; font-size: 12px; line-height: 1.5; }
 :where(.chirality) .md table { border-collapse: collapse; margin: 2px 0 12px; font-size: 12.5px; }
 :where(.chirality) .md th, :where(.chirality) .md td { border-bottom: 1px solid var(--rule); padding: 5px 14px 5px 0; text-align: left; }
+:where(.chirality) .md .sr-only:is(:focus, :focus-visible) { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; clip-path: none; white-space: normal; }
 :where(.chirality) .md th { font-weight: 600; color: var(--ink-soft); border-bottom-color: var(--rule-strong); }
 :where(.chirality) .md blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid color-mix(in srgb, var(--accent) 35%, transparent); color: var(--ink-soft); }
 :where(.chirality) .md strong { font-weight: 600; }

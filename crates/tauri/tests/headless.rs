@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
     AppTool, AppTools, CodexStatus, EngineConfig, EngineError, Event, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
-    ToolCallStatus, ToolNamespace, ToolOutput, TurnState, Workflow,
+    ToolCallStatus, ToolNamespace, ToolOutput, TurnState, Workflow, WorkflowDocument,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
 use serde_json::{Value, json};
@@ -130,8 +130,11 @@ fn the_interface_reaches_the_real_engine_without_a_window() {
     let workflows: Vec<Workflow> = serde_json::from_value(call(&webview, "engine:workflows", json!({ "project": project.id })).unwrap()).unwrap();
     let own = workflows.iter().find(|w| w.source == "project").expect("the project's workflow");
     assert_eq!(own.summary, "Estimate the work.");
-    let read = call(&webview, "engine:read_workflow", json!({ "project": project.id, "workflow": own.id }));
-    assert_eq!(read.unwrap(), json!(estimate));
+    let read: WorkflowDocument = serde_json::from_value(call(&webview, "engine:read_workflow", json!({ "project": project.id, "workflow": own.id })).unwrap()).unwrap();
+    assert_eq!(&read.workflow, own);
+    assert_eq!((read.workflow.name.as_str(), read.workflow.summary.as_str(), read.workflow.source.as_str()), ("estimate", "Estimate the work.", "project"));
+    assert_eq!(read.workflow.path, project.path.join(".chirality/workflows/estimate/WORKFLOW.md"));
+    assert_eq!(read.body, estimate);
     let outside = project.path.join("notes/WORKFLOW.md");
     for workflow in [json!(outside), json!(project.path.join("notes/brief.md")), json!("/etc/passwd")] {
         let refused = call(&webview, "engine:read_workflow", json!({ "project": project.id, "workflow": workflow })).unwrap_err();

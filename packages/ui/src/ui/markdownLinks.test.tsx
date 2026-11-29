@@ -148,6 +148,70 @@ describe("a link in Markdown", () => {
     expect(store.get().error).toBeFalsy();
   });
 
+  it("to a footnote, and back, moves focus there in the same block", async () => {
+    show("First[^1].\n\n[^1]: The first note.", "Second[^1].\n\n[^1]: The second note.");
+    const blocks = [...document.querySelectorAll(".md")];
+    const references = screen.getAllByRole("link", { name: "1" });
+    const backs = screen.getAllByRole("link", { name: "Back to reference 1" });
+
+    for (const [i, block] of blocks.entries()) {
+      references[i].focus();
+      await userEvent.keyboard("{Enter}");
+      const note = block.querySelector('li[data-fragment-target="user-content-fn-1"]');
+      expect(document.activeElement).toBe(note);
+      expect((note as HTMLElement).tabIndex).toBe(-1);
+      backs[i].focus();
+      await userEvent.keyboard("{Enter}");
+      expect(document.activeElement).toBe(references[i]);
+      expect(block).toContainElement(references[i]);
+    }
+    // References and back links stay in the Tab order.
+    expect([...references, ...backs].every((a) => a.tabIndex === 0 && !a.hasAttribute("tabindex"))).toBe(true);
+  });
+
+  it("to a #heading moves focus to it in the same block", async () => {
+    show("# Scope\n[Down](#steps)\n## Steps\nDo them.\n", "## Steps\nAnother block's.\n");
+    const [mine] = [...document.querySelectorAll(".md")];
+    screen.getByRole("link", { name: "Down" }).focus();
+    await userEvent.keyboard("{Enter}");
+    const heading = mine.querySelector('[data-heading-slug="steps"]') as HTMLElement;
+    expect(scrolled).toEqual([heading]);
+    expect(document.activeElement).toBe(heading);
+    expect(heading.tabIndex).toBe(-1);
+  });
+
+  it("to a footnote named as written goes before one named as decoded, and to the notes' heading, in its own block", async () => {
+    const text = "A[^a] and B[^%61]. [All notes](#footnote-label)\n\n[^a]: Note a.\n[^%61]: Note percent-61.\n";
+    show(text, text);
+    const blocks = [...document.querySelectorAll(".md")];
+    for (const [i, block] of blocks.entries()) {
+      const [toA, toEncoded] = [...block.querySelectorAll<HTMLAnchorElement>("sup a")];
+      toEncoded.focus();
+      await userEvent.keyboard("{Enter}");
+      expect(scrolled.at(-1)).toHaveTextContent("Note percent-61.");
+      expect(document.activeElement).toBe(scrolled.at(-1));
+      expect(block).toContainElement(document.activeElement as HTMLElement);
+      toA.focus();
+      await userEvent.keyboard("{Enter}");
+      expect(scrolled.at(-1)).toHaveTextContent("Note a.");
+      expect(document.activeElement).toBe(scrolled.at(-1));
+      expect(block).toContainElement(document.activeElement as HTMLElement);
+
+      const all = Array.from(block.querySelectorAll("a")).find((a) => a.textContent === "All notes")!;
+      all.focus();
+      await userEvent.keyboard("{Enter}");
+      const label = block.querySelector("section h2") as HTMLElement;
+      expect(label).toHaveTextContent("Footnotes");
+      expect(scrolled.at(-1)).toBe(label);
+      expect(document.activeElement).toBe(label);
+      expect(label.tabIndex).toBe(-1);
+      expect(label.getAttribute("data-fragment-target")).toBe("footnote-label");
+      expect(blocks[i]).toContainElement(label);
+      // Still the label each reference names.
+      expect(label.id).toBe(toA.getAttribute("aria-describedby"));
+    }
+  });
+
   it("to a #fragment with no heading, or where elements cannot scroll, does nothing", async () => {
     delete (Element.prototype as Partial<Element>).scrollIntoView;
     const { openUrl } = show("# Here\n[Nowhere](#nowhere) and [here](#here)");

@@ -24,12 +24,18 @@ pub(crate) fn list(roots: &[PathBuf], project: &Path) -> Vec<Workflow> {
     found(roots, project, None).into_iter().map(|f| f.workflow).collect()
 }
 
-/// Reads a workflow picked by id, if it is one of those available.
-pub(crate) fn pick(id: &WorkflowId, roots: &[PathBuf], project: &Path) -> Result<PickedWorkflow> {
-    let (workflow, body) = found(roots, project, Some(id))
+/// Reads a workflow picked by id, if it is one of those available: its name and summary taken from
+/// the same read as its text.
+pub(crate) fn document(id: &WorkflowId, roots: &[PathBuf], project: &Path) -> Result<WorkflowDocument> {
+    found(roots, project, Some(id))
         .into_iter()
-        .find_map(|f| Some((f.workflow, f.text?)))
-        .ok_or_else(|| EngineError::NotFound { what: format!("workflow {}", id.0) })?;
+        .find_map(|f| Some(WorkflowDocument { body: f.text?, workflow: f.workflow }))
+        .ok_or_else(|| EngineError::NotFound { what: format!("workflow {}", id.0) })
+}
+
+/// A workflow picked by id for a message, if it is one of those available.
+pub(crate) fn pick(id: &WorkflowId, roots: &[PathBuf], project: &Path) -> Result<PickedWorkflow> {
+    let WorkflowDocument { workflow, body } = document(id, roots, project)?;
     Ok(PickedWorkflow { id: workflow.id, name: workflow.name, body })
 }
 
@@ -81,6 +87,8 @@ fn in_root(root: &Path, within: &Path, source: &str, wanted: Option<&WorkflowId>
 /// The text of the `WORKFLOW.md` at `path`, read only when, links resolved, it is a regular file
 /// named `WORKFLOW.md` inside `within` (the check `projects::read_file` makes), and read from the
 /// file then opened. Anything else is not opened, as a named pipe would wait on its writer.
+/// Containment is checked through symlinks only; it does not defend against hard links or a
+/// concurrent local writer.
 fn read(path: &Path, within: &Path) -> Option<String> {
     let resolved = std::fs::canonicalize(path).ok()?;
     if !resolved.starts_with(within) || resolved.file_name() != Some(std::ffi::OsStr::new(FILE)) {
@@ -143,10 +151,10 @@ impl crate::session::Inner {
         Ok(crate::workflows::list(&self.config.workflow_roots, &project.path))
     }
 
-    /// A workflow's `WORKFLOW.md`, if it is one of the project's workflows.
-    pub(crate) fn read_workflow(&self, project: &ProjectId, workflow: &WorkflowId) -> Result<String> {
+    /// A workflow and its `WORKFLOW.md` from one read, if it is one of the project's workflows.
+    pub(crate) fn read_workflow(&self, project: &ProjectId, workflow: &WorkflowId) -> Result<WorkflowDocument> {
         let project = self.project(project)?;
-        crate::workflows::pick(workflow, &self.config.workflow_roots, &project.path).map(|p| p.body)
+        crate::workflows::document(workflow, &self.config.workflow_roots, &project.path)
     }
 }
 
@@ -206,6 +214,7 @@ mod tests {
         let local = all.iter().find(|w| w.source == PROJECT_SOURCE).unwrap();
         assert_eq!((local.name.as_str(), local.summary.as_str()), ("estimate", "Estimate"));
         assert_eq!(pick(&local.id, &roots, &project).unwrap().body, own_body);
+        assert_eq!(document(&local.id, &roots, &project).unwrap(), WorkflowDocument { workflow: local.clone(), body: own_body.into() });
 
         let fixture_source = fixture_library.display().to_string();
         let fixture = all.iter().find(|w| w.source == fixture_source).unwrap();

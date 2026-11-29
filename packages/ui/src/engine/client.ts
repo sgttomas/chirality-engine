@@ -14,6 +14,7 @@ import type {
   TurnId,
   TurnSettings,
   Workflow,
+  WorkflowDocument,
   WorkflowId,
 } from "./types";
 
@@ -31,8 +32,9 @@ export interface EngineClient {
   addProject(path: string): Promise<Project>;
   removeProject(project: ProjectId): Promise<void>;
   workflows(project: ProjectId): Promise<Workflow[]>;
-  /** A workflow's instructions, its `WORKFLOW.md`: only one of the project's workflows. */
-  readWorkflow(project: ProjectId, workflow: WorkflowId): Promise<string>;
+  /** A workflow's instructions, its `WORKFLOW.md`, with its name, summary and source from the same
+   * read: only one of the project's workflows. */
+  readWorkflow(project: ProjectId, workflow: WorkflowId): Promise<WorkflowDocument>;
 
   readThread(thread: ThreadId): Promise<ThreadView>;
   startThread(project: ProjectId, message: Message, settings: TurnSettings): Promise<ThreadId>;

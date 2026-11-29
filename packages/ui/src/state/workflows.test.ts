@@ -164,9 +164,9 @@ describe("a workflow's instructions", () => {
       workflows: [...data.workflows, nested],
       instructions: { ...data.instructions, [nested.id]: "# Survey\n" },
     });
-    await expect(engine.client.readWorkflow(child.id, nested.id)).resolves.toBe("# Survey\n");
+    await expect(engine.client.readWorkflow(child.id, nested.id)).resolves.toEqual({ workflow: nested, body: "# Survey\n" });
     await expect(engine.client.readWorkflow(parent.id, nested.id)).rejects.toMatchObject({ kind: "notFound" });
-    await expect(engine.client.readWorkflow(parent.id, data.workflows[0].id)).resolves.toBe(data.instructions[data.workflows[0].id]);
+    await expect(engine.client.readWorkflow(parent.id, data.workflows[0].id)).resolves.toEqual({ workflow: data.workflows[0], body: data.instructions[data.workflows[0].id] });
     await expect(engine.client.readWorkflow(child.id, data.workflows[0].id)).rejects.toMatchObject({ kind: "notFound" });
   });
 

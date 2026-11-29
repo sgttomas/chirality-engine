@@ -290,6 +290,35 @@ describe("a workflow's instructions", () => {
     expect(within(panel()).queryByText("List the parts, slowly.")).not.toBeInTheDocument();
   });
 
+  it("show the name and summary read with them, the picker left open across a change on disk", async () => {
+    const engine = recording();
+    const invoked = vi.spyOn(engine, "invoke");
+    await inNewThread(engine);
+    const menu = await openPicker();
+
+    // Its WORKFLOW.md changes on disk while the picker, listed before, stays open.
+    const changed = "---\nname: estimate-v2\ndescription: Estimate the work again.\n---\n# Estimate\nCost each part twice.\n";
+    engine.data.workflows = engine.data.workflows.map((w) => (w.id === own.id ? { ...w, name: "estimate-v2", summary: "Estimate the work again." } : w));
+    engine.data.instructions[own.id] = changed;
+    const reads = () => invoked.mock.calls.filter(([command]) => command === "read_workflow").length;
+    const lists = () => invoked.mock.calls.filter(([command]) => command === "workflows").length;
+    const listed = lists();
+
+    await userEvent.click(within(menu).getByRole("button", { name: "Read estimate (Project)" }));
+    await settle();
+    expect(reads()).toBe(1);
+    expect(lists()).toBe(listed);
+    // The picker still lists it as it was; the tab shows it as read.
+    expect(within(menu).getByRole("button", { name: "Read estimate (Project)" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { name: "estimate-v2", level: 2 })).toBeInTheDocument();
+    expect(within(panel()).getByText("Estimate the work again.")).toBeInTheDocument();
+    expect(within(panel()).getByText("Cost each part twice.")).toBeInTheDocument();
+    expect(within(panel()).getByText(own.path)).toBeInTheDocument();
+    expect(within(panel()).queryByRole("heading", { name: "estimate", level: 2 })).not.toBeInTheDocument();
+    expect(within(panel()).queryByText("Estimate the work.")).not.toBeInTheDocument();
+    expect(within(panel()).queryByText("List the parts, then cost each.")).not.toBeInTheDocument();
+  });
+
   it("leave the picker by Escape, back to its button", async () => {
     await inNewThread();
     await openPicker();
