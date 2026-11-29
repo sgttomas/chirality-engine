@@ -343,10 +343,18 @@ export class Store {
     const reading = this.workflowReads.get(project);
     if (reading) return reading;
     const generation = this.generation;
-    const read: Promise<void> = this.attempt(() => this.engine.workflows(project))
-      .then((list) => {
-        if (list && generation === this.generation) this.set({ workflows: { ...this.state.workflows, [project]: list } });
-      })
+    // A read that ends after a dispose (or a start since) changes nothing: not the list, nor the error.
+    const current = () => generation === this.generation;
+    const read: Promise<void> = this.engine
+      .workflows(project)
+      .then(
+        (list) => {
+          if (current()) this.set({ workflows: { ...this.state.workflows, [project]: list }, ...(this.state.error ? { error: null } : {}) });
+        },
+        (e) => {
+          if (current()) this.set({ error: describe(e) });
+        },
+      )
       .finally(() => this.workflowReads.get(project) === read && this.workflowReads.delete(project));
     this.workflowReads.set(project, read);
     return read;

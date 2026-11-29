@@ -7,7 +7,7 @@ import { remember, remembered, resolveSettings } from "../../state/settings";
 import { useProjectRoot, useStore, useStoreHandle } from "../../state/store";
 import { SubagentControls } from "../Subagents";
 import { Icon } from "../Icon";
-import { usePanel } from "../panel";
+import { useWorkflowReader } from "../panel";
 import { Approval } from "./Approval";
 import { Controls } from "./Controls";
 import { mentionFrom, mentionGroups, MentionMenu, typedMention, type Mention } from "./Mentions";
@@ -39,7 +39,7 @@ function ThreadComposer() {
   const workflows = useStore((s) => s.workflows[project]) ?? [];
   const running = isRunning(view);
   const root = useProjectRoot();
-  const panel = usePanel();
+  const read = useWorkflowReader();
   // The draft lives in the store, with its thread (or the project's new thread).
   const key = draftKey(thread, project);
   const { text, attachments, threads: mentioned, workflow, keep } = useStore((s) => s.drafts[key] ?? emptyDraft);
@@ -161,8 +161,8 @@ function ThreadComposer() {
           <div className="chips composer-chips">
             {workflow && (
               <span className="chip chip--workflow">
-                {panel ? (
-                  <button className="chip-label" aria-label={`Read ${workflow.name}`} onClick={() => panel.showWorkflow(workflow.id)}>
+                {read ? (
+                  <button className="chip-label" aria-label={`Read ${workflow.name}`} onClick={() => read(workflow.id)}>
                     <Icon name="book" /> {workflow.name}
                   </button>
                 ) : (

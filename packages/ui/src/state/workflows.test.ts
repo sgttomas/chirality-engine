@@ -88,6 +88,30 @@ describe("a project's workflows", () => {
     await read;
     expect(store.get().workflows[project]).toBeUndefined();
   });
+
+  it("read before a dispose and a start since leave the list and the error be", async () => {
+    for (const ends of ["fails", "succeeds"] as const) {
+      const { engine, asked, store } = held();
+      const project = await started(store, engine);
+      const stale = store.refreshWorkflows(project);
+      store.dispose();
+      await store.start();
+
+      const fresh = store.refreshWorkflows(project);
+      asked[1]();
+      await fresh;
+      await store.attempt(() => Promise.reject({ kind: "invalid", message: "newer" }));
+      const before = store.get();
+
+      if (ends === "fails") engine.refuse.set("workflows", { kind: "invalid", message: "stale" });
+      else engine.data.workflows = [{ ...engine.data.workflows[0], name: "stale" }];
+      asked[0]();
+      await stale;
+      expect(store.get().error).toBe("newer");
+      expect(store.get().workflows).toBe(before.workflows);
+      expect(store.get().workflows[project].map((w) => w.name)).toEqual(["estimate"]);
+    }
+  });
 });
 
 describe("a workflow's instructions", () => {
@@ -97,6 +121,8 @@ describe("a workflow's instructions", () => {
     expect(withoutFrontMatter(recorded().instructions[recorded().workflows[0].id])).toBe(body);
     expect(withoutFrontMatter(`---\r\nname: estimate\r\n---\r\n\r\n${body}`)).toBe(body);
     expect(withoutFrontMatter(`---\n---\n${body}`)).toBe(body);
+    // Delimiters with spaces around them, as the engine reads them.
+    expect(withoutFrontMatter(` --- \nname: estimate\n  ---\n${body}`)).toBe(body);
   });
 
   it("are the whole file without front matter, or with a block left open", () => {

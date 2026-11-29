@@ -13,42 +13,63 @@ const FILE: &str = "WORKFLOW.md";
 pub(crate) const PROJECT_FOLDER: &str = ".chirality/workflows";
 pub(crate) const PROJECT_SOURCE: &str = "project";
 
+/// A workflow found in a root, with its `WORKFLOW.md` as read when it was found.
+struct Found {
+    workflow: Workflow,
+    text: String,
+}
+
 /// The workflows in `roots` and then the project's own, each sorted by name.
 pub(crate) fn list(roots: &[PathBuf], project: &Path) -> Vec<Workflow> {
-    let mut all = Vec::new();
-    for root in roots {
-        all.extend(in_root(root, &root.display().to_string()));
-    }
-    all.extend(in_root(&project.join(PROJECT_FOLDER), PROJECT_SOURCE));
-    all
+    found(roots, project).into_iter().map(|f| f.workflow).collect()
 }
 
 /// Reads a workflow picked by id, if it is one of those available.
 pub(crate) fn pick(id: &WorkflowId, roots: &[PathBuf], project: &Path) -> Result<PickedWorkflow> {
-    let workflow = list(roots, project).into_iter().find(|w| &w.id == id).ok_or_else(|| EngineError::NotFound { what: format!("workflow {}", id.0) })?;
-    let text = std::fs::read_to_string(&workflow.path).map_err(|e| EngineError::Invalid { message: format!("{}: {e}", workflow.path.display()) })?;
+    let Found { workflow, text } = found(roots, project).into_iter().find(|f| &f.workflow.id == id).ok_or_else(|| EngineError::NotFound { what: format!("workflow {}", id.0) })?;
     Ok(PickedWorkflow { id: workflow.id, name: workflow.name, body: text })
 }
 
-fn in_root(root: &Path, source: &str) -> Vec<Workflow> {
+fn found(roots: &[PathBuf], project: &Path) -> Vec<Found> {
+    let mut all = Vec::new();
+    for root in roots {
+        if let Ok(within) = std::fs::canonicalize(root) {
+            all.extend(in_root(root, &within, &root.display().to_string()));
+        }
+    }
+    // The project's own folder only while it, links resolved, is inside the project.
+    let own = project.join(PROJECT_FOLDER);
+    if let (Ok(project), Ok(within)) = (std::fs::canonicalize(project), std::fs::canonicalize(&own)) {
+        if within.starts_with(&project) {
+            all.extend(in_root(&own, &within, PROJECT_SOURCE));
+        }
+    }
+    all
+}
+
+/// The workflows in `root`, whose resolved path is `within`: each `WORKFLOW.md` read from its
+/// resolved path, and only when that is inside `within`.
+fn in_root(root: &Path, within: &Path, source: &str) -> Vec<Found> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
-    let mut found: Vec<Workflow> = entries
+    let mut found: Vec<Found> = entries
         .filter_map(|entry| {
             let folder = entry.ok()?.path();
             let path = folder.join(FILE);
-            let text = std::fs::read_to_string(&path).ok()?;
+            let resolved = std::fs::canonicalize(&path).ok().filter(|p| p.starts_with(within))?;
+            let text = std::fs::read_to_string(&resolved).ok()?;
             let (name, summary) = front_matter(&text);
             let folder_name = folder.file_name()?.to_string_lossy().into_owned();
-            Some(Workflow {
+            let workflow = Workflow {
                 id: WorkflowId(path.display().to_string()),
                 name: name.unwrap_or(folder_name),
                 summary: summary.unwrap_or_default(),
                 source: source.to_string(),
                 path,
-            })
+            };
+            Some(Found { workflow, text })
         })
         .collect();
-    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found.sort_by(|a, b| a.workflow.name.cmp(&b.workflow.name));
     found
 }
 
@@ -165,22 +186,78 @@ mod tests {
             }
             let picked = pick(&from_library[0].id, &roots, &project).unwrap();
             assert!(!picked.body.is_empty());
-        }
-
-        if let Some(library) = &library {
             // Every summary without the quotes around it in its front matter.
-            for w in all.iter().filter(|w| w.source == library.display().to_string()) {
+            for w in &from_library {
                 let quoted = |q: char| w.summary.len() > 1 && w.summary.starts_with(q) && w.summary.ends_with(q);
                 assert!(!quoted('\'') && !quoted('"'), "{}: {}", w.name, w.summary);
-                if ["domain-source-atomize", "scope-change-packet"].contains(&w.name.as_str()) {
-                    eprintln!("{}: {}", w.name, w.summary);
-                }
             }
         }
 
         assert!(pick(&WorkflowId("/etc/passwd".into()), &roots, &project).is_err());
         assert!(pick(&WorkflowId(outside.display().to_string()), &roots, &project).is_err());
         std::fs::remove_dir_all(&temp.0).unwrap();
+    }
+
+    /// Links that lead out of a root, or out of the project, list nothing and read nothing.
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_a_root_or_the_project_are_not_followed() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir(std::env::temp_dir().join(format!("chirality-workflow-links-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&temp.0);
+        let write = |folder: &Path, name: &str| {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join(FILE), format!("---\nname: {name}\n---\n# {name}\n")).unwrap();
+        };
+
+        let outside = temp.0.join("outside");
+        write(&outside.join("secret"), "secret");
+        write(&outside.join("workflows").join("elsewhere"), "elsewhere");
+
+        let library = temp.0.join("library");
+        write(&library.join("kept"), "kept");
+        // A WORKFLOW.md linked to a file outside the root.
+        std::fs::create_dir_all(library.join("linked-file")).unwrap();
+        symlink(outside.join("secret").join(FILE), library.join("linked-file").join(FILE)).unwrap();
+        // A workflow folder linked to a folder outside the root.
+        symlink(outside.join("secret"), library.join("linked-folder")).unwrap();
+        // A link that stays inside the root is followed.
+        symlink(library.join("kept"), library.join("alias")).unwrap();
+
+        // The project's workflows folder linked outside the project.
+        let project = temp.0.join("project");
+        std::fs::create_dir_all(project.join(".chirality")).unwrap();
+        symlink(outside.join("workflows"), project.join(PROJECT_FOLDER)).unwrap();
+        // And a project whose `.chirality` is itself a link outside it.
+        let other = temp.0.join("other-project");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(outside.join("dot").join("workflows")).unwrap();
+        write(&outside.join("dot").join("workflows").join("dotted"), "dotted");
+        symlink(outside.join("dot"), other.join(".chirality")).unwrap();
+
+        let roots = vec![library.clone()];
+        let id = |folder: &Path| WorkflowId(folder.join(FILE).display().to_string());
+        for project in [&project, &other] {
+            let mut names: Vec<String> = list(&roots, project).into_iter().map(|w| w.name).collect();
+            names.sort();
+            assert_eq!(names, ["kept", "kept"]);
+            assert!(pick(&id(&library.join("kept")), &roots, project).is_ok());
+            assert!(pick(&id(&library.join("alias")), &roots, project).is_ok());
+            assert!(pick(&id(&library.join("linked-file")), &roots, project).is_err());
+            assert!(pick(&id(&library.join("linked-folder")), &roots, project).is_err());
+            assert!(pick(&id(&outside.join("secret")), &roots, project).is_err());
+        }
+        assert!(pick(&id(&project.join(PROJECT_FOLDER).join("elsewhere")), &roots, &project).is_err());
+        assert!(pick(&id(&other.join(PROJECT_FOLDER).join("dotted")), &roots, &other).is_err());
+
+        // A root that is itself a link is read where it leads.
+        let linked_root = temp.0.join("linked-library");
+        symlink(&library, &linked_root).unwrap();
+        let mut names: Vec<String> = list(&[linked_root.clone()], &project).into_iter().map(|w| w.name).collect();
+        names.sort();
+        assert_eq!(names, ["kept", "kept"]);
+        assert!(pick(&id(&linked_root.join("linked-file")), &[linked_root], &project).is_err());
     }
 
     #[test]

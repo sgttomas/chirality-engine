@@ -2,7 +2,7 @@
 // transcripts (crates/engine/src/testkit/export.rs) to the real client.
 import { createEngineClient, type EngineClient, type Transport } from "../engine/client";
 import { engineEvent, type EngineCommand } from "../engine/commands";
-import type { Answer, EngineError, Event, Numbered, Snapshot, ThreadView, Workflow, WorkflowId } from "../engine/types";
+import type { Answer, EngineError, Event, Numbered, ProjectId, Snapshot, ThreadView, Workflow, WorkflowId } from "../engine/types";
 import { threadOf } from "../state/reduce";
 
 export interface EngineData {
@@ -80,11 +80,8 @@ export class ReplayTransport implements Transport {
         return null;
       case "workflows":
         return structuredClone(this.data.workflows);
-      case "read_workflow": {
-        const text = this.data.instructions[args.workflow as WorkflowId];
-        if (text === undefined) throw { kind: "notFound", what: `workflow ${args.workflow as string}` };
-        return text;
-      }
+      case "read_workflow":
+        return this.readWorkflow(args.project as ProjectId, args.workflow as WorkflowId);
       case "read_file":
         this.reads.push(args.path as string);
         return "hello\n";
@@ -105,6 +102,17 @@ export class ReplayTransport implements Transport {
     const started = this.play((e) => e.type === "thread");
     if (started?.type !== "thread") throw notRecorded;
     return started.thread.id;
+  }
+
+  /** A recorded workflow's instructions, as the engine reads them: only for one of the recording's
+   * projects, and a project's own workflow only for that project. */
+  private readWorkflow(project: ProjectId, workflow: WorkflowId): string {
+    const owner = [...this.data.before.projects, ...this.data.after.projects].find((p) => p.id === project);
+    if (!owner) throw { kind: "notFound", what: `project ${project}` };
+    const found = this.data.workflows.find((w) => w.id === workflow && (w.source !== "project" || w.path.startsWith(`${owner.path}/`)));
+    const text = found && this.data.instructions[workflow];
+    if (text === undefined) throw { kind: "notFound", what: `workflow ${workflow}` };
+    return text;
   }
 
   /** The engine's own read when there is one by now, or the next one when only summaries come

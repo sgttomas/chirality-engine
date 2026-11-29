@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import type { ThreadView, Workflow, WorkflowId } from "../engine/types";
 import { changesOf, shortPath, type Change } from "../state/selectors";
@@ -18,7 +18,7 @@ export interface PanelView {
   changes: Change[];
   file: string | null;
   /** The workflow opened to read, if any. */
-  workflow: WorkflowId | null;
+  workflow?: WorkflowId | null;
 }
 
 export interface PanelTabSpec {
@@ -35,7 +35,7 @@ const pathsOf = (changes: Change[]) => [...new Set(changes.map((c) => c.path))];
  * thread's in use), and a preview of a file it changed. */
 export const standardTabs: PanelTabSpec[] = [
   { tab: "changes", label: "Changes", count: (p) => pathsOf(p.changes).length, render: (p) => <Changes changes={p.changes} file={p.file} /> },
-  { tab: "workflow", label: "Workflow", render: (p) => <WorkflowTab workflow={shownWorkflow(p.view, p.workflows, p.workflow)} /> },
+  { tab: "workflow", label: "Workflow", render: (p) => <WorkflowTab workflow={shownWorkflow(p.view, p.workflows, p.workflow ?? null)} /> },
   { tab: "preview", label: "Preview", render: (p) => <Preview changes={p.changes} file={p.file} /> },
 ];
 
@@ -44,18 +44,9 @@ export function RightPanel({ tabs = standardTabs }: { tabs?: PanelTabSpec[] }) {
   const control = usePanel();
   const view = useStore((s) => (s.thread ? s.model!.views[s.thread] : undefined));
   const workflows = useStore((s) => (s.project ? s.workflows[s.project] : undefined));
-  const selected = useStore((s) => s.thread ?? s.project);
-  // A workflow opened to read is for the thread it was opened in.
-  const openedIn = useRef(selected);
-  const moved = openedIn.current !== selected;
-  useEffect(() => {
-    if (openedIn.current === selected) return;
-    openedIn.current = selected;
-    control?.showWorkflow(null);
-  }, [selected, control]);
   if (!control) return null;
   const { panel, show, toggle } = control;
-  const shown: PanelView = { view, workflows, changes: changesOf(view), file: panel.file, workflow: moved ? null : panel.workflow };
+  const shown: PanelView = { view, workflows, changes: changesOf(view), file: panel.file, workflow: panel.workflow ?? null };
   const current = tabs.find((t) => t.tab === panel.tab) ?? tabs[0];
   return (
     <aside className="panel" aria-label="Side panel">

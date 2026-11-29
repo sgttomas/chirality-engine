@@ -3,7 +3,7 @@ import { createContext, useContext, useState } from "react";
 import type { Workflow } from "../../engine/types";
 import { sourceName } from "../../state/selectors";
 import { Icon } from "../Icon";
-import { usePanel } from "../panel";
+import { useWorkflowReader } from "../panel";
 import { Dropdown } from "./Dropdown";
 
 /** The workflow names the picker lists before anything is typed, besides the project's own;
@@ -28,7 +28,7 @@ export function WorkflowSource({ source }: { source: string }) {
 export function WorkflowPicker({ workflows, picked, onPick, onOpen }: { workflows: Workflow[]; picked: Workflow | null; onPick(w: Workflow | null): void; onOpen?(): void }) {
   const [query, setQuery] = useState("");
   const featured = useContext(FeaturedWorkflows);
-  const panel = usePanel();
+  const read = useWorkflowReader();
   const shown = listedWorkflows(workflows, query, featured);
   if (workflows.length === 0) return null;
   return (
@@ -50,7 +50,7 @@ export function WorkflowPicker({ workflows, picked, onPick, onOpen }: { workflow
         label: w.name,
         tag: <WorkflowSource source={w.source} />,
         detail: w.summary,
-        action: panel ? { text: "Read", label: `Read ${w.name} (${sourceName(w.source)})`, onClick: () => panel.showWorkflow(w.id) } : undefined,
+        action: read ? { text: "Read", label: `Read ${w.name} (${sourceName(w.source)})`, onClick: () => read(w.id) } : undefined,
       }))}
       onPick={(w) => {
         onPick(w);

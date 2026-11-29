@@ -8,6 +8,8 @@ import type { Workflow } from "../engine/types";
 import { mount, settle } from "../testing/render";
 import { engineData, ReplayTransport, type EngineData } from "../testing/replay";
 import { Composer } from "./composer/Composer";
+import { PanelContext, type PanelControl } from "./panel";
+import type { PanelView } from "./RightPanel";
 import { StandardLayout } from "./StandardLayout";
 
 const recorded = engineData("workflow_turn");
@@ -114,6 +116,77 @@ describe("a workflow's instructions", () => {
     await act(() => store.selectThread(store.get().model!.snapshot.threads[0].id));
     await settle();
     expect(within(panel()).getByText("List the parts, then cost each.")).toBeInTheDocument();
+  });
+
+  it("opened in one thread are let go when another is selected with the panel closed", async () => {
+    const engine = recording({ workflows: [own, libraryEstimate], instructions: { ...recorded.instructions, [libraryEstimate.id]: libraryText } });
+    const { store } = await mount(engine.client);
+    await act(async () => void engine.play());
+    const project = store.get().model!.snapshot.projects[0].id;
+    const thread = store.get().model!.snapshot.threads[0].id;
+    const readLibrary = async () => {
+      await userEvent.click(within(await openPicker()).getByRole("button", { name: /^Read estimate \(library-v3/ }));
+      await settle();
+      expect(within(panel()).getByText("Price each package.")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Close side panel" }));
+    };
+    const reopen = async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Side panel" }));
+      await settle();
+      expect(screen.getByRole("tab", { name: "Workflow" })).toHaveAttribute("aria-selected", "true");
+      expect(within(panel()).queryByText("Price each package.")).not.toBeInTheDocument();
+    };
+
+    // Opened in the project's new thread; the recorded thread shows its own.
+    await act(async () => store.selectProject(project));
+    await settle();
+    await readLibrary();
+    await act(() => store.selectThread(thread));
+    await settle();
+    await reopen();
+    expect(within(panel()).getByText("List the parts, then cost each.")).toBeInTheDocument();
+
+    // Opened in the recorded thread; the project's new thread has none.
+    await readLibrary();
+    await act(async () => store.selectProject(project));
+    await settle();
+    await reopen();
+    expect(within(panel()).getByText("No workflow in this thread")).toBeInTheDocument();
+  });
+
+  it("are not offered where the side panel has no Workflow tab", async () => {
+    const notes = [{ tab: "notes", label: "Notes", render: () => <p>Notes</p> }];
+    await inNewThread(recording(), <StandardLayout panelTabs={notes} />);
+    const menu = await openPicker();
+    expect(within(menu).queryByRole("button", { name: /^Read/ })).not.toBeInTheDocument();
+    await userEvent.click(within(menu).getByRole("button", { name: /^estimate/ }));
+    expect(screen.getByLabelText(`Remove ${own.name}`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Read estimate" })).not.toBeInTheDocument();
+  });
+
+  it("are not offered by an application's panel that shows files only", async () => {
+    // A side panel made before workflows could be read: no workflow in its state or its view.
+    const legacy: PanelControl = { panel: { open: false, tab: "notes", file: null }, show: () => {}, toggle: () => {} };
+    const view: PanelView = { view: undefined, workflows: undefined, changes: [], file: null };
+    expect(view.workflow).toBeUndefined();
+    await inNewThread(
+      recording(),
+      <PanelContext.Provider value={legacy}>
+        <Composer />
+      </PanelContext.Provider>,
+    );
+    const menu = await openPicker();
+    expect(within(menu).queryByRole("button", { name: /^Read/ })).not.toBeInTheDocument();
+    await userEvent.click(within(menu).getByRole("button", { name: /^estimate/ }));
+    expect(screen.queryByRole("button", { name: "Read estimate" })).not.toBeInTheDocument();
+  });
+
+  it("leave the picker by Escape, back to its button", async () => {
+    await inNewThread();
+    await openPicker();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Workflow" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Workflow/ })).toHaveFocus();
   });
 });
 

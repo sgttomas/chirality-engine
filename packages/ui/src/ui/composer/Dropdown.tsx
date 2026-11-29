@@ -27,10 +27,16 @@ export function Dropdown<T>(props: {
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    // Escape closes it, back to the control that opened it.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", esc);
     return () => {
@@ -66,7 +72,7 @@ export function Dropdown<T>(props: {
   };
   return (
     <div className="dropdown" ref={root}>
-      <button className="quiet dropdown-button" title={props.title} aria-haspopup={props.actions ? undefined : "listbox"} aria-expanded={open} onClick={toggle}>
+      <button ref={trigger} className="quiet dropdown-button" title={props.title} aria-haspopup={props.actions ? undefined : "listbox"} aria-expanded={open} onClick={toggle}>
         {props.label}
       </button>
       {open && (
