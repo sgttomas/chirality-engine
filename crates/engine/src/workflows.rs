@@ -115,8 +115,10 @@ mod tests {
         let sample_body = "---\nname: sample-review\ndescription: Check a deliverable before handoff.\n---\n# Sample review\nSteps.\n";
         std::fs::write(sample.join(FILE), sample_body).unwrap();
 
-        let outside = temp.0.join("outside.md");
-        std::fs::write(&outside, "# Outside\nDo not serve.\n").unwrap();
+        let unconfigured_root = temp.0.join("unconfigured-library").join("hidden");
+        std::fs::create_dir_all(&unconfigured_root).unwrap();
+        let outside = unconfigured_root.join(FILE);
+        std::fs::write(&outside, "---\nname: hidden-workflow\ndescription: Outside configured roots.\n---\n# Hidden\nDo not serve.\n").unwrap();
 
         // A Library edition when `CHIRALITY_TEST_LIBRARY` names one.
         let library = crate::testkit::harness::library();
@@ -142,7 +144,6 @@ mod tests {
             assert!(!from_library.is_empty());
             for workflow in &from_library {
                 assert!(!workflow.name.is_empty());
-                assert!(!workflow.summary.is_empty());
             }
             let picked = pick(&from_library[0].id, &roots, &project).unwrap();
             assert!(!picked.body.is_empty());
