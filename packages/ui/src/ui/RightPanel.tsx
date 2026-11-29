@@ -44,9 +44,12 @@ export function RightPanel({ tabs = standardTabs }: { tabs?: PanelTabSpec[] }) {
   const control = usePanel();
   const view = useStore((s) => (s.thread ? s.model!.views[s.thread] : undefined));
   const workflows = useStore((s) => (s.project ? s.workflows[s.project] : undefined));
+  const inView = useStore((s) => s.thread ?? s.project);
   if (!control) return null;
   const { panel, show, toggle } = control;
-  const shown: PanelView = { view, workflows, changes: changesOf(view), file: panel.file, workflow: panel.workflow ?? null };
+  // A workflow opened for another thread (or project) than the one in view is not shown.
+  const workflow = panel.workflowScope === undefined || panel.workflowScope === inView ? (panel.workflow ?? null) : null;
+  const shown: PanelView = { view, workflows, changes: changesOf(view), file: panel.file, workflow };
   const current = tabs.find((t) => t.tab === panel.tab) ?? tabs[0];
   return (
     <aside className="panel" aria-label="Side panel">

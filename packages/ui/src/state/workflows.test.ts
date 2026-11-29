@@ -89,6 +89,34 @@ describe("a project's workflows", () => {
     expect(store.get().workflows[project]).toBeUndefined();
   });
 
+  it("asked of a client that throws instead of rejecting show its error; dropped after a dispose, and a start since", async () => {
+    const thrown = { kind: "invalid", message: "thrown" };
+    {
+      const { engine, store } = held();
+      const project = await started(store, engine);
+      engine.client.workflows = () => {
+        throw thrown;
+      };
+      await expect(store.refreshWorkflows(project)).resolves.toBeUndefined();
+      expect(store.get().error).toBe("thrown");
+      expect(store.get().workflows[project]).toBeUndefined();
+    }
+    for (const restart of [false, true]) {
+      const { engine, store } = held();
+      const project = await started(store, engine);
+      engine.client.workflows = () => {
+        throw thrown;
+      };
+      const before = store.get();
+      const read = store.refreshWorkflows(project);
+      store.dispose();
+      if (restart) await store.start();
+      await read;
+      expect(store.get().error).toBe(before.error);
+      expect(store.get().workflows).toBe(before.workflows);
+    }
+  });
+
   it("read before a dispose and a start since leave the list and the error be", async () => {
     for (const ends of ["fails", "succeeds"] as const) {
       const { engine, asked, store } = held();
@@ -123,6 +151,23 @@ describe("a workflow's instructions", () => {
     expect(withoutFrontMatter(`---\n---\n${body}`)).toBe(body);
     // Delimiters with spaces around them, as the engine reads them.
     expect(withoutFrontMatter(` --- \nname: estimate\n  ---\n${body}`)).toBe(body);
+  });
+
+  it("of a project's own workflow are read only for that project, not a project around it", async () => {
+    const data = recorded();
+    const parent = data.after.projects[0];
+    const child = { ...parent, id: "project-child", name: "child", path: `${parent.path}/child` };
+    const nested: Workflow = { ...data.workflows[0], id: `${child.path}/.chirality/workflows/survey/WORKFLOW.md`, path: `${child.path}/.chirality/workflows/survey/WORKFLOW.md`, name: "survey" };
+    const engine = new ReplayTransport({
+      ...data,
+      after: { ...data.after, projects: [parent, child] },
+      workflows: [...data.workflows, nested],
+      instructions: { ...data.instructions, [nested.id]: "# Survey\n" },
+    });
+    await expect(engine.client.readWorkflow(child.id, nested.id)).resolves.toBe("# Survey\n");
+    await expect(engine.client.readWorkflow(parent.id, nested.id)).rejects.toMatchObject({ kind: "notFound" });
+    await expect(engine.client.readWorkflow(parent.id, data.workflows[0].id)).resolves.toBe(data.instructions[data.workflows[0].id]);
+    await expect(engine.client.readWorkflow(child.id, data.workflows[0].id)).rejects.toMatchObject({ kind: "notFound" });
   });
 
   it("are the whole file without front matter, or with a block left open", () => {

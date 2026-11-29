@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, type ReactNode } from "react";
+import { useContext, useEffect, type ReactNode } from "react";
 
 import { markLabel, markOf, nameOf } from "../state/selectors";
 import { useStore, useStoreHandle } from "../state/store";
@@ -31,10 +31,8 @@ export interface StandardLayoutProps {
  * right; first use until the person is signed in with a project. */
 export function StandardLayout({ brand = "Chirality", panelTabs = standardTabs, panel, featuredWorkflows, itemView }: StandardLayoutProps) {
   const snapshot = useStore((s) => s.model?.snapshot);
-  const state = usePanelState(panel);
   // A workflow is opened to read only where the panel has a Workflow tab.
-  const reads = panelTabs.some((t) => t.tab === "workflow");
-  const control = useMemo(() => (reads ? state : { ...state, showWorkflow: undefined }), [state, reads]);
+  const control = usePanelState(panel, { workflowTab: panelTabs.some((t) => t.tab === "workflow") });
   const outerItemView = useContext(ItemView);
   useNotifications();
   useWindowTitle(brand);

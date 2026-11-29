@@ -13,60 +13,63 @@ const FILE: &str = "WORKFLOW.md";
 pub(crate) const PROJECT_FOLDER: &str = ".chirality/workflows";
 pub(crate) const PROJECT_SOURCE: &str = "project";
 
-/// A workflow found in a root, with its `WORKFLOW.md` as read when it was found.
+/// A workflow found in a root, with its `WORKFLOW.md` as read when it was found if it was the one wanted.
 struct Found {
     workflow: Workflow,
-    text: String,
+    text: Option<String>,
 }
 
 /// The workflows in `roots` and then the project's own, each sorted by name.
 pub(crate) fn list(roots: &[PathBuf], project: &Path) -> Vec<Workflow> {
-    found(roots, project).into_iter().map(|f| f.workflow).collect()
+    found(roots, project, None).into_iter().map(|f| f.workflow).collect()
 }
 
 /// Reads a workflow picked by id, if it is one of those available.
 pub(crate) fn pick(id: &WorkflowId, roots: &[PathBuf], project: &Path) -> Result<PickedWorkflow> {
-    let Found { workflow, text } = found(roots, project).into_iter().find(|f| &f.workflow.id == id).ok_or_else(|| EngineError::NotFound { what: format!("workflow {}", id.0) })?;
-    Ok(PickedWorkflow { id: workflow.id, name: workflow.name, body: text })
+    let (workflow, body) = found(roots, project, Some(id))
+        .into_iter()
+        .find_map(|f| Some((f.workflow, f.text?)))
+        .ok_or_else(|| EngineError::NotFound { what: format!("workflow {}", id.0) })?;
+    Ok(PickedWorkflow { id: workflow.id, name: workflow.name, body })
 }
 
-fn found(roots: &[PathBuf], project: &Path) -> Vec<Found> {
+/// The workflows found; with `wanted`, only that one, its text kept.
+fn found(roots: &[PathBuf], project: &Path, wanted: Option<&WorkflowId>) -> Vec<Found> {
     let mut all = Vec::new();
     for root in roots {
         if let Ok(within) = std::fs::canonicalize(root) {
-            all.extend(in_root(root, &within, &root.display().to_string()));
+            all.extend(in_root(root, &within, &root.display().to_string(), wanted));
         }
     }
     // The project's own folder only while it, links resolved, is inside the project.
     let own = project.join(PROJECT_FOLDER);
     if let (Ok(project), Ok(within)) = (std::fs::canonicalize(project), std::fs::canonicalize(&own)) {
         if within.starts_with(&project) {
-            all.extend(in_root(&own, &within, PROJECT_SOURCE));
+            all.extend(in_root(&own, &within, PROJECT_SOURCE, wanted));
         }
     }
     all
 }
 
 /// The workflows in `root`, whose resolved path is `within`: each `WORKFLOW.md` read from its
-/// resolved path, and only when that is inside `within`.
-fn in_root(root: &Path, within: &Path, source: &str) -> Vec<Found> {
+/// resolved path, and only when that is inside `within`. With `wanted`, only that workflow is read,
+/// and its text kept; otherwise each text is let go once its name and summary are taken.
+fn in_root(root: &Path, within: &Path, source: &str, wanted: Option<&WorkflowId>) -> Vec<Found> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     let mut found: Vec<Found> = entries
         .filter_map(|entry| {
             let folder = entry.ok()?.path();
             let path = folder.join(FILE);
+            let id = WorkflowId(path.display().to_string());
+            if wanted.is_some_and(|w| w != &id) {
+                return None;
+            }
             let resolved = std::fs::canonicalize(&path).ok().filter(|p| p.starts_with(within))?;
             let text = std::fs::read_to_string(&resolved).ok()?;
             let (name, summary) = front_matter(&text);
             let folder_name = folder.file_name()?.to_string_lossy().into_owned();
-            let workflow = Workflow {
-                id: WorkflowId(path.display().to_string()),
-                name: name.unwrap_or(folder_name),
-                summary: summary.unwrap_or_default(),
-                source: source.to_string(),
-                path,
-            };
-            Some(Found { workflow, text })
+            let workflow = Workflow { id, name: name.unwrap_or(folder_name), summary: summary.unwrap_or_default(), source: source.to_string(), path };
+            Some(Found { workflow, text: wanted.map(|_| text) })
         })
         .collect();
     found.sort_by(|a, b| a.workflow.name.cmp(&b.workflow.name));

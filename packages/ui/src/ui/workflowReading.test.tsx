@@ -1,15 +1,16 @@
 // Reading a workflow's instructions, keeping the picker's list current, and telling same-name
 // workflows apart, over the workflow the real engine found and read (the workflow_turn recording).
-import { act, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Workflow } from "../engine/types";
-import { mount, settle } from "../testing/render";
+import { EngineProvider, Store } from "../state/store";
+import { mount, settle, testHost } from "../testing/render";
 import { engineData, ReplayTransport, type EngineData } from "../testing/replay";
 import { Composer } from "./composer/Composer";
-import { PanelContext, type PanelControl } from "./panel";
-import type { PanelView } from "./RightPanel";
+import { PanelContext, usePanelState, type PanelControl, type PanelOptions } from "./panel";
+import { RightPanel, type PanelTabSpec, type PanelView } from "./RightPanel";
 import { StandardLayout } from "./StandardLayout";
 
 const recorded = engineData("workflow_turn");
@@ -37,6 +38,19 @@ const openPicker = async () => {
   return screen.getByRole("group", { name: "Workflow" });
 };
 const panel = () => screen.getByRole("complementary", { name: "Side panel" });
+
+/** An application's own layout, its panel state made above the `EngineProvider`. */
+function CustomLayout({ store, options, tabs }: { store: Store; options?: PanelOptions; tabs?: PanelTabSpec[] }) {
+  const control = usePanelState(undefined, options);
+  return (
+    <PanelContext.Provider value={control}>
+      <EngineProvider store={store}>
+        <Composer />
+        {control.panel.open ? <RightPanel tabs={tabs} /> : <button onClick={control.toggle}>Open side panel</button>}
+      </EngineProvider>
+    </PanelContext.Provider>
+  );
+}
 
 let errors: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
@@ -178,6 +192,44 @@ describe("a workflow's instructions", () => {
     const menu = await openPicker();
     expect(within(menu).queryByRole("button", { name: /^Read/ })).not.toBeInTheDocument();
     await userEvent.click(within(menu).getByRole("button", { name: /^estimate/ }));
+    expect(screen.queryByRole("button", { name: "Read estimate" })).not.toBeInTheDocument();
+  });
+
+  it("opened in one thread, by a panel made above the EngineProvider, are not shown in another", async () => {
+    const engine = recording({ workflows: [own, libraryEstimate], instructions: { ...recorded.instructions, [libraryEstimate.id]: libraryText } });
+    const store = new Store(engine.client, testHost);
+    render(<CustomLayout store={store} />);
+    await act(() => store.start());
+    await act(async () => void engine.play());
+    await act(() => store.selectThread(store.get().model!.snapshot.threads[0].id));
+    await settle();
+    await userEvent.click(within(await openPicker()).getByRole("button", { name: /^Read estimate \(library-v3/ }));
+    await settle();
+    expect(within(panel()).getByText("Price each package.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Close side panel" }));
+
+    await act(async () => store.selectProject(store.get().model!.snapshot.projects[0].id));
+    await settle();
+    await userEvent.click(screen.getByRole("button", { name: "Open side panel" }));
+    await settle();
+    expect(screen.getByRole("tab", { name: "Workflow" })).toHaveAttribute("aria-selected", "true");
+    expect(within(panel()).queryByText("Price each package.")).not.toBeInTheDocument();
+    expect(within(panel()).getByText("No workflow in this thread")).toBeInTheDocument();
+  });
+
+  it("are not offered by a panel state made without a Workflow tab", async () => {
+    const notes = [{ tab: "notes", label: "Notes", render: () => <p>Notes</p> }];
+    const engine = recording();
+    const store = new Store(engine.client, testHost);
+    render(<CustomLayout store={store} tabs={notes} options={{ workflowTab: false }} />);
+    await act(() => store.start());
+    await act(async () => void engine.play((e) => e.type === "projects"));
+    await act(async () => store.selectProject(store.get().model!.snapshot.projects[0].id));
+    await settle();
+    const menu = await openPicker();
+    expect(within(menu).queryByRole("button", { name: /^Read/ })).not.toBeInTheDocument();
+    await userEvent.click(within(menu).getByRole("button", { name: /^estimate/ }));
+    expect(screen.getByLabelText(`Remove ${own.name}`)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Read estimate" })).not.toBeInTheDocument();
   });
 

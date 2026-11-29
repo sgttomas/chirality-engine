@@ -345,8 +345,14 @@ export class Store {
     const generation = this.generation;
     // A read that ends after a dispose (or a start since) changes nothing: not the list, nor the error.
     const current = () => generation === this.generation;
-    const read: Promise<void> = this.engine
-      .workflows(project)
+    // A client that throws instead of rejecting is answered the same way.
+    let asked: Promise<Workflow[]>;
+    try {
+      asked = this.engine.workflows(project);
+    } catch (e) {
+      asked = Promise.reject(e);
+    }
+    const read: Promise<void> = asked
       .then(
         (list) => {
           if (current()) this.set({ workflows: { ...this.state.workflows, [project]: list }, ...(this.state.error ? { error: null } : {}) });

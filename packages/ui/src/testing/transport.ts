@@ -105,11 +105,13 @@ export class ReplayTransport implements Transport {
   }
 
   /** A recorded workflow's instructions, as the engine reads them: only for one of the recording's
-   * projects, and a project's own workflow only for that project. */
+   * projects, and a project's own workflow only for that project, from its own `.chirality/workflows`
+   * (not that of a project inside it). */
   private readWorkflow(project: ProjectId, workflow: WorkflowId): string {
     const owner = [...this.data.before.projects, ...this.data.after.projects].find((p) => p.id === project);
     if (!owner) throw { kind: "notFound", what: `project ${project}` };
-    const found = this.data.workflows.find((w) => w.id === workflow && (w.source !== "project" || w.path.startsWith(`${owner.path}/`)));
+    const own = `${owner.path}/.chirality/workflows/`;
+    const found = this.data.workflows.find((w) => w.id === workflow && (w.source !== "project" || w.path.startsWith(own)));
     const text = found && this.data.instructions[workflow];
     if (text === undefined) throw { kind: "notFound", what: `workflow ${workflow}` };
     return text;
