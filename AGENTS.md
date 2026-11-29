@@ -7,6 +7,10 @@ which.
 
 ## How to work
 
+- Roles and shared workflows come from the Chirality Library
+  (`sgttomas/chirality-library`). The selected edition is tag `library-v3.5.2`,
+  commit `162d101618d0339cf4ac99628975ab033609a2ef`; changing it is a deliberate
+  change.
 - Learn from the references in `SPEC.md` before designing a part. T3 Code is
   the pattern; v4 is mostly what not to do.
 - Keep modules small and single-purpose (about 600 lines at most). Types at
