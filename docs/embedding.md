@@ -9,8 +9,9 @@ capability, and remote control off; any built-in activity ends the session.
 Its host spawns, frames, observes and reaps Codex. The engine speaks JSON-RPC
 over the host's transport.
 
-**A separate engine.** `EmbeddedEngine` lives in `crates/engine/src/embedded/`:
-- `mod.rs`: the handle and its methods;
+**A separate engine.** `EmbeddedEngine` lives in `crates/embedded` (crate
+`chirality-engine-embedded`, re-exported as `chirality_engine::embedded`):
+- `lib.rs`: the handle and its methods;
 - `types.rs`: the public types;
 - `budget.rs`: charges, guards and `max_bytes`;
 - `wire.rs`: the pre-scan, the visitors and the writer;
@@ -446,7 +447,7 @@ no credential and left nothing running.
     deprecated.
 
   This is recorded in
-  `crates/engine/fixtures/codex/swbpipe-namespace-offer.json` (sha256
+  `crates/embedded/fixtures/codex/swbpipe-namespace-offer.json` (sha256
   `d35430e127d172f9daf2f0b600d1930bccaac39b65fb2f9e5b90c4d896b32868`), with
   `builtIns: []` and `warnings: []`. The relay compares a request's other
   tools with `builtIns`, and the namespace's names and descriptions with its

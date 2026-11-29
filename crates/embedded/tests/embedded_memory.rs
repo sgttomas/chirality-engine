@@ -20,7 +20,7 @@ use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::task::Poll;
 
-use chirality_engine::embedded::*;
+use chirality_engine_embedded::*;
 use serde_json::{Value, json};
 use support::{Host, LIMITS};
 

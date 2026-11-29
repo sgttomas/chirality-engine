@@ -7,6 +7,7 @@ interface from. See [SPEC.md](SPEC.md).
 | Part | Where | Name |
 | --- | --- | --- |
 | The engine | `crates/engine` | crate `chirality-engine` |
+| The embedded engine | `crates/embedded` | crate `chirality-engine-embedded` (re-exported as `chirality_engine::embedded`) |
 | The Tauri adapter | `crates/tauri` | crate `chirality-engine-tauri` |
 | The interface parts | `packages/ui` | package `@chirality/engine-ui` |
 

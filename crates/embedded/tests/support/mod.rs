@@ -8,7 +8,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Waker};
 
-use chirality_engine::embedded::*;
+use chirality_engine_embedded::*;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
