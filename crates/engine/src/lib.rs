@@ -4,7 +4,7 @@
 //! [`Engine::subscribe`] and acts through the methods below. See `SPEC.md`.
 
 pub mod api;
-pub mod embedded;
+pub use chirality_engine_embedded as embedded;
 
 mod account;
 mod assignment;
@@ -200,5 +200,16 @@ impl Engine {
     /// A text file inside the project folder, for a preview; a path outside it is refused.
     pub async fn read_file(&self, project: &ProjectId, path: PathBuf) -> Result<String> {
         self.inner.read_file(project, path)
+    }
+}
+
+#[cfg(test)]
+mod embedded_reexport_tests {
+    use crate::embedded::{EmbeddedEngine, EmbeddedLimits};
+
+    #[test]
+    fn embedded_types_are_reexported() {
+        let limits = EmbeddedLimits { pending_calls: 1, calls_per_turn: 1, argument_bytes: 1024, result_bytes: 1024, event_bytes: 256 * 1024 };
+        assert!(EmbeddedEngine::max_bytes(&limits) > 0);
     }
 }

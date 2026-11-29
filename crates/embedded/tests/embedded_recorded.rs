@@ -3,7 +3,7 @@
 
 mod support;
 
-use chirality_engine::embedded::{CallRef, EmbeddedEvent, RpcId};
+use chirality_engine_embedded::{CallRef, EmbeddedEvent, RpcId};
 use serde_json::Value;
 
 fn names(events: &[EmbeddedEvent]) -> Vec<String> {

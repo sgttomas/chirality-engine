@@ -296,7 +296,9 @@ still how threads ask for judgment or action.
 ## Embedding under containment
 
 An application that runs Codex itself, as SWBPIPE does, uses the separate
-embedded engine designed in [`docs/embedding.md`](docs/embedding.md).
+embedded engine (`crates/embedded`, crate `chirality-engine-embedded`,
+re-exported as `chirality_engine::embedded`) designed in
+[`docs/embedding.md`](docs/embedding.md).
 
 ## Known limits
 

@@ -39,16 +39,25 @@ pub struct EmbeddedLimits {
     pub event_bytes: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EmbeddedError {
     /// Nothing was written, and nothing changed.
-    #[error("invalid: {reason}")]
     Invalid { reason: &'static str },
-    #[error("Codex refused ({code}): {message}")]
     Codex { code: i64, message: String },
-    #[error("the embedded engine is closed")]
     Closed { fault: Option<Fault> },
 }
+
+impl std::fmt::Display for EmbeddedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EmbeddedError::Invalid { reason } => write!(f, "invalid: {reason}"),
+            EmbeddedError::Codex { code, message } => write!(f, "Codex refused ({code}): {message}"),
+            EmbeddedError::Closed { .. } => f.write_str("the embedded engine is closed"),
+        }
+    }
+}
+
+impl std::error::Error for EmbeddedError {}
 
 /// Why the engine closed itself: a fixed code, never supplier text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

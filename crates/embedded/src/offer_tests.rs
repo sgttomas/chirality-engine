@@ -5,19 +5,136 @@
 //! Codex (`swbpipe-namespace-request.json`) is checked offline; with
 //! `CHIRALITY_TEST_CODEX` set, a fresh one is made and compared with it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::testkit::harness::{Run, codex, scratch};
-use crate::testkit::stub::{Reply, Stub, message};
+
+fn codex() -> Option<PathBuf> {
+    std::env::var_os("CHIRALITY_TEST_CODEX").map(PathBuf::from).filter(|p| p.is_file())
+}
+
+fn scratch() -> PathBuf {
+    std::env::var_os("CHIRALITY_TEST_SCRATCH").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("chirality-engine-tests"))
+}
+
+fn run_root(base: &Path, name: &str) -> PathBuf {
+    let root = base.join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["project", "home", "userhome", "tmp"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    root.canonicalize().unwrap()
+}
+
+/// A loopback Responses API stub: records every request body and answers with
+/// one canned assistant message.
+struct OfferStub {
+    port: u16,
+    bodies: Arc<Mutex<Vec<Value>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for OfferStub {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl OfferStub {
+    async fn start() -> OfferStub {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback listener");
+        let port = listener.local_addr().unwrap().port();
+        let bodies: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let task = tokio::spawn({
+            let bodies = bodies.clone();
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(serve_offer(stream, bodies.clone()));
+                }
+            }
+        });
+        OfferStub { port, bodies, task }
+    }
+}
+
+async fn serve_offer(mut stream: TcpStream, bodies: Arc<Mutex<Vec<Value>>>) {
+    let Some((head, body)) = read_http_request(&mut stream).await else { return };
+    let mut lines = head.lines();
+    let request_line = lines.next().unwrap_or_default().to_string();
+    let has_upgrade = lines.filter_map(|l| l.split_once(':')).any(|(k, _)| k.trim().eq_ignore_ascii_case("upgrade"));
+    let mut parts = request_line.split_whitespace();
+    let (method, path) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default().split('?').next().unwrap_or_default());
+    if method == "GET" && path.ends_with("/responses") && has_upgrade {
+        return write_status(&mut stream, 426).await;
+    }
+    if method != "POST" || !path.ends_with("/responses") {
+        return write_status(&mut stream, 404).await;
+    }
+    let Ok(body) = serde_json::from_slice::<Value>(&body) else { return write_status(&mut stream, 400).await };
+    bodies.lock().unwrap().push(body);
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+    if stream.write_all(head.as_bytes()).await.is_err() {
+        return;
+    }
+    let opening = json!({"type": "message", "role": "assistant", "id": "msg_offer", "content": [{"type": "output_text", "text": "", "annotations": []}]});
+    let done = json!({"type": "message", "role": "assistant", "id": "msg_offer", "content": [{"type": "output_text", "text": "Done.", "annotations": []}]});
+    let usage = json!({"input_tokens": 1, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 1, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 2});
+    for (event, data) in [
+        ("response.created", json!({"type": "response.created", "response": {"id": "resp_offer"}})),
+        ("response.output_item.added", json!({"type": "response.output_item.added", "output_index": 0, "item": opening})),
+        ("response.output_text.delta", json!({"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "delta": "Done.", "item_id": "msg_offer"})),
+        ("response.output_item.done", json!({"type": "response.output_item.done", "output_index": 0, "item": done})),
+        ("response.completed", json!({"type": "response.completed", "response": {"id": "resp_offer", "usage": usage}})),
+    ] {
+        let _ = stream.write_all(format!("event: {event}\ndata: {data}\n\n").as_bytes()).await;
+    }
+    let _ = stream.flush().await;
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    let head_end = loop {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buffer.extend_from_slice(&chunk[..n]);
+        if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            break at;
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..head_end]).into_owned();
+    let length = head
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut body = buffer[head_end + 4..].to_vec();
+    while body.len() < length {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    Some((head, body))
+}
+
+async fn write_status(stream: &mut TcpStream, status: u16) {
+    let response = format!("HTTP/1.1 {status} Stub\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+    let _ = stream.write_all(response.as_bytes()).await;
+}
 
 fn fixture(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/codex").join(name);
@@ -118,11 +235,10 @@ async fn next(events: &mut EmbeddedEvents) -> EmbeddedEvent {
 async fn a_fresh_request_offers_what_was_recorded() {
     let Some(codex) = codex() else { return };
     let offer = fixture("swbpipe-namespace-offer.json");
-    let stub = Stub::start().await;
-    stub.script("offer", Arc::new(|_| Reply::Items(vec![message("msg_offer", "Done.")])));
-    let run = Run::new(&scratch(), "embedded-offer");
-    let (codex_home, work) = session(&run.root, &offer, stub.port);
-    let dir = |name: &str| run.root.join(name);
+    let stub = OfferStub::start().await;
+    let root = run_root(&scratch(), "embedded-offer");
+    let (codex_home, work) = session(&root, &offer, stub.port);
+    let dir = |name: &str| root.join(name);
     let mut child = Command::new("timeout")
         .args(["60".as_ref(), codex.as_os_str(), "app-server".as_ref(), "--strict-config".as_ref(), "--listen".as_ref(), "stdio://".as_ref()])
         .env_clear()
@@ -195,5 +311,5 @@ async fn a_fresh_request_offers_what_was_recorded() {
         assert_eq!(body["tools"], fixture("swbpipe-namespace-request.json"), "the recorded request");
         offers_the_namespace_only(&body["tools"], &offer);
     }
-    let _ = std::fs::remove_dir_all(&run.root);
+    let _ = std::fs::remove_dir_all(&root);
 }

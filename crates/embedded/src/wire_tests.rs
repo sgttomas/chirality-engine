@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::*;
-use crate::embedded::types::{ApprovalPolicy, Offer, SandboxMode, ThreadOptions, ThreadPolicy, thread_start};
+use crate::types::{ApprovalPolicy, Offer, SandboxMode, ThreadOptions, ThreadPolicy, thread_start};
 
 fn raw(text: &str) -> &RawValue {
     let boxed: Box<RawValue> = RawValue::from_string(text.to_owned()).unwrap();
@@ -197,7 +197,7 @@ fn tools_at_their_depth_keep_thread_start_within_127() {
     let offer = |tools: &str| {
         let mut w = Writer::new();
         let offer = Offer { namespace: "n", description: "", tools, work_dir: "/w" };
-        thread_start(&mut w, 1, &offer, &crate::embedded::tests::OPTIONS);
+        thread_start(&mut w, 1, &offer, &crate::tests::OPTIONS);
         frame(w.text().unwrap()).is_some()
     };
     assert!(prescan_within(&tools(TOOLS_DEPTH), TOOLS_DEPTH) && offer(&tools(TOOLS_DEPTH)));
