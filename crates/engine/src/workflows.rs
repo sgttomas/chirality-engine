@@ -80,10 +80,13 @@ fn in_root(root: &Path, within: &Path, source: &str, wanted: Option<&WorkflowId>
 
 /// The text of the `WORKFLOW.md` at `path`, read only when, links resolved, it is a regular file
 /// named `WORKFLOW.md` inside `within` (the check `projects::read_file` makes), and read from the
-/// file then opened.
+/// file then opened. Anything else is not opened, as a named pipe would wait on its writer.
 fn read(path: &Path, within: &Path) -> Option<String> {
     let resolved = std::fs::canonicalize(path).ok()?;
     if !resolved.starts_with(within) || resolved.file_name() != Some(std::ffi::OsStr::new(FILE)) {
+        return None;
+    }
+    if !std::fs::metadata(&resolved).ok()?.is_file() {
         return None;
     }
     let mut file = std::fs::File::open(&resolved).ok()?;
@@ -327,6 +330,34 @@ mod tests {
         for folder in [library.join("to-catalog"), library.join("to-secret"), library.join("folder"), own.join("linked")] {
             assert!(pick(&id(&folder), &roots, &project).is_err(), "{}", folder.display());
         }
+    }
+
+    /// A `WORKFLOW.md` that is a named pipe is neither listed nor read, and nothing waits on it.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflow_md_that_is_a_named_pipe_is_not_opened() {
+        let temp = TempDir::new("chirality-workflow-fifo");
+        let library = temp.0.join("library");
+        let kept = library.join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join(FILE), "---\nname: kept\n---\n# kept\n").unwrap();
+        let piped = library.join("piped");
+        std::fs::create_dir_all(&piped).unwrap();
+        let status = std::process::Command::new("mkfifo").arg(piped.join(FILE)).status().unwrap();
+        assert!(status.success());
+        let project = temp.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+
+        // On another thread, so a wait on the pipe fails the test instead of hanging it.
+        let (send, receive) = std::sync::mpsc::channel();
+        let (roots, id) = (vec![library.clone()], WorkflowId(piped.join(FILE).display().to_string()));
+        std::thread::spawn(move || {
+            let names: Vec<String> = list(&roots, &project).into_iter().map(|w| w.name).collect();
+            let _ = send.send((names, pick(&id, &roots, &project).err()));
+        });
+        let (names, refused) = receive.recv_timeout(std::time::Duration::from_secs(10)).expect("waited on the named pipe");
+        assert_eq!(names, ["kept"]);
+        assert!(matches!(refused, Some(EngineError::NotFound { .. })), "{refused:?}");
     }
 
     /// A project folder replaced, after it was added, by a link to another folder: that folder's

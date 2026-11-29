@@ -94,6 +94,29 @@ describe("a link in Markdown", () => {
     expect(store.get().error).toBeFalsy();
   });
 
+  it("to a footnote, and back, goes there in the same block, and opens nothing", async () => {
+    const { openUrl, store } = show("First[^1].\n\n[^1]: The first note.", "Second[^1].\n\n[^1]: The second note.");
+    const blocks = [...document.querySelectorAll(".md")];
+    const references = screen.getAllByRole("link", { name: "1" });
+    const backs = screen.getAllByRole("link", { name: "↩" });
+
+    for (const [i, block] of blocks.entries()) {
+      await userEvent.click(references[i]);
+      expect(scrolled.at(-1)).toBe(block.querySelector('li[data-fragment-target="user-content-fn-1"]'));
+      expect(scrolled.at(-1)).toHaveTextContent(i === 0 ? "The first note." : "The second note.");
+      await userEvent.click(backs[i]);
+      expect(scrolled.at(-1)).toBe(references[i]);
+      expect(block).toContainElement(references[i]);
+    }
+    expect(scrolled).toHaveLength(4);
+    expect(new Set(scrolled).size).toBe(4);
+
+    // Footnotes carry no ids: two blocks with the same footnote do not collide.
+    expect(document.querySelectorAll("[id]")).toHaveLength(0);
+    expect(openUrl).not.toHaveBeenCalled();
+    expect(store.get().error).toBeFalsy();
+  });
+
   it("to a #fragment with no heading, or where elements cannot scroll, does nothing", async () => {
     delete (Element.prototype as Partial<Element>).scrollIntoView;
     const { openUrl } = show("# Here\n[Nowhere](#nowhere) and [here](#here)");

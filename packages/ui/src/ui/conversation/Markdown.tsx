@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 
 import { useStoreHandle } from "../../state/store";
 
-/** The bit of a rendered Markdown tree the heading slugs need. */
+/** The bit of a rendered Markdown tree the `#fragment` targets need. */
 interface Node {
   type: string;
   tagName?: string;
@@ -22,9 +22,10 @@ export const slug = (text: string) =>
     .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
     .replace(/ /g, "-");
 
-/** Marks each heading with its slug, a repeated one numbered as GitHub numbers it, so a `#fragment`
- * link finds its heading within the one Markdown block. */
-function headingSlugs() {
+/** Marks each heading with its slug, a repeated one numbered as GitHub numbers it, and moves each
+ * `id` (a footnote's and its reference's) to `data-fragment-target`, so a `#fragment` link finds its
+ * target within the one Markdown block and two blocks never repeat an `id`. */
+function fragmentTargets() {
   return (tree: Node) => {
     const used = new Map<string, number>();
     const visit = (node: Node) => {
@@ -39,6 +40,10 @@ function headingSlugs() {
         used.set(name, 0);
         node.properties = { ...node.properties, dataHeadingSlug: name };
       }
+      if (node.type === "element" && node.properties?.id !== undefined) {
+        const { id, ...rest } = node.properties;
+        node.properties = { ...rest, dataFragmentTarget: String(id) };
+      }
       node.children?.forEach(visit);
     };
     visit(tree);
@@ -47,8 +52,8 @@ function headingSlugs() {
 
 const web = (href: string) => /^https?:\/\//i.test(href);
 
-/** Scrolls to the heading a `#fragment` link names, in the link's own Markdown block. */
-function toHeading(e: MouseEvent<HTMLAnchorElement>, href: string) {
+/** Scrolls to what a `#fragment` link names, a footnote or a heading, in the link's own Markdown block. */
+function toTarget(e: MouseEvent<HTMLAnchorElement>, href: string) {
   e.preventDefault();
   let name = href.slice(1);
   try {
@@ -56,16 +61,18 @@ function toHeading(e: MouseEvent<HTMLAnchorElement>, href: string) {
   } catch {
     // Not percent-encoded as it should be: the fragment as written.
   }
-  const block = e.currentTarget.closest(".md");
-  const heading = [...(block?.querySelectorAll("[data-heading-slug]") ?? [])].find((h) => h.getAttribute("data-heading-slug") === name.toLowerCase());
-  heading?.scrollIntoView?.({ block: "start" });
+  const targets = [...(e.currentTarget.closest(".md")?.querySelectorAll("[data-fragment-target], [data-heading-slug]") ?? [])];
+  const target =
+    targets.find((t) => t.getAttribute("data-fragment-target") === name) ??
+    targets.find((t) => t.getAttribute("data-heading-slug") === name.toLowerCase());
+  target?.scrollIntoView?.({ block: "start" });
 }
 
 /** The agent's text as Markdown: web links open in the browser, `#fragment` links go to their
- * heading, and links to anything else (files beside a workflow) are shown as text. */
+ * heading or footnote, and links to anything else (files beside a workflow) are shown as text. */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const store = useStoreHandle();
-  const link = ({ href, children }: { href?: string; children?: ReactNode }) => {
+  const link = ({ href, children, "data-fragment-target": target }: { href?: string; children?: ReactNode; "data-fragment-target"?: string }) => {
     if (href && web(href)) {
       return (
         <a
@@ -81,7 +88,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
     }
     if (href?.startsWith("#")) {
       return (
-        <a href={href} onClick={(e) => toHeading(e, href)}>
+        <a href={href} data-fragment-target={target} onClick={(e) => toTarget(e, href)}>
           {children}
         </a>
       );
@@ -95,7 +102,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   };
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[headingSlugs]} components={{ a: link }}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[fragmentTargets]} components={{ a: link }}>
         {text}
       </ReactMarkdown>
     </div>
