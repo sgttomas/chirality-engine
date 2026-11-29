@@ -10,10 +10,10 @@ interface package. Each application composes the parts it wants.
 
 The plain application is the Chirality App (`sgttomas/chirality-app`): the
 standard layout, for using any Library workflow with the agent. The next is a
-project-estimating application (`sgttomas/epc-project-init`: decomposition,
-scopes, dependencies, basis of estimate, cost estimate, schedule and resource
-loading); its integration is out of scope here, but every engine decision
-should serve an application like it.
+project-estimating application (decomposition, scopes, dependencies, basis of
+estimate, cost estimate, schedule and resource loading); its integration is
+out of scope here, but every engine decision should serve an application like
+it.
 
 ## Goals
 
