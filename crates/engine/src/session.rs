@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::api::*;
+use crate::hooks::EngineHooks;
 use crate::protocol as p;
 use crate::rpc::{Incoming, RpcClient, RpcError, Tap};
 use crate::store::Store;
@@ -136,13 +137,13 @@ pub(crate) struct Inner {
     /// The application's tool calls being answered.
     pub tool_calls: crate::calls::Calls,
     pub admission: crate::turns::Admission,
-    /// Messages between threads waiting to be delivered, and assignments closed.
-    pub assignments: crate::assignment::Assignments,
+    /// Built-in engine hooks wired from the crate root.
+    pub hooks: Arc<dyn EngineHooks>,
 }
 
 impl Inner {
     /// The engine with its projects, before Codex: [`Inner::connect`] starts it.
-    pub fn new(config: EngineConfig, connector: Arc<dyn Connector>, tap: Option<Tap>) -> Result<Arc<Inner>> {
+    pub fn new(config: EngineConfig, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Result<Arc<Inner>> {
         let projects = crate::projects::load(&config.state_dir)?;
         let inner = Arc::new(Inner {
             store: Store::new(),
@@ -159,7 +160,7 @@ impl Inner {
             login: Mutex::new(None),
             tool_calls: Default::default(),
             admission: Default::default(),
-            assignments: Default::default(),
+            hooks,
         });
         inner.store.set_projects(projects);
         Ok(inner)
@@ -222,7 +223,7 @@ impl Inner {
                 reaped.push(opening.reaped());
             }
             self.tool_calls.close();
-            self.assignments.codex_stopped();
+            self.hooks.codex_stopped();
             reaped
         };
         let _ = self.attempts.subscribe().wait_for(|n| *n == 0).await;
@@ -368,7 +369,7 @@ impl Inner {
     fn after_death(&self, generation: u64) {
         self.store.resolve(|p| p.generation == generation);
         self.tool_calls.close();
-        self.assignments.codex_stopped();
+        self.hooks.codex_stopped();
         let message = "Codex stopped during this turn".to_string();
         for id in self.store.thread_ids() {
             let ended = self.store.update_thread(&id, |entry| {

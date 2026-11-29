@@ -7,8 +7,8 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use crate::api::*;
-use crate::assignment::marker;
 use crate::mapping;
+use crate::marker;
 use crate::protocol as p;
 use crate::session::Inner;
 use crate::store::{Pending, now};
@@ -67,7 +67,7 @@ impl Inner {
                 if method == "thread/closed" {
                     self.store.drop_requests(&thread);
                 } else {
-                    self.assignments.forget_thread(&thread);
+                    self.hooks.forget_thread(&thread);
                     self.store.remove_thread(&thread);
                 }
             }
@@ -89,10 +89,6 @@ impl Inner {
                 self.tool_calls.cancel(|place| place.thread == note.thread_id && place.turn == note.turn.id);
                 let state = mapping::turn_state(&note.turn);
                 let (thread, turn) = (ThreadId(note.thread_id), TurnId(note.turn.id));
-                // A turn the engine started with another thread's message reports back to it; an
-                // assigned thread's turn is looked at for its assigner however it began.
-                let opened = self.assignments.take_opened(&thread, &turn);
-                let recipient = opened.clone().or_else(|| self.store.thread(&thread).and_then(|e| e.assigned_by));
                 let known = self.store.update_thread(&thread, |e| {
                     if e.active_turn.as_ref() == Some(&turn) {
                         e.active_turn = None;
@@ -108,10 +104,8 @@ impl Inner {
                 });
                 if known.is_some() {
                     self.store.emit(Event::TurnEnded { thread: thread.clone(), turn: turn.clone(), state: state.clone() });
-                    if let Some(recipient) = recipient {
-                        self.report_in_order(thread, turn, state, recipient, opened.is_some());
-                    }
                 }
+                self.hooks.turn_ended(self, thread, turn, state, known.is_some());
             }
             "item/started" | "item/completed" => {
                 let Some(note) = decode::<p::ItemNote>(params) else { return };
@@ -125,7 +119,7 @@ impl Inner {
                             _ => None,
                         };
                         if let Some(mark) = mark.filter(|m| m.report.is_none()) {
-                            self.assignments.marked_message(&ThreadId(note.thread_id.clone()), &TurnId(note.turn_id.clone()), &mark.from);
+                            self.hooks.marked_message(&ThreadId(note.thread_id.clone()), &TurnId(note.turn_id.clone()), &mark.from);
                         }
                     }
                     // A call that ends unanswered was cancelled by Codex.
@@ -139,7 +133,7 @@ impl Inner {
                     }
                     _ => {}
                 }
-                let Some(item) = mapping::item(&note.item, method == "item/completed") else { return };
+                let Some(item) = mapping::item(&note.item, method == "item/completed", &*self.hooks) else { return };
                 self.emit_for(note.thread_id, note.turn_id, |thread, turn| Event::Item { thread, turn, item });
             }
             "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" | "item/commandExecution/outputDelta" | "item/plan/delta" => {

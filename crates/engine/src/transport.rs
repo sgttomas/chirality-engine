@@ -41,7 +41,7 @@ impl Ended {
 /// Gives a new subagent its parent's tools, the engine's and the application's
 /// (Codex 0.171.0 gives a new subagent all of its parent's or none, and all
 /// only with this feature, which is off unless a Codex home turns it on). The
-/// engine refuses its own to a subagent (`assignment::tools`).
+/// engine refuses its own tools to a subagent.
 pub(crate) const SUBAGENT_TOOLS: &str = "features.multi_agent_v2_dynamic_tools=true";
 
 /// Subagents run at most eight threads at once to a session, the parent's included, and are

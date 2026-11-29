@@ -6,21 +6,22 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::api::*;
-use crate::assignment::marker::Marker;
+use crate::hooks::EngineHooks;
+use crate::marker::Marker;
 use crate::protocol as p;
 use crate::rpc::RpcError;
 use crate::session::{Inner, Session, engine_error};
 
 const PAGE: u32 = 100;
 
-pub(crate) async fn list_turns(session: &Session, thread: &ThreadId) -> std::result::Result<Vec<Turn>, RpcError> {
+pub(crate) async fn list_turns(session: &Session, thread: &ThreadId, hooks: &dyn EngineHooks) -> std::result::Result<Vec<Turn>, RpcError> {
     let mut turns = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
         let params = json!({ "threadId": thread.0, "cursor": cursor, "limit": PAGE, "sortDirection": "asc", "itemsView": "full" });
         let page: p::TurnsListResponse = session.client.request("thread/turns/list", params).await?;
         let empty = page.data.is_empty();
-        turns.extend(page.data.iter().map(crate::mapping::turn));
+        turns.extend(page.data.iter().map(|t| crate::mapping::turn(t, hooks)));
         match page.next_cursor {
             Some(next) if !empty => cursor = Some(next),
             _ => return Ok(turns),
@@ -126,7 +127,7 @@ impl Inner {
         let history = async {
             let read: p::ThreadResponse = session.client.request("thread/read", json!({ "threadId": thread.0 })).await?;
             self.refresh_thread(&read.thread, read_at);
-            list_turns(&session, thread).await
+            list_turns(&session, thread, &*self.hooks).await
         };
         let (turns, seq) = match history.await {
             Ok(turns) => {
@@ -173,7 +174,11 @@ impl Inner {
             crate::workflows::pick(id, &self.config.workflow_roots, &project.path)?;
         }
         let before = self.store.seq();
-        let params = p::ThreadStartParams { cwd: project.path.display().to_string(), model: settings.model.clone(), dynamic_tools: Some(crate::tools::specs(self.config.tools.as_ref())) };
+        let params = p::ThreadStartParams {
+            cwd: project.path.display().to_string(),
+            model: settings.model.clone(),
+            dynamic_tools: Some(crate::tools::specs(self.hooks.tool_spec(), self.config.tools.as_ref())),
+        };
         let started: p::ThreadResponse = session.call("thread/start", params).await?;
         let id = self.adopt_thread(&started.thread, None).ok_or_else(|| EngineError::Codex { message: "Codex started the thread in another folder".into() })?;
         session.mark_loaded(&id, None);
@@ -186,6 +191,7 @@ impl Inner {
         }
         if let Err(e) = self.send_from(&id, message, settings, assigned.map(|(from, _)| from)).await {
             // No turn started: the thread the engine just made is not listed.
+            self.hooks.forget_thread(&id);
             self.store.remove_thread(&id);
             session.forget_loaded(&id);
             return Err(e);
@@ -240,7 +246,7 @@ impl Inner {
         let session = self.session()?;
         self.known_thread(thread)?;
         session.call_value("thread/archive", json!({ "threadId": thread.0 })).await?;
-        self.assignments.forget_thread(thread);
+        self.hooks.forget_thread(thread);
         self.store.remove_thread(thread);
         self.tool_calls.close_thread(&thread.0, false);
         session.forget_loaded(thread);

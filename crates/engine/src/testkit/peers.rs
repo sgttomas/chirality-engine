@@ -93,7 +93,7 @@ pub async fn assignment_read(ctx: &mut Ctx) {
     // Nothing was started or queued on the threads read, and the peer is not marked as having news.
     assert_eq!(ctx.read_thread(&peer).await.turns.len(), 2);
     assert!(!summary(ctx, &peer).unread && summary(ctx, &peer).status == ThreadStatus::Idle);
-    assert_eq!(ctx.engine.inner().assignments.deliveries.waiting_anywhere(), 0);
+    assert_eq!(ctx.engine.inner().assignments().deliveries.waiting_anywhere(), 0);
 
     // What a read gives: the messages newest first, the long reply cut, and a cursor to page back.
     let args = |view, before, limit| ReadArgs { thread: peer.0.clone(), view, before, limit };

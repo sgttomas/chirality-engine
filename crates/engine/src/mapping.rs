@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::api::*;
-use crate::assignment::marker::{self, Marker, Mention};
+use crate::hooks::EngineHooks;
+use crate::marker::{self, Marker, Mention};
 use crate::protocol::{self as p, ThreadItem, UserInput};
 
 // ---------- what the person sends ----------
@@ -90,7 +91,7 @@ fn user_message(content: &[p::InputInfo]) -> ItemBody {
 
 // ---------- items, turns, threads ----------
 
-pub(crate) fn item(item: &ThreadItem, done: bool) -> Option<Item> {
+pub(crate) fn item(item: &ThreadItem, done: bool, hooks: &dyn EngineHooks) -> Option<Item> {
     let (id, body) = match item {
         ThreadItem::UserMessage { id, content } => (id, user_message(content)),
         ThreadItem::AgentMessage { id, text, .. } | ThreadItem::Plan { id, text } => (id, ItemBody::AgentMessage { text: text.clone() }),
@@ -112,9 +113,9 @@ pub(crate) fn item(item: &ThreadItem, done: bool) -> Option<Item> {
             };
             (id, body)
         }
-        ThreadItem::DynamicToolCall { id, namespace, tool, arguments, status, content_items } if namespace.as_deref() == Some(crate::assignment::NAMESPACE) => {
+        ThreadItem::DynamicToolCall { id, namespace, tool, arguments, status, content_items } if hooks.namespace().is_some_and(|ns| namespace.as_deref() == Some(ns)) => {
             let (result, _) = dynamic_result(content_items.as_deref().unwrap_or_default());
-            let body = crate::assignment::tools::item(tool, arguments, result.as_deref(), tool_status(*status, false, done))?;
+            let body = hooks.map_tool_item(tool, arguments, result.as_deref(), tool_status(*status, false, done))?;
             (id, body)
         }
         ThreadItem::DynamicToolCall { id, namespace, tool, arguments, status, content_items } => {
@@ -209,8 +210,8 @@ pub(crate) fn turn_state(turn: &p::Turn) -> TurnState {
     }
 }
 
-pub(crate) fn turn(turn: &p::Turn) -> Turn {
-    Turn { id: TurnId(turn.id.clone()), items: turn.items.iter().filter_map(|i| item(i, true)).collect(), state: turn_state(turn) }
+pub(crate) fn turn(turn: &p::Turn, hooks: &dyn EngineHooks) -> Turn {
+    Turn { id: TurnId(turn.id.clone()), items: turn.items.iter().filter_map(|i| item(i, true, hooks)).collect(), state: turn_state(turn) }
 }
 
 pub(crate) fn plan(turn: &str, steps: &[p::PlanStepInfo]) -> Item {
@@ -458,15 +459,15 @@ mod tests {
         let wait = json!({"type": "collabAgentToolCall", "id": "call_wait", "tool": "wait", "status": "inProgress", "senderThreadId": "p", "receiverThreadIds": [], "prompt": null, "agentsStates": {}});
         assert_eq!(item_body(wait), ItemBody::SubagentTool { tool: SubagentTool::Wait, status: ToolCallStatus::Running, threads: vec![], prompt: None });
         let unknown = json!({"type": "subAgentActivity", "id": "x", "kind": "renamed", "agentThreadId": "c", "agentPath": "/root/worker"});
-        assert!(item(&serde_json::from_value(unknown).unwrap(), true).is_none());
+        assert!(item(&serde_json::from_value(unknown).unwrap(), true, &crate::hooks::NoHooks).is_none());
     }
 
     fn item_body(value: Value) -> ItemBody {
-        item(&serde_json::from_value(value).unwrap(), false).unwrap().body
+        item(&serde_json::from_value(value).unwrap(), false, &crate::hooks::NoHooks).unwrap().body
     }
 
     fn done_body(value: Value) -> ItemBody {
-        item(&serde_json::from_value(value).unwrap(), true).unwrap().body
+        item(&serde_json::from_value(value).unwrap(), true, &crate::hooks::NoHooks).unwrap().body
     }
 
     #[test]

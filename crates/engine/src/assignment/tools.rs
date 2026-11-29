@@ -8,10 +8,10 @@ use std::sync::{Arc, Weak};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::NAMESPACE;
 use super::delivery::{Delivery, Posted};
-use super::marker::Marker;
+use super::{Assignments, NAMESPACE};
 use crate::api::*;
+use crate::marker::Marker;
 use crate::protocol as p;
 use crate::session::Inner;
 
@@ -108,14 +108,18 @@ pub(crate) fn item(tool: &str, arguments: &Value, result: Option<&str>, status: 
 
 /// Answers the engine's tools, each call as the engine's own task, so a call
 /// Codex cancels never leaves its work half done.
-pub(crate) struct EngineTools(pub Weak<Inner>);
+pub(crate) struct EngineTools {
+    inner: Weak<Inner>,
+    assignments: Assignments,
+}
 
 impl ToolHandler for EngineTools {
     fn call(&self, call: ToolCall) -> ToolFuture {
-        let inner = self.0.upgrade();
+        let inner = self.inner.upgrade();
+        let assignments = self.assignments.clone();
         Box::pin(async move {
             let Some(inner) = inner else { return ToolOutput::failure("The engine has shut down.") };
-            let work = tokio::spawn(async move { inner.engine_tool(call).await });
+            let work = tokio::spawn(async move { assignments.engine_tool(inner, call).await });
             match work.await {
                 Ok(Ok(answer)) => ToolOutput::text(answer.to_string()),
                 Ok(Err(message)) => ToolOutput::failure(message),
@@ -177,61 +181,61 @@ fn status_word(status: &ThreadStatus) -> &'static str {
 
 type Answer = std::result::Result<Value, String>;
 
-impl Inner {
+/// The settings the thread's turns run with; the access is a stand-in (Ask) unless known.
+pub(crate) fn settings_of(inner: &Inner, thread: &ThreadId) -> Option<TurnSettings> {
+    inner.store.thread(thread).and_then(|e| e.starting.or(e.settings))
+}
+
+/// The thread's own settings, with its access read only unless the engine knows it.
+fn sender_settings(inner: &Inner, thread: &ThreadId) -> Option<TurnSettings> {
+    let entry = inner.store.thread(thread)?;
+    let known = entry.access_known || entry.starting.is_some();
+    let settings = entry.starting.or(entry.settings)?;
+    Some(if known { settings } else { TurnSettings { access: Access::ReadOnly, ..settings } })
+}
+
+fn find_project(inner: &Inner, named: &str) -> std::result::Result<Project, String> {
+    let projects = inner.store.projects();
+    projects
+        .iter()
+        .find(|p| p.id.0 == named || p.path.display().to_string() == named)
+        .or_else(|| projects.iter().find(|p| p.name.eq_ignore_ascii_case(named)))
+        .cloned()
+        .ok_or_else(|| format!("There is no project {named:?}; the projects are {}.", projects.iter().map(|p| format!("{:?}", p.name)).collect::<Vec<_>>().join(", ")))
+}
+
+impl Assignments {
     /// The engine's tools for this engine's calls.
-    pub(crate) fn engine_tools(self: &Arc<Self>) -> Arc<dyn ToolHandler> {
-        Arc::new(EngineTools(Arc::downgrade(self)))
+    pub(crate) fn engine_tools(&self, inner: &Arc<Inner>) -> Arc<dyn ToolHandler> {
+        Arc::new(EngineTools { inner: Arc::downgrade(inner), assignments: self.clone() })
     }
 
-    async fn engine_tool(self: Arc<Self>, call: ToolCall) -> Answer {
+    async fn engine_tool(&self, inner: Arc<Inner>, call: ToolCall) -> Answer {
         let caller = call.thread.clone();
         // A subagent has its parent's tools, these too; Codex refuses any message to one, so it could hear no report.
-        if self.store.owner(caller.clone()) != caller || self.known_thread(&caller).map_err(|e| e.to_string())?.subagent.is_some() {
+        if inner.store.owner(caller.clone()) != caller || inner.known_thread(&caller).map_err(|e| e.to_string())?.subagent.is_some() {
             return Err(SUBAGENT_REFUSED.into());
         }
         match call.tool.as_str() {
-            ASSIGN => self.assign(&caller, args(call.arguments)?).await,
-            MESSAGE => self.message(&caller, args(call.arguments)?).await,
-            THREADS => Ok(self.threads(&caller)),
-            CLOSE => self.close(&caller, args(call.arguments)?),
-            READ => self.read_for(&caller, args(call.arguments)?).await,
+            ASSIGN => self.assign(&inner, &caller, args(call.arguments)?).await,
+            MESSAGE => self.message(&inner, &caller, args(call.arguments)?).await,
+            THREADS => Ok(threads(&inner, &caller)),
+            CLOSE => self.close_tool(&inner, &caller, args(call.arguments)?),
+            READ => self.read_for(&inner, &caller, args(call.arguments)?).await,
             other => Err(format!("There is no tool {NAMESPACE}.{other}.")),
         }
     }
 
-    /// The settings the thread's turns run with; the access is a stand-in (Ask) unless known.
-    pub(crate) fn settings_of(&self, thread: &ThreadId) -> Option<TurnSettings> {
-        self.store.thread(thread).and_then(|e| e.starting.or(e.settings))
-    }
-
-    /// The thread's own settings, with its access read only unless the engine knows it.
-    fn sender_settings(&self, thread: &ThreadId) -> Option<TurnSettings> {
-        let entry = self.store.thread(thread)?;
-        let known = entry.access_known || entry.starting.is_some();
-        let settings = entry.starting.or(entry.settings)?;
-        Some(if known { settings } else { TurnSettings { access: Access::ReadOnly, ..settings } })
-    }
-
-    fn find_project(&self, named: &str) -> std::result::Result<Project, String> {
-        let projects = self.store.projects();
-        projects
-            .iter()
-            .find(|p| p.id.0 == named || p.path.display().to_string() == named)
-            .or_else(|| projects.iter().find(|p| p.name.eq_ignore_ascii_case(named)))
-            .cloned()
-            .ok_or_else(|| format!("There is no project {named:?}; the projects are {}.", projects.iter().map(|p| format!("{:?}", p.name)).collect::<Vec<_>>().join(", ")))
-    }
-
-    async fn assign(self: &Arc<Self>, caller: &ThreadId, args: AssignArgs) -> Answer {
-        let entry = self.known_thread(caller).map_err(|e| e.to_string())?;
-        let base = self.sender_settings(caller).ok_or("This thread's settings are not known yet.")?;
+    async fn assign(&self, inner: &Arc<Inner>, caller: &ThreadId, args: AssignArgs) -> Answer {
+        let entry = inner.known_thread(caller).map_err(|e| e.to_string())?;
+        let base = sender_settings(inner, caller).ok_or("This thread's settings are not known yet.")?;
         let project = match &args.project {
-            Some(named) => self.find_project(named)?,
-            None => self.project(&entry.project).map_err(|e| e.to_string())?,
+            Some(named) => find_project(inner, named)?,
+            None => inner.project(&entry.project).map_err(|e| e.to_string())?,
         };
         let workflow = match &args.workflow {
             Some(named) => {
-                let found = self.workflows(&project.id).map_err(|e| e.to_string())?;
+                let found = inner.workflows(&project.id).map_err(|e| e.to_string())?;
                 let picked = found.iter().find(|w| w.id.0 == *named).or_else(|| found.iter().find(|w| w.name.eq_ignore_ascii_case(named)));
                 Some(picked.ok_or_else(|| format!("There is no workflow {named:?} in {}.", project.name))?.id.clone())
             }
@@ -241,13 +245,13 @@ impl Inner {
         let settings = TurnSettings { model: args.model.unwrap_or(base.model), effort: args.effort.map(Effort).or(base.effort), access };
         let from = Marker { from: caller.clone(), title: entry.title.clone(), report: None };
         let brief = Message { text: args.brief, attachments: Vec::new(), workflow, threads: Vec::new() };
-        let thread = self.start_assigned(&project.id, brief, settings.clone(), from, args.title).await.map_err(|e| e.to_string())?;
+        let thread = inner.start_assigned(&project.id, brief, settings.clone(), from, args.title).await.map_err(|e| e.to_string())?;
         Ok(json!({ "thread": thread.0, "project": project.name, "model": settings.model, "effort": settings.effort.map(|e| e.0), "access": settings.access }))
     }
 
-    async fn message(self: &Arc<Self>, caller: &ThreadId, args: MessageArgs) -> Answer {
+    async fn message(&self, inner: &Arc<Inner>, caller: &ThreadId, args: MessageArgs) -> Answer {
         let target = ThreadId(args.thread);
-        let entry = self.known_thread(&target).map_err(|e| e.to_string())?;
+        let entry = inner.known_thread(&target).map_err(|e| e.to_string())?;
         if &target == caller {
             return Err("That is this thread.".into());
         }
@@ -255,10 +259,10 @@ impl Inner {
             return Err("A subagent takes its messages from the agent that started it.".into());
         }
         // The receiving thread's own settings when its turn starts; the sender's bound one whose access is not known.
-        let sender = self.sender_settings(caller).ok_or("This thread's settings are not known yet.")?;
-        let title = self.store.thread(caller).and_then(|e| e.title);
+        let sender = sender_settings(inner, caller).ok_or("This thread's settings are not known yet.")?;
+        let title = inner.store.thread(caller).and_then(|e| e.title);
         let from = Marker { from: caller.clone(), title, report: None };
-        let delivered = match self.post(target.clone(), Delivery::new(from, args.text, sender.access, sender)).await {
+        let delivered = match self.post(inner, target.clone(), Delivery::new(from, args.text, sender.access, sender)).await {
             Posted::Now => "now",
             Posted::Later => "when its running turn ends",
             Posted::Refused(message) => return Err(message),
@@ -267,39 +271,16 @@ impl Inner {
         Ok(json!({ "thread": target.0, "delivered": delivered }))
     }
 
-    fn threads(&self, caller: &ThreadId) -> Value {
-        let snapshot = self.store.snapshot();
-        let assigner = snapshot.threads.iter().find(|t| &t.id == caller).and_then(|t| t.assigned_by.clone());
-        let project_name = |id: &ProjectId| snapshot.projects.iter().find(|p| &p.id == id).map(|p| p.name.clone());
-        let mut listed: Vec<&ThreadSummary> = snapshot.threads.iter().filter(|t| t.subagent.is_none() && &t.id != caller).collect();
-        listed.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
-        let threads: Vec<Value> = listed
-            .into_iter()
-            .map(|t| {
-                let relation = if t.assigned_by.as_ref() == Some(caller) {
-                    Some("you assigned it")
-                } else if assigner.as_ref() == Some(&t.id) {
-                    Some("it assigned you")
-                } else {
-                    None
-                };
-                json!({ "id": t.id.0, "title": t.title, "project": project_name(&t.project), "status": status_word(&t.status), "relation": relation })
-            })
-            .collect();
-        let projects: Vec<Value> = snapshot.projects.iter().map(|p| json!({ "name": p.name, "path": p.path })).collect();
-        json!({ "projects": projects, "threads": threads })
-    }
-
     /// Another thread, as `caller`'s agent reads it.
-    pub(crate) async fn read_for(&self, caller: &ThreadId, args: super::read::ReadArgs) -> Answer {
+    pub(crate) async fn read_for(&self, inner: &Inner, caller: &ThreadId, args: super::read::ReadArgs) -> Answer {
         let target = ThreadId(args.thread.clone());
-        let entry = self.known_thread(&target).map_err(|e| e.to_string())?;
+        let entry = inner.known_thread(&target).map_err(|e| e.to_string())?;
         if &target == caller {
             return Err("That is this thread.".into());
         }
-        let status = self.store.summary(&target).map_or(ThreadStatus::Idle, |s| s.status);
-        let project = self.project(&entry.project).ok().map(|p| p.name);
-        let session = self.session().map_err(|e| e.to_string())?;
+        let status = inner.store.summary(&target).map_or(ThreadStatus::Idle, |s| s.status);
+        let project = inner.project(&entry.project).ok().map(|p| p.name);
+        let session = inner.session().map_err(|e| e.to_string())?;
         // A thread the engine started that Codex has not kept yet, none of whose turns has ended: Codex
         // gives no history for it, and it has none.
         let unkept = session.unkept_since(&target).is_some() && entry.last_ended.is_none();
@@ -324,15 +305,38 @@ impl Inner {
         super::read::answer(header, &args, fetch).await
     }
 
-    fn close(&self, caller: &ThreadId, args: CloseArgs) -> Answer {
+    fn close_tool(&self, inner: &Inner, caller: &ThreadId, args: CloseArgs) -> Answer {
         let target = ThreadId(args.thread);
-        let entry = self.known_thread(&target).map_err(|e| e.to_string())?;
+        let entry = inner.known_thread(&target).map_err(|e| e.to_string())?;
         if entry.assigned_by.as_ref() != Some(caller) {
             return Err("This thread did not assign that thread.".into());
         }
-        self.assignments.close(caller, &target);
+        self.close(caller, &target);
         Ok(json!({ "thread": target.0, "closed": true }))
     }
+}
+
+fn threads(inner: &Inner, caller: &ThreadId) -> Value {
+    let snapshot = inner.store.snapshot();
+    let assigner = snapshot.threads.iter().find(|t| &t.id == caller).and_then(|t| t.assigned_by.clone());
+    let project_name = |id: &ProjectId| snapshot.projects.iter().find(|p| &p.id == id).map(|p| p.name.clone());
+    let mut listed: Vec<&ThreadSummary> = snapshot.threads.iter().filter(|t| t.subagent.is_none() && &t.id != caller).collect();
+    listed.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+    let threads: Vec<Value> = listed
+        .into_iter()
+        .map(|t| {
+            let relation = if t.assigned_by.as_ref() == Some(caller) {
+                Some("you assigned it")
+            } else if assigner.as_ref() == Some(&t.id) {
+                Some("it assigned you")
+            } else {
+                None
+            };
+            json!({ "id": t.id.0, "title": t.title, "project": project_name(&t.project), "status": status_word(&t.status), "relation": relation })
+        })
+        .collect();
+    let projects: Vec<Value> = snapshot.projects.iter().map(|p| json!({ "name": p.name, "path": p.path })).collect();
+    json!({ "projects": projects, "threads": threads })
 }
 
 /// The thread's latest turn's failure, if it failed.
@@ -374,5 +378,13 @@ mod tests {
         for p::NamespaceTool::Function(f) in tools {
             assert!(crate::tools::schema_supported(&f.input_schema), "{}", f.name);
         }
+        let clash = AppTools {
+            namespace: ToolNamespace { name: NAMESPACE.into(), description: "Clash.".into() },
+            tools: vec![AppTool { name: "x".into(), description: "x".into(), input_schema: json!({"type": "object"}) }],
+            handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
+        };
+        assert!(crate::tools::validate(&clash, Some(NAMESPACE)).is_err());
+        let specs = serde_json::to_value(crate::tools::specs(Some(spec()), None)).unwrap();
+        assert_eq!(specs[0]["name"], NAMESPACE);
     }
 }

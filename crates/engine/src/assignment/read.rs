@@ -15,7 +15,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::api::*;
+use crate::hooks::EngineHooks;
 use crate::protocol as p;
+
+/// Maps built-in assignment tool calls when reading another thread's items.
+struct ToolItems;
+
+impl EngineHooks for ToolItems {
+    fn namespace(&self) -> Option<&'static str> {
+        Some(super::NAMESPACE)
+    }
+
+    fn map_tool_item(&self, tool: &str, arguments: &Value, result: Option<&str>, status: ToolCallStatus) -> Option<ItemBody> {
+        super::tools::item(tool, arguments, result, status)
+    }
+
+    #[cfg(test)]
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
 
 /// The most an answer holds, in bytes of JSON.
 pub(crate) const ANSWER_LIMIT: usize = 16 * 1024;
@@ -180,9 +199,9 @@ impl<'a> TurnItems<'a> {
                 json!({ "kind": "fileChange", "status": status, "files": files, "moreFiles": changes.len() - files.len() })
             }
             // In the messages view, only a message in is mapped: the work is not built to be left out.
-            p::ThreadItem::UserMessage { .. } => other(&crate::mapping::item(item, true)?.body, activity, at)?,
+            p::ThreadItem::UserMessage { .. } => other(&crate::mapping::item(item, true, &ToolItems)?.body, activity, at)?,
             _ if !activity => return None,
-            _ => other(&crate::mapping::item(item, true)?.body, activity, at)?,
+            _ => other(&crate::mapping::item(item, true, &ToolItems)?.body, activity, at)?,
         })
     }
 }
