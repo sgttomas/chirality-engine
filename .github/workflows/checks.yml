@@ -1,0 +1,147 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  harness:
+    name: harness
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify change
+        id: classify
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          set_route() {
+            echo "route=$1" >> "$GITHUB_OUTPUT"
+            echo "Route: $1 ($2)"
+            exit 0
+          }
+
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if [ -z "$PR_BASE_SHA" ] || [ -z "$PR_HEAD_SHA" ]; then
+              set_route code "PR SHAs unavailable"
+            fi
+            if ! git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${PR_HEAD_SHA}^{commit}" 2>/dev/null; then
+              set_route code "PR commits unavailable"
+            fi
+            DIFF_RANGE="${PR_BASE_SHA}...${PR_HEAD_SHA}"
+          elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            if [ -z "$PUSH_BEFORE_SHA" ] || [ "$PUSH_BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+              set_route code "no prior push commit"
+            fi
+            if ! git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              set_route code "push commits unavailable"
+            fi
+            DIFF_RANGE="${PUSH_BEFORE_SHA}..${GITHUB_SHA}"
+          else
+            set_route code "event ${GITHUB_EVENT_NAME} runs code checks"
+          fi
+
+          CHANGED_FILES="$(git -c core.quotePath=false diff --name-only "$DIFF_RANGE")"
+          if [ -z "$CHANGED_FILES" ]; then
+            set_route code "no changed files detected"
+          fi
+
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              docs/*) ;;
+              */*) set_route code "non-doc file: $file" ;;
+              *.md|LICENSE*) ;;
+              *) set_route code "non-doc file: $file" ;;
+            esac
+          done <<< "$CHANGED_FILES"
+
+          set_route doc "all changed files are non-build-input docs"
+
+      - name: Setup Node (doc route)
+        if: steps.classify.outputs.route != 'code'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup Node (code route)
+        if: steps.classify.outputs.route == 'code'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: packages/ui/package-lock.json
+
+      - name: Safety scan
+        run: node .github/scripts/safety-scan.mjs
+
+      - name: Cache Cargo
+        if: steps.classify.outputs.route == 'code'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-check-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-check-
+
+      - name: Rust check
+        if: steps.classify.outputs.route == 'code'
+        run: cargo check --workspace --locked
+
+      - name: UI install and typecheck
+        if: steps.classify.outputs.route == 'code'
+        working-directory: packages/ui
+        run: |
+          npm ci
+          npm run typecheck
+
+      - name: Report failure on main
+        if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BODY="$(printf 'Workflow **checks** (`harness`) failed on `main`.\n\n- Commit: `%s`\n- Run: %s\n' "$GITHUB_SHA" "$RUN_URL")"
+
+          gh label create nightly \
+            --repo "$GITHUB_REPOSITORY" \
+            --description "Main branch or nightly check failure" \
+            --color "d93f0b" \
+            --force >/dev/null
+
+          OPEN_ISSUE="$(gh issue list --repo "$GITHUB_REPOSITORY" --label nightly --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [ -n "$OPEN_ISSUE" ]; then
+            gh issue comment "$OPEN_ISSUE" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+          else
+            gh issue create \
+              --repo "$GITHUB_REPOSITORY" \
+              --label nightly \
+              --title "Main failure: checks (harness) at ${SHORT_SHA}" \
+              --body "$BODY"
+          fi
