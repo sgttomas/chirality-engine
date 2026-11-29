@@ -231,27 +231,87 @@ function lineNumberAt(text, index) {
   return line;
 }
 
+function splitTopLevelCommas(text) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '{') depth += 1;
+    else if (text[i] === '}') depth = Math.max(0, depth - 1);
+    else if (text[i] === ',' && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function expandUseTree(treeText, prefixSegments) {
+  const trimmed = treeText.trim();
+  if (!trimmed) return [];
+  const braceIdx = trimmed.indexOf('{');
+  if (braceIdx !== -1 && trimmed.endsWith('}')) {
+    const head = trimmed.slice(0, braceIdx).replace(/::\s*$/, '').trim();
+    const inner = trimmed.slice(braceIdx + 1, -1);
+    const headSegs = head
+      ? head.split('::').map((s) => s.trim()).filter(Boolean)
+      : [];
+    const nextPrefix = [...prefixSegments, ...headSegs];
+    const results = [];
+    for (const item of splitTopLevelCommas(inner)) {
+      results.push(...expandUseTree(item, nextPrefix));
+    }
+    return results;
+  }
+  // Drop trailing `as <alias>` so `state as assignment` resolves to `state`, not `assignment`.
+  const withoutAlias = trimmed.replace(/\s+as\s+[A-Za-z0-9_]+\s*$/, '').trim();
+  const segs = withoutAlias.split('::').map((s) => s.trim()).filter(Boolean);
+  if (segs.length === 1 && segs[0] === 'self') {
+    return [prefixSegments];
+  }
+  return [[...prefixSegments, ...segs]];
+}
+
+function isForbiddenAssignmentImport(segments) {
+  if (segments.length >= 2 && (segments[0] === 'crate' || segments[0] === 'super' || segments[0] === 'self')) {
+    return segments[1] === 'assignment';
+  }
+  return segments.length >= 2 && segments[0] === 'assignment';
+}
+
 function findCoreLayeringViolations(file, text) {
   const code = stripRustCommentsAndStrings(text);
   const found = [];
-  const patterns = [
+
+  // 1. Parse every `use <tree>;` statement (handles nested `{...}`, `as` aliases, `crate`/`super`/`self`).
+  const useRe = /(?<![A-Za-z0-9_])use\s+([^;]+);/g;
+  let u;
+  while ((u = useRe.exec(code)) !== null) {
+    const paths = expandUseTree(u[1], []);
+    for (const segs of paths) {
+      if (isForbiddenAssignmentImport(segs)) {
+        found.push(`${file}:${lineNumberAt(code, u.index)}: core module imports ${segs.join('::')}`);
+      }
+    }
+  }
+
+  // 2. Scan non-`use` code for qualified paths (`crate::assignment`, `super::assignment`, `self::assignment`, `assignment::`).
+  const nonUseCode = code.replace(/(?<![A-Za-z0-9_])use\s+[^;]+;/g, (m) => preserveNewlines(m));
+  const pathPatterns = [
     {
-      label: 'references crate::assignment',
-      re: /(?<![A-Za-z0-9_])crate\s*::\s*assignment(?![A-Za-z0-9_])/g,
-    },
-    {
-      label: 'imports assignment from crate::{...}',
-      re: /(?<![A-Za-z0-9_])crate\s*::\s*\{[^}]*(?<![A-Za-z0-9_])assignment(?![A-Za-z0-9_])[^}]*\}/g,
+      label: 'references crate/super/self::assignment',
+      re: /(?<![A-Za-z0-9_])(?:crate|super|self)\s*::\s*assignment(?![A-Za-z0-9_])/g,
     },
     {
       label: 'references assignment::',
       re: /(?<![A-Za-z0-9_])assignment\s*::/g,
     },
   ];
-  for (const { label, re } of patterns) {
+  for (const { label, re } of pathPatterns) {
     let m;
-    while ((m = re.exec(code)) !== null) {
-      found.push(`${file}:${lineNumberAt(code, m.index)}: core module ${label}`);
+    while ((m = re.exec(nonUseCode)) !== null) {
+      found.push(`${file}:${lineNumberAt(nonUseCode, m.index)}: core module ${label}`);
     }
   }
   return found;

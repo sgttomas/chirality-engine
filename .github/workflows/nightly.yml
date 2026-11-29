@@ -32,42 +32,63 @@ jobs:
         run: |
           set -euo pipefail
 
-          TARGET_SHA="$GITHUB_SHA"
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            if LIVE_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null)" && [ -n "$LIVE_SHA" ]; then
-              TARGET_SHA="$LIVE_SHA"
-            fi
-          fi
-          echo "head_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
-
           if [ "$GITHUB_EVENT_NAME" != "schedule" ]; then
-            echo "Manual dispatch (${GITHUB_EVENT_NAME}) at ${TARGET_SHA}; running full suite."
+            echo "head_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "Manual dispatch (${GITHUB_EVENT_NAME}) at ${GITHUB_SHA}; running full suite."
             echo "skip=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
+          if ! LIVE_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null)" || ! [[ "$LIVE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "Unable to resolve live refs/heads/main SHA; falling back to ${GITHUB_SHA} and running full suite (never skip on lookup failure)."
+            echo "head_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "head_sha=${LIVE_SHA}" >> "$GITHUB_OUTPUT"
+
           if ! LATEST="$(gh api --paginate --slurp \
             "repos/${GITHUB_REPOSITORY}/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=100" \
             | jq -r --argjson cur "${GITHUB_RUN_ID}" '[.[].workflow_runs[] | select(.id != $cur)] | sort_by(.updated_at, .id) | last // empty | "\(.head_sha) \(.conclusion) \(.updated_at) \(.id)"')"; then
-            echo "Unable to query prior nightly runs; running full suite."
+            echo "Unable to query prior nightly runs; running full suite at ${LIVE_SHA}."
             echo "skip=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           if [ -z "$LATEST" ]; then
-            echo "No prior completed nightly runs on main; running full suite."
+            echo "No prior completed nightly runs on main; running full suite at ${LIVE_SHA}."
             echo "skip=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          read -r LAST_SHA LAST_CONCLUSION LAST_UPDATED LAST_ID <<< "$LATEST"
-          if [ "$LAST_SHA" = "$TARGET_SHA" ] && [ "$LAST_CONCLUSION" = "success" ]; then
-            echo "Skipping scheduled nightly: most recently finished run (${LAST_ID} at ${LAST_UPDATED}) passed at ${TARGET_SHA}."
+          read -r LAST_EVENT_SHA LAST_CONCLUSION LAST_UPDATED LAST_ID <<< "$LATEST"
+          if [ "$LAST_CONCLUSION" != "success" ]; then
+            echo "Running full suite at ${LIVE_SHA} (most recently finished run ${LAST_ID} at ${LAST_UPDATED} concluded ${LAST_CONCLUSION})."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! TESTED_SHA="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${LAST_ID}/jobs?per_page=100" \
+            | jq -r '[.[].jobs[].steps[]?.name | capture("^(?:Tested commit |Skipped \\(verified )(?<sha>[0-9a-fA-F]{40})\\)?$").sha] | last // empty')"; then
+            echo "Unable to query tested SHA of run ${LAST_ID}; running full suite at ${LIVE_SHA}."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$TESTED_SHA" ]; then
+            TESTED_SHA="$LAST_EVENT_SHA"
+          fi
+
+          if [ "$TESTED_SHA" = "$LIVE_SHA" ]; then
+            echo "Skipping scheduled nightly: most recently finished run (${LAST_ID} at ${LAST_UPDATED}) verified ${LIVE_SHA}."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Running full suite at ${TARGET_SHA} (most recently finished run ${LAST_ID} at ${LAST_UPDATED}: sha=${LAST_SHA}, conclusion=${LAST_CONCLUSION})."
+            echo "Running full suite at ${LIVE_SHA} (most recently finished run ${LAST_ID} at ${LAST_UPDATED} verified ${TESTED_SHA})."
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Skipped (verified ${{ steps.check.outputs.head_sha }})
+        if: steps.check.outputs.skip == 'true'
+        run: echo "Verified at ${{ steps.check.outputs.head_sha }}"
 
       - name: Checkout
         if: steps.check.outputs.skip != 'true'
@@ -109,6 +130,10 @@ jobs:
           npm run typecheck
           npm test
           npm run consumer
+
+      - name: Tested commit ${{ steps.check.outputs.head_sha }}
+        if: steps.check.outputs.skip != 'true'
+        run: echo "Full suite passed at ${{ steps.check.outputs.head_sha }}"
 
   report-failure:
     name: report-failure
