@@ -98,7 +98,7 @@ describe("a link in Markdown", () => {
     const { openUrl, store } = show("First[^1].\n\n[^1]: The first note.", "Second[^1].\n\n[^1]: The second note.");
     const blocks = [...document.querySelectorAll(".md")];
     const references = screen.getAllByRole("link", { name: "1" });
-    const backs = screen.getAllByRole("link", { name: "↩" });
+    const backs = screen.getAllByRole("link", { name: "Back to reference 1" });
 
     for (const [i, block] of blocks.entries()) {
       await userEvent.click(references[i]);
@@ -111,8 +111,39 @@ describe("a link in Markdown", () => {
     expect(scrolled).toHaveLength(4);
     expect(new Set(scrolled).size).toBe(4);
 
-    // Footnotes carry no ids: two blocks with the same footnote do not collide.
-    expect(document.querySelectorAll("[id]")).toHaveLength(0);
+    // Footnotes carry no ids, only each block's footnotes heading, its own.
+    expect([...document.querySelectorAll("[id]")].map((e) => e.tagName)).toEqual(["H2", "H2"]);
+    expect(openUrl).not.toHaveBeenCalled();
+    expect(store.get().error).toBeFalsy();
+  });
+
+  it("to a footnote with a non-ASCII label goes there and back in the same block, named and described", async () => {
+    const { openUrl, store } = show("First[^café].\n\n[^café]: The first note.", "Second[^café].\n\n[^café]: The second note.");
+    const blocks = [...document.querySelectorAll(".md")];
+    const references = screen.getAllByRole("link", { name: "1" });
+    const backs = screen.getAllByRole("link", { name: "Back to reference 1" });
+    expect(references).toHaveLength(2);
+    expect(backs).toHaveLength(2);
+
+    for (const [i, block] of blocks.entries()) {
+      await userEvent.click(references[i]);
+      expect(scrolled.at(-1)).toBe(block.querySelector('li[data-fragment-target="user-content-fn-caf%C3%A9"]'));
+      expect(scrolled.at(-1)).toHaveTextContent(i === 0 ? "The first note." : "The second note.");
+      await userEvent.click(backs[i]);
+      expect(scrolled.at(-1)).toBe(references[i]);
+      expect(block).toContainElement(references[i]);
+
+      // The reference is described by its own block's footnotes heading.
+      const label = document.getElementById(references[i].getAttribute("aria-describedby") ?? "");
+      expect(label).toHaveTextContent("Footnotes");
+      expect(block).toContainElement(label);
+    }
+    expect(scrolled).toHaveLength(4);
+    expect(new Set(scrolled).size).toBe(4);
+
+    const ids = [...document.querySelectorAll("[id]")].map((e) => e.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
     expect(openUrl).not.toHaveBeenCalled();
     expect(store.get().error).toBeFalsy();
   });

@@ -1,4 +1,4 @@
-import { memo, type MouseEvent, type ReactNode } from "react";
+import { memo, useId, type MouseEvent, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -24,8 +24,9 @@ export const slug = (text: string) =>
 
 /** Marks each heading with its slug, a repeated one numbered as GitHub numbers it, and moves each
  * `id` (a footnote's and its reference's) to `data-fragment-target`, so a `#fragment` link finds its
- * target within the one Markdown block and two blocks never repeat an `id`. */
-function fragmentTargets() {
+ * target within the one Markdown block and two blocks never repeat an `id`. The footnotes' heading,
+ * which each footnote reference names in `aria-describedby`, takes the block's own `labelId`. */
+function fragmentTargets(labelId: string) {
   return (tree: Node) => {
     const used = new Map<string, number>();
     const visit = (node: Node) => {
@@ -42,7 +43,11 @@ function fragmentTargets() {
       }
       if (node.type === "element" && node.properties?.id !== undefined) {
         const { id, ...rest } = node.properties;
-        node.properties = { ...rest, dataFragmentTarget: String(id) };
+        node.properties = id === "footnote-label" ? { ...rest, id: labelId } : { ...rest, dataFragmentTarget: String(id) };
+      }
+      const described = node.properties?.ariaDescribedBy;
+      if (Array.isArray(described)) {
+        node.properties = { ...node.properties, ariaDescribedBy: described.map((d) => (d === "footnote-label" ? labelId : d)) };
       }
       node.children?.forEach(visit);
     };
@@ -55,15 +60,20 @@ const web = (href: string) => /^https?:\/\//i.test(href);
 /** Scrolls to what a `#fragment` link names, a footnote or a heading, in the link's own Markdown block. */
 function toTarget(e: MouseEvent<HTMLAnchorElement>, href: string) {
   e.preventDefault();
-  let name = href.slice(1);
+  // A footnote's target keeps its percent-encoding (`[^café]`); a heading's slug does not.
+  const raw = href.slice(1);
+  let name = raw;
   try {
-    name = decodeURIComponent(name);
+    name = decodeURIComponent(raw);
   } catch {
     // Not percent-encoded as it should be: the fragment as written.
   }
   const targets = [...(e.currentTarget.closest(".md")?.querySelectorAll("[data-fragment-target], [data-heading-slug]") ?? [])];
   const target =
-    targets.find((t) => t.getAttribute("data-fragment-target") === name) ??
+    targets.find((t) => {
+      const at = t.getAttribute("data-fragment-target");
+      return at === raw || at === name;
+    }) ??
     targets.find((t) => t.getAttribute("data-heading-slug") === name.toLowerCase());
   target?.scrollIntoView?.({ block: "start" });
 }
@@ -72,7 +82,20 @@ function toTarget(e: MouseEvent<HTMLAnchorElement>, href: string) {
  * heading or footnote, and links to anything else (files beside a workflow) are shown as text. */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const store = useStoreHandle();
-  const link = ({ href, children, "data-fragment-target": target }: { href?: string; children?: ReactNode; "data-fragment-target"?: string }) => {
+  const labelId = `${useId()}-footnote-label`;
+  const link = ({
+    href,
+    children,
+    "data-fragment-target": target,
+    "aria-label": label,
+    "aria-describedby": describedBy,
+  }: {
+    href?: string;
+    children?: ReactNode;
+    "data-fragment-target"?: string;
+    "aria-label"?: string;
+    "aria-describedby"?: string;
+  }) => {
     if (href && web(href)) {
       return (
         <a
@@ -88,7 +111,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
     }
     if (href?.startsWith("#")) {
       return (
-        <a href={href} data-fragment-target={target} onClick={(e) => toTarget(e, href)}>
+        <a href={href} data-fragment-target={target} aria-label={label} aria-describedby={describedBy} onClick={(e) => toTarget(e, href)}>
           {children}
         </a>
       );
@@ -102,7 +125,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   };
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[fragmentTargets]} components={{ a: link }}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[fragmentTargets, labelId]]} components={{ a: link }}>
         {text}
       </ReactMarkdown>
     </div>
