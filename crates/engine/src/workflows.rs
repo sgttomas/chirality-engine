@@ -90,26 +90,66 @@ impl crate::session::Inner {
 mod tests {
     use super::*;
 
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn the_library_and_a_projects_own_workflows_are_listed() {
-        let project = std::env::temp_dir().join(format!("chirality-workflows-{}", std::process::id()));
+        let temp = TempDir(std::env::temp_dir().join(format!("chirality-workflows-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&temp.0);
+
+        let project = temp.0.join("project");
         let own = project.join(PROJECT_FOLDER).join("estimate");
         std::fs::create_dir_all(&own).unwrap();
-        std::fs::write(own.join(FILE), "# Estimate\nSteps.\n").unwrap();
+        let own_body = "# Estimate\nSteps.\n";
+        std::fs::write(own.join(FILE), own_body).unwrap();
+
+        let fixture_library = temp.0.join("library");
+        let sample = fixture_library.join("sample");
+        std::fs::create_dir_all(&sample).unwrap();
+        let sample_body = "---\nname: sample-review\ndescription: Check a deliverable before handoff.\n---\n# Sample review\nSteps.\n";
+        std::fs::write(sample.join(FILE), sample_body).unwrap();
+
+        let outside = temp.0.join("outside.md");
+        std::fs::write(&outside, "# Outside\nDo not serve.\n").unwrap();
+
         // A Library edition when `CHIRALITY_TEST_LIBRARY` names one.
         let library = crate::testkit::harness::library();
-        let roots: Vec<PathBuf> = library.iter().cloned().collect();
+        let mut roots = vec![fixture_library.clone()];
+        if let Some(library) = &library {
+            roots.push(library.clone());
+        }
+
         let all = list(&roots, &project);
+
         let local = all.iter().find(|w| w.source == PROJECT_SOURCE).unwrap();
         assert_eq!((local.name.as_str(), local.summary.as_str()), ("estimate", "Estimate"));
+        assert_eq!(pick(&local.id, &roots, &project).unwrap().body, own_body);
+
+        let fixture_source = fixture_library.display().to_string();
+        let fixture = all.iter().find(|w| w.source == fixture_source).unwrap();
+        assert_eq!((fixture.name.as_str(), fixture.summary.as_str()), ("sample-review", "Check a deliverable before handoff."));
+        assert_eq!(pick(&fixture.id, &roots, &project).unwrap().body, sample_body);
+
         if let Some(library) = &library {
-            let review = all.iter().find(|w| w.name == "coordinated-knowledge-work").unwrap();
-            assert!(review.summary.starts_with("Use when related contributions"));
-            assert_eq!(review.source, library.display().to_string());
-            let picked = pick(&review.id, &roots, &project).unwrap();
-            assert!(picked.body.contains("# Coordinated knowledge work"));
+            let library_source = library.display().to_string();
+            let from_library: Vec<&Workflow> = all.iter().filter(|w| w.source == library_source).collect();
+            assert!(!from_library.is_empty());
+            for workflow in &from_library {
+                assert!(!workflow.name.is_empty());
+                assert!(!workflow.summary.is_empty());
+            }
+            let picked = pick(&from_library[0].id, &roots, &project).unwrap();
+            assert!(!picked.body.is_empty());
         }
+
         assert!(pick(&WorkflowId("/etc/passwd".into()), &roots, &project).is_err());
-        std::fs::remove_dir_all(project).unwrap();
+        assert!(pick(&WorkflowId(outside.display().to_string()), &roots, &project).is_err());
+        std::fs::remove_dir_all(&temp.0).unwrap();
     }
 }
