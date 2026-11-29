@@ -65,7 +65,7 @@ fn front_matter(text: &str) -> (Option<String>, Option<String>) {
             break;
         }
         let Some((key, value)) = line.split_once(':') else { continue };
-        let value = value.trim().trim_matches('"').to_string();
+        let value = unquote(value.trim());
         match key {
             "name" if !value.is_empty() => name = Some(value),
             "description" if !value.is_empty() => description = Some(value),
@@ -73,6 +73,18 @@ fn front_matter(text: &str) -> (Option<String>, Option<String>) {
         }
     }
     (name, description)
+}
+
+/// A YAML scalar without one matched pair of outer quotes: `"..."`, or
+/// `'...'` with its doubled `''` read as one `'`.
+fn unquote(value: &str) -> String {
+    if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+        return inner.to_string();
+    }
+    if let Some(inner) = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+        return inner.replace("''", "'");
+    }
+    value.to_string()
 }
 
 fn first_heading(text: &str) -> Option<String> {
@@ -83,6 +95,12 @@ impl crate::session::Inner {
     pub(crate) fn workflows(&self, project: &ProjectId) -> Result<Vec<Workflow>> {
         let project = self.project(project)?;
         Ok(crate::workflows::list(&self.config.workflow_roots, &project.path))
+    }
+
+    /// A workflow's `WORKFLOW.md`, if it is one of the project's workflows.
+    pub(crate) fn read_workflow(&self, project: &ProjectId, workflow: &WorkflowId) -> Result<String> {
+        let project = self.project(project)?;
+        crate::workflows::pick(workflow, &self.config.workflow_roots, &project.path).map(|p| p.body)
     }
 }
 
@@ -149,8 +167,38 @@ mod tests {
             assert!(!picked.body.is_empty());
         }
 
+        if let Some(library) = &library {
+            // Every summary without the quotes around it in its front matter.
+            for w in all.iter().filter(|w| w.source == library.display().to_string()) {
+                let quoted = |q: char| w.summary.len() > 1 && w.summary.starts_with(q) && w.summary.ends_with(q);
+                assert!(!quoted('\'') && !quoted('"'), "{}: {}", w.name, w.summary);
+                if ["domain-source-atomize", "scope-change-packet"].contains(&w.name.as_str()) {
+                    eprintln!("{}: {}", w.name, w.summary);
+                }
+            }
+        }
+
         assert!(pick(&WorkflowId("/etc/passwd".into()), &roots, &project).is_err());
         assert!(pick(&WorkflowId(outside.display().to_string()), &roots, &project).is_err());
         std::fs::remove_dir_all(&temp.0).unwrap();
+    }
+
+    #[test]
+    fn a_description_loses_one_pair_of_outer_quotes() {
+        let summary = |value: &str| front_matter(&format!("---\nname: n\ndescription: {value}\n---\n")).1;
+        assert_eq!(summary("'Bounded intake (workflow: scope-change).'").as_deref(), Some("Bounded intake (workflow: scope-change)."));
+        assert_eq!(summary("\"Check a deliverable.\"").as_deref(), Some("Check a deliverable."));
+        assert_eq!(summary("Check a deliverable.").as_deref(), Some("Check a deliverable."));
+        assert_eq!(summary("'It''s bounded.'").as_deref(), Some("It's bounded."));
+        assert_eq!(summary("\"Say 'this'.\"").as_deref(), Some("Say 'this'."));
+        assert_eq!(summary("'The \"draft\" stage.'").as_deref(), Some("The \"draft\" stage."));
+        // Unmatched or inner quotes stay.
+        assert_eq!(summary("'Half quoted.").as_deref(), Some("'Half quoted."));
+        assert_eq!(summary("Ends with a quote\"").as_deref(), Some("Ends with a quote\""));
+        assert_eq!(summary("\"Mixed.'").as_deref(), Some("\"Mixed.'"));
+        assert_eq!(summary("'").as_deref(), Some("'"));
+        assert_eq!(front_matter("---\nname: 'quoted-name'\n---\n").0.as_deref(), Some("quoted-name"));
+        // Quotes around nothing: no description.
+        assert_eq!(summary("''"), None);
     }
 }

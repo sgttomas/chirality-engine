@@ -58,6 +58,12 @@ export function workflowInUse(view: ThreadView | undefined, workflows: Workflow[
   return undefined;
 }
 
+/** A `WORKFLOW.md` without its leading `---` front matter block, which its name and summary come from. */
+export function withoutFrontMatter(text: string): string {
+  const match = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
+  return match ? text.slice(match[0].length).replace(/^\s*\n/, "") : text;
+}
+
 export interface Change extends FileDiff {
   turn: TurnId;
 }

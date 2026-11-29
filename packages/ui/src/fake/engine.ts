@@ -23,9 +23,10 @@ import type {
   Turn,
   TurnId,
   TurnSettings,
+  WorkflowId,
 } from "../engine/types";
 import { subtreeOf } from "../state/selectors";
-import { files, libraryWorkflows, models, projectWorkflow } from "./fixtures";
+import { files, libraryWorkflows, models, projectWorkflow, workflowText } from "./fixtures";
 import { scriptFor, type Run, type Script } from "./scripts";
 
 /** Names Codex gives subagents. */
@@ -151,6 +152,11 @@ export class FakeEngine implements EngineClient {
     const found = this.snap.projects.find((p) => p.id === project);
     if (!found) return fail({ kind: "notFound", what: `project ${project}` });
     return [...libraryWorkflows, projectWorkflow(found)];
+  }
+  async readWorkflow(project: ProjectId, workflow: WorkflowId) {
+    const found = (await this.workflows(project)).find((w) => w.id === workflow);
+    if (!found) return fail({ kind: "notFound", what: `workflow ${workflow}` });
+    return workflowText(found);
   }
 
   async readThread(thread: ThreadId) {

@@ -13,6 +13,7 @@ commands.allow = [
   "engine:add_project",
   "engine:remove_project",
   "engine:workflows",
+  "engine:read_workflow",
   "engine:read_thread",
   "engine:start_thread",
   "engine:send",

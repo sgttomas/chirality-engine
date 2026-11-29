@@ -1,20 +1,24 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import type { ThreadView, Workflow } from "../engine/types";
-import { changesOf, shortPath, sourceName, workflowInUse, type Change } from "../state/selectors";
+import type { ThreadView, Workflow, WorkflowId } from "../engine/types";
+import { changesOf, shortPath, type Change } from "../state/selectors";
 import { describe, useProjectRoot, useStore, useStoreHandle } from "../state/store";
 import { Markdown } from "./conversation/Markdown";
 import { Diff, DiffStat } from "./Diff";
 import { Icon } from "./Icon";
 import { usePanel, type PanelTab } from "./panel";
+import { shownWorkflow, WorkflowTab } from "./WorkflowTab";
 import "./styles/panel.css";
 
-/** What a side panel tab is given: the selected thread, if it has been read, and its workflows. */
+/** What a side panel tab is given: the selected thread, if it has been read, its workflows, its
+ * changes, and the file and workflow chosen in the panel. */
 export interface PanelView {
   view: ThreadView | undefined;
   workflows: Workflow[] | undefined;
   changes: Change[];
   file: string | null;
+  /** The workflow opened to read, if any. */
+  workflow: WorkflowId | null;
 }
 
 export interface PanelTabSpec {
@@ -27,10 +31,11 @@ export interface PanelTabSpec {
 
 const pathsOf = (changes: Change[]) => [...new Set(changes.map((c) => c.path))];
 
-/** The diff of the thread's changes, the workflow in use, and a preview of a file it changed. */
+/** The diff of the thread's changes, a workflow's instructions (the one opened to read, or the
+ * thread's in use), and a preview of a file it changed. */
 export const standardTabs: PanelTabSpec[] = [
   { tab: "changes", label: "Changes", count: (p) => pathsOf(p.changes).length, render: (p) => <Changes changes={p.changes} file={p.file} /> },
-  { tab: "workflow", label: "Workflow", render: (p) => <WorkflowTab workflow={workflowInUse(p.view, p.workflows)} /> },
+  { tab: "workflow", label: "Workflow", render: (p) => <WorkflowTab workflow={shownWorkflow(p.view, p.workflows, p.workflow)} /> },
   { tab: "preview", label: "Preview", render: (p) => <Preview changes={p.changes} file={p.file} /> },
 ];
 
@@ -39,9 +44,18 @@ export function RightPanel({ tabs = standardTabs }: { tabs?: PanelTabSpec[] }) {
   const control = usePanel();
   const view = useStore((s) => (s.thread ? s.model!.views[s.thread] : undefined));
   const workflows = useStore((s) => (s.project ? s.workflows[s.project] : undefined));
+  const selected = useStore((s) => s.thread ?? s.project);
+  // A workflow opened to read is for the thread it was opened in.
+  const openedIn = useRef(selected);
+  const moved = openedIn.current !== selected;
+  useEffect(() => {
+    if (openedIn.current === selected) return;
+    openedIn.current = selected;
+    control?.showWorkflow(null);
+  }, [selected, control]);
   if (!control) return null;
   const { panel, show, toggle } = control;
-  const shown: PanelView = { view, workflows, changes: changesOf(view), file: panel.file };
+  const shown: PanelView = { view, workflows, changes: changesOf(view), file: panel.file, workflow: moved ? null : panel.workflow };
   const current = tabs.find((t) => t.tab === panel.tab) ?? tabs[0];
   return (
     <aside className="panel" aria-label="Side panel">
@@ -94,18 +108,6 @@ function Changes({ changes, file }: { changes: Change[]; file: string | null }) 
           <Diff diff={c.diff} />
         </section>
       ))}
-    </div>
-  );
-}
-
-function WorkflowTab({ workflow }: { workflow: ReturnType<typeof workflowInUse> }) {
-  if (!workflow) return <p className="panel-empty">No workflow in this thread</p>;
-  return (
-    <div className="panel-workflow">
-      <div className="panel-workflow-source">{sourceName(workflow.source)}</div>
-      <h2>{workflow.name}</h2>
-      <p>{workflow.summary}</p>
-      <div className="mono faint panel-workflow-path">{workflow.path}</div>
     </div>
   );
 }

@@ -1113,6 +1113,9 @@
       "type": "thread"
     }
   ],
+  "instructions": {
+    "/work/run/project/.chirality/workflows/survey/WORKFLOW.md": "---\nname: survey\ndescription: Survey the site.\n---\n# Survey\nMeasure, then record.\n"
+  },
   "reads": [
     {
       "afterEvents": 46,

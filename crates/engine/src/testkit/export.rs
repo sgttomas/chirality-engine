@@ -1,7 +1,8 @@
 //! What the engine produces from recorded transcripts, written as JSON for the
 //! interface package's tests (`packages/ui`): the snapshot before, every event, the snapshot
 //! after, each thread view the scenario read with the number of events
-//! before it, and the workflows the engine finds in the scenario's project. `interface_data` checks the committed files still match;
+//! before it, the workflows the engine finds in the scenario's project, and each one's
+//! instructions as the engine reads them. `interface_data` checks the committed files still match;
 //! `CHIRALITY_EXPORT=1` writes them again.
 
 use std::path::PathBuf;
@@ -118,12 +119,16 @@ async fn capture(name: &str) -> Value {
     // Project ids are derived from the run's folder; name them by position instead.
     let projects: Vec<String> = after.projects.iter().map(|p| p.id.0.clone()).collect();
     let mut workflows = Vec::new();
+    let mut instructions = serde_json::Map::new();
     for project in &after.projects {
         // The project's own, not a Library edition a run may name.
-        workflows.extend(ctx.engine.workflows(&project.id).await.unwrap().into_iter().filter(|w| w.source == "project"));
+        for workflow in ctx.engine.workflows(&project.id).await.unwrap().into_iter().filter(|w| w.source == "project") {
+            instructions.insert(workflow.id.0.clone(), json!(ctx.engine.read_workflow(&project.id, &workflow.id).await.unwrap()));
+            workflows.push(workflow);
+        }
     }
     ctx.finish(name).await;
-    let data = json!({ "before": before, "events": events, "after": after, "reads": reads, "workflows": workflows });
+    let data = json!({ "before": before, "events": events, "after": after, "reads": reads, "workflows": workflows, "instructions": instructions });
     // The run's temporary folder becomes a fixed one, so the files are stable.
     let mut text = serde_json::to_string(&data).unwrap().replace(&root, "/work/run");
     for (i, id) in projects.iter().enumerate() {

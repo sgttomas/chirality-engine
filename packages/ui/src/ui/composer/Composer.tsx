@@ -7,6 +7,7 @@ import { remember, remembered, resolveSettings } from "../../state/settings";
 import { useProjectRoot, useStore, useStoreHandle } from "../../state/store";
 import { SubagentControls } from "../Subagents";
 import { Icon } from "../Icon";
+import { usePanel } from "../panel";
 import { Approval } from "./Approval";
 import { Controls } from "./Controls";
 import { mentionFrom, mentionGroups, MentionMenu, typedMention, type Mention } from "./Mentions";
@@ -38,6 +39,7 @@ function ThreadComposer() {
   const workflows = useStore((s) => s.workflows[project]) ?? [];
   const running = isRunning(view);
   const root = useProjectRoot();
+  const panel = usePanel();
   // The draft lives in the store, with its thread (or the project's new thread).
   const key = draftKey(thread, project);
   const { text, attachments, threads: mentioned, workflow, keep } = useStore((s) => s.drafts[key] ?? emptyDraft);
@@ -159,7 +161,15 @@ function ThreadComposer() {
           <div className="chips composer-chips">
             {workflow && (
               <span className="chip chip--workflow">
-                <Icon name="book" /> {workflow.name}
+                {panel ? (
+                  <button className="chip-label" aria-label={`Read ${workflow.name}`} onClick={() => panel.showWorkflow(workflow.id)}>
+                    <Icon name="book" /> {workflow.name}
+                  </button>
+                ) : (
+                  <>
+                    <Icon name="book" /> {workflow.name}
+                  </>
+                )}
                 <button className="chip-pin" aria-label="Keep attached" title="Keep attached" aria-pressed={keep} onClick={() => select(workflow, !keep)}>
                   <Icon name="pin" />
                 </button>
@@ -214,7 +224,7 @@ function ThreadComposer() {
           <button className="quiet" aria-label="Mention a thread" title="Mention a thread" onMouseDown={(e) => e.preventDefault()} onClick={startMention}>
             <Icon name="at" />
           </button>
-          <WorkflowPicker workflows={workflows} picked={workflow} onPick={(w) => select(w, keep)} />
+          <WorkflowPicker workflows={workflows} picked={workflow} onPick={(w) => select(w, keep)} onOpen={() => void store.refreshWorkflows(project)} />
           <Controls models={models} settings={settings} onChange={choose} />
           <span className="composer-spacer" />
           {running && text.trim() === "" ? (

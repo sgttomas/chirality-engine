@@ -1203,6 +1203,7 @@
       "type": "thread"
     }
   ],
+  "instructions": {},
   "reads": [
     {
       "afterEvents": 45,

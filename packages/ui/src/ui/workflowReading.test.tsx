@@ -1,0 +1,151 @@
+// Reading a workflow's instructions, keeping the picker's list current, and telling same-name
+// workflows apart, over the workflow the real engine found and read (the workflow_turn recording).
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Workflow } from "../engine/types";
+import { mount, settle } from "../testing/render";
+import { engineData, ReplayTransport, type EngineData } from "../testing/replay";
+import { Composer } from "./composer/Composer";
+import { StandardLayout } from "./StandardLayout";
+
+const recorded = engineData("workflow_turn");
+const own = recorded.workflows[0];
+const library = "/library/library-v3.6.0/workflows";
+const libraryEstimate: Workflow = { ...own, id: `${library}/estimate/WORKFLOW.md`, summary: "The Library's estimate.", source: library, path: `${library}/estimate/WORKFLOW.md` };
+const libraryText = "---\nname: estimate\ndescription: 'The Library''s estimate.'\n---\n# Library estimate\nPrice each package.\n";
+
+function recording(patch: Partial<EngineData> = {}) {
+  return new ReplayTransport({ ...engineData("workflow_turn"), ...patch }, (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+}
+
+/** The recording's project, before its thread starts, in the standard layout (or `ui`). */
+async function inNewThread(engine = recording(), ui?: React.ReactNode) {
+  const mounted = await mount(engine.client, ui);
+  await act(async () => void engine.play((e) => e.type === "projects"));
+  await act(async () => mounted.store.selectProject(mounted.store.get().model!.snapshot.projects[0].id));
+  await settle();
+  return { engine, ...mounted };
+}
+
+const openPicker = async () => {
+  await userEvent.click(screen.getByRole("button", { name: /Workflow/ }));
+  await settle();
+  return screen.getByRole("group", { name: "Workflow" });
+};
+const panel = () => screen.getByRole("complementary", { name: "Side panel" });
+
+let errors: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  localStorage.clear();
+  errors = vi.spyOn(console, "error");
+});
+afterEach(() => {
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
+});
+
+describe("a workflow's instructions", () => {
+  it("are read from the picker in the Workflow tab, before the workflow is picked", async () => {
+    await inNewThread();
+    const menu = await openPicker();
+    await userEvent.click(within(menu).getByRole("button", { name: "Read estimate (Project)" }));
+    await settle();
+    expect(screen.getByRole("tab", { name: "Workflow" })).toHaveAttribute("aria-selected", "true");
+    expect(within(panel()).getByRole("heading", { name: "estimate", level: 2 })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { name: "Estimate", level: 1 })).toBeInTheDocument();
+    expect(within(panel()).getByText("List the parts, then cost each.")).toBeInTheDocument();
+    // Its front matter is the name and summary above it, not repeated as text.
+    expect(panel().textContent).not.toContain("description:");
+    expect(panel().textContent).not.toContain("---");
+    expect(screen.queryByLabelText(`Remove ${own.name}`)).not.toBeInTheDocument();
+
+    // Picking it still works.
+    await userEvent.click(within(menu).getByRole("button", { name: /^estimate/ }));
+    expect(screen.getByLabelText(`Remove ${own.name}`)).toBeInTheDocument();
+  });
+
+  it("are the thread's workflow in use in the Workflow tab", async () => {
+    const engine = recording();
+    const { store } = await mount(engine.client, <StandardLayout panel="workflow" />);
+    await act(async () => void engine.play());
+    await act(() => store.selectThread(store.get().model!.snapshot.threads[0].id));
+    await settle();
+    expect(within(panel()).getByRole("heading", { name: "estimate", level: 2 })).toBeInTheDocument();
+    expect(within(panel()).getByText("List the parts, then cost each.")).toBeInTheDocument();
+  });
+
+  it("open from the picked workflow's chip", async () => {
+    await inNewThread();
+    await userEvent.click(within(await openPicker()).getByRole("button", { name: /^estimate/ }));
+    expect(screen.queryByRole("complementary", { name: "Side panel" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Read estimate" }));
+    await settle();
+    expect(within(panel()).getByText("List the parts, then cost each.")).toBeInTheDocument();
+  });
+
+  it("say what went wrong when the engine refuses to read them", async () => {
+    const engine = recording();
+    engine.refuse.set("read_workflow", { kind: "notFound", what: `workflow ${own.id}` });
+    await inNewThread(engine);
+    await userEvent.click(within(await openPicker()).getByRole("button", { name: "Read estimate (Project)" }));
+    await settle();
+    expect(within(panel()).getByText(`Not found: workflow ${own.id}`)).toBeInTheDocument();
+  });
+
+  it("are not offered without a side panel", async () => {
+    await inNewThread(recording(), <Composer />);
+    const menu = await openPicker();
+    expect(within(menu).getByRole("button", { name: /^estimate/ })).toBeInTheDocument();
+    expect(within(menu).queryByRole("button", { name: /^Read/ })).not.toBeInTheDocument();
+  });
+
+  it("go back to the thread's workflow in use when another thread is selected", async () => {
+    const engine = recording({ workflows: [own, libraryEstimate], instructions: { ...recorded.instructions, [libraryEstimate.id]: libraryText } });
+    const { store } = await mount(engine.client);
+    await act(async () => void engine.play());
+    const project = store.get().model!.snapshot.projects[0].id;
+    await act(async () => store.selectProject(project));
+    await settle();
+    await userEvent.click(within(await openPicker()).getByRole("button", { name: /^Read estimate \(library-v3/ }));
+    await settle();
+    expect(within(panel()).getByText("Price each package.")).toBeInTheDocument();
+    await act(() => store.selectThread(store.get().model!.snapshot.threads[0].id));
+    await settle();
+    expect(within(panel()).getByText("List the parts, then cost each.")).toBeInTheDocument();
+  });
+});
+
+describe("the picker's list", () => {
+  it("is read again when the picker opens: a workflow added since shows", async () => {
+    const { engine } = await inNewThread();
+    expect(within(await openPicker()).queryByRole("button", { name: /^survey/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Workflow/ }));
+    engine.data.workflows.push({ ...own, id: own.id.replace("estimate", "survey"), name: "survey", summary: "Survey the site." });
+    expect(within(await openPicker()).getByRole("button", { name: /^survey/ })).toBeInTheDocument();
+  });
+
+  it("tells same-name workflows apart by their source, each read on its own", async () => {
+    const engine = recording({ workflows: [libraryEstimate, own], instructions: { ...recorded.instructions, [libraryEstimate.id]: libraryText } });
+    await inNewThread(engine);
+    const menu = await openPicker();
+    const rows = [...menu.querySelectorAll(".dropdown-row")];
+    expect(rows.map((r) => r.querySelector(".dropdown-label")!.textContent)).toEqual(["estimatelibrary-v3.6.0", "estimateProject"]);
+    expect(rows.map((r) => r.querySelector(".dropdown-detail")!.textContent)).toEqual(["The Library's estimate.", "Estimate the work."]);
+    expect(rows[1].querySelector(".workflow-source--project")).not.toBeNull();
+    expect(rows[0].querySelector(".workflow-source--project")).toBeNull();
+
+    await userEvent.click(within(menu).getByRole("button", { name: "Read estimate (library-v3.6.0)" }));
+    await settle();
+    expect(within(panel()).getByText("Price each package.")).toBeInTheDocument();
+    await userEvent.click(within(menu).getByRole("button", { name: "Read estimate (Project)" }));
+    await settle();
+    expect(within(panel()).getByText("List the parts, then cost each.")).toBeInTheDocument();
+
+    // The project's, picked: the one sent.
+    await userEvent.click(within(rows[1] as HTMLElement).getByRole("button", { name: /^estimate/ }));
+    const picked = (await openPicker()).querySelectorAll(".dropdown-row .menu-item");
+    expect([...picked].map((b) => b.getAttribute("aria-current"))).toEqual([null, "true"]);
+  });
+});

@@ -47,9 +47,12 @@
 
 :where(.chirality) .panel-workflow { padding: 20px 20px; display: grid; gap: 6px; }
 :where(.chirality) .panel-workflow-source { color: var(--ink-faint); font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
-:where(.chirality) .panel-workflow h2 { margin: 0; font: 600 17px/1.3 var(--font-display); }
-:where(.chirality) .panel-workflow p { margin: 0; color: var(--ink-soft); line-height: 1.55; }
+:where(.chirality) .panel-workflow > h2 { margin: 0; font: 600 17px/1.3 var(--font-display); }
+:where(.chirality) .panel-workflow > p { margin: 0; color: var(--ink-soft); line-height: 1.55; }
+:where(.chirality) .panel-workflow-source.is-project { color: var(--accent-ink); }
 :where(.chirality) .panel-workflow-path { font-size: 11px; overflow-wrap: anywhere; margin-top: 6px; }
+:where(.chirality) .panel-workflow .md { margin-top: 12px; padding: 18px 22px; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); font-size: 13px; line-height: 1.6; }
+:where(.chirality) .panel-workflow > p.panel-workflow-error { margin-top: 12px; color: var(--ink-faint); font-size: 12.5px; }
 
 :where(.chirality) .panel-preview { padding: 14px 20px 24px; display: grid; gap: 10px; align-content: start; }
 :where(.chirality) .panel-preview-pick { display: flex; flex-wrap: wrap; gap: 4px; }

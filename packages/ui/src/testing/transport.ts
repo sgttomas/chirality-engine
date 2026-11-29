@@ -2,7 +2,7 @@
 // transcripts (crates/engine/src/testkit/export.rs) to the real client.
 import { createEngineClient, type EngineClient, type Transport } from "../engine/client";
 import { engineEvent, type EngineCommand } from "../engine/commands";
-import type { Answer, EngineError, Event, Numbered, Snapshot, ThreadView, Workflow } from "../engine/types";
+import type { Answer, EngineError, Event, Numbered, Snapshot, ThreadView, Workflow, WorkflowId } from "../engine/types";
 import { threadOf } from "../state/reduce";
 
 export interface EngineData {
@@ -13,6 +13,8 @@ export interface EngineData {
   reads: { afterEvents: number; view: ThreadView }[];
   /** The workflows the engine found in the scenario's project. */
   workflows: Workflow[];
+  /** Each of those workflows' instructions, as the engine read them, by id. */
+  instructions: Record<WorkflowId, string>;
 }
 
 const notRecorded = { kind: "invalid", message: "not in the recording" };
@@ -78,6 +80,11 @@ export class ReplayTransport implements Transport {
         return null;
       case "workflows":
         return structuredClone(this.data.workflows);
+      case "read_workflow": {
+        const text = this.data.instructions[args.workflow as WorkflowId];
+        if (text === undefined) throw { kind: "notFound", what: `workflow ${args.workflow as string}` };
+        return text;
+      }
       case "read_file":
         this.reads.push(args.path as string);
         return "hello\n";

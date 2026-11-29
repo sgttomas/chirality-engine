@@ -50,6 +50,10 @@ export const projectWorkflow = (project: Project): Workflow => ({
   path: `${project.path}/.chirality/workflows/cost-review/WORKFLOW.md`,
 });
 
+/** A workflow's `WORKFLOW.md`. */
+export const workflowText = (w: Workflow) =>
+  `---\nname: ${w.name}\ndescription: ${w.summary}\n---\n# ${w.name}\n\n${w.summary}\n\n## Steps\n\n1. Read the brief and what the project holds.\n2. Work through each part with the person.\n3. Record what was decided, and why.\n`;
+
 export const files = [
   "README.md",
   "AGENTS.md",
