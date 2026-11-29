@@ -2,7 +2,7 @@
 // Repository safety scan for chirality-engine (Node 24, zero dependencies).
 // Checks tracked files for:
 //   1. Merge conflict markers
-//   2. Forbidden files (private keys, credentials, .env, .codex, session logs, binaries)
+//   2. Forbidden files and secrets (private keys, tokens, .env, .codex, session logs, binaries)
 //   3. Core-layering invariant in crates/engine/src/
 
 import { execFileSync } from 'node:child_process';
@@ -13,6 +13,11 @@ const CONFLICT_START = '<'.repeat(7) + ' ';
 const CONFLICT_SEP = '='.repeat(7);
 const CONFLICT_END = '>'.repeat(7) + ' ';
 const PRIVATE_KEY_RE = new RegExp('-----BEGIN ' + '(?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----');
+const TOKEN_PATTERNS = [
+  { name: 'GitHub token', re: new RegExp('\\b' + '(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\\b') },
+  { name: 'OpenAI API key', re: new RegExp('\\b' + 'sk-(?:proj-)?[A-Za-z0-9_-]{32,}\\b') },
+  { name: 'AWS access key', re: new RegExp('\\b' + 'AKIA[0-9A-Z]{16}\\b') },
+];
 
 const FORBIDDEN_PATH_PATTERNS = [
   {
@@ -60,9 +65,7 @@ function isBinaryBuffer(buf) {
 
 function isExecutableBinary(buf) {
   if (buf.length < 4 || !isBinaryBuffer(buf)) return false;
-  // ELF
   if (buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) return true;
-  // Mach-O (32/64-bit, big/little endian, universal fat)
   const magic = buf.readUInt32BE(0);
   if (
     magic === 0xfeedface ||
@@ -74,9 +77,12 @@ function isExecutableBinary(buf) {
   ) {
     return true;
   }
-  // Windows PE (MZ header in a binary file)
   if (buf[0] === 0x4d && buf[1] === 0x5a) return true;
   return false;
+}
+
+function preserveNewlines(slice) {
+  return slice.replace(/[^\n]/g, ' ');
 }
 
 function matchRawStringStart(source, i) {
@@ -89,7 +95,6 @@ function matchRawStringStart(source, i) {
   } else {
     return null;
   }
-  // Ensure the preceding character is not an identifier char
   if (i > 0 && /[A-Za-z0-9_]/.test(source[i - 1])) {
     return null;
   }
@@ -103,29 +108,35 @@ function matchRawStringStart(source, i) {
 }
 
 function matchCharLiteralLength(source, i) {
-  if (source[i] !== "'") return 0;
-  // Escaped char literal: '\'', '\\', '\n', '\x7f', '\u{1234}'
-  if (source[i + 1] === '\\') {
-    let j = i + 2;
-    while (j < source.length && source[j] !== "'" && source[j] !== '\n') {
-      j += 1;
+  // Matches 'x', '\'', '\\', '\n', '\x7f', '\u{1234}' (and byte char b'...')
+  let start = i;
+  if (source[start] === 'b' && source[start + 1] === "'" && (start === 0 || !/[A-Za-z0-9_]/.test(source[start - 1]))) {
+    start += 1;
+  }
+  if (source[start] !== "'") return 0;
+  if (source[start + 1] === '\\') {
+    // Skip the backslash AND the escaped character (handles '\'' and '\\')
+    let j = start + 3;
+    if (source[start + 2] === 'x' || source[start + 2] === 'u') {
+      while (j < source.length && source[j] !== "'" && source[j] !== '\n') {
+        j += 1;
+      }
     }
     if (source[j] === "'") return j - i + 1;
     return 0;
   }
-  // Single non-quote, non-newline char literal: '"', '/', 'a'
   if (
-    i + 2 < source.length &&
-    source[i + 1] !== "'" &&
-    source[i + 1] !== '\n' &&
-    source[i + 2] === "'"
+    start + 2 < source.length &&
+    source[start + 1] !== "'" &&
+    source[start + 1] !== '\n' &&
+    source[start + 2] === "'"
   ) {
-    return 3;
+    return start + 3 - i;
   }
   return 0;
 }
 
-function stripRustComments(source) {
+function stripRustCommentsAndStrings(source) {
   let out = '';
   let i = 0;
   let blockDepth = 0;
@@ -158,23 +169,29 @@ function stripRustComments(source) {
       continue;
     }
 
-    // Raw string literal
+    // Raw string literal (replace content with spaces preserving newlines)
     const raw = matchRawStringStart(source, i);
     if (raw) {
       const closing = '"' + '#'.repeat(raw.hashes);
       const end = source.indexOf(closing, raw.contentStart);
       if (end === -1) {
-        out += source.slice(i);
+        out += preserveNewlines(source.slice(i));
         break;
       }
-      out += source.slice(i, end + closing.length);
+      out += '""' + preserveNewlines(source.slice(i, end + closing.length));
       i = end + closing.length;
       continue;
     }
 
-    // Standard string literal
-    if (source[i] === '"') {
-      let j = i + 1;
+    // Standard / byte / C string literal
+    if (
+      source[i] === '"' ||
+      ((source[i] === 'b' || source[i] === 'c') &&
+        source[i + 1] === '"' &&
+        (i === 0 || !/[A-Za-z0-9_]/.test(source[i - 1])))
+    ) {
+      const quoteStart = source[i] === '"' ? i : i + 1;
+      let j = quoteStart + 1;
       while (j < source.length) {
         if (source[j] === '\\' && j + 1 < source.length) {
           j += 2;
@@ -186,15 +203,15 @@ function stripRustComments(source) {
         }
         j += 1;
       }
-      out += source.slice(i, j);
+      out += '""' + preserveNewlines(source.slice(i, j));
       i = j;
       continue;
     }
 
-    // Char / byte literal (avoids misreading '"' as starting a string, without catching lifetimes)
+    // Char / byte literal
     const charLen = matchCharLiteralLength(source, i);
     if (charLen > 0) {
-      out += source.slice(i, i + charLen);
+      out += "''";
       i += charLen;
       continue;
     }
@@ -204,6 +221,40 @@ function stripRustComments(source) {
   }
 
   return out;
+}
+
+function lineNumberAt(text, index) {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) {
+    if (text[i] === '\n') line += 1;
+  }
+  return line;
+}
+
+function findCoreLayeringViolations(file, text) {
+  const code = stripRustCommentsAndStrings(text);
+  const found = [];
+  const patterns = [
+    {
+      label: 'references crate::assignment',
+      re: /(?<![A-Za-z0-9_])crate\s*::\s*assignment(?![A-Za-z0-9_])/g,
+    },
+    {
+      label: 'imports assignment from crate::{...}',
+      re: /(?<![A-Za-z0-9_])crate\s*::\s*\{[^}]*(?<![A-Za-z0-9_])assignment(?![A-Za-z0-9_])[^}]*\}/g,
+    },
+    {
+      label: 'references assignment::',
+      re: /(?<![A-Za-z0-9_])assignment\s*::/g,
+    },
+  ];
+  for (const { label, re } of patterns) {
+    let m;
+    while ((m = re.exec(code)) !== null) {
+      found.push(`${file}:${lineNumberAt(code, m.index)}: core module ${label}`);
+    }
+  }
+  return found;
 }
 
 function isCoreEngineModule(file) {
@@ -248,33 +299,31 @@ function main() {
 
     const text = buf.toString('utf8');
     const lines = text.split('\n');
+    let inConflict = false;
     for (let idx = 0; idx < lines.length; idx += 1) {
       const line = lines[idx].replace(/\r$/, '');
-      if (
-        line.startsWith(CONFLICT_START) ||
-        line === CONFLICT_SEP ||
-        line.startsWith(CONFLICT_END)
-      ) {
+      if (line.startsWith(CONFLICT_START)) {
+        inConflict = true;
+        violations.push(`${file}:${idx + 1}: merge conflict marker`);
+      } else if (inConflict && line === CONFLICT_SEP) {
+        violations.push(`${file}:${idx + 1}: merge conflict marker`);
+      } else if (line.startsWith(CONFLICT_END)) {
+        inConflict = false;
         violations.push(`${file}:${idx + 1}: merge conflict marker`);
       }
       if (PRIVATE_KEY_RE.test(line)) {
         violations.push(`${file}:${idx + 1}: committed private key header`);
       }
+      for (const { name, re } of TOKEN_PATTERNS) {
+        if (re.test(line)) {
+          violations.push(`${file}:${idx + 1}: committed ${name}`);
+        }
+      }
     }
 
     if (isCoreEngineModule(file)) {
       coreModulesChecked += 1;
-      const code = stripRustComments(text);
-      const codeLines = code.split('\n');
-      for (let idx = 0; idx < codeLines.length; idx += 1) {
-        const line = codeLines[idx];
-        if (line.includes('crate::assignment')) {
-          violations.push(`${file}:${idx + 1}: core module references crate::assignment`);
-        }
-        if (line.includes('assignment::')) {
-          violations.push(`${file}:${idx + 1}: core module references assignment::`);
-        }
-      }
+      violations.push(...findCoreLayeringViolations(file, text));
     }
   }
 

@@ -2,13 +2,13 @@ name: checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: checks-${{ github.event.pull_request.number || github.run_id }}
@@ -19,10 +19,13 @@ jobs:
     name: harness
     runs-on: macos-15
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Classify change
         id: classify
@@ -60,7 +63,7 @@ jobs:
             set_route code "event ${GITHUB_EVENT_NAME} runs code checks"
           fi
 
-          CHANGED_FILES="$(git -c core.quotePath=false diff --name-only "$DIFF_RANGE")"
+          CHANGED_FILES="$(git -c core.quotePath=false diff --no-renames --name-only "$DIFF_RANGE")"
           if [ -z "$CHANGED_FILES" ]; then
             set_route code "no changed files detected"
           fi
@@ -68,7 +71,7 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
-              docs/*) ;;
+              docs/*.md) ;;
               */*) set_route code "non-doc file: $file" ;;
               *.md|LICENSE*) ;;
               *) set_route code "non-doc file: $file" ;;
@@ -118,8 +121,17 @@ jobs:
           npm ci
           npm run typecheck
 
-      - name: Report failure on main
-        if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+  report-main-failure:
+    name: report-main-failure
+    needs: harness
+    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open or update main failure issue
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -127,6 +139,7 @@ jobs:
           set -euo pipefail
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           SHORT_SHA="${GITHUB_SHA:0:7}"
+          PREFIX="Main failure: checks (harness)"
           BODY="$(printf 'Workflow **checks** (`harness`) failed on `main`.\n\n- Commit: `%s`\n- Run: %s\n' "$GITHUB_SHA" "$RUN_URL")"
 
           gh label create nightly \
@@ -135,13 +148,14 @@ jobs:
             --color "d93f0b" \
             --force >/dev/null
 
-          OPEN_ISSUE="$(gh issue list --repo "$GITHUB_REPOSITORY" --label nightly --state open --limit 1 --json number --jq '.[0].number // empty')"
+          OPEN_ISSUE="$(gh issue list --repo "$GITHUB_REPOSITORY" --label nightly --state open --limit 50 --json number,title \
+            | jq -r --arg p "$PREFIX" '[.[] | select(.title | startswith($p))] | .[0].number // empty')"
           if [ -n "$OPEN_ISSUE" ]; then
             gh issue comment "$OPEN_ISSUE" --repo "$GITHUB_REPOSITORY" --body "$BODY"
           else
             gh issue create \
               --repo "$GITHUB_REPOSITORY" \
               --label nightly \
-              --title "Main failure: checks (harness) at ${SHORT_SHA}" \
+              --title "${PREFIX} at ${SHORT_SHA}" \
               --body "$BODY"
           fi
