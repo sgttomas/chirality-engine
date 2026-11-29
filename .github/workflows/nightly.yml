@@ -1,0 +1,181 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    name: nightly
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      head_sha: ${{ steps.check.outputs.head_sha }}
+    steps:
+      - name: Check whether scheduled run can skip
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ "$GITHUB_EVENT_NAME" != "schedule" ]; then
+            echo "head_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "Manual dispatch (${GITHUB_EVENT_NAME}) at ${GITHUB_SHA}; running full suite."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! LIVE_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null)" || ! [[ "$LIVE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "Unable to resolve live refs/heads/main SHA; falling back to ${GITHUB_SHA} and running full suite (never skip on lookup failure)."
+            echo "head_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "head_sha=${LIVE_SHA}" >> "$GITHUB_OUTPUT"
+
+          if ! LATEST="$(gh api --paginate --slurp \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=100" \
+            | jq -r --argjson cur "${GITHUB_RUN_ID}" '[.[].workflow_runs[] | select(.id != $cur)] | sort_by(.updated_at, .id) | last // empty | "\(.head_sha) \(.conclusion) \(.updated_at) \(.id)"')"; then
+            echo "Unable to query prior nightly runs; running full suite at ${LIVE_SHA}."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$LATEST" ]; then
+            echo "No prior completed nightly runs on main; running full suite at ${LIVE_SHA}."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          read -r LAST_EVENT_SHA LAST_CONCLUSION LAST_UPDATED LAST_ID <<< "$LATEST"
+          if [ "$LAST_CONCLUSION" != "success" ]; then
+            echo "Running full suite at ${LIVE_SHA} (most recently finished run ${LAST_ID} at ${LAST_UPDATED} concluded ${LAST_CONCLUSION})."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! TESTED_SHA="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${LAST_ID}/jobs?per_page=100" \
+            | jq -r '[.[].jobs[].steps[]? | select(.conclusion == "success") | .name | capture("^(?:Tested commit |Skipped \\(verified )(?<sha>[0-9a-fA-F]{40})\\)?$").sha] | last // empty')"; then
+            echo "Unable to query tested SHA of run ${LAST_ID}; running full suite at ${LIVE_SHA}."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$TESTED_SHA" ] && [ "$TESTED_SHA" = "$LIVE_SHA" ]; then
+            echo "Skipping scheduled nightly: most recently finished run (${LAST_ID} at ${LAST_UPDATED}) verified ${LIVE_SHA}."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Running full suite at ${LIVE_SHA} (most recently finished run ${LAST_ID} at ${LAST_UPDATED} verified ${TESTED_SHA:-none})."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skipped (verified ${{ steps.check.outputs.head_sha }})
+        if: steps.check.outputs.skip == 'true'
+        run: echo "Verified at ${{ steps.check.outputs.head_sha }}"
+
+      - name: Checkout
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.check.outputs.head_sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: packages/ui/package-lock.json
+
+      - name: Cache Cargo
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-nightly-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-nightly-
+
+      - name: Rust tests
+        if: steps.check.outputs.skip != 'true'
+        run: cargo test --workspace --locked
+
+      - name: UI checks
+        if: steps.check.outputs.skip != 'true'
+        working-directory: packages/ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run consumer
+
+      - name: Tested commit ${{ steps.check.outputs.head_sha }}
+        if: steps.check.outputs.skip != 'true'
+        run: echo "Full suite passed at ${{ steps.check.outputs.head_sha }}"
+
+  report-failure:
+    name: report-failure
+    needs: nightly
+    if: failure() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open or update nightly failure issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_SHA: ${{ needs.nightly.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          SHA="${TARGET_SHA:-$GITHUB_SHA}"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          SHORT_SHA="${SHA:0:7}"
+          PREFIX="Nightly failure: nightly"
+          BODY="$(printf 'Workflow **nightly** failed on `main`.\n\n- Commit: `%s`\n- Run: %s\n' "$SHA" "$RUN_URL")"
+
+          gh label create nightly \
+            --repo "$GITHUB_REPOSITORY" \
+            --description "Main branch or nightly check failure" \
+            --color "d93f0b" \
+            --force >/dev/null
+
+          OPEN_ISSUE="$(gh issue list --repo "$GITHUB_REPOSITORY" --label nightly --state open --limit 50 --json number,title \
+            | jq -r --arg p "$PREFIX" '[.[] | select(.title | startswith($p))] | .[0].number // empty')"
+          if [ -n "$OPEN_ISSUE" ]; then
+            gh issue comment "$OPEN_ISSUE" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+          else
+            CLOSED_ISSUE="$(gh issue list --repo "$GITHUB_REPOSITORY" --label nightly --state closed --limit 50 --json number,title \
+              | jq -r --arg t "${PREFIX} at ${SHORT_SHA}" '[.[] | select(.title == $t)] | .[0].number // empty')"
+            if [ -n "$CLOSED_ISSUE" ]; then
+              gh issue reopen "$CLOSED_ISSUE" --repo "$GITHUB_REPOSITORY"
+              gh issue comment "$CLOSED_ISSUE" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+            else
+              gh issue create \
+                --repo "$GITHUB_REPOSITORY" \
+                --label nightly \
+                --title "${PREFIX} at ${SHORT_SHA}" \
+                --body "$BODY"
+            fi
+          fi
