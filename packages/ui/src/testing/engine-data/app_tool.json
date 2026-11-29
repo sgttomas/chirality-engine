@@ -705,6 +705,7 @@
       "type": "turnEnded"
     }
   ],
+  "instructions": {},
   "reads": [
     {
       "afterEvents": 13,

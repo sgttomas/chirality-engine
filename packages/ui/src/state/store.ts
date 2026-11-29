@@ -47,6 +47,8 @@ export class Store {
    * read): applied when a view is read. */
   private early = new Map<ThreadId, Numbered[]>();
   private provisional = new Set<ThreadId>();
+  /** Each project's read of its workflows under way. */
+  private workflowReads = new Map<ProjectId, Promise<void>>();
 
   constructor(
     readonly engine: EngineClient,
@@ -82,6 +84,7 @@ export class Store {
     this.latestRead.clear();
     this.early.clear();
     this.provisional.clear();
+    this.workflowReads.clear();
   }
 
   private async follow(generation: number) {
@@ -273,12 +276,12 @@ export class Store {
 
   selectProject(project: ProjectId) {
     this.set({ project, thread: null });
-    void this.loadWorkflows(project);
+    void this.refreshWorkflows(project);
   }
   async selectThread(thread: ThreadId) {
     const summary = this.state.model?.snapshot.threads.find((t) => t.id === thread);
     this.set({ thread, project: summary?.project ?? this.state.project });
-    if (summary) void this.loadWorkflows(summary.project);
+    if (summary) void this.refreshWorkflows(summary.project);
     if (!this.state.model?.views[thread]) await this.reload(thread);
     if (summary?.unread) this.markRead(thread);
   }
@@ -329,10 +332,38 @@ export class Store {
       this.early.delete(thread);
     }
   }
+  /** The project's workflows, read once; `refreshWorkflows` reads them again. */
   async loadWorkflows(project: ProjectId) {
     if (this.state.workflows[project]) return;
-    const list = await this.attempt(() => this.engine.workflows(project));
-    if (list) this.set({ workflows: { ...this.state.workflows, [project]: list } });
+    await this.refreshWorkflows(project);
+  }
+  /** Reads the project's workflows again, so ones added or removed since show; the list read
+   * before stays until then. Asked again while a read is under way, that read is the answer. */
+  refreshWorkflows(project: ProjectId): Promise<void> {
+    const reading = this.workflowReads.get(project);
+    if (reading) return reading;
+    const generation = this.generation;
+    // A read that ends after a dispose (or a start since) changes nothing: not the list, nor the error.
+    const current = () => generation === this.generation;
+    // A client that throws instead of rejecting is answered the same way.
+    let asked: Promise<Workflow[]>;
+    try {
+      asked = this.engine.workflows(project);
+    } catch (e) {
+      asked = Promise.reject(e);
+    }
+    const read: Promise<void> = asked
+      .then(
+        (list) => {
+          if (current()) this.set({ workflows: { ...this.state.workflows, [project]: list }, ...(this.state.error ? { error: null } : {}) });
+        },
+        (e) => {
+          if (current()) this.set({ error: describe(e) });
+        },
+      )
+      .finally(() => this.workflowReads.get(project) === read && this.workflowReads.delete(project));
+    this.workflowReads.set(project, read);
+    return read;
   }
   /** Marks the thread read; its success leaves a shown error be. */
   private markRead(thread: ThreadId) {

@@ -14,6 +14,7 @@ import type {
   TurnId,
   TurnSettings,
   Workflow,
+  WorkflowId,
 } from "./types";
 
 /** One method per engine method, with the engine's own types. */
@@ -30,6 +31,8 @@ export interface EngineClient {
   addProject(path: string): Promise<Project>;
   removeProject(project: ProjectId): Promise<void>;
   workflows(project: ProjectId): Promise<Workflow[]>;
+  /** A workflow's instructions, its `WORKFLOW.md`: only one of the project's workflows. */
+  readWorkflow(project: ProjectId, workflow: WorkflowId): Promise<string>;
 
   readThread(thread: ThreadId): Promise<ThreadView>;
   startThread(project: ProjectId, message: Message, settings: TurnSettings): Promise<ThreadId>;
@@ -78,6 +81,7 @@ export function createEngineClient(t: Transport): EngineClient {
     addProject: (path) => t.invoke("add_project", { path }),
     removeProject: (project) => t.invoke("remove_project", { project }),
     workflows: (project) => t.invoke("workflows", { project }),
+    readWorkflow: (project, workflow) => t.invoke("read_workflow", { project, workflow }),
     readThread: (thread) => t.invoke("read_thread", { thread }),
     startThread: (project, message, settings) => t.invoke("start_thread", { project, message, settings }),
     send: (thread, message, settings) => t.invoke("send", { thread, message, settings }),

@@ -1,6 +1,6 @@
 // The composer's workflow, attachments and draft over what the real engine produced
 // (the workflow_turn recording, with the workflows the engine found in its project).
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -20,7 +20,7 @@ const enter = async () => {
 };
 const pick = async () => {
   await userEvent.click(screen.getByRole("button", { name: /Workflow/ }));
-  await userEvent.click(screen.getByRole("option", { name: /estimate/ }));
+  await userEvent.click(within(screen.getByRole("group", { name: "Workflow" })).getByRole("button", { name: /^estimate/ }));
 };
 const pin = () => screen.getByRole("button", { name: "Keep attached" });
 const chip = () => screen.queryByLabelText(`Remove ${estimate.name}`);

@@ -86,6 +86,7 @@ pub async fn workflow_turn(ctx: &mut Ctx) {
     let workflows = ctx.engine.workflows(&project.id).await.unwrap();
     let estimate = workflows.iter().find(|w| w.source == "project").expect("the project's workflow").clone();
     assert_eq!((estimate.name.as_str(), estimate.summary.as_str()), ("estimate", "Estimate the work."));
+    read_workflow(ctx, &project, &estimate).await;
     ctx.script("flow", says("flow", "Following the workflow."));
     // A 1x1 PNG.
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\xff\xff?\0\x05\xfe\x02\xfe\xa7\x35\x81\x84\0\0\0\0IEND\xaeB`\x82";
@@ -97,6 +98,29 @@ pub async fn workflow_turn(ctx: &mut Ctx) {
     let turns = turns(ctx, &thread).await;
     assert_eq!(turns[0].items[0].body, ItemBody::UserMessage { text: "STUB[flow] Estimate this".into(), attachments, workflow: Some(estimate.id), threads: vec![], from: None });
     assert_eq!(status(ctx, &thread).title.as_deref(), Some("STUB[flow] Estimate this"));
+}
+
+/// The person reads a workflow's instructions; only one of the project's workflows is read.
+async fn read_workflow(ctx: &Ctx, project: &Project, estimate: &Workflow) {
+    let body = std::fs::read_to_string(&estimate.path).unwrap();
+    assert_eq!(ctx.engine.read_workflow(&project.id, &estimate.id).await.unwrap(), body);
+    let elsewhere = ctx.run.project().join("notes/WORKFLOW.md");
+    std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+    std::fs::write(&elsewhere, "# Not a workflow folder\n").unwrap();
+    let refused = [
+        ctx.run.project().join("scope.md").display().to_string(),
+        elsewhere.display().to_string(),
+        ctx.run.project().join(".chirality/workflows/estimate/../estimate/WORKFLOW.md").display().to_string(),
+        "/etc/passwd".into(),
+        "estimate".into(),
+    ];
+    for id in refused {
+        let err = ctx.engine.read_workflow(&project.id, &WorkflowId(id.clone())).await.unwrap_err();
+        assert!(matches!(err, EngineError::NotFound { .. }), "{id}: {err:?}");
+    }
+    let unknown = ctx.engine.read_workflow(&ProjectId("no-such-project".into()), &estimate.id).await.unwrap_err();
+    assert!(matches!(unknown, EngineError::NotFound { .. }), "{unknown:?}");
+    std::fs::remove_dir_all(elsewhere.parent().unwrap()).unwrap();
 }
 
 async fn command(ctx: &mut Ctx, key: &str, answer: Answer) -> (ThreadId, Turn) {

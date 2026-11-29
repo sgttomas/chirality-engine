@@ -41,7 +41,7 @@ describe("the picker in the standard layout", () => {
     await settle();
 
     await userEvent.click(screen.getByRole("button", { name: /Workflow/ }));
-    const names = () => screen.getAllByRole("option").map((o) => o.textContent ?? "");
+    const names = () => [...screen.getByRole("group", { name: "Workflow" }).querySelectorAll(".dropdown-row .menu-item")].map((o) => o.textContent ?? "");
     expect(names().some((n) => n.includes("project-setup"))).toBe(true);
     expect(names().some((n) => n.includes(own.name))).toBe(true);
     expect(names().some((n) => n.includes("pdf2md"))).toBe(false);

@@ -58,6 +58,15 @@ export function workflowInUse(view: ThreadView | undefined, workflows: Workflow[
   return undefined;
 }
 
+/** A `WORKFLOW.md` without its leading `---` front matter block, which its name and summary come from. */
+export function withoutFrontMatter(text: string): string {
+  // Its first line and its closing line are `---`, spaces aside, as the engine reads them.
+  const lines = text.split("\n");
+  if (lines[0].trim() !== "---") return text;
+  const end = lines.findIndex((line, i) => i > 0 && line.trim() === "---");
+  return end < 0 ? text : lines.slice(end + 1).join("\n").replace(/^\s*\n/, "");
+}
+
 export interface Change extends FileDiff {
   turn: TurnId;
 }

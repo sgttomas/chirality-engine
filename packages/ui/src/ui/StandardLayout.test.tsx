@@ -110,14 +110,14 @@ describe("a conversation", () => {
   it("picks a workflow into the message", async () => {
     const { store } = await mount(fakeEngine({ autoAnswer: () => ({ kind: "allow" }) }));
     await userEvent.click(screen.getByRole("button", { name: /Workflow/ }));
-    await userEvent.click(screen.getByRole("option", { name: /Basis of estimate/ }));
+    await userEvent.click(within(screen.getByRole("group", { name: "Workflow" })).getByRole("button", { name: /^Basis of estimate/ }));
     await type("Write the basis for the deck.");
     await enter();
     const view = store.get().model!.views[store.get().thread!];
     expect(view.turns[0].items[0].body).toMatchObject({ kind: "userMessage", workflow: "wf-basis" });
     await userEvent.click(screen.getByRole("button", { name: "Side panel" }));
     await userEvent.click(screen.getByRole("tab", { name: "Workflow" }));
-    expect(screen.getByRole("heading", { name: "Basis of estimate" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Basis of estimate", level: 2 })).toBeInTheDocument();
   });
 
   it("remembers the last model, reasoning level and access", async () => {

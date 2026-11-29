@@ -8,6 +8,7 @@ export const engineCommands = [
   "add_project",
   "remove_project",
   "workflows",
+  "read_workflow",
   "read_thread",
   "start_thread",
   "send",

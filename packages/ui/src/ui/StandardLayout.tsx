@@ -31,7 +31,8 @@ export interface StandardLayoutProps {
  * right; first use until the person is signed in with a project. */
 export function StandardLayout({ brand = "Chirality", panelTabs = standardTabs, panel, featuredWorkflows, itemView }: StandardLayoutProps) {
   const snapshot = useStore((s) => s.model?.snapshot);
-  const control = usePanelState(panel);
+  // A workflow is opened to read only where the panel has a Workflow tab.
+  const control = usePanelState(panel, { workflowTab: panelTabs.some((t) => t.tab === "workflow") });
   const outerItemView = useContext(ItemView);
   useNotifications();
   useWindowTitle(brand);

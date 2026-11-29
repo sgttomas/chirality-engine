@@ -528,6 +528,9 @@
       "type": "thread"
     }
   ],
+  "instructions": {
+    "/work/run/project/.chirality/workflows/estimate/WORKFLOW.md": "---\nname: estimate\ndescription: Estimate the work.\n---\n# Estimate\nList the parts, then cost each.\n"
+  },
   "reads": [
     {
       "afterEvents": 11,

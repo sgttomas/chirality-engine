@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
     AppTool, AppTools, CodexStatus, EngineConfig, EngineError, Event, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
-    ToolCallStatus, ToolNamespace, ToolOutput, TurnState,
+    ToolCallStatus, ToolNamespace, ToolOutput, TurnState, Workflow,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
 use serde_json::{Value, json};
@@ -96,10 +96,13 @@ fn the_interface_reaches_the_real_engine_without_a_window() {
     let scratch = std::env::var_os("CHIRALITY_TEST_SCRATCH").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("chirality-engine-tests"));
     let root = scratch.join(format!("tauri-headless-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    for dir in ["home", "state", "project/notes"] {
+    for dir in ["home", "state", "project/notes", "project/.chirality/workflows/estimate"] {
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
     std::fs::write(root.join("project/notes/brief.md"), "# Brief\n").unwrap();
+    let estimate = "---\nname: estimate\ndescription: 'Estimate the work.'\n---\n# Estimate\nList the parts.\n";
+    std::fs::write(root.join("project/.chirality/workflows/estimate/WORKFLOW.md"), estimate).unwrap();
+    std::fs::write(root.join("project/notes/WORKFLOW.md"), "# Not a workflow\n").unwrap();
     // Codex inherits these: every outside host is unreachable.
     for name in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
         unsafe { std::env::set_var(name, "http://127.0.0.1:9") };
@@ -124,6 +127,17 @@ fn the_interface_reaches_the_real_engine_without_a_window() {
     let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({ "path": root.join("project") })).unwrap()).unwrap();
     let text = call(&webview, "engine:read_file", json!({ "project": project.id, "path": "notes/brief.md" })).unwrap();
     assert_eq!(text, json!("# Brief\n"));
+    let workflows: Vec<Workflow> = serde_json::from_value(call(&webview, "engine:workflows", json!({ "project": project.id })).unwrap()).unwrap();
+    let own = workflows.iter().find(|w| w.source == "project").expect("the project's workflow");
+    assert_eq!(own.summary, "Estimate the work.");
+    let read = call(&webview, "engine:read_workflow", json!({ "project": project.id, "workflow": own.id }));
+    assert_eq!(read.unwrap(), json!(estimate));
+    let outside = project.path.join("notes/WORKFLOW.md");
+    for workflow in [json!(outside), json!(project.path.join("notes/brief.md")), json!("/etc/passwd")] {
+        let refused = call(&webview, "engine:read_workflow", json!({ "project": project.id, "workflow": workflow })).unwrap_err();
+        assert!(refused.to_string().contains("notFound"), "{refused}");
+    }
+    assert!(call(&webview, "engine:read_workflow", json!({ "project": "no-such-project", "workflow": own.id })).is_err());
     assert!(call(&webview, "engine:read_thread", json!({ "thread": "no-such-thread" })).is_err());
     assert_eq!(call(&webview, "project_count", json!({})).unwrap(), json!(1), "the application's own command");
     assert_eq!(call(&webview, "snapshot", json!({})).unwrap(), json!("the application's snapshot"), "named like an engine method");
@@ -279,9 +293,14 @@ fn an_application_with_its_own_acl_grants_the_engine_commands_with_the_permissio
     // The engine answers (its start is refused for the `web` namespace, which the interface is told).
     let answered = call(&granted, "engine:snapshot", json!({})).unwrap_err();
     assert!(answered.to_string().contains("tool namespace"), "{answered}");
+    let read = json!({ "project": "p", "workflow": "/work/WORKFLOW.md" });
+    let answered = call(&granted, "engine:read_workflow", read.clone()).unwrap_err();
+    assert!(answered.to_string().contains("tool namespace"), "{answered}");
 
     let (_app, ungranted) = app_with(json!(["allow-own"]));
     let refused = call(&ungranted, "engine:snapshot", json!({})).unwrap_err();
+    assert!(refused.to_string().contains("not allowed"), "{refused}");
+    let refused = call(&ungranted, "engine:read_workflow", read).unwrap_err();
     assert!(refused.to_string().contains("not allowed"), "{refused}");
 }
 
