@@ -14,7 +14,7 @@ const root = mkdtempSync(join(tmpdir(), "engine-ui-consumer-"));
 try {
   const [packed] = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", root], here));
   const files = packed.files.map((f) => f.path);
-  for (const needed of ["LICENSE", "package.json", "src/index.ts", "src/tauri/index.ts", "src/ui/styles/tokens.css", "src/ui/styles/page.css"]) {
+  for (const needed of ["LICENSE", "LICENSE-IBM-Plex-OFL.txt", "package.json", "src/index.ts", "src/tauri/index.ts", "src/ui/styles/tokens.css", "src/ui/styles/page.css"]) {
     if (!files.includes(needed)) throw new Error(`the packed package lacks ${needed}`);
   }
   if (files.some((f) => f.includes(".test."))) throw new Error("the packed package holds tests");
@@ -62,7 +62,20 @@ createRoot(document.getElementById("root")!).render(
 void store.start();
 `,
   );
+  write(
+    "check-font-license.mjs",
+    `import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const licensePath = createRequire(import.meta.url).resolve("@chirality/engine-ui/LICENSE-IBM-Plex-OFL.txt");
+const text = readFileSync(licensePath, "utf8");
+if (!text.includes("SIL OPEN FONT LICENSE")) {
+  throw new Error(\`unexpected font licence contents at \${licensePath}\`);
+}
+`,
+  );
   run("npm", ["install", "--no-audit", "--no-fund"], app);
+  run("node", ["check-font-license.mjs"], app);
   run("npx", ["tsc", "-p", "tsconfig.json"], app);
   run("npx", ["vite", "build", "--logLevel", "warn"], app);
   console.log(`ok: ${packed.filename} (${files.length} files) installs, typechecks and builds in a minimal Tauri interface`);

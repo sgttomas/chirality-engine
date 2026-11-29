@@ -11,7 +11,8 @@
     "./fake": "./src/fake/index.ts",
     "./testing": "./src/testing/index.ts",
     "./tokens.css": "./src/ui/styles/tokens.css",
-    "./page.css": "./src/ui/styles/page.css"
+    "./page.css": "./src/ui/styles/page.css",
+    "./LICENSE-IBM-Plex-OFL.txt": "./LICENSE-IBM-Plex-OFL.txt"
   },
   "files": [
     "src",
@@ -20,7 +21,8 @@
     "!src/**/*.test-helpers.ts",
     "!src/testing/overlap-data",
     "!src/test-setup.ts",
-    "LICENSE"
+    "LICENSE",
+    "LICENSE-IBM-Plex-OFL.txt"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
