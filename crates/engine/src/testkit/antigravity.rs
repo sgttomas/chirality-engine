@@ -340,6 +340,13 @@ async fn isolated_workflow() {
         )
         .unwrap();
     }
+    let levels = |menu: &[HarnessOption]| menu.iter().find(|o| o.id == "thought_level").unwrap().choices.clone();
+    let original_levels = levels(&options);
+    let extra = levels(&configured).into_iter().find(|c| !original_levels.iter().any(|old| old.id == c.id))
+        .expect("the selected model offers an additional reasoning level");
+    app.harness_options(&project.id, harness, Some(&id), Some(HarnessSettings {
+        values: [("thought_level".into(), extra.id.clone())].into(),
+    })).await.unwrap();
     app.shutdown().await;
     drop(app);
     let reopened = engine(&root);
@@ -363,6 +370,7 @@ async fn isolated_workflow() {
         restored.iter().find(|o| o.id == "model").unwrap().current,
         choice.id
     );
+    assert_eq!(restored.iter().find(|o| o.id == "thought_level").unwrap().current, extra.id);
     assert!(history.turns.iter().flat_map(|t| &t.items).any(
         |i| matches!(&i.body, ItemBody::UserMessage{text,workflow:Some(id),..}
         if text=="Evaluate the example" && *id == workflows[0].id)

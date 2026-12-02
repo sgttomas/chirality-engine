@@ -11,7 +11,8 @@ type Menu =
 
 /** Changing a native option can change the other choices the session offers. */
 export function useHarnessOptions(project: ProjectId, thread: ThreadId | null, harness: Harness, busy: boolean) {
-  const { engine } = useStoreHandle();
+  const store = useStoreHandle();
+  const { engine } = store;
   const [menu, setMenu] = useState<Menu>({ state: "loading" });
   const latest = useRef(0);
   const load = useCallback(async (settings?: HarnessSettings) => {
@@ -20,11 +21,14 @@ export function useHarnessOptions(project: ProjectId, thread: ThreadId | null, h
     try {
       if (!engine.harnessOptions) throw new Error("Harness settings are unavailable.");
       const options = await engine.harnessOptions(project, harness, thread, settings);
-      if (ticket === latest.current) setMenu({ state: "ready", options });
+      if (ticket === latest.current) {
+        setMenu({ state: "ready", options });
+        if (thread && store.get().thread === thread && !store.get().model?.views[thread]) void store.reload(thread);
+      }
     } catch (e) {
       if (ticket === latest.current) setMenu({ state: "failed", message: describe(e) });
     }
-  }, [engine, project, thread, harness]);
+  }, [store, engine, project, thread, harness]);
 
   useEffect(() => {
     if (harness !== "codex" && !busy) void load();

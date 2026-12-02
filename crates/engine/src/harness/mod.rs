@@ -205,25 +205,26 @@ impl Harnesses {
                 return Err(invalid("The requested session could not be opened."));
             }
             if let Some(saved) = record {
-                // A runtime may restore its own defaults when loading. Retain a saved selection
-                // where the runtime still offers it; an option removed by the supplier stays absent.
-                let options = session.options();
-                let values = saved
-                    .settings
-                    .values
-                    .into_iter()
-                    .filter(|(id, v)| {
-                        options
-                            .iter()
-                            .any(|o| o.id == *id && o.current != *v && o.choices.iter().any(|c| c.id == *v))
-                    })
-                    .collect::<BTreeMap<_, _>>();
-                if !values.is_empty() {
-                    let restored = slot.during(session.configure(HarnessSettings { values })).await;
-                    if let Err(e) = restored {
-                        session.close().await;
-                        return Err(e);
-                    }
+                // Select in the runtime's menu order. Changing a model can introduce an
+                // effort selector or choices its initial model did not offer.
+                let mut options = session.options();
+                let mut remaining = saved.settings.values;
+                loop {
+                    let choice = options.iter().find_map(|option| {
+                        let value = remaining.get(&option.id)?;
+                        (option.current != *value && option.choices.iter().any(|c| &c.id == value))
+                            .then(|| (option.id.clone(), value.clone()))
+                    });
+                    let Some((id, value)) = choice else { break };
+                    remaining.remove(&id);
+                    let settings = HarnessSettings { values: BTreeMap::from([(id, value)]) };
+                    options = match slot.during(session.configure(settings)).await {
+                        Ok(options) => options,
+                        Err(error) => {
+                            session.close().await;
+                            return Err(error);
+                        }
+                    };
                 }
             }
             let live = Arc::new(Mutex::new(Live {
@@ -460,15 +461,14 @@ pub(crate) fn prompt(inner: &crate::session::Inner, project: &ProjectId, message
 
 /// Recover a workflow chip from the message in supplier-owned history.
 pub(super) fn user_message(input: &str) -> ItemBody {
-    let parsed = input
-        .strip_suffix("\n</workflow>")
-        .and_then(|s| s.rsplit_once(WORKFLOW))
-        .and_then(|(text, workflow)| {
-            let mut lines = workflow.lines();
+    let parsed = input.strip_suffix("\n</workflow>").and_then(|body| {
+        body.rmatch_indices(WORKFLOW).find_map(|(at, mark)| {
+            let mut lines = body[at + mark.len()..].lines();
             lines.next()?.strip_prefix("<name>")?.strip_suffix("</name>")?;
             let path = lines.next()?.strip_prefix("<path>")?.strip_suffix("</path>")?;
-            Some((text, Some(WorkflowId(path.to_string()))))
-        });
+            Some((&body[..at], Some(WorkflowId(path.to_string()))))
+        })
+    });
     let (text, workflow) = parsed.unwrap_or((input, None));
     ItemBody::UserMessage {
         text: text.into(),

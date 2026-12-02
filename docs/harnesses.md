@@ -19,6 +19,11 @@ Google supplies the models and settings available to this account. Chirality
 starts the executable with `acp` and uses its stdio connection.
 [Google’s ACP guide](https://antigravity.google/docs/cli/acp/) · [Antigravity terms](https://antigravity.google/terms/)
 
+Rust hosts that exhaustively match the engine's request or answer enums should
+handle the native choice and form variants when adopting this revision. Hosts
+that construct snapshots or thread summaries by literal also need the new
+optional harness fields.
+
 ## Exercise the installed runtime without an account
 
 ```sh
