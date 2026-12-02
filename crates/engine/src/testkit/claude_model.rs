@@ -60,8 +60,6 @@ async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
                 {"label":"Red","description":"Pick red"},{"label":"Blue","description":"Pick blue"}
             ]
         }]}})
-    } else if text.contains("HOLD") {
-        json!({"type":"text","text":"Waiting for Stop"})
     } else if text.contains("CONTINUE")
         && body["model"].as_str().is_some_and(|m| m.contains("sonnet"))
         && body["output_config"]["effort"] == "low"
@@ -70,6 +68,9 @@ async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
             .any(|m| m["role"] == "assistant" && m["content"].to_string().contains("The approved command finished."))
     {
         json!({"type":"text","text":"The original conversation resumed."})
+    } else if text.contains("HOLD") && !text.contains("CONTINUE") {
+        // After an interrupt, Claude can group the earlier HOLD and new CONTINUE in one user message.
+        json!({"type":"text","text":"Waiting for Stop"})
     } else {
         json!({"type":"text","text":"The expected workflow or session history was missing."})
     };
@@ -88,7 +89,10 @@ async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
             json!({"type":"input_json_delta","partial_json":content["input"].to_string()}),
         )
     } else {
-        (json!({"type":"text","text":""}), json!({"type":"text_delta","text":content["text"]}))
+        (
+            json!({"type":"text","text":""}),
+            json!({"type":"text_delta","text":content["text"]}),
+        )
     };
     event(stream, json!({"type":"content_block_start","index":0,"content_block":block})).await?;
     event(stream, json!({"type":"content_block_delta","index":0,"delta":delta})).await?;

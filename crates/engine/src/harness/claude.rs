@@ -25,6 +25,7 @@ struct Session {
     conn: Connection,
     options: Mutex<Options>,
     history: Mutex<Vec<Turn>>,
+    awaiting_first_init: AtomicBool,
     interrupted: Arc<AtomicBool>,
 }
 
@@ -52,6 +53,7 @@ pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) ->
         options: Mutex::new(Options::new(reply)?),
         conn,
         history: Mutex::new(history),
+        awaiting_first_init: AtomicBool::new(resume.is_none()),
         interrupted: Arc::new(AtomicBool::new(false)),
     }))
 }
@@ -91,7 +93,12 @@ impl NativeSession for Session {
             self.conn.close().await;
             return Err(error);
         }
-        out.started();
+        // Cancelling a fresh CLI's first queued message before system/init leaves
+        // no session to resume. The first init precedes model output. Later turns
+        // already have a native session and can be cancelled in the queue.
+        if !self.awaiting_first_init.load(Ordering::Acquire) {
+            out.started();
+        }
         let mut projection = Projection::default();
         let mut requests = JoinSet::new();
         let mut handlers = HashMap::<String, AbortHandle>::new();
@@ -152,6 +159,9 @@ impl NativeSession for Session {
                     }
                 }
                 "system" if matches!(frame.subtype.as_deref(), Some("init" | "status")) => {
+                    if frame.subtype.as_deref() == Some("init") && self.awaiting_first_init.swap(false, Ordering::AcqRel) {
+                        out.started();
+                    }
                     self.options.lock().unwrap().observe(&frame);
                 }
                 "result" => return self.end(frame),

@@ -306,7 +306,32 @@ async fn isolated_workflow() {
         .await
         .unwrap();
     after.expect_end(TurnState::Completed).await;
+    // A first message stopped before its native session is created cannot be resumed.
+    // Stop as soon as the engine admits it, then reopen from a fresh engine.
+    let fresh = reopened
+        .start_harness_thread(&project.id, harness, message("HOLD", None), HarnessSettings::default())
+        .await
+        .unwrap();
+    reopened.interrupt(&fresh).await.unwrap();
+    after.expect_end(TurnState::Interrupted).await;
     reopened.shutdown().await;
+    drop(reopened);
+    let again = engine(root, binary);
+    again
+        .read_thread(&fresh)
+        .await
+        .expect("the interrupted first turn left a native session");
+    let mut final_tape = Tape {
+        events: vec![],
+        reads: vec![],
+        receiver: again.subscribe(),
+    };
+    again
+        .send_harness(&fresh, message("Start again", None), HarnessSettings::default())
+        .await
+        .unwrap();
+    final_tape.expect_end(TurnState::Completed).await;
+    again.shutdown().await;
 }
 
 #[tokio::test]
