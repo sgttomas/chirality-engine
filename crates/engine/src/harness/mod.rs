@@ -469,15 +469,14 @@ pub(crate) fn prompt(inner: &crate::session::Inner, project: &ProjectId, message
 
 /// Recover a workflow chip from the message in supplier-owned history.
 pub(super) fn user_message(input: &str) -> ItemBody {
-    let parsed = input
-        .strip_suffix("\n</workflow>")
-        .and_then(|s| s.rsplit_once(WORKFLOW))
-        .and_then(|(text, workflow)| {
-            let mut lines = workflow.lines();
+    let parsed = input.strip_suffix("\n</workflow>").and_then(|body| {
+        body.rmatch_indices(WORKFLOW).find_map(|(at, mark)| {
+            let mut lines = body[at + mark.len()..].lines();
             lines.next()?.strip_prefix("<name>")?.strip_suffix("</name>")?;
             let path = lines.next()?.strip_prefix("<path>")?.strip_suffix("</path>")?;
-            Some((text, Some(WorkflowId(path.to_string()))))
-        });
+            Some((&body[..at], Some(WorkflowId(path.to_string()))))
+        })
+    });
     let (text, workflow) = parsed.unwrap_or((input, None));
     ItemBody::UserMessage {
         text: text.into(),

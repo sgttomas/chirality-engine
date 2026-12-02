@@ -258,3 +258,32 @@ it("routes by harness when both catalogs offer the same Claude model", async () 
   await userEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(transport.sent[0].args).toMatchObject({ harness: "antigravity", settings: { values: { model: choice.id } } });
 });
+
+it("keeps the Codex default while its account is loading", async () => {
+  const data = engineData("antigravity");
+  const transport = new ReplayTransport(data, (snapshot) => ({
+    ...snapshot, codex: { state: "starting" }, account: { state: "unknown" },
+  }));
+  transport.refuse.set("harness_options", { kind: "invalid", message: "Executable unavailable" });
+  await mount(transport.client);
+  expect(screen.getByTitle("Harness")).toHaveTextContent("Codex");
+  expect(transport.optionReads).toHaveLength(0);
+  expect(screen.queryByText("Executable unavailable")).not.toBeInTheDocument();
+});
+
+it("restores the view when Retry opens a previously unavailable session", async () => {
+  const data = engineData("antigravity");
+  const thread = data.after.threads[0].id;
+  const transport = new ReplayTransport({ ...data, before: data.after, events: [], reads: data.reads.map(r => ({ ...r, afterEvents: 0 })) });
+  const { store } = await mount(transport.client);
+  const error = { kind: "invalid", message: "Sign in first" } as const;
+  transport.refuse.set("read_thread", error);
+  transport.refuse.set("harness_options", error);
+  await act(() => store.selectThread(thread));
+  await settle();
+  expect(store.get().model?.views[thread]).toBeUndefined();
+  transport.refuse.clear();
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle();
+  expect(store.get().model?.views[thread]?.turns.length).toBeGreaterThan(0);
+});

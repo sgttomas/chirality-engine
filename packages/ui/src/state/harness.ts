@@ -18,7 +18,7 @@ export function defaultHarness(snapshot: Snapshot): Harness {
   } catch {
     // Storage may be disabled in an embedded webview.
   }
-  return snapshot.account.state === "signedIn" ? "codex" : (configured[0] ?? "codex");
+  return snapshot.account.state === "signedOut" || snapshot.codex.state === "failed" ? (configured[0] ?? "codex") : "codex";
 }
 
 export function rememberHarness(harness: Harness) {

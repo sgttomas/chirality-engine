@@ -9,6 +9,7 @@ mod wire;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use super::{NativeSession, TurnOutput};
@@ -24,6 +25,7 @@ fn invalid(message: impl Into<String>) -> EngineError {
 struct Session {
     id: String,
     conn: Connection,
+    cancel_requests: watch::Sender<bool>,
     options: Mutex<Vec<OptionSpec>>,
     history: Mutex<Vec<Turn>>,
 }
@@ -60,7 +62,7 @@ pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) ->
     let result = conn
         .setup(method, params, |frame| {
             if frame.id.is_some() {
-                handle_request(frame, resume, None, conn.writer.clone(), &mut requests);
+                handle_request(frame, resume, None, None, conn.writer.clone(), &mut requests);
             } else if frame.method.as_deref() == Some("session/update")
                 && let Some(id) = resume
                 && frame.params["sessionId"] == id
@@ -86,6 +88,7 @@ pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) ->
     Ok(Arc::new(Session {
         id: id.into(),
         conn,
+        cancel_requests: watch::channel(false).0,
         options: Mutex::new(options::read(&result)?),
         history: Mutex::new(replay.finish()),
     }))
@@ -128,7 +131,7 @@ impl NativeSession for Session {
                 .conn
                 .setup(method, params, |frame| {
                     if frame.id.is_some() {
-                        handle_request(frame, Some(&self.id), None, self.conn.writer.clone(), &mut tasks)
+                        handle_request(frame, Some(&self.id), None, None, self.conn.writer.clone(), &mut tasks)
                     } else {
                         self.update_settings(&frame)?;
                     }
@@ -146,6 +149,7 @@ impl NativeSession for Session {
 
     async fn prompt(&self, input: String, settings: HarnessSettings, events: TurnOutput) -> Result<TurnState> {
         self.configure(settings).await?;
+        self.cancel_requests.send_replace(false);
         let mut turns = Projection::default();
         let mut requests = JoinSet::new();
         let response = self
@@ -156,7 +160,14 @@ impl NativeSession for Session {
                 || events.started(),
                 |frame| {
                     if frame.id.is_some() {
-                        handle_request(frame, Some(&self.id), Some(events.clone()), self.conn.writer.clone(), &mut requests);
+                        handle_request(
+                            frame,
+                            Some(&self.id),
+                            Some(events.clone()),
+                            Some(self.cancel_requests.subscribe()),
+                            self.conn.writer.clone(),
+                            &mut requests,
+                        );
                     } else if frame.method.as_deref() == Some("session/update") && frame.params["sessionId"] == self.id {
                         self.update_settings(&frame)?;
                         turns.update(&frame.params["update"], Some(&events))?;
@@ -164,7 +175,20 @@ impl NativeSession for Session {
                     Ok(())
                 },
             )
-            .await?;
+            .await;
+        // A prompt may finish before the client has delivered its outstanding
+        // replies. Withdraw them before admitting a new prompt on this session.
+        self.cancel_requests.send_replace(true);
+        if tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while requests.join_next().await.is_some() {}
+        })
+        .await
+        .is_err()
+        {
+            self.conn.close().await;
+            return Err(invalid("Antigravity stopped reading its client replies."));
+        }
+        let response = response?;
         match response["stopReason"].as_str() {
             Some("cancelled") => Ok(TurnState::Interrupted),
             Some("end_turn" | "max_tokens" | "max_turn_requests" | "refusal") => Ok(TurnState::Completed),
@@ -173,6 +197,7 @@ impl NativeSession for Session {
     }
 
     async fn interrupt(&self) -> Result<()> {
+        self.cancel_requests.send_replace(true);
         self.conn
             .writer
             .send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":self.id}}))
@@ -193,15 +218,33 @@ impl Session {
     }
 }
 
-fn handle_request(frame: Frame, session: Option<&str>, events: Option<TurnOutput>, writer: Writer, requests: &mut JoinSet<()>) {
+fn handle_request(
+    frame: Frame,
+    session: Option<&str>,
+    events: Option<TurnOutput>,
+    mut cancel: Option<watch::Receiver<bool>>,
+    writer: Writer,
+    requests: &mut JoinSet<()>,
+) {
     let Some(id) = frame.id else { return };
     let events = events.filter(|_| session.is_some() && frame.params["sessionId"].as_str() == session);
     while requests.try_join_next().is_some() {}
     requests.spawn(async move {
+        let cancelled = async {
+            if let Some(rx) = &mut cancel {
+                let _ = rx.wait_for(|stopped| *stopped).await;
+            } else {
+                std::future::pending().await
+            }
+        };
         match frame.method.as_deref() {
             Some("session/request_permission") => {
                 let choice = match (events, serde_json::from_value::<permission::Permission>(frame.params)) {
-                    (Some(out), Ok(ask)) => ask.ask(out).await.ok().flatten(),
+                    (Some(out), Ok(ask)) => tokio::select! {
+                        biased;
+                        _ = cancelled => None,
+                        answer = ask.ask(out) => answer.ok().flatten(),
+                    },
                     _ => None,
                 };
                 if let Some(option_id) = choice {
@@ -214,7 +257,11 @@ fn handle_request(frame: Frame, session: Option<&str>, events: Option<TurnOutput
             }
             Some("elicitation/create") => {
                 let result = match (events, serde_json::from_value::<question::Elicitation>(frame.params)) {
-                    (Some(out), Ok(ask)) => ask.ask(out).await.ok(),
+                    (Some(out), Ok(ask)) => tokio::select! {
+                        biased;
+                        _ = cancelled => None,
+                        answer = ask.ask(out) => answer.ok(),
+                    },
                     _ => None,
                 };
                 let _ = writer.reply(id, result.unwrap_or_else(|| json!({"action":"cancel"}))).await;

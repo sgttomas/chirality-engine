@@ -31,6 +31,11 @@ Chirality uses the binary’s streaming CLI. The product runs the binary under
 Anthropic’s Commercial Terms. The end user’s own account or provider is
 billed directly. [Claude Code product terms](https://code.claude.com/docs/en/legal-and-compliance#can-customers-offer-claude-code-in-their-products) · [Programmatic CLI](https://code.claude.com/docs/en/headless)
 
+Rust hosts that exhaustively match the engine's request or answer enums should
+handle the native choice and form variants when adopting this revision. Hosts
+that construct snapshots or thread summaries by literal also need the new
+optional harness fields.
+
 ## Exercise the installed runtime without an account
 
 ```sh

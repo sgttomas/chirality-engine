@@ -36,8 +36,8 @@ function HarnessComposer() {
   const thread = useStore((s) => s.thread);
   const snapshot = useStore((s) => s.model!.snapshot);
   const summary = snapshot.threads.find((t) => t.id === thread);
-  const [chosen, setChosen] = useState(() => defaultHarness(snapshot));
-  const harness = thread ? (summary?.harness ?? "codex") : chosen;
+  const [chosen, setChosen] = useState<Harness | null>(null);
+  const harness = thread ? (summary?.harness ?? "codex") : (chosen ?? defaultHarness(snapshot));
   const options: Harness[] = ["codex", ...(snapshot.harnesses ?? [])];
   const selectHarness = (next: Harness) => {
     rememberHarness(next);

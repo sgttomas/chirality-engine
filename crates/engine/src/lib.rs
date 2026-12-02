@@ -123,18 +123,30 @@ impl Engine {
         self.inner.store.subscribe()
     }
 
+    // In a multi-harness app the interface is usable before Codex finishes
+    // starting. A call addressed to Codex still waits for its own connection.
+    async fn codex_ready(&self) -> Result<()> {
+        if self.inner.harnesses.configured() {
+            self.connect().await?;
+        }
+        Ok(())
+    }
+
     // Account
 
     /// Starts a ChatGPT sign-in; the account becomes `SigningIn { url }`.
     pub async fn sign_in(&self) -> Result<()> {
+        self.codex_ready().await?;
         self.inner.sign_in().await
     }
 
     pub async fn cancel_sign_in(&self) -> Result<()> {
+        self.codex_ready().await?;
         self.inner.cancel_sign_in().await
     }
 
     pub async fn sign_out(&self) -> Result<()> {
+        self.codex_ready().await?;
         self.inner.sign_out().await
     }
 
@@ -166,6 +178,7 @@ impl Engine {
 
     pub async fn read_thread(&self, thread: &ThreadId) -> Result<ThreadView> {
         if harness::is_native(thread) { return self.inner.harnesses.read(thread).await; }
+        self.codex_ready().await?;
         self.inner.read_thread(thread).await
     }
 
@@ -197,6 +210,7 @@ impl Engine {
 
     /// Starts a thread in a project and sends its first message.
     pub async fn start_thread(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
+        self.codex_ready().await?;
         self.inner.start_thread(project, message, settings).await
     }
 
@@ -204,18 +218,21 @@ impl Engine {
     /// takes none: Codex takes its messages only from its parent's agent.
     pub async fn send(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         harness::require_codex(thread)?;
+        self.codex_ready().await?;
         self.inner.send(thread, message, settings).await
     }
 
     /// Stops the thread's running turn; a subagent's too (its parent's agent is not told).
     pub async fn interrupt(&self, thread: &ThreadId) -> Result<()> {
         if harness::is_native(thread) { return self.inner.harnesses.interrupt(thread).await; }
+        self.codex_ready().await?;
         self.inner.interrupt(thread).await
     }
 
     /// A new thread holding this one's history up to and including `through`.
     pub async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
         harness::require_codex(thread)?;
+        self.codex_ready().await?;
         self.inner.fork(thread, through).await
     }
 
@@ -223,17 +240,20 @@ impl Engine {
     /// not undo their file changes.
     pub async fn revert(&self, thread: &ThreadId, from: &TurnId) -> Result<()> {
         harness::require_codex(thread)?;
+        self.codex_ready().await?;
         self.inner.revert(thread, from).await
     }
 
     pub async fn rename(&self, thread: &ThreadId, title: String) -> Result<()> {
         harness::require_codex(thread)?;
+        self.codex_ready().await?;
         self.inner.rename(thread, title).await
     }
 
     /// Archives the thread; Codex archives its subagents with it.
     pub async fn archive(&self, thread: &ThreadId) -> Result<()> {
         harness::require_codex(thread)?;
+        self.codex_ready().await?;
         self.inner.archive(thread).await
     }
 
@@ -250,6 +270,7 @@ impl Engine {
 
     pub async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()> {
         if request.0.starts_with("harness-request-") { return self.inner.harnesses.answer(request, answer); }
+        self.codex_ready().await?;
         self.inner.answer(request, answer).await
     }
 
