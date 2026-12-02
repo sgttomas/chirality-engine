@@ -75,6 +75,20 @@ activity from a prompt the engine started. A loaded history contains the
 updates Antigravity replays; ACP replay does not supply a terminal status for
 every past turn.
 
+### Claude Code
+
+The adapter runs Anthropic’s unmodified user-installed `claude` executable
+with its programmatic streaming input and output. The person authenticates
+directly in Claude Code with one of its built-in methods. Usage is billed to
+that person’s Anthropic account or configured provider. The app does not
+handle Claude.ai credentials or subscription tokens.
+
+Claude Code supplies the model catalog and reasoning levels. Its tool
+approval callback, question tools and interrupt operation are translated into
+engine requests and events. A resumed process uses the original native
+session ID in the same project. The adapter reads conversation messages from
+Claude Code’s history to repopulate the view.
+
 ### Codex
 
 Codex `0.171.0` (`rust-v0.171.0`), the macOS package

@@ -19,6 +19,18 @@ Google supplies the models and settings available to this account. Chirality
 starts the executable with `acp` and uses its stdio connection.
 [Google’s ACP guide](https://antigravity.google/docs/cli/acp/) · [Antigravity terms](https://antigravity.google/terms/)
 
+For Claude Code, set `HarnessConfig::claude_code` to the installed `claude`
+executable. The person can run the official sign-in in a terminal, or use one
+of Claude Code’s other built-in authentication methods.
+
+```sh
+"/path/to/claude" auth login
+```
+
+Chirality uses the binary’s streaming CLI. The product runs the binary under
+Anthropic’s Commercial Terms. The end user’s own account or provider is
+billed directly. [Claude Code product terms](https://code.claude.com/docs/en/legal-and-compliance#can-customers-offer-claude-code-in-their-products) · [Programmatic CLI](https://code.claude.com/docs/en/headless)
+
 ## Exercise the installed runtime without an account
 
 ```sh
@@ -34,9 +46,33 @@ reopens the engine and continues the same native conversation. Its second
 process verifies that prior messages reach the model. On macOS the test
 restricts the CLI’s outbound network access to localhost.
 
+To run the corresponding Claude Code test, use the installed executable.
+
+```sh
+CHIRALITY_TEST_CLAUDE=/absolute/path/to/claude \
+CHIRALITY_TEST_LIBRARY=/absolute/path/to/library-v3.6.0/workflows \
+cargo test --locked -p chirality-engine live_claude_workflow -- --nocapture
+```
+
+This runs the normal CLI against a loopback Messages API. It checks the
+effective model and effort, the command’s effect in the project after
+approval, a native question, Stop, and continuation after the engine restarts.
+A separate empty-profile run checks the signed-out error.
+
 ## Verify a live installation
 
-1. Add an empty project folder. Start a new thread and choose **Antigravity**.
+Repeat steps 1–5 with **Antigravity**, then **Claude Code**. For the Claude
+approval check, create `.claude/settings.local.json` in the empty test
+project with the following permission rule before opening the project. The
+official CLI will ask for a Bash call even if it would ordinarily run that
+command automatically.
+
+```json
+{ "permissions": { "ask": ["Bash"] } }
+```
+
+
+1. Add an empty project folder. Start a new thread and choose the harness.
    Select a model from its picker and a Library workflow such as **define-work**.
 2. Send `Use the selected workflow. Call the project Orchard. First, give me one sentence about its purpose.`
    Watch the text arrive. The conversation should show the workflow on the sent message.

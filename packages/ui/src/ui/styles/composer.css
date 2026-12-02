@@ -133,6 +133,7 @@
 :where(.chirality) .harness-error { color: var(--danger); font-size: 12.5px; overflow-wrap: anywhere; }
 
 :where(.chirality) .native-form { max-height: 55vh; overflow-y: auto; }
+:where(.chirality) .native-fields { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
 :where(.chirality) .native-field { border: 0; padding: 0; margin: 0; min-width: 0; }
 :where(.chirality) .native-field legend { padding: 0 0 4px; font-weight: 500; }
 :where(.chirality) .native-field label { display: flex; align-items: baseline; gap: 8px; }

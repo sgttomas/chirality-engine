@@ -1,6 +1,8 @@
 //! Routing and admission for independently installed, session-oriented harnesses.
 mod adapter;
 mod antigravity;
+mod claude;
+mod completion;
 mod index;
 mod output;
 
@@ -27,6 +29,7 @@ impl Harness {
         match self {
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
+            Self::ClaudeCode => "claudeCode",
         }
     }
 }
@@ -80,7 +83,7 @@ struct Registry {
 pub(crate) struct Harnesses {
     config: HarnessConfig,
     store: Arc<Store>,
-    index: Index,
+    index: Arc<Index>,
     registry: Mutex<Registry>,
     replies: Arc<Replies>,
 }
@@ -90,9 +93,11 @@ impl Harnesses {
         let mut harnesses = Vec::new();
         let mut capabilities = BTreeMap::new();
         use HarnessAction::*;
-        if config.antigravity.is_some() {
-            harnesses.push(Harness::Antigravity);
-            capabilities.insert(Harness::Antigravity, vec![Send, Stop, Approve, Question, Resume]);
+        for (harness, binary) in [(Harness::Antigravity, &config.antigravity), (Harness::ClaudeCode, &config.claude_code)] {
+            if binary.is_some() {
+                harnesses.push(harness);
+                capabilities.insert(harness, vec![Send, Stop, Approve, Question, Resume]);
+            }
         }
         if !harnesses.is_empty() {
             capabilities.insert(
@@ -105,7 +110,7 @@ impl Harnesses {
         store.set_harnesses(harnesses, capabilities);
         Ok(Self {
             config,
-            index: Index::new(state_dir)?,
+            index: Arc::new(Index::new(state_dir)?),
             store,
             registry: Mutex::default(),
             replies: Default::default(),
@@ -196,6 +201,14 @@ impl Harnesses {
                             .ok_or_else(|| invalid("Antigravity is not configured."))?;
                         antigravity::open(bin, &project, native).await
                     }
+                    Harness::ClaudeCode => {
+                        let bin = self
+                            .config
+                            .claude_code
+                            .as_deref()
+                            .ok_or_else(|| invalid("Claude Code is not configured."))?;
+                        claude::open(bin, &project, native).await
+                    }
                     Harness::Codex => Err(invalid("Use the Codex thread settings.")),
                 }
             };
@@ -205,25 +218,27 @@ impl Harnesses {
                 return Err(invalid("The requested session could not be opened."));
             }
             if let Some(saved) = record {
-                // A runtime may restore its own defaults when loading. Retain a saved selection
-                // where the runtime still offers it; an option removed by the supplier stays absent.
-                let options = session.options();
-                let values = saved
-                    .settings
-                    .values
-                    .into_iter()
-                    .filter(|(id, v)| {
-                        options
-                            .iter()
-                            .any(|o| o.id == *id && o.current != *v && o.choices.iter().any(|c| c.id == *v))
-                    })
-                    .collect::<BTreeMap<_, _>>();
-                if !values.is_empty() {
-                    let restored = slot.during(session.configure(HarnessSettings { values })).await;
-                    if let Err(e) = restored {
-                        session.close().await;
-                        return Err(e);
-                    }
+                // Select in the runtime's menu order. Changing a model can introduce an
+                // effort selector or choices its initial model did not offer.
+                let mut options = session.options();
+                let mut remaining = saved.settings.values;
+                loop {
+                    let choice = options.iter().find_map(|option| {
+                        let value = remaining.get(&option.id)?;
+                        (option.current != *value && option.choices.iter().any(|c| &c.id == value)).then(|| (option.id.clone(), value.clone()))
+                    });
+                    let Some((id, value)) = choice else { break };
+                    remaining.remove(&id);
+                    let settings = HarnessSettings {
+                        values: BTreeMap::from([(id, value)]),
+                    };
+                    options = match slot.during(session.configure(settings)).await {
+                        Ok(options) => options,
+                        Err(error) => {
+                            session.close().await;
+                            return Err(error);
+                        }
+                    };
                 }
             }
             let live = Arc::new(Mutex::new(Live {
@@ -349,17 +364,10 @@ impl Harnesses {
         }
         let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
         let session = open.session.clone();
-        let finish_on_exit = output::TurnGuard(out.clone());
+        let mut completion = completion::Completion::new(out.clone(), session.clone(), self.index.clone(), record, id.clone());
         open.worker = Some(tokio::spawn(async move {
-            let _guard = finish_on_exit;
-            let result = session.prompt(input, HarnessSettings::default(), out.clone()).await;
-            out.finish(match result {
-                Ok(TurnState::Running) => TurnState::Failed {
-                    message: "The harness ended without a final turn state.".into(),
-                },
-                Ok(state) => state,
-                Err(error) => TurnState::Failed { message: error.to_string() },
-            });
+            let result = session.prompt(input, HarnessSettings::default(), out).await;
+            completion.end(result);
         }));
         Ok(id)
     }
@@ -429,7 +437,8 @@ impl Harnesses {
 }
 
 pub(crate) fn is_native(id: &ThreadId) -> bool {
-    id.0.starts_with("antigravity:")
+    id.0.split_once(':')
+        .is_some_and(|(prefix, _)| prefix == Harness::Antigravity.prefix() || prefix == Harness::ClaudeCode.prefix())
 }
 
 pub(crate) fn require_codex(thread: &ThreadId) -> Result<()> {
