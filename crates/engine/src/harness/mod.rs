@@ -1,0 +1,489 @@
+//! Routing and admission for independently installed, session-oriented harnesses.
+mod adapter;
+mod antigravity;
+mod index;
+mod output;
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::task::JoinHandle;
+
+use crate::api::*;
+use crate::store::{Store, now};
+use adapter::NativeSession;
+use index::{Index, Record};
+use output::{Live, Replies, TurnOutput};
+
+fn invalid(message: impl std::fmt::Display) -> EngineError {
+    EngineError::Invalid {
+        message: message.to_string(),
+    }
+}
+
+impl Harness {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+        }
+    }
+}
+
+#[derive(Clone, Hash, Eq, PartialEq)]
+struct Key {
+    project: ProjectId,
+    harness: Harness,
+    thread: Option<ThreadId>,
+}
+
+struct Open {
+    session: Arc<dyn NativeSession>,
+    live: Arc<Mutex<Live>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+struct Slot {
+    closed: tokio::sync::watch::Sender<bool>,
+    open: tokio::sync::Mutex<Option<Open>>,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            closed: tokio::sync::watch::channel(false).0,
+            open: Default::default(),
+        }
+    }
+}
+
+impl Slot {
+    /// A shutdown or project removal cancels a handshake/configuration in progress under this
+    /// slot's admission lock, so cleanup can take and reap its child immediately.
+    async fn during<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
+        let mut closing = self.closed.subscribe();
+        tokio::select! {
+            biased;
+            _ = closing.wait_for(|closed| *closed) => Err(invalid("The session has closed.")),
+            result = tokio::time::timeout(Duration::from_secs(45), work) => result.map_err(|_| invalid("The harness did not respond."))?,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Registry {
+    closed: bool,
+    slots: HashMap<Key, Arc<Slot>>,
+}
+
+pub(crate) struct Harnesses {
+    config: HarnessConfig,
+    store: Arc<Store>,
+    index: Index,
+    registry: Mutex<Registry>,
+    replies: Arc<Replies>,
+}
+
+impl Harnesses {
+    pub fn new(config: HarnessConfig, store: Arc<Store>, state_dir: &Path) -> Result<Self> {
+        let mut harnesses = Vec::new();
+        let mut capabilities = BTreeMap::new();
+        use HarnessAction::*;
+        if config.antigravity.is_some() {
+            harnesses.push(Harness::Antigravity);
+            capabilities.insert(Harness::Antigravity, vec![Send, Stop, Approve, Question, Resume]);
+        }
+        if !harnesses.is_empty() {
+            capabilities.insert(
+                Harness::Codex,
+                vec![
+                    Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive,
+                ],
+            );
+        }
+        store.set_harnesses(harnesses, capabilities);
+        Ok(Self {
+            config,
+            index: Index::new(state_dir)?,
+            store,
+            registry: Mutex::default(),
+            replies: Default::default(),
+        })
+    }
+
+    pub fn configured(&self) -> bool {
+        !self.config.is_empty()
+    }
+
+    pub fn list(&self, project: &ProjectId) {
+        for summary in self.index.summaries(project) {
+            if self.store.native_summary(&summary.id).is_none() {
+                self.store.publish_native(summary);
+            }
+        }
+    }
+
+    fn project(&self, id: &ProjectId) -> Result<Project> {
+        self.store
+            .projects()
+            .into_iter()
+            .find(|p| &p.id == id)
+            .ok_or_else(|| invalid("The project is no longer available."))
+    }
+
+    fn key(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>) -> Result<Key> {
+        if let Some(id) = thread {
+            let r = self.record(id)?;
+            if r.project != *project || r.harness != harness {
+                return Err(invalid("This session belongs to a different harness or project."));
+            }
+        }
+        Ok(Key {
+            project: project.clone(),
+            harness,
+            thread: thread.cloned(),
+        })
+    }
+
+    fn record(&self, id: &ThreadId) -> Result<Record> {
+        self.store
+            .native_summary(id)
+            .and_then(|_| self.index.get(id))
+            .ok_or_else(|| invalid("Unknown harness thread."))
+    }
+
+    fn slot(&self, key: &Key) -> Result<Arc<Slot>> {
+        let mut registry = self.registry.lock().unwrap();
+        if registry.closed {
+            return Err(invalid("The engine has shut down."));
+        }
+        self.project(&key.project)?;
+        Ok(registry.slots.entry(key.clone()).or_default().clone())
+    }
+
+    async fn opened<'a>(&self, slot: &'a Slot, key: &Key) -> Result<tokio::sync::MutexGuard<'a, Option<Open>>> {
+        let mut entry = slot.open.lock().await;
+        if !self
+            .registry
+            .lock()
+            .unwrap()
+            .slots
+            .get(key)
+            .is_some_and(|s| std::ptr::eq(s.as_ref(), slot))
+        {
+            return Err(invalid("This session is no longer selected."));
+        }
+        if entry
+            .as_ref()
+            .is_some_and(|open| !open.session.alive() && !open.live.lock().unwrap().running())
+        {
+            if let Some(dead) = entry.take() {
+                dead.session.close().await;
+            }
+        }
+        if entry.is_none() {
+            let record = key.thread.as_ref().map(|id| self.record(id)).transpose()?;
+            let native = record.as_ref().map(|r| r.native.as_str());
+            let project = self.project(&key.project)?;
+            let connect = async {
+                match key.harness {
+                    Harness::Antigravity => {
+                        let bin = self
+                            .config
+                            .antigravity
+                            .as_deref()
+                            .ok_or_else(|| invalid("Antigravity is not configured."))?;
+                        antigravity::open(bin, &project, native).await
+                    }
+                    Harness::Codex => Err(invalid("Use the Codex thread settings.")),
+                }
+            };
+            let session = slot.during(connect).await?;
+            if *slot.closed.borrow() || native.is_some_and(|id| id != session.id()) {
+                session.close().await;
+                return Err(invalid("The requested session could not be opened."));
+            }
+            if let Some(saved) = record {
+                // Select in the runtime's menu order. Changing a model can introduce an
+                // effort selector or choices its initial model did not offer.
+                let mut options = session.options();
+                let mut remaining = saved.settings.values;
+                loop {
+                    let choice = options.iter().find_map(|option| {
+                        let value = remaining.get(&option.id)?;
+                        (option.current != *value && option.choices.iter().any(|c| &c.id == value))
+                            .then(|| (option.id.clone(), value.clone()))
+                    });
+                    let Some((id, value)) = choice else { break };
+                    remaining.remove(&id);
+                    let settings = HarnessSettings { values: BTreeMap::from([(id, value)]) };
+                    options = match slot.during(session.configure(settings)).await {
+                        Ok(options) => options,
+                        Err(error) => {
+                            session.close().await;
+                            return Err(error);
+                        }
+                    };
+                }
+            }
+            let live = Arc::new(Mutex::new(Live {
+                turns: session.take_history(),
+                ready: tokio::sync::watch::channel(false).0,
+            }));
+            *entry = Some(Open { session, live, worker: None });
+        }
+        Ok(entry)
+    }
+
+    pub async fn options(
+        &self,
+        project: &ProjectId,
+        harness: Harness,
+        thread: Option<&ThreadId>,
+        settings: Option<HarnessSettings>,
+    ) -> Result<Vec<HarnessOption>> {
+        let key = self.key(project, harness, thread)?;
+        let slot = self.slot(&key)?;
+        let entry = self.opened(&slot, &key).await?;
+        let open = entry.as_ref().unwrap();
+        match settings.filter(|s| !s.values.is_empty()) {
+            Some(settings) => {
+                if open.live.lock().unwrap().running() {
+                    return Err(invalid("Wait for this turn to end before changing its settings."));
+                }
+                let options = slot.during(open.session.configure(settings)).await?;
+                if let Some(id) = thread {
+                    let mut r = self.record(id)?;
+                    r.settings = current_settings(&options);
+                    self.index.put(id, r.clone())?;
+                    self.store.change_native(id, |t| t.harness_settings = Some(r.settings));
+                }
+                Ok(options)
+            }
+            None => Ok(open.session.options()),
+        }
+    }
+
+    pub async fn read(&self, id: &ThreadId) -> Result<ThreadView> {
+        let r = self.record(id)?;
+        let key = self.key(&r.project, r.harness, Some(id))?;
+        let slot = self.slot(&key)?;
+        let entry = self.opened(&slot, &key).await?;
+        let view = entry.as_ref().unwrap().live.lock().unwrap();
+        let seq = self.store.seq();
+        let summary = self
+            .store
+            .native_summary(id)
+            .ok_or_else(|| invalid("The thread is no longer available."))?;
+        Ok(ThreadView {
+            summary,
+            turns: view.turns.clone(),
+            seq,
+        })
+    }
+
+    pub async fn send(
+        &self,
+        project: ProjectId,
+        harness: Harness,
+        thread: Option<ThreadId>,
+        message: Message,
+        settings: HarnessSettings,
+        input: String,
+    ) -> Result<ThreadId> {
+        let key = self.key(&project, harness, thread.as_ref())?;
+        let slot = self.slot(&key)?;
+        let mut entry = self.opened(&slot, &key).await?;
+        let open = entry.as_mut().unwrap();
+        if open.live.lock().unwrap().running() {
+            return Err(invalid("A turn is already running."));
+        }
+        // Validate settings before creating a visible thread. The adapter updates its native
+        // session, so the turn below starts with exactly this selection.
+        let options = if settings.values.is_empty() {
+            open.session.options()
+        } else {
+            slot.during(open.session.configure(settings)).await?
+        };
+        let applied = current_settings(&options);
+        let id = thread
+            .clone()
+            .unwrap_or_else(|| ThreadId(format!("{}:{}", harness.prefix(), open.session.id())));
+        let mut record = if thread.is_some() {
+            self.record(&id)?
+        } else {
+            Record {
+                harness,
+                project,
+                native: open.session.id().to_owned(),
+                title: Some(message.text.chars().take(100).collect()),
+                updated_at: now(),
+                settings: Default::default(),
+            }
+        };
+        record.settings = applied.clone();
+        record.updated_at = now();
+        {
+            let mut registry = self.registry.lock().unwrap();
+            // A concurrent first send or a project removal may have consumed the draft.
+            if registry.closed || !registry.slots.get(&key).is_some_and(|s| Arc::ptr_eq(s, &slot)) {
+                return Err(invalid("This session is no longer selected."));
+            }
+            if thread.is_none() && self.index.get(&id).is_some() {
+                return Err(invalid("The harness reused an existing session identifier."));
+            }
+            self.index.put(&id, record.clone())?;
+            if thread.is_none() {
+                registry.slots.remove(&key);
+                registry.slots.insert(
+                    Key {
+                        thread: Some(id.clone()),
+                        ..key
+                    },
+                    slot.clone(),
+                );
+                self.store.publish_native(record.summary(id.clone()));
+            } else {
+                self.store.change_native(&id, |t| t.harness_settings = Some(applied));
+            }
+        }
+        let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
+        let session = open.session.clone();
+        let finish_on_exit = output::TurnGuard(out.clone());
+        open.worker = Some(tokio::spawn(async move {
+            let _guard = finish_on_exit;
+            let result = session.prompt(input, HarnessSettings::default(), out.clone()).await;
+            out.finish(match result {
+                Ok(TurnState::Running) => TurnState::Failed {
+                    message: "The harness ended without a final turn state.".into(),
+                },
+                Ok(state) => state,
+                Err(error) => TurnState::Failed { message: error.to_string() },
+            });
+        }));
+        Ok(id)
+    }
+
+    pub async fn interrupt(&self, id: &ThreadId) -> Result<()> {
+        let r = self.record(id)?;
+        let key = self.key(&r.project, r.harness, Some(id))?;
+        let slot = self.slot(&key)?;
+        let entry = slot.open.lock().await;
+        if let Some(open) = &*entry
+            && open.live.lock().unwrap().running()
+        {
+            let mut ready = open.live.lock().unwrap().ready.subscribe();
+            let stop = async {
+                ready.wait_for(|r| *r).await.map_err(invalid)?;
+                if open.live.lock().unwrap().running() {
+                    open.session.interrupt().await?;
+                }
+                Ok(())
+            };
+            tokio::time::timeout(Duration::from_secs(10), slot.during(stop))
+                .await
+                .map_err(|_| invalid("The harness did not confirm Stop."))??;
+        }
+        Ok(())
+    }
+
+    pub fn answer(&self, id: &RequestId, answer: Answer) -> Result<()> {
+        self.replies.answer(id, answer)
+    }
+
+    pub async fn close(&self, project: Option<&ProjectId>) {
+        let slots = {
+            let mut registry = self.registry.lock().unwrap();
+            registry.closed |= project.is_none();
+            let mut slots = Vec::new();
+            registry.slots.retain(|k, slot| {
+                if project.is_none_or(|id| id == &k.project) {
+                    slot.closed.send_replace(true);
+                    slots.push(slot.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            slots
+        };
+        let mut closing = tokio::task::JoinSet::new();
+        for slot in slots {
+            closing.spawn(async move {
+                if let Some(mut open) = slot.open.lock().await.take() {
+                    open.session.close().await;
+                    if let Some(worker) = open.worker.take() {
+                        worker.abort();
+                        let _ = worker.await;
+                    }
+                }
+            });
+        }
+        while closing.join_next().await.is_some() {}
+        if let Some(project) = project {
+            for summary in self.index.summaries(project) {
+                self.store.remove_native(&summary.id);
+            }
+        }
+    }
+}
+
+pub(crate) fn is_native(id: &ThreadId) -> bool {
+    id.0.starts_with("antigravity:")
+}
+
+pub(crate) fn require_codex(thread: &ThreadId) -> Result<()> {
+    if is_native(thread) {
+        Err(invalid("This action is unavailable for this harness."))
+    } else {
+        Ok(())
+    }
+}
+
+const WORKFLOW: &str = "\n\n<workflow>\n";
+pub(crate) fn prompt(inner: &crate::session::Inner, project: &ProjectId, message: &Message) -> Result<String> {
+    if !message.attachments.is_empty() || !message.threads.is_empty() {
+        return Err(invalid("This harness takes text and a workflow."));
+    }
+    let mut text = message.text.clone();
+    if let Some(id) = &message.workflow {
+        let doc = inner.read_workflow(project, id)?;
+        text.push_str(&format!(
+            "{WORKFLOW}<name>{}</name>\n<path>{}</path>\n{}\n</workflow>",
+            doc.workflow.name,
+            id.0,
+            doc.body.trim_end()
+        ));
+    }
+    Ok(text)
+}
+
+/// Recover a workflow chip from the message in supplier-owned history.
+pub(super) fn user_message(input: &str) -> ItemBody {
+    let parsed = input.strip_suffix("\n</workflow>").and_then(|body| {
+        body.rmatch_indices(WORKFLOW).find_map(|(at, mark)| {
+            let mut lines = body[at + mark.len()..].lines();
+            lines.next()?.strip_prefix("<name>")?.strip_suffix("</name>")?;
+            let path = lines.next()?.strip_prefix("<path>")?.strip_suffix("</path>")?;
+            Some((&body[..at], Some(WorkflowId(path.to_string()))))
+        })
+    });
+    let (text, workflow) = parsed.unwrap_or((input, None));
+    ItemBody::UserMessage {
+        text: text.into(),
+        workflow,
+        attachments: vec![],
+        threads: vec![],
+        from: None,
+    }
+}
+
+fn current_settings(options: &[HarnessOption]) -> HarnessSettings {
+    HarnessSettings {
+        values: options.iter().map(|o| (o.id.clone(), o.current.clone())).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

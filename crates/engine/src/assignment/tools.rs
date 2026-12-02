@@ -320,7 +320,7 @@ fn threads(inner: &Inner, caller: &ThreadId) -> Value {
     let snapshot = inner.store.snapshot();
     let assigner = snapshot.threads.iter().find(|t| &t.id == caller).and_then(|t| t.assigned_by.clone());
     let project_name = |id: &ProjectId| snapshot.projects.iter().find(|p| &p.id == id).map(|p| p.name.clone());
-    let mut listed: Vec<&ThreadSummary> = snapshot.threads.iter().filter(|t| t.subagent.is_none() && &t.id != caller).collect();
+    let mut listed: Vec<&ThreadSummary> = snapshot.threads.iter().filter(|t| t.harness.is_none() && t.subagent.is_none() && &t.id != caller).collect();
     listed.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
     let threads: Vec<Value> = listed
         .into_iter()

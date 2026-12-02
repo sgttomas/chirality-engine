@@ -3,7 +3,7 @@
 ## Purpose
 
 Chirality is an engine that gives an application a built-in agent working on
-workflows. It runs the Codex app-server and exposes conversations, workflows
+workflows. It runs the harness chosen for each thread and exposes conversations, workflows
 and the person's part in them through one typed Rust API. With it come the
 parts an application builds its interface from: a Tauri adapter and an
 interface package. Each application composes the parts it wants.
@@ -22,7 +22,7 @@ it.
 2. A workflow is a first-class thing to pick and use in a conversation.
 3. The engine is embeddable: no dependency on an application or its framework,
    one typed API, and the parts use nothing the engine does not expose.
-4. The code is exemplary: small modules, typed boundaries, tests on what Codex
+4. The code is exemplary: small modules, typed boundaries, tests on what each harness
    really sends, and nothing in it that does not serve a goal above.
 
 ## References
@@ -41,7 +41,41 @@ Facts v4 established about the Codex app-server (re-check at the pin):
 - The agent can ask the person a question (`item/tool/requestUserInput`), enabled in Default mode by a session setting; a question still outstanding when Codex ends is lost.
 - A project marked trusted loads its own `AGENTS.md` and `.codex` settings, including MCP servers and shell start-up files.
 
-## Supplier
+## Harnesses
+
+The person chooses a harness when creating a thread in a project, then chooses
+among the models and settings that harness offers. A model offered by
+Antigravity belongs to that Antigravity session, including when its name also
+appears in another harness. The harness association outlives a change of
+default and an application restart. Threads and callers from the Codex-only
+engine continue to use Codex.
+
+The engine exposes workflow selection, conversation reads, streamed items,
+requests for the person, their answers and Stop through its typed API. Each
+adapter translates its supplier’s protocol. The harness keeps the conversation
+and supplies the settings and approval choices it supports. The engine may
+persist routing information such as the project and native session identifier.
+It reads conversation history from the supplier when reopening a thread.
+The UI offers actions according to the harness’s capabilities. Fork, steer,
+dynamic tools and access levels described below are Codex features.
+
+An application may configure additional user-installed executable paths.
+Each harness starts independently. An absent executable, sign-in requirement
+or startup failure affects the selected harness; other configured harnesses
+remain usable. Authentication belongs to the supplier runtime.
+
+### Antigravity
+
+The adapter runs Google’s unmodified CLI as `agy acp` using Agent Client
+Protocol over stdio. Antigravity supplies its session identifiers, model and
+configuration options, updates and permission choices. Its supported session
+loading interface restores a conversation. The person signs in through
+Antigravity. The application supplies the executable path. The adapter projects live
+activity from a prompt the engine started. A loaded history contains the
+updates Antigravity replays; ACP replay does not supply a terminal status for
+every past turn.
+
+### Codex
 
 Codex `0.171.0` (`rust-v0.171.0`), the macOS package
 `codex-package-aarch64-apple-darwin.tar.gz`, sha256
@@ -57,6 +91,10 @@ give it another home, or run Codex itself and give the engine its transport
 
 ## The engine
 
+The following Codex contract continues to apply to Codex threads. Projects,
+workflow discovery, the event stream and the interface event numbering are
+shared across harnesses.
+
 - **Codex process:** start, health, restart, stop; one process for all projects. After a restart, every project's threads are listed again.
 - **Account:** read, sign in with ChatGPT through Codex, sign out.
 - **Models:** the models Codex lists, each with its reasoning levels.
@@ -67,7 +105,7 @@ give it another home, or run Codex itself and give the engine its transport
 - **Events:** one typed stream of everything a thread does: agent text as it streams, reasoning summaries, plans, commands with output, file changes with diffs, tool calls, a subagent started, messaged, stopped or finished (naming it), waiting for subagents, turn start and end, errors. Each event is numbered; a gap means some were missed.
 - **The person's part:** approvals (commands, file changes, permissions) and questions, each answered through the API; nothing is answered on the person's behalf. A subagent's approval names the subagent, which the snapshot holds under its parent.
 - **Application tools:** the application gives the agent its own tools (in its own namespace: name, description, JSON Schema of the arguments) and its handler answers every call; Codex keeps a thread's tools with it through resume and fork. A subagent has its parent's tools; its call names the subagent's own thread and turn, and shows there.
-- **Assignment between threads:** the engine's own tools (namespace `chirality`) on every thread it starts, with which one thread assigns work to another, ordinary thread, threads message each other, and one reads another; see below.
+- **Assignment between threads:** the engine's own tools (namespace `chirality`) on every Codex thread it starts, with which one thread assigns work to another, ordinary thread, threads message each other, and one reads another; see below.
 - **Access:** Codex's own access levels (read only, ask, full access), nothing added.
 - **Workflows:** discovered in the folders the application names (the Chirality Library, the project's own); listed with name, summary and source, each time they are asked for, so ones added or removed since show; a listed workflow's instructions (its `WORKFLOW.md`) read for the person together with its name, summary and source from the same read, and nothing outside the listed workflows; picked into a message so the agent follows it in that conversation.
 - **Embedding:** for an application that runs Codex itself, a separate, small embedded engine over the application's transport: one thread, the application's tools only, calls answered through its event stream, and bounded memory; see below.
@@ -85,8 +123,7 @@ together. An application pins one engine revision for all of them.
 - **Tauri adapter** (`crates/tauri`, crate `chirality-engine-tauri`): one
   command per engine method (named `engine:<method>`), every engine event
   forwarded to the webview with a mark after each burst, the engine made when
-  the app starts and shut down (Codex, started or starting, ended and reaped)
-  before the app exits. An application registers it on its
+  the app starts and its harness children shut down before the app exits. An application registers it on its
   Tauri builder (`plugin(config)` and `commands(its own handler)`), gives its
   own tools in the engine's setup, and reaches the engine from its own
   commands. Tested headless against the pinned Codex.
@@ -96,7 +133,7 @@ together. An application pins one engine revision for all of them.
   and the interface as parts. Each part works inside an application's own
   layout; the standard layout puts them together:
   - **Left:** projects, each with its threads; new thread; search; a mark on a thread that is running, finished, or waiting on the person.
-  - **Centre:** the conversation. The person's messages, the agent's text rendered as Markdown, reasoning and tool activity folded, a plan when there is one, file changes as diffs. A composer with attachments, thread mentions (`@`), the workflow picker (an application may name the workflows it lists before anything is typed, besides the project's own; a search finds every workflow; the list is read again each time it opens; each workflow shows its source beside its name, the project's own set apart, so same-name workflows are told apart and both stay listed; with a side panel that has the Workflow tab, each one's instructions can be read before it is picked, and the picked one's chip opens them), and one line of controls: model, reasoning level, access level. Send becomes Stop while a turn runs.
+  - **Centre:** the conversation. The person's messages, the agent's text rendered as Markdown, reasoning and tool activity folded, a plan when there is one, file changes as diffs. A composer with attachments, thread mentions (`@`), the harness picker on a new thread when additional harnesses are configured, the workflow picker (an application may name the workflows it lists before anything is typed, besides the project's own; a search finds every workflow; the list is read again each time it opens; each workflow shows its source beside its name, the project's own set apart, so same-name workflows are told apart and both stay listed; with a side panel that has the Workflow tab, each one's instructions can be read before it is picked, and the picked one's chip opens them), and one line of controls for the selected harness’s model and settings. Send becomes Stop while a turn runs.
   - **Mentions:** an `@` typed (at the start or after a space, over a selection too), or the `@` button (at the caret), lists the person's threads by project, the current project first, then the others by latest activity; in each, those running or needing the person first, then unread (finished or failed), then the rest, most recent first; a few per project until a title is typed, which filters every project's threads by title (spaces and all), and closes the list for good when none matches. Not the current thread, nor subagents. The list takes the composer's arrows, Enter, Tab and Escape (none while an input method composes), and closes when the composer loses focus or the caret moves. A picked thread is `@<title>` in the text and a removable chip, and its `@` opens nothing again; in the sent message each is a chip that opens it, by its current title (the one it was mentioned with when it is gone). Files are attached, not mentioned.
   - **Approvals and questions:** shown where the person will see them, answered in one or two presses, then out of the way.
   - **Right panel:** the diff of the thread's changes, a workflow's instructions (the one opened to read for this thread, or else the thread's workflow in use) under its name, summary and source, and a preview of a file the agent produced; an application adds its own tabs.
@@ -123,7 +160,7 @@ open, talk to and direct either. Codex does not offer it, so the engine
 provides it, with tools of its own given to the agent as an application's are.
 
 **What the agent can do.** Engine tools in the namespace `chirality`, on every
-thread the engine starts, beside the application's tools:
+Codex thread the engine starts, beside the application's tools:
 
 - `assign`: start a new thread, in this thread's project or another the
   person has added, with a title and a brief, optionally a workflow picked
@@ -302,6 +339,8 @@ re-exported as `chirality_engine::embedded`) designed in
 
 ## Known limits
 
+- Each open Antigravity thread or prepared project draft has its own CLI process. Removing the project or quitting the app releases these processes.
+
 - Assignment: a thread started before the engine had its tools (or by another client) cannot assign, message or read; Codex tells its agent the call is unsupported. A turn whose start the engine did not see (another client's) reports only if its thread is assigned. A subagent's task is not in its history, so a read of one starts at its work. A `read` cursor whose turn is gone (the thread reverted under it) is refused. A report not made is said in the turn only until the thread is read again (Codex does not keep it). A project removed and added back while a report's recipient is being resumed for it can still receive that report. A mentioned thread's title and project are those the engine knew when the message was sent. A delivery waiting when the engine stops is not made, and a turn that ends because Codex stopped reports nothing. The sender's title in a mark is the one the engine knew when it sent it (none for a thread Codex has not yet titled); the interface shows the sender's current title. A message the person writes that begins with a mark is shown as from that thread; its turn reports only if that thread assigned this one. After a restart, a close is found by reading the assigner's history, once per report.
 - A legacy-history exchange can stay doubled in a view the person switches away from while its read is pending, and can show doubled briefly before the completion read returns.
 - Text or a plan that streamed before a successful read whose history does not yet hold it (a thread opened mid-reply, a follow-up sent before a completion read returns) is missing from the view until its item completes, and stays missing if the person stops the turn first.
@@ -318,8 +357,8 @@ re-exported as `chirality_engine::embedded`) designed in
 These are what made v4 unusable. None of them is built.
 
 - Explanatory text, warnings and disclosures the person did not ask for.
-- A records store, ledger, or second source of truth for what Codex already keeps.
-- A permission or trust model of our own on top of Codex's access levels.
+- A records store, ledger, or second source of truth for what a harness already keeps.
+- A permission or trust model of our own on top of a harness’s own permission system.
 - State words and counters the person has to interpret.
 - Requirements, tests or reviews about the wording of the interface.
 - Hand-shaped data between engine and interface.
@@ -330,4 +369,4 @@ These are what made v4 unusable. None of them is built.
 
 - A person signs in, adds a project, picks a model and reasoning level, picks a workflow, works through it with the agent, approves what it asks, answers its questions, reviews its changes as diffs, forks to try an alternative, and comes back after quitting to find every thread where it was.
 - The parts use the engine only through its API, and every application uses the engine and the parts the same way.
-- Engine tests run the pinned Codex against a local stub model, with no network and no account; interface tests use data the engine itself produced.
+- Engine tests run the pinned Codex against a local stub model. Additional adapter tests exercise the unmodified runtimes with scratch profiles and record which steps require the owner’s sign-in. Interface tests use data the engine itself produced.

@@ -1,0 +1,251 @@
+use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::Notify;
+
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("chirality-native-{}-{}", std::process::id(), output::next_id("test")));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The admission test controls the gap between a caller getting its thread and the supplier receiving its prompt.
+#[derive(Default)]
+struct Delayed {
+    release: Notify,
+    stop: Notify,
+    interrupted: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl NativeSession for Delayed {
+    fn alive(&self) -> bool {
+        true
+    }
+    fn id(&self) -> &str {
+        "same-native-id"
+    }
+    fn options(&self) -> Vec<HarnessOption> {
+        vec![]
+    }
+    fn take_history(&self) -> Vec<Turn> {
+        vec![]
+    }
+    async fn configure(&self, _: HarnessSettings) -> Result<Vec<HarnessOption>> {
+        Ok(vec![])
+    }
+    async fn prompt(&self, _: String, _: HarnessSettings, out: TurnOutput) -> Result<TurnState> {
+        self.release.notified().await;
+        out.started();
+        out.delta(ItemId("assistant".into()), TextKind::AgentMessage, "partial text".into());
+        self.stop.notified().await;
+        Ok(TurnState::Interrupted)
+    }
+    async fn interrupt(&self) -> Result<()> {
+        self.interrupted.store(true, Ordering::Release);
+        self.stop.notify_one();
+        Ok(())
+    }
+    async fn close(&self) {
+        self.stop.notify_waiters();
+    }
+}
+
+fn message() -> Message {
+    Message {
+        text: "visible".into(),
+        attachments: vec![],
+        workflow: None,
+        threads: vec![],
+    }
+}
+
+#[tokio::test]
+async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
+    let root = Scratch::new();
+    let project = crate::projects::project_for(&root.0).unwrap();
+    let store = Arc::new(Store::new());
+    store.set_projects(vec![project.clone()]);
+    let hub = Arc::new(Harnesses::new(Default::default(), store.clone(), &root.0).unwrap());
+    let session = Arc::new(Delayed::default());
+    let key = hub.key(&project.id, Harness::Antigravity, None).unwrap();
+    let slot = hub.slot(&key).unwrap();
+    *slot.open.lock().await = Some(Open {
+        session: session.clone(),
+        live: Arc::new(Mutex::new(Live {
+            turns: vec![],
+            ready: tokio::sync::watch::channel(false).0,
+        })),
+        worker: None,
+    });
+    let mut events = store.subscribe();
+    let id = hub
+        .send(
+            project.id.clone(),
+            Harness::Antigravity,
+            None,
+            message(),
+            Default::default(),
+            "visible".into(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        hub.send(
+            project.id.clone(),
+            Harness::Antigravity,
+            Some(id.clone()),
+            message(),
+            Default::default(),
+            "second".into()
+        )
+        .await
+        .is_err()
+    );
+    let stop = tokio::spawn({
+        let (hub, id) = (hub.clone(), id.clone());
+        async move { hub.interrupt(&id).await }
+    });
+    tokio::task::yield_now().await;
+    assert!(!session.interrupted.load(Ordering::Acquire));
+    session.release.notify_one();
+    stop.await.unwrap().unwrap();
+    let mut completed_item = false;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match events.recv().await.unwrap().event {
+                Event::Item {
+                    item: Item { id, done: true, .. },
+                    ..
+                } if id.0 == "assistant" => completed_item = true,
+                Event::TurnEnded {
+                    state: TurnState::Interrupted,
+                    ..
+                } => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(completed_item);
+    let view = hub.read(&id).await.unwrap();
+    assert_eq!(view.summary.harness, Some(Harness::Antigravity));
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].state, TurnState::Interrupted);
+    assert!(view.turns[0].items.iter().all(|i| i.done));
+    hub.close(None).await;
+
+    let reopened = Arc::new(Store::new());
+    let new_hub = Harnesses::new(Default::default(), reopened.clone(), &root.0).unwrap();
+    new_hub.list(&project.id);
+    assert_eq!(reopened.snapshot().threads[0].id, id);
+    assert!(reopened.thread(&id).is_none(), "a Codex-internal operation cannot see a native thread");
+    let data = std::fs::read_to_string(root.0.join("harness-threads.json")).unwrap();
+    assert!(!data.contains("partial text"));
+}
+
+#[tokio::test]
+async fn close_cancels_an_open_or_configuration_wait_without_waiting_for_its_timeout() {
+    let slot = Arc::new(Slot::default());
+    let work = {
+        let slot = slot.clone();
+        tokio::spawn(async move { slot.during(std::future::pending::<Result<()>>()).await })
+    };
+    slot.closed.send_replace(true);
+    let result = tokio::time::timeout(Duration::from_secs(1), work).await.unwrap().unwrap();
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn native_permission_answers_must_name_one_offered_choice_and_can_only_be_sent_once() {
+    let replies = Arc::new(Replies::default());
+    let store = Arc::new(Store::new());
+    let live = Arc::new(Mutex::new(Live {
+        turns: vec![],
+        ready: tokio::sync::watch::channel(false).0,
+    }));
+    let out = TurnOutput::begin(store.clone(), live, replies.clone(), ThreadId("antigravity:session".into()), message()).unwrap();
+    let mut events = store.subscribe();
+    let ask = tokio::spawn(async move {
+        out.ask(Request::Choice {
+            title: "Edit".into(),
+            detail: None,
+            options: vec![HarnessChoice {
+                id: "once".into(),
+                label: "Allow once".into(),
+            }],
+        })
+        .await
+    });
+    let id = match events.recv().await.unwrap().event {
+        Event::Pending { request } => request.id,
+        other => panic!("{other:?}"),
+    };
+    assert!(replies.answer(&id, Answer::AllowForSession).is_err());
+    assert!(replies.answer(&id, Answer::Choice { id: "always".into() }).is_err());
+    let answer = Answer::Choice { id: "once".into() };
+    replies.answer(&id, answer.clone()).unwrap();
+    assert!(replies.answer(&id, answer.clone()).is_err());
+    assert_eq!(ask.await.unwrap().unwrap(), answer);
+    assert!(store.snapshot().pending.is_empty());
+}
+
+#[test]
+fn form_values_preserve_multiple_ids_and_free_text_and_validate_optional_and_required_fields() {
+    let choices = ["1", "2"]
+        .into_iter()
+        .map(|id| HarnessChoice {
+            id: id.into(),
+            label: "Same label".into(),
+        })
+        .collect();
+    let fields = vec![
+        FormField {
+            id: "q1".into(),
+            label: "Colors".into(),
+            required: true,
+            input: FormInput::Many {
+                choices,
+                min: 1,
+                max: Some(2),
+            },
+        },
+        FormField {
+            id: "q1_other".into(),
+            label: "Other".into(),
+            required: false,
+            input: FormInput::Text,
+        },
+    ];
+    let mut values = BTreeMap::new();
+    assert!(!output::valid_form(&fields, &values));
+    for invalid_ids in [vec![], vec!["2", "2"], vec!["Same label"], vec!["1", "2", "3"]] {
+        values.insert(
+            "q1".into(),
+            FormValue::Many {
+                ids: invalid_ids.into_iter().map(String::from).collect(),
+            },
+        );
+        assert!(!output::valid_form(&fields, &values));
+    }
+    values.insert(
+        "q1".into(),
+        FormValue::Many {
+            ids: vec!["2".into(), "1".into()],
+        },
+    );
+    assert!(output::valid_form(&fields, &values));
+    values.insert("q1_other".into(), FormValue::Text { value: "Yellow".into() });
+    assert!(output::valid_form(&fields, &values));
+    values.insert("q2".into(), FormValue::Text { value: "unknown".into() });
+    assert!(!output::valid_form(&fields, &values));
+}

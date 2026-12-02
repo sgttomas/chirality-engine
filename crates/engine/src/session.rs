@@ -119,7 +119,8 @@ pub(crate) fn engine_error(error: RpcError) -> EngineError {
 }
 
 pub(crate) struct Inner {
-    pub store: Store,
+    pub store: Arc<Store>,
+    pub harnesses: crate::harness::Harnesses,
     pub config: EngineConfig,
     connector: Arc<dyn Connector>,
     tap: Option<Tap>,
@@ -143,10 +144,12 @@ pub(crate) struct Inner {
 
 impl Inner {
     /// The engine with its projects, before Codex: [`Inner::connect`] starts it.
-    pub fn new(config: EngineConfig, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Result<Arc<Inner>> {
+    pub fn new(config: EngineConfig, harness_config: HarnessConfig, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Result<Arc<Inner>> {
         let projects = crate::projects::load(&config.state_dir)?;
+        let store = Arc::new(Store::new());
+        let harnesses = crate::harness::Harnesses::new(harness_config, store.clone(), &config.state_dir)?;
         let inner = Arc::new(Inner {
-            store: Store::new(),
+            store, harnesses,
             config,
             connector,
             tap,
@@ -163,6 +166,7 @@ impl Inner {
             hooks,
         });
         inner.store.set_projects(projects);
+        for p in inner.store.projects() { inner.harnesses.list(&p.id); }
         Ok(inner)
     }
 
@@ -226,6 +230,7 @@ impl Inner {
             self.hooks.codex_stopped();
             reaped
         };
+        self.harnesses.close(None).await;
         let _ = self.attempts.subscribe().wait_for(|n| *n == 0).await;
         self.tool_calls.idle().await;
         for reaped in reaped {

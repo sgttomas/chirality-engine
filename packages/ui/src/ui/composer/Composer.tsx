@@ -1,14 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { Attachment, ThreadSummary, TurnSettings, Workflow } from "../../engine/types";
+import type { Attachment, Harness, ThreadSummary, TurnSettings, Workflow } from "../../engine/types";
+import { defaultHarness, harnessNames, rememberHarness, supports } from "../../state/harness";
 import { draftKey, emptyDraft, type Draft } from "../../state/drafts";
 import { isRunning, nameOf, pendingFor, shortPath } from "../../state/selectors";
 import { remember, remembered, resolveSettings } from "../../state/settings";
 import { useProjectRoot, useStore, useStoreHandle } from "../../state/store";
+import { SignIn } from "../FirstUse";
 import { SubagentControls } from "../Subagents";
 import { Icon } from "../Icon";
 import { useWorkflowReader } from "../panel";
 import { Approval } from "./Approval";
+import { Dropdown } from "./Dropdown";
+import { HarnessControls, useHarnessOptions } from "./HarnessControls";
 import { Controls } from "./Controls";
 import { mentionFrom, mentionGroups, MentionMenu, typedMention, type Mention } from "./Mentions";
 import { Question } from "./Question";
@@ -25,10 +29,37 @@ export function Composer() {
   const key = useStore((s) => s.thread ?? s.project);
   const subagent = useStore((s) => !!s.model!.snapshot.threads.find((t) => t.id === s.thread)?.subagent);
   if (!key) return null;
-  return subagent ? <SubagentControls key={key} /> : <ThreadComposer key={key} />;
+  return subagent ? <SubagentControls key={key} /> : <HarnessComposer key={key} />;
 }
 
-function ThreadComposer() {
+function HarnessComposer() {
+  const thread = useStore((s) => s.thread);
+  const snapshot = useStore((s) => s.model!.snapshot);
+  const summary = snapshot.threads.find((t) => t.id === thread);
+  const [chosen, setChosen] = useState<Harness | null>(null);
+  const harness = thread ? (summary?.harness ?? "codex") : (chosen ?? defaultHarness(snapshot));
+  const options: Harness[] = ["codex", ...(snapshot.harnesses ?? [])];
+  const selectHarness = (next: Harness) => {
+    rememberHarness(next);
+    setChosen(next);
+  };
+
+  let picker: ReactNode = null;
+  if (!thread && options.length > 1) {
+    picker = <Dropdown
+      title="Harness"
+      value={harness}
+      label={harnessNames[harness]}
+      options={options.map((h) => ({ value: h, label: harnessNames[h] }))}
+      onPick={selectHarness}
+    />;
+  } else if (thread && (harness !== "codex" || options.length > 1)) {
+    picker = <span className="harness-name">{harnessNames[harness]}</span>;
+  }
+  return <ThreadComposer key={harness} harness={harness} picker={picker} />;
+}
+
+function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNode }) {
   const store = useStoreHandle();
   const thread = useStore((s) => s.thread);
   const project = useStore((s) => s.project)!;
@@ -37,7 +68,8 @@ function ThreadComposer() {
   const view = useStore((s) => (s.thread ? s.model!.views[s.thread] : undefined));
   const pending = useStore((s) => pendingFor(s.model!.snapshot, s.thread));
   const workflows = useStore((s) => s.workflows[project]) ?? [];
-  const running = isRunning(view);
+  const native = harness !== "codex";
+  const running = isRunning(view) || (native && (summary?.status.state === "working" || !!pending));
   const root = useProjectRoot();
   const read = useWorkflowReader();
   // The draft lives in the store, with its thread (or the project's new thread).
@@ -46,7 +78,16 @@ function ThreadComposer() {
   const snapshot = useStore((s) => s.model!.snapshot);
   const edit = (change: Partial<Draft> | ((d: Draft) => Partial<Draft>)) => store.editDraft(key, change);
 
-  const [settings, setSettings] = useState<TurnSettings>(() => resolveSettings(models, summary?.settings ?? remembered()));
+  const nativeOptions = useHarnessOptions(project, thread, harness, running);
+  const steer = supports(snapshot, harness, "steer");
+  const canAttach = supports(snapshot, harness, "attach");
+  const canMention = supports(snapshot, harness, "mention");
+  const needsCodex = !native && !!snapshot.harnesses?.length && snapshot.account.state !== "signedIn";
+  const [wanted, setSettings] = useState(() => summary?.settings ?? remembered());
+  const settings = resolveSettings(models, wanted);
+  const canSend = native
+    ? supports(snapshot, harness, "send") && (!running || steer) && nativeOptions.menu.state === "ready" && (canAttach || !attachments.length) && (canMention || !mentioned.length)
+    : !needsCodex;
   // The mention being typed, kept in a ref too so a caret move heard before the next render sees it.
   const [mention, setMentionState] = useState<Mention | null>(null);
   const open = useRef<Mention | null>(null);
@@ -85,7 +126,13 @@ function ThreadComposer() {
 
   const send = () => {
     setMention(null);
-    return store.sendDraft(key, project, thread, settings);
+    if (!canSend) return;
+    if (!native) return store.sendDraft(key, project, thread, settings);
+    if (nativeOptions.menu.state !== "ready") return;
+    const values = Object.fromEntries(nativeOptions.menu.options
+      .filter((o) => o.choices.some((c) => c.id === o.current))
+      .map((o) => [o.id, o.current]));
+    return store.sendDraft(key, project, thread, { harness, settings: { values } });
   };
 
   const stop = () => thread && store.attempt(() => store.engine.interrupt(thread));
@@ -98,7 +145,7 @@ function ThreadComposer() {
 
   const onChange = (value: string, at: number, deleted: boolean) => {
     // An open mention follows the typing; only an `@` typed fresh opens one.
-    const now = open.current ? mentionFrom(value, open.current.start, at) : deleted ? null : typedMention(text, value, at);
+    const now = !canMention ? null : open.current ? mentionFrom(value, open.current.start, at) : deleted ? null : typedMention(text, value, at);
     edit({ text: value });
     setMention(matching(now));
     setActive(0);
@@ -150,7 +197,7 @@ function ThreadComposer() {
 
   return (
     <div className={`composer-area ${thread ? "" : "composer-area--new"}`}>
-      {pending?.request.kind === "question" ? (
+      {(pending?.request.kind === "question" || pending?.request.kind === "form") ? (
         <Question key={pending.id} pending={pending} />
       ) : pending ? (
         <Approval key={pending.id} pending={pending} />
@@ -200,7 +247,7 @@ function ThreadComposer() {
           ref={input}
           className="composer-input"
           rows={thread ? 1 : 3}
-          placeholder={running ? "Steer the turn" : thread ? "Reply" : "What should we work on?"}
+          placeholder={steer && running ? "Steer the turn" : thread ? "Reply" : "What should we work on?"}
           value={text}
           onChange={(e) => onChange(e.target.value, e.target.selectionStart, !!(e.nativeEvent as InputEvent).inputType?.startsWith("delete"))}
           onBlur={() => setMention(null)}
@@ -218,21 +265,24 @@ function ThreadComposer() {
           }}
         />
         <div className="composer-line">
-          <button className="quiet" aria-label="Attach files" title="Attach files" onClick={attach}>
+          {picker}
+          {canAttach && <button className="quiet" aria-label="Attach files" title="Attach files" onClick={attach}>
             <Icon name="paperclip" />
-          </button>
-          <button className="quiet" aria-label="Mention a thread" title="Mention a thread" onMouseDown={(e) => e.preventDefault()} onClick={startMention}>
+          </button>}
+          {canMention && <button className="quiet" aria-label="Mention a thread" title="Mention a thread" onMouseDown={(e) => e.preventDefault()} onClick={startMention}>
             <Icon name="at" />
-          </button>
+          </button>}
           <WorkflowPicker workflows={workflows} picked={workflow} onPick={(w) => select(w, keep)} onOpen={() => void store.refreshWorkflows(project)} />
-          <Controls models={models} settings={settings} onChange={choose} />
+          {native ? !running && <HarnessControls {...nativeOptions} /> : needsCodex ? (
+            snapshot.codex.state === "failed" ? <span role="alert">{snapshot.codex.message}</span> : <SignIn />
+          ) : <Controls models={models} settings={settings} onChange={choose} />}
           <span className="composer-spacer" />
-          {running && text.trim() === "" ? (
-            <button className="send send--stop" aria-label="Stop" title="Stop" onClick={stop}>
+          {running && (!steer || text.trim() === "") ? (
+            <button className="send send--stop" aria-label="Stop" title="Stop" disabled={!supports(snapshot, harness, "stop")} onClick={stop}>
               <Icon name="stop" />
             </button>
           ) : (
-            <button className="send" aria-label={running ? "Steer" : "Send"} title={running ? "Steer" : "Send"} disabled={!text.trim()} onClick={send}>
+            <button className="send" aria-label={running ? "Steer" : "Send"} title={running ? "Steer" : "Send"} disabled={!text.trim() || !canSend} onClick={send}>
               <Icon name="arrowUp" />
             </button>
           )}

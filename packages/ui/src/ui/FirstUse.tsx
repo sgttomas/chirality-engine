@@ -8,6 +8,7 @@ export function FirstUse({ brand = "Chirality" }: { brand?: ReactNode }) {
   const store = useStoreHandle();
   const account = useStore((s) => s.model!.snapshot.account);
   const codex = useStore((s) => s.model!.snapshot.codex);
+  const multiple = useStore((s) => !!s.model!.snapshot.harnesses?.length);
   const signedIn = account.state === "signedIn";
 
   const addProject = () => void store.addProjectFolder();
@@ -16,33 +17,37 @@ export function FirstUse({ brand = "Chirality" }: { brand?: ReactNode }) {
     <main className="first-use">
       <div className="first-use-card">
         <h1 className="brand">{brand}</h1>
-        <ol className="first-use-steps">
-          <li className={signedIn ? "done" : "current"}>
-            <span className="first-use-n">1</span>
-            <div>
-              <div className="first-use-title">Sign in with ChatGPT</div>
-              <SignIn />
-            </div>
-          </li>
-          <li className={signedIn ? "current" : ""}>
-            <span className="first-use-n">2</span>
-            <div>
-              <div className="first-use-title">Add a project folder</div>
-              {signedIn && (
-                <div className="first-use-actions">
-                  <button className="primary" onClick={addProject}>
-                    Choose folder
-                  </button>
-                </div>
-              )}
-            </div>
-          </li>
-          <li>
-            <span className="first-use-n">3</span>
-            <div className="first-use-title">Start</div>
-          </li>
-        </ol>
-        {codex.state === "failed" && <p className="first-use-error">{codex.message}</p>}
+        {multiple ? (
+          <button className="primary" onClick={addProject}>Add a project folder</button>
+        ) : (
+          <ol className="first-use-steps">
+            <li className={signedIn ? "done" : "current"}>
+              <span className="first-use-n">1</span>
+              <div>
+                <div className="first-use-title">Sign in with ChatGPT</div>
+                <SignIn />
+              </div>
+            </li>
+            <li className={signedIn ? "current" : ""}>
+              <span className="first-use-n">2</span>
+              <div>
+                <div className="first-use-title">Add a project folder</div>
+                {signedIn && (
+                  <div className="first-use-actions">
+                    <button className="primary" onClick={addProject}>
+                      Choose folder
+                    </button>
+                  </div>
+                )}
+              </div>
+            </li>
+            <li>
+              <span className="first-use-n">3</span>
+              <div className="first-use-title">Start</div>
+            </li>
+          </ol>
+        )}
+        {!multiple && codex.state === "failed" && <p className="first-use-error">{codex.message}</p>}
       </div>
     </main>
   );

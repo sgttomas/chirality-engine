@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { ThreadSummary } from "../../engine/types";
+import { supports } from "../../state/harness";
 import { nameOf } from "../../state/selectors";
-import { useStoreHandle } from "../../state/store";
+import { useStore, useStoreHandle } from "../../state/store";
 import { Icon } from "../Icon";
 
 /** The thread's title, renamed in place, with a menu to rename or archive it. */
 export function ThreadTitle({ thread }: { thread: ThreadSummary }) {
   const store = useStoreHandle();
+  const rename = useStore((s) => supports(s.model!.snapshot, thread.harness ?? "codex", "rename"));
+  const canArchive = useStore((s) => supports(s.model!.snapshot, thread.harness ?? "codex", "archive"));
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState(false);
   const [title, setTitle] = useState("");
@@ -35,6 +38,7 @@ export function ThreadTitle({ thread }: { thread: ThreadSummary }) {
     await store.attempt(() => store.engine.archive(thread.id));
   };
 
+  if (!rename && !canArchive) return <h1>{nameOf(thread)}</h1>;
   return (
     <>
       {editing ? (
@@ -52,7 +56,7 @@ export function ThreadTitle({ thread }: { thread: ThreadSummary }) {
           }}
         />
       ) : (
-        <h1 onDoubleClick={startRename}>{nameOf(thread)}</h1>
+        <h1 onDoubleClick={rename ? startRename : undefined}>{nameOf(thread)}</h1>
       )}
       <div className="conv-menu" ref={menuRoot}>
         <button className="quiet" aria-label="Thread actions" aria-expanded={menu} onClick={() => setMenu(!menu)}>
@@ -60,12 +64,12 @@ export function ThreadTitle({ thread }: { thread: ThreadSummary }) {
         </button>
         {menu && (
           <div className="menu conv-menu-list" role="menu">
-            <button role="menuitem" className="menu-item" onClick={startRename}>
+            {rename && <button role="menuitem" className="menu-item" onClick={startRename}>
               Rename
-            </button>
-            <button role="menuitem" className="menu-item" onClick={archive}>
+            </button>}
+            {canArchive && <button role="menuitem" className="menu-item" onClick={archive}>
               Archive
-            </button>
+            </button>}
           </div>
         )}
       </div>

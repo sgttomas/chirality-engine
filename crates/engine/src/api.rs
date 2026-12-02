@@ -40,6 +40,9 @@ pub struct EngineConfig {
     pub tools: Option<AppTools>,
 }
 
+mod harness;
+pub use harness::*;
+
 mod app_tools;
 pub use app_tools::*;
 
@@ -47,6 +50,13 @@ pub use app_tools::*;
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Snapshot {
+    /// Additional harnesses configured by the host application.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub harnesses: Option<Vec<Harness>>,
+    #[serde(default, rename = "harnessCapabilities", skip_serializing_if = "Option::is_none")]
+    #[ts(optional, rename = "harnessCapabilities")]
+    pub harness_capabilities: Option<std::collections::BTreeMap<Harness, Vec<HarnessAction>>>,
     pub codex: CodexStatus,
     pub account: Account,
     pub models: Vec<Model>,
@@ -134,6 +144,13 @@ pub struct Project {
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSummary {
+    /// Absent on existing Codex threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub harness: Option<Harness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub harness_settings: Option<HarnessSettings>,
     pub id: ThreadId,
     pub project: ProjectId,
     pub title: Option<String>,
@@ -405,6 +422,8 @@ pub struct PendingRequest {
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Request {
+    Form { title: String, fields: Vec<FormField> },
+    Choice { title: String, detail: Option<String>, options: Vec<HarnessChoice> },
     Command { command: String, cwd: PathBuf, reason: Option<String> },
     FileChange { files: Vec<FileDiff>, reason: Option<String> },
     Permissions { reason: Option<String> },
@@ -428,6 +447,8 @@ pub struct Question {
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Answer {
+    Form { values: std::collections::BTreeMap<String, FormValue> },
+    Choice { id: String },
     Allow,
     AllowForSession,
     Decline,

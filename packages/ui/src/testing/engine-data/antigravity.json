@@ -1,0 +1,1443 @@
+{
+  "after": {
+    "account": {
+      "state": "unknown"
+    },
+    "codex": {
+      "message": "cannot start /work/run/unavailable-codex: No such file or directory (os error 2)",
+      "state": "failed"
+    },
+    "harnessCapabilities": {
+      "antigravity": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume"
+      ],
+      "codex": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume",
+        "steer",
+        "attach",
+        "mention",
+        "fork",
+        "revert",
+        "rename",
+        "archive"
+      ]
+    },
+    "harnesses": [
+      "antigravity"
+    ],
+    "models": [],
+    "pending": [],
+    "projects": [
+      {
+        "id": "d5cbc30c38add606",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 57,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      }
+    ]
+  },
+  "before": {
+    "account": {
+      "state": "unknown"
+    },
+    "codex": {
+      "message": "cannot start /work/run/unavailable-codex: No such file or directory (os error 2)",
+      "state": "failed"
+    },
+    "harnessCapabilities": {
+      "antigravity": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume"
+      ],
+      "codex": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume",
+        "steer",
+        "attach",
+        "mention",
+        "fork",
+        "revert",
+        "rename",
+        "archive"
+      ]
+    },
+    "harnesses": [
+      "antigravity"
+    ],
+    "models": [],
+    "pending": [],
+    "projects": [
+      {
+        "id": "d5cbc30c38add606",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 3,
+    "threads": []
+  },
+  "configuredOptions": [
+    {
+      "choices": [
+        {
+          "id": "gemini-4-neon",
+          "label": "Gemini 4 Neon"
+        },
+        {
+          "id": "gemini-4-carbon",
+          "label": "Gemini 4 Carbon"
+        },
+        {
+          "id": "gemini-4-hydrogen",
+          "label": "Gemini 4 Hydrogen"
+        },
+        {
+          "id": "gemini-4-argon",
+          "label": "Gemini 4 Argon"
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "label": "Gemini 3.8 Flash"
+        },
+        {
+          "id": "gemini-3.7-flash",
+          "label": "Gemini 3.7 Flash"
+        },
+        {
+          "id": "gemini-3.6-flash",
+          "label": "Gemini 3.6 Flash"
+        },
+        {
+          "id": "gemini-3.1-pro",
+          "label": "Gemini 3.1 Pro"
+        }
+      ],
+      "current": "gemini-4-neon",
+      "id": "model",
+      "label": "Model"
+    },
+    {
+      "choices": [
+        {
+          "id": "low",
+          "label": "Low"
+        },
+        {
+          "id": "medium",
+          "label": "Medium"
+        },
+        {
+          "id": "high",
+          "label": "High"
+        },
+        {
+          "id": "xhigh",
+          "label": "Extra"
+        }
+      ],
+      "current": "low",
+      "id": "thought_level",
+      "label": "Thinking Level"
+    },
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Default"
+        },
+        {
+          "id": "accept-edits",
+          "label": "Accept edits"
+        },
+        {
+          "id": "plan",
+          "label": "Plan"
+        }
+      ],
+      "current": "default",
+      "id": "mode",
+      "label": "Mode"
+    }
+  ],
+  "events": [
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": false,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": false,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-1",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "Evaluate the example",
+          "threads": [],
+          "workflow": "/work/run/library/evaluation-report/WORKFLOW.md"
+        },
+        "done": true,
+        "id": "user-2"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "command": "printf chirality-loopback",
+          "cwd": "",
+          "exitCode": null,
+          "kind": "command",
+          "output": ""
+        },
+        "done": false,
+        "id": "acp-tool-4afe9c4a-ad1f-455c-beb0-d470bd249fd3"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "command": "printf chirality-loopback",
+          "cwd": "",
+          "exitCode": null,
+          "kind": "command",
+          "output": ""
+        },
+        "done": false,
+        "id": "acp-tool-4afe9c4a-ad1f-455c-beb0-d470bd249fd3"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-3",
+        "request": {
+          "detail": "{\"CommandLine\":\"printf chirality-loopback\",\"IsDaemon\":false,\"WaitMsBeforeAsync\":500,\"toolSummary\":\"Print a local test marker\"}",
+          "kind": "choice",
+          "options": [
+            {
+              "id": "allow",
+              "label": "Allow"
+            },
+            {
+              "id": "deny",
+              "label": "Deny"
+            }
+          ],
+          "title": "printf chirality-loopback"
+        },
+        "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "needsApproval"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": false,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-3",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": false,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "command": "printf chirality-loopback",
+          "cwd": "",
+          "exitCode": null,
+          "kind": "command",
+          "output": ""
+        },
+        "done": false,
+        "id": "acp-tool-4afe9c4a-ad1f-455c-beb0-d470bd249fd3"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "command": "printf chirality-loopback",
+          "cwd": "",
+          "exitCode": 0,
+          "kind": "command",
+          "output": "Created At: 2026-12-02T09:11:40-06:00\nCompleted At: 2026-12-02T09:11:40-06:00\nCommand exited with code 0.\n\nCommand output:\nchirality-loopback"
+        },
+        "done": true,
+        "id": "acp-tool-4afe9c4a-ad1f-455c-beb0-d470bd249fd3"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": "acp-text-1",
+      "kind": "agentMessage",
+      "text": "Approved command completed.",
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Approved command completed."
+        },
+        "done": true,
+        "id": "acp-text-1"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-1",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-4",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "Ask about the result",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-5"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Run ask_question"
+        },
+        "done": false,
+        "id": "acp-tool-6507ca0f-1243-4154-a466-10133f19e3c4"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Run ask_question"
+        },
+        "done": false,
+        "id": "acp-tool-6507ca0f-1243-4154-a466-10133f19e3c4"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-6",
+        "request": {
+          "fields": [
+            {
+              "id": "q1",
+              "input": {
+                "choices": [
+                  {
+                    "id": "1",
+                    "label": "Blue"
+                  },
+                  {
+                    "id": "2",
+                    "label": "Green"
+                  }
+                ],
+                "kind": "one"
+              },
+              "label": "Which color?",
+              "required": false
+            },
+            {
+              "id": "q1_other",
+              "input": {
+                "kind": "text"
+              },
+              "label": "Other",
+              "required": false
+            }
+          ],
+          "kind": "form",
+          "title": "The agent has a question."
+        },
+        "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "needsAnswer"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-6",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Run ask_question"
+        },
+        "done": false,
+        "id": "acp-tool-6507ca0f-1243-4154-a466-10133f19e3c4"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "completed",
+          "tool": "Run ask_question"
+        },
+        "done": true,
+        "id": "acp-tool-6507ca0f-1243-4154-a466-10133f19e3c4"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "item": "acp-text-1",
+      "kind": "agentMessage",
+      "text": "The person chose Green.",
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-4",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "The person chose Green."
+        },
+        "done": true,
+        "id": "acp-text-1"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-4",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-7",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "Ask for two choices",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-8"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Run ask_question"
+        },
+        "done": false,
+        "id": "acp-tool-45b59ca0-d33b-48f6-a9dc-78661144aa9a"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Run ask_question"
+        },
+        "done": false,
+        "id": "acp-tool-45b59ca0-d33b-48f6-a9dc-78661144aa9a"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-9",
+        "request": {
+          "fields": [
+            {
+              "id": "q1",
+              "input": {
+                "choices": [
+                  {
+                    "id": "1",
+                    "label": "Blue"
+                  },
+                  {
+                    "id": "2",
+                    "label": "Green"
+                  }
+                ],
+                "kind": "many",
+                "max": null,
+                "min": 0
+              },
+              "label": "Choose colors",
+              "required": false
+            },
+            {
+              "id": "q1_other",
+              "input": {
+                "kind": "text"
+              },
+              "label": "Other",
+              "required": false
+            },
+            {
+              "id": "q2",
+              "input": {
+                "choices": [
+                  {
+                    "id": "1",
+                    "label": "Alpha"
+                  },
+                  {
+                    "id": "2",
+                    "label": "Bravo"
+                  }
+                ],
+                "kind": "one"
+              },
+              "label": "Choose a letter",
+              "required": false
+            },
+            {
+              "id": "q2_other",
+              "input": {
+                "kind": "text"
+              },
+              "label": "Other",
+              "required": false
+            }
+          ],
+          "kind": "form",
+          "title": "The agent has 2 questions."
+        },
+        "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "needsAnswer"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-9",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Run ask_question"
+        },
+        "done": false,
+        "id": "acp-tool-45b59ca0-d33b-48f6-a9dc-78661144aa9a"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "completed",
+          "tool": "Run ask_question"
+        },
+        "done": true,
+        "id": "acp-tool-45b59ca0-d33b-48f6-a9dc-78661144aa9a"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "item": "acp-text-1",
+      "kind": "agentMessage",
+      "text": "Both answers reached the model.",
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-7",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Both answers reached the model."
+        },
+        "done": true,
+        "id": "acp-text-1"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-7",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-10",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "Pause for Stop",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-11"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-10",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "harnessSettings": {
+          "values": {
+            "mode": "default",
+            "model": "gemini-4-neon",
+            "thought_level": "low"
+          }
+        },
+        "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+        "project": "d5cbc30c38add606",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Evaluate the example",
+        "unread": true,
+        "updatedAt": 1796224300
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "interrupted"
+      },
+      "thread": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+      "turn": "turn-10",
+      "type": "turnEnded"
+    }
+  ],
+  "instructions": {
+    "/work/run/library/evaluation-report/WORKFLOW.md": "---\nname: evaluation-report\ndescription: Evaluate the example.\n---\nFollow the evaluation-report workflow.\n"
+  },
+  "options": [
+    {
+      "choices": [
+        {
+          "id": "gemini-4-neon",
+          "label": "Gemini 4 Neon"
+        },
+        {
+          "id": "gemini-4-carbon",
+          "label": "Gemini 4 Carbon"
+        },
+        {
+          "id": "gemini-4-hydrogen",
+          "label": "Gemini 4 Hydrogen"
+        },
+        {
+          "id": "gemini-4-argon",
+          "label": "Gemini 4 Argon"
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "label": "Gemini 3.8 Flash"
+        },
+        {
+          "id": "gemini-3.7-flash",
+          "label": "Gemini 3.7 Flash"
+        },
+        {
+          "id": "gemini-3.6-flash",
+          "label": "Gemini 3.6 Flash"
+        },
+        {
+          "id": "gemini-3.1-pro",
+          "label": "Gemini 3.1 Pro"
+        }
+      ],
+      "current": "gemini-3.1-pro",
+      "id": "model",
+      "label": "Model"
+    },
+    {
+      "choices": [
+        {
+          "id": "low",
+          "label": "Low"
+        },
+        {
+          "id": "high",
+          "label": "High"
+        }
+      ],
+      "current": "low",
+      "id": "thought_level",
+      "label": "Thinking Level"
+    },
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Default"
+        },
+        {
+          "id": "accept-edits",
+          "label": "Accept edits"
+        },
+        {
+          "id": "plan",
+          "label": "Plan"
+        }
+      ],
+      "current": "default",
+      "id": "mode",
+      "label": "Mode"
+    }
+  ],
+  "reads": [
+    {
+      "afterEvents": 54,
+      "view": {
+        "seq": 57,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "antigravity",
+          "harnessSettings": {
+            "values": {
+              "mode": "default",
+              "model": "gemini-4-neon",
+              "thought_level": "low"
+            }
+          },
+          "id": "antigravity:2b5954c5-a31d-41df-accd-26a7cf40a114",
+          "project": "d5cbc30c38add606",
+          "settings": null,
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "Evaluate the example",
+          "unread": true,
+          "updatedAt": 1796224300
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "Evaluate the example",
+                  "threads": [],
+                  "workflow": "/work/run/library/evaluation-report/WORKFLOW.md"
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "command": "printf chirality-loopback",
+                  "cwd": "",
+                  "exitCode": 0,
+                  "kind": "command",
+                  "output": "Created At: 2026-12-02T09:11:40-06:00\nCompleted At: 2026-12-02T09:11:40-06:00\nCommand exited with code 0.\n\nCommand output:\nchirality-loopback"
+                },
+                "done": true,
+                "id": "acp-tool-4afe9c4a-ad1f-455c-beb0-d470bd249fd3"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Approved command completed."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-4",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "Ask about the result",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-5"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": null,
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Run ask_question"
+                },
+                "done": true,
+                "id": "acp-tool-6507ca0f-1243-4154-a466-10133f19e3c4"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The person chose Green."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-7",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "Ask for two choices",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-8"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": null,
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Run ask_question"
+                },
+                "done": true,
+                "id": "acp-tool-45b59ca0-d33b-48f6-a9dc-78661144aa9a"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Both answers reached the model."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-10",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "Pause for Stop",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-11"
+              }
+            ],
+            "state": {
+              "state": "interrupted"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "id": "/work/run/library/evaluation-report/WORKFLOW.md",
+      "name": "evaluation-report",
+      "path": "/work/run/library/evaluation-report/WORKFLOW.md",
+      "source": "/work/run/library",
+      "summary": "Evaluate the example."
+    }
+  ]
+}

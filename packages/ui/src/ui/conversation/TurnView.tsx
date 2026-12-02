@@ -1,7 +1,8 @@
 import { Fragment, useContext, useState, type ReactNode } from "react";
 
 import type { Item, ThreadId, Turn, Workflow } from "../../engine/types";
-import { useStoreHandle } from "../../state/store";
+import { supports } from "../../state/harness";
+import { useStore, useStoreHandle } from "../../state/store";
 import { Icon } from "../Icon";
 import { blocksOf } from "./group";
 import { ItemView } from "./itemView";
@@ -12,6 +13,9 @@ import { AgentMessage, ErrorItem, FileChange, Plan, UserMessage, Work } from "./
 export function TurnView(props: { thread: ThreadId; turn: Turn; workflows: Workflow[]; canAct: boolean }) {
   const { thread, turn, workflows, canAct } = props;
   const store = useStoreHandle();
+  const harness = useStore((s) => s.model!.snapshot.threads.find((t) => t.id === thread)?.harness ?? "codex");
+  const canFork = useStore((s) => supports(s.model!.snapshot, harness, "fork"));
+  const canRevert = useStore((s) => supports(s.model!.snapshot, harness, "revert"));
   const [confirmRevert, setConfirmRevert] = useState(false);
   const view = useContext(ItemView);
   const running = turn.state.state === "running";
@@ -48,7 +52,7 @@ export function TurnView(props: { thread: ThreadId; turn: Turn; workflows: Workf
       )}
       {turn.state.state === "interrupted" && <div className="turn-note">Stopped</div>}
       {turn.state.state === "failed" && <ErrorItem message={turn.state.message} />}
-      {!running && canAct && (
+      {!running && canAct && (canFork || canRevert) && (
         <div className="turn-actions">
           {confirmRevert ? (
             <>
@@ -62,12 +66,12 @@ export function TurnView(props: { thread: ThreadId; turn: Turn; workflows: Workf
             </>
           ) : (
             <>
-              <button className="quiet" onClick={fork} title="A new thread from here">
+              {canFork && <button className="quiet" onClick={fork} title="A new thread from here">
                 <Icon name="fork" /> Fork
-              </button>
-              <button className="quiet" onClick={() => setConfirmRevert(true)} title="Remove this turn and the ones after it">
+              </button>}
+              {canRevert && <button className="quiet" onClick={() => setConfirmRevert(true)} title="Remove this turn and the ones after it">
                 <Icon name="undo" /> Revert
-              </button>
+              </button>}
             </>
           )}
         </div>

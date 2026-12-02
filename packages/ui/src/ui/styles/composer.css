@@ -28,7 +28,7 @@
   field-sizing: content;
 }
 :where(.chirality) .composer-input:focus-visible { outline: none; }
-:where(.chirality) .composer-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
+:where(.chirality) .composer-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
 :where(.chirality) .composer-line > button.quiet, :where(.chirality) .dropdown-button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
 :where(.chirality) .composer-spacer { flex: 1; }
 :where(.chirality) .send {
@@ -85,7 +85,7 @@
 }
 :where(.chirality) .ask-file { border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; max-height: 220px; overflow-y: auto; }
 :where(.chirality) .ask-file-head { display: flex; justify-content: space-between; gap: 10px; padding: 5px 10px; background: var(--sunken); border-bottom: 1px solid var(--rule); }
-:where(.chirality) .ask-actions { display: flex; align-items: center; gap: 6px; }
+:where(.chirality) .ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 :where(.chirality) .ask-question { font-size: 13.5px; }
 :where(.chirality) .ask-options { display: grid; gap: 5px; }
 :where(.chirality) .ask-option {
@@ -128,3 +128,11 @@
   font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
 }
 :where(.chirality) .workflow-source--project { border-color: color-mix(in srgb, var(--accent) 45%, var(--rule)); background: var(--accent-soft); color: var(--accent-ink); }
+
+:where(.chirality) .harness-name { padding: 4px 7px; color: var(--ink-soft); font-size: 12.5px; }
+:where(.chirality) .harness-error { color: var(--danger); font-size: 12.5px; overflow-wrap: anywhere; }
+
+:where(.chirality) .native-form { max-height: 55vh; overflow-y: auto; }
+:where(.chirality) .native-field { border: 0; padding: 0; margin: 0; min-width: 0; }
+:where(.chirality) .native-field legend { padding: 0 0 4px; font-weight: 500; }
+:where(.chirality) .native-field label { display: flex; align-items: baseline; gap: 8px; }

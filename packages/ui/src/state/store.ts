@@ -3,7 +3,7 @@
 import { createContext, createElement, useContext, useSyncExternalStore, type ReactNode } from "react";
 
 import type { EngineClient, Host } from "../engine/client";
-import type { Event, Numbered, ProjectId, ThreadId, ThreadView, TurnId, TurnSettings, Workflow } from "../engine/types";
+import type { Event, Harness, HarnessSettings, Numbered, ProjectId, ThreadId, ThreadView, TurnId, TurnSettings, Workflow } from "../engine/types";
 import { useTheme } from "../ui/theme";
 import { afterSend, emptyDraft, messageOf, type Draft } from "./drafts";
 import { applyEvent, applyToView, keepPlan, threadOf, type Model } from "./reduce";
@@ -248,17 +248,30 @@ export class Store {
   /** Sends the draft of `key` (a thread's, or the project's new thread's), one at a time. Once the
    * engine has it, what it took leaves the draft; refused, nothing does. A new thread's draft goes
    * on with the thread, which is selected. */
-  async sendDraft(key: string, project: ProjectId, thread: ThreadId | null, settings: TurnSettings) {
+  async sendDraft(key: string, project: ProjectId, thread: ThreadId | null, settings: TurnSettings | { harness: Exclude<Harness, "codex">; settings: HarnessSettings }) {
     const d = this.draft(key);
     if (d.sending || !d.text.trim()) return;
     const taken = { text: d.text, attachments: d.attachments, threads: d.threads, workflow: d.workflow };
     this.editDraft(key, { sending: true });
+    const message = messageOf(d);
     if (thread) {
-      const ok = await this.attempt(() => this.engine.send(thread, messageOf(d), settings).then(() => true));
+      const ok = await this.attempt(async () => {
+        if ("harness" in settings) {
+          if (!this.engine.sendHarness) throw new Error("This harness is unavailable.");
+          await this.engine.sendHarness(thread, message, settings.settings);
+        } else {
+          await this.engine.send(thread, message, settings);
+        }
+        return true;
+      });
       this.editDraft(key, (now) => (ok ? afterSend(now, taken) : { sending: false }));
       return;
     }
-    const id = await this.attempt(() => this.engine.startThread(project, messageOf(d), settings));
+    const id = await this.attempt(() => {
+      if (!("harness" in settings)) return this.engine.startThread(project, message, settings);
+      if (!this.engine.startHarnessThread) throw new Error("This harness is unavailable.");
+      return this.engine.startHarnessThread(project, settings.harness, message, settings.settings);
+    });
     if (!id) return this.editDraft(key, { sending: false });
     const drafts = { ...this.state.drafts, [id]: afterSend(this.draft(key), taken) };
     delete drafts[key];

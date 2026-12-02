@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait = "0.1"
 chirality-engine-embedded = { path = "../embedded" }
 serde.workspace = true
 serde_json.workspace = true

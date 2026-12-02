@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
-    AppTool, AppTools, CodexStatus, EngineConfig, EngineError, Event, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
+    AppTool, AppTools, CodexStatus, EngineConfig, EngineError, Event, Harness, HarnessConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
     ToolCallStatus, ToolNamespace, ToolOutput, TurnState, Workflow, WorkflowDocument,
 };
-use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
+use chirality_engine_tauri::{EVENT, commands, engine, plugin, plugin_with_harnesses, shutdown};
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets};
@@ -258,6 +258,66 @@ fn an_agent_reads_another_thread_through_the_adapter() {
     tauri::async_runtime::block_on(shutdown(app.handle()));
     assert_eq!(codex_children(), "", "Codex is reaped when shutdown returns");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A conversation created through the original plugin and command survives adoption
+/// of the multi-harness plugin, including a failed attempt to open another harness.
+#[test]
+fn existing_codex_conversation_continues_with_an_unavailable_harness() {
+    let Some(codex) = codex_or_skip() else { return };
+    let _one = CODEX_RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    let root = std::env::temp_dir().join(format!("chirality-tauri-compat-{}", std::process::id()));
+    for dir in ["project", "home", "state"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let url = support::start(Arc::new(|_| vec![support::message("Deck surveyed.")]));
+    let mut config = config(codex, &root, None);
+    config.codex_settings.extend(["model_provider=\"openai\"".into(), format!("openai_base_url=\"{url}\"")]);
+    let original = app(config.clone());
+    let window = |app: &App<MockRuntime>| WebviewWindowBuilder::new(app, "main", Default::default()).build().unwrap();
+    let old_window = window(&original);
+    let project: Project = serde_json::from_value(call(&old_window, "engine:add_project", json!({"path": root.join("project")})).unwrap()).unwrap();
+    let message = |text: &str| json!({"text":text, "attachments":[], "threads":[], "workflow":null});
+    let settings = json!({"model":"gpt-6.2-sol","effort":"low","access":"ask"});
+    let thread: ThreadId = serde_json::from_value(call(&old_window, "engine:start_thread",
+        json!({"project":project.id,"message":message("Survey the deck."),"settings":settings})).unwrap()).unwrap();
+    let completed = |webview: &WebviewWindow<MockRuntime>, count| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let view: ThreadView = serde_json::from_value(call(webview, "engine:read_thread", json!({"thread":thread})).unwrap()).unwrap();
+            if view.turns.len() == count && view.turns.iter().all(|turn| turn.state == TurnState::Completed) {
+                assert!(view.turns.last().unwrap().items.iter().any(|item| matches!(&item.body, ItemBody::AgentMessage { text } if text == "Deck surveyed.")));
+                break;
+            }
+            assert!(Instant::now() < deadline, "Codex did not complete turn {count}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    completed(&old_window, 1);
+    tauri::async_runtime::block_on(shutdown(original.handle()));
+    drop(old_window);
+    drop(original);
+
+    let harnesses = HarnessConfig { antigravity: Some(root.join("no-agy")), ..Default::default() };
+    let reopened = mock_builder().plugin(plugin_with_harnesses(move |_| Ok((config, harnesses))))
+        .invoke_handler(commands(|_| false)).build(mock_context(noop_assets())).unwrap();
+    let webview = window(&reopened);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let snapshot: Snapshot = serde_json::from_value(call(&webview, "engine:snapshot", json!({})).unwrap()).unwrap();
+        if let Some(summary) = snapshot.threads.iter().find(|t| t.id == thread) {
+            assert_eq!(summary.harness.unwrap_or(Harness::Codex), Harness::Codex);
+            break;
+        }
+        assert!(Instant::now() < deadline, "Codex did not list the existing thread");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(call(&webview, "engine:harness_options", json!({"project":project.id,"harness":"antigravity"})).is_err());
+    completed(&webview, 1);
+    call(&webview, "engine:send", json!({"thread":thread,"message":message("Continue the survey."),"settings":settings})).unwrap();
+    completed(&webview, 2);
+    tauri::async_runtime::block_on(shutdown(reopened.handle()));
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// An application with its own ACL manifest grants the engine's commands with

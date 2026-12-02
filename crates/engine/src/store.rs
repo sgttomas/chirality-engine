@@ -57,6 +57,10 @@ impl Pending {
 
 #[derive(Default)]
 struct State {
+    native: HashMap<ThreadId, ThreadSummary>,
+    native_requests: HashMap<RequestId, PendingRequest>,
+    harnesses: Vec<Harness>,
+    capabilities: std::collections::BTreeMap<Harness, Vec<HarnessAction>>,
     codex: CodexStatus,
     account: Account,
     models: Vec<Model>,
@@ -117,15 +121,67 @@ impl Store {
     pub fn snapshot(&self) -> Snapshot {
         let state = self.state.lock().unwrap();
         let mut threads: Vec<ThreadSummary> = state.threads.keys().map(|id| summary(&state, id)).collect();
+        threads.extend(state.native.values().cloned());
         threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
         Snapshot {
+            harnesses: (!state.harnesses.is_empty()).then(|| state.harnesses.clone()),
+            harness_capabilities: (!state.capabilities.is_empty()).then(|| state.capabilities.clone()),
             codex: state.codex.clone(),
             account: state.account.clone(),
             models: state.models.clone(),
             projects: state.projects.clone(),
             threads,
-            pending: state.pending.iter().map(|p| p.request.clone()).collect(),
+            pending: state.pending.iter().map(|p| p.request.clone()).chain(state.native_requests.values().cloned()).collect(),
             seq: state.seq,
+        }
+    }
+
+    pub fn set_harnesses(&self, harnesses: Vec<Harness>, capabilities: std::collections::BTreeMap<Harness, Vec<HarnessAction>>) {
+        let mut state = self.state.lock().unwrap();
+        state.harnesses = harnesses;
+        state.capabilities = capabilities;
+    }
+
+    /// Native sessions are kept out of the Codex thread and request tables. A Codex tool or
+    /// process restart can only act on entries in its own tables.
+    pub fn native_summary(&self, thread: &ThreadId) -> Option<ThreadSummary> {
+        self.state.lock().unwrap().native.get(thread).cloned()
+    }
+
+    pub fn publish_native(&self, thread: ThreadSummary) {
+        let mut state = self.state.lock().unwrap();
+        if state.native.get(&thread.id) != Some(&thread) {
+            state.native.insert(thread.id.clone(), thread.clone());
+            self.send(&mut state, Event::Thread { thread });
+        }
+    }
+
+    pub fn change_native(&self, id: &ThreadId, change: impl FnOnce(&mut ThreadSummary)) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(thread) = state.native.get_mut(id) {
+            change(thread);
+            let thread = thread.clone();
+            self.send(&mut state, Event::Thread { thread });
+        }
+    }
+
+    pub fn remove_native(&self, id: &ThreadId) {
+        let mut state = self.state.lock().unwrap();
+        if state.native.remove(id).is_some() {
+            self.send(&mut state, Event::ThreadRemoved { thread: id.clone() });
+        }
+    }
+
+    pub fn native_request(&self, request: PendingRequest) {
+        let mut state = self.state.lock().unwrap();
+        state.native_requests.insert(request.id.clone(), request.clone());
+        self.send(&mut state, Event::Pending { request });
+    }
+
+    pub fn resolve_native(&self, request: &RequestId) {
+        let mut state = self.state.lock().unwrap();
+        if state.native_requests.remove(request).is_some() {
+            self.send(&mut state, Event::Resolved { request: request.clone() });
         }
     }
 
@@ -334,6 +390,7 @@ fn summary(state: &State, id: &ThreadId) -> ThreadSummary {
         ThreadStatus::Idle
     };
     ThreadSummary {
+        harness: None, harness_settings: None,
         id: id.clone(),
         project: entry.project.clone(),
         title: entry.title.clone(),

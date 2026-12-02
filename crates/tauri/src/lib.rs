@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub use chirality_engine;
-use chirality_engine::{Engine, EngineConfig, EngineError, Result};
+use chirality_engine::{Engine, EngineConfig, EngineError, HarnessConfig, Result};
 use serde::Serialize;
 use tauri::ipc::Invoke;
 use tauri::plugin::TauriPlugin;
@@ -36,7 +36,7 @@ pub const EVENT: &str = "engine";
 pub const PREFIX: &str = "engine:";
 
 /// The engine's commands, each named [`PREFIX`] and its name here.
-pub const COMMANDS: [&str; 19] = [
+pub const COMMANDS: [&str; 22] = [
     "snapshot",
     "sign_in",
     "cancel_sign_in",
@@ -47,6 +47,9 @@ pub const COMMANDS: [&str; 19] = [
     "read_workflow",
     "read_thread",
     "start_thread",
+    "harness_options",
+    "start_harness_thread",
+    "send_harness",
     "send",
     "interrupt",
     "fork",
@@ -72,10 +75,12 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(15);
 
 type Exit = Arc<dyn Fn(i32) + Send + Sync>;
 
-/// The engine, made when the app starts (Codex starting with it); every
-/// command waits for that start, and shutdown ends it, finished or not.
+/// The engine, made when the app starts. Each
+/// command in a Codex-only app waits for that start. Multi-harness apps
+/// can use their other harnesses while Codex is starting.
 struct Started {
     engine: Result<Engine>,
+    wait_for_codex: bool,
     /// Shutting down for an exit has begun; then, it has finished.
     exiting: AtomicBool,
     exited: AtomicBool,
@@ -84,11 +89,13 @@ struct Started {
 
 async fn started(s: &Started) -> Result<Engine> {
     let engine = s.engine.clone()?;
-    engine.connect().await?;
+    if s.wait_for_codex {
+        engine.connect().await?;
+    }
     Ok(engine)
 }
 
-/// The app's engine, once Codex has started, for its own commands.
+/// The app's engine for its own commands. The Codex-only plugin waits for its connection.
 pub async fn engine<R: Runtime>(app: &AppHandle<R>) -> Result<Engine> {
     match app.try_state::<Started>() {
         Some(s) => started(&s).await,
@@ -117,22 +124,40 @@ where
     plugin_exiting_with(config, |app| Arc::new(move |code| app.exit(code)))
 }
 
+/// Enables the additional user-installed harnesses named by the application.
+pub fn plugin_with_harnesses<R, F>(config: F) -> TauriPlugin<R>
+where
+    R: Runtime,
+    F: FnOnce(&AppHandle<R>) -> std::result::Result<(EngineConfig, HarnessConfig), Box<dyn std::error::Error>> + Send + 'static,
+{
+    build_plugin(config, |app| Arc::new(move |code| app.exit(code)))
+}
+
 fn plugin_exiting_with<R, F>(config: F, exit: impl FnOnce(AppHandle<R>) -> Exit + Send + 'static) -> TauriPlugin<R>
 where
     R: Runtime,
     F: FnOnce(&AppHandle<R>) -> std::result::Result<EngineConfig, Box<dyn std::error::Error>> + Send + 'static,
 {
+    build_plugin(move |app| Ok((config(app)?, HarnessConfig::default())), exit)
+}
+
+fn build_plugin<R, F>(config: F, exit: impl FnOnce(AppHandle<R>) -> Exit + Send + 'static) -> TauriPlugin<R>
+where
+    R: Runtime,
+    F: FnOnce(&AppHandle<R>) -> std::result::Result<(EngineConfig, HarnessConfig), Box<dyn std::error::Error>> + Send + 'static,
+{
     tauri::plugin::Builder::new("chirality-engine")
         .setup(move |app, _api| {
-            let config = config(app)?;
+            let (config, harnesses) = config(app)?;
+            let wait_for_codex = harnesses.is_empty();
             let exit = exit(app.clone());
-            let engine = Engine::new(config);
+            let engine = Engine::new_with_harnesses(config, harnesses);
             if let Ok(engine) = &engine {
                 tauri::async_runtime::spawn(forward(app.clone(), engine.clone()));
                 let engine = engine.clone();
                 tauri::async_runtime::spawn(async move { engine.connect().await });
             }
-            app.manage(Started { engine, exiting: AtomicBool::new(false), exited: AtomicBool::new(false), exit });
+            app.manage(Started { engine, wait_for_codex, exiting: AtomicBool::new(false), exited: AtomicBool::new(false), exit });
             Ok(())
         })
         .on_event(|app, event| match event {

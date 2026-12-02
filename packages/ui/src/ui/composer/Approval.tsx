@@ -26,7 +26,7 @@ export function Approval({ pending }: { pending: PendingRequest }) {
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (!forShortcut(e)) return;
+      if (request.kind === "choice" || request.kind === "form" || !forShortcut(e)) return;
       if (e.key === "Enter" && !e.metaKey) answer({ kind: "allow" });
       else if (e.key === "Escape") answer({ kind: "decline" });
     };
@@ -34,7 +34,18 @@ export function Approval({ pending }: { pending: PendingRequest }) {
     return () => document.removeEventListener("keydown", keys);
   });
 
-  if (request.kind === "question") return null;
+  if (request.kind === "question" || request.kind === "form") return null;
+  if (request.kind === "choice") return (
+    <div className="ask ask--approval" role="dialog" aria-label={request.title}>
+      <div className="ask-head">{request.title}</div>
+      {request.detail && <pre className="ask-command">{request.detail}</pre>}
+      <div className="ask-actions">
+        {request.options.map((option) => (
+          <button key={option.id} disabled={sent} onClick={() => answer({ kind: "choice", id: option.id })}>{option.label}</button>
+        ))}
+      </div>
+    </div>
+  );
   return (
     <div className="ask ask--approval" role="dialog" aria-label={headings[request.kind]}>
       <div className="ask-head">
