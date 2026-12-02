@@ -141,6 +141,7 @@ impl Elicitation {
                         FormValue::Text { value } => Value::String(value),
                         FormValue::One { id } => Value::String(id),
                         FormValue::Many { ids } => json!(ids),
+                        FormValue::ManyWithText { .. } => return Err(invalid("Antigravity expects custom text in its own field.")),
                     };
                     content.insert(id, wire);
                 }

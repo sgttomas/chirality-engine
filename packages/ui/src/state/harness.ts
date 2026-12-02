@@ -3,6 +3,7 @@ import type { Harness, HarnessAction, Snapshot } from "../engine/types";
 export const harnessNames: Record<Harness, string> = {
   codex: "Codex",
   antigravity: "Antigravity",
+  claudeCode: "Claude Code",
 };
 
 const key = "chirality.harness";

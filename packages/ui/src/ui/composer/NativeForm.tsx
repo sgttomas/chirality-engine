@@ -5,15 +5,68 @@ import { useStoreHandle } from "../../state/store";
 
 function valid(field: FormField, value: FormValue | undefined) {
   if (!value) return !field.required;
-  if (field.input.kind === "many" && value.kind === "many") {
-    return value.ids.length >= field.input.min && (field.input.max === null || value.ids.length <= field.input.max);
+  switch (field.input.kind) {
+    case "many":
+      return value.kind === "many" && value.ids.length >= field.input.min && (field.input.max === null || value.ids.length <= field.input.max);
+    case "oneOrText":
+      return value.kind === "one" || (value.kind === "text" && !!value.value.trim());
+    case "manyOrText":
+      if (value.kind === "text") return !!value.value.trim();
+      if (value.kind === "manyWithText") return value.ids.length > 0 && !!value.text.trim();
+      return value.kind === "many" && value.ids.length > 0;
+    default:
+      return field.input.kind === value.kind;
   }
-  return field.input.kind === value.kind;
+}
+
+function multipleAnswer(ids: string[], text: string): FormValue | undefined {
+  if (ids.length) return text ? { kind: "manyWithText", ids, text } : { kind: "many", ids };
+  return text ? { kind: "text", value: text } : undefined;
+}
+
+function Field({ field, value, set }: { field: FormField; value?: FormValue; set(value?: FormValue): void }) {
+  const group = useId();
+  const { input } = field;
+  const own = value?.kind === "text" ? value.value : value?.kind === "manyWithText" ? value.text : "";
+  const selected = value?.kind === "many" || value?.kind === "manyWithText" ? value.ids : [];
+  const custom = input.kind === "text" || input.kind === "oneOrText" || input.kind === "manyOrText";
+  const textChanged = (text: string) => {
+    if (input.kind === "manyOrText") set(multipleAnswer(selected, text));
+    else set(text ? { kind: "text", value: text } : undefined);
+  };
+  return (
+    <fieldset className="native-field">
+      <legend>{field.label}{field.required ? "" : " (optional)"}</legend>
+      {input.kind !== "text" && (
+        <div className="ask-options">
+          {input.choices.map((option) => (
+            <label key={option.id}>
+              {input.kind === "one" || input.kind === "oneOrText" ? (
+                <input type="radio" name={group} checked={value?.kind === "one" && value.id === option.id}
+                  onChange={() => set({ kind: "one", id: option.id })} />
+              ) : (
+                <input type="checkbox" checked={selected.includes(option.id)}
+                  disabled={input.kind === "many" && !selected.includes(option.id) && input.max !== null && selected.length >= input.max}
+                  onChange={(e) => {
+                    const ids = e.target.checked ? [...selected, option.id] : selected.filter((v) => v !== option.id);
+                    if (input.kind === "manyOrText") set(multipleAnswer(ids, own));
+                    else set(ids.length || field.required ? { kind: "many", ids } : undefined);
+                  }} />
+              )}
+              {option.label}
+            </label>
+          ))}
+          {!field.required && value?.kind === "one" && <button className="quiet" type="button" onClick={() => set()}>Clear</button>}
+        </div>
+      )}
+      {custom && <input type="text" aria-label={input.kind === "text" ? field.label : "Your answer"}
+        placeholder={input.kind === "text" ? undefined : "Your answer"} value={own} onChange={(e) => textChanged(e.target.value)} />}
+    </fieldset>
+  );
 }
 
 export function NativeForm({ id, request }: { id: RequestId; request: Extract<Request, { kind: "form" }> }) {
   const store = useStoreHandle();
-  const group = useId();
   const [answers, setAnswers] = useState(() => new Map<string, FormValue>(
     request.fields.filter((f) => f.required && f.input.kind === "many").map((f) => [f.id, { kind: "many", ids: [] }]),
   ));
@@ -37,40 +90,9 @@ export function NativeForm({ id, request }: { id: RequestId; request: Extract<Re
       if (complete) answer({ kind: "form", values: Object.fromEntries(answers) });
     }}>
       <div className="ask-head">{request.title}</div>
-      {request.fields.map((field) => {
-        const input = field.input;
-        const value = answers.get(field.id);
-        const selected = value?.kind === "many" ? value.ids : [];
-        return (
-          <fieldset key={field.id} className="native-field" disabled={sent}>
-            <legend>{field.label}{field.required ? "" : " (optional)"}</legend>
-            {input.kind === "text" ? (
-              <input type="text" aria-label={field.label} value={value?.kind === "text" ? value.value : ""}
-                onChange={(e) => set(field, e.target.value ? { kind: "text", value: e.target.value } : undefined)} />
-            ) : (
-              <div className="ask-options">
-                {input.choices.map((option) => (
-                  <label key={option.id}>
-                    {input.kind === "one" ? (
-                      <input type="radio" name={group + field.id} checked={value?.kind === "one" && value.id === option.id}
-                        onChange={() => set(field, { kind: "one", id: option.id })} />
-                    ) : (
-                      <input type="checkbox" checked={selected.includes(option.id)}
-                        disabled={!selected.includes(option.id) && input.max !== null && selected.length >= input.max}
-                        onChange={(e) => {
-                          const ids = e.target.checked ? [...selected, option.id] : selected.filter((v) => v !== option.id);
-                          set(field, ids.length || field.required ? { kind: "many", ids } : undefined);
-                        }} />
-                    )}
-                    {option.label}
-                  </label>
-                ))}
-                {!field.required && value?.kind === "one" && <button className="quiet" type="button" onClick={() => set(field)}>Clear</button>}
-              </div>
-            )}
-          </fieldset>
-        );
-      })}
+      <fieldset className="native-fields" disabled={sent}>
+        {request.fields.map((field) => <Field key={field.id} field={field} value={answers.get(field.id)} set={(value) => set(field, value)} />)}
+      </fieldset>
       <div className="ask-actions">
         <button className="primary" disabled={sent || !complete}>Answer</button>
         <button type="button" disabled={sent} onClick={() => answer({ kind: "decline" })}>Decline</button>

@@ -43,6 +43,10 @@ impl Replies {
     }
 }
 
+fn offered_ids(choices: &[HarnessChoice], ids: &[String]) -> bool {
+    ids.iter().collect::<HashSet<_>>().len() == ids.len() && ids.iter().all(|id| choices.iter().any(|choice| &choice.id == id))
+}
+
 pub(super) fn valid_form(fields: &[FormField], values: &BTreeMap<String, FormValue>) -> bool {
     if values.keys().any(|key| !fields.iter().any(|f| &f.id == key)) {
         return false;
@@ -51,12 +55,14 @@ pub(super) fn valid_form(fields: &[FormField], values: &BTreeMap<String, FormVal
         let Some(value) = values.get(&field.id) else { return !field.required };
         match (&field.input, value) {
             (FormInput::Text, FormValue::Text { .. }) => true,
-            (FormInput::One { choices }, FormValue::One { id }) => choices.iter().any(|choice| &choice.id == id),
+            (FormInput::One { choices } | FormInput::OneOrText { choices }, FormValue::One { id }) => choices.iter().any(|choice| &choice.id == id),
             (FormInput::Many { choices, min, max }, FormValue::Many { ids }) => {
-                ids.len() >= *min as usize
-                    && max.is_none_or(|limit| ids.len() <= limit as usize)
-                    && ids.iter().collect::<HashSet<_>>().len() == ids.len()
-                    && ids.iter().all(|id| choices.iter().any(|choice| &choice.id == id))
+                ids.len() >= *min as usize && max.is_none_or(|limit| ids.len() <= limit as usize) && offered_ids(choices, ids)
+            }
+            (FormInput::OneOrText { .. } | FormInput::ManyOrText { .. }, FormValue::Text { value }) => !value.trim().is_empty(),
+            (FormInput::ManyOrText { choices }, FormValue::Many { ids }) => !ids.is_empty() && offered_ids(choices, ids),
+            (FormInput::ManyOrText { choices }, FormValue::ManyWithText { ids, text }) => {
+                !ids.is_empty() && !text.trim().is_empty() && offered_ids(choices, ids)
             }
             _ => false,
         }
@@ -231,7 +237,7 @@ impl TurnOutput {
         rx.await.map_err(|_| invalid("This request has ended."))
     }
 
-    pub fn finish(&self, state: TurnState) {
+    pub fn finish(&self, state: TurnState, settings: HarnessSettings) {
         let mut view = self.live.lock().unwrap();
         let Some(turn) = self.current(&mut view) else { return };
         turn.state = state.clone();
@@ -254,6 +260,7 @@ impl TurnOutput {
             }
         });
         self.store.change_native(&self.thread, |t| {
+            t.harness_settings = Some(settings);
             t.status = match &state {
                 TurnState::Failed { message } => ThreadStatus::Failed { message: message.clone() },
                 _ => ThreadStatus::Idle,
@@ -295,14 +302,5 @@ impl Drop for OpenRequest<'_> {
                 .unwrap_or(ThreadStatus::Working);
             self.out.store.change_native(&self.out.thread, |t| t.status = status);
         }
-    }
-}
-
-/// Complete the turn when a session closes or its reader task unwinds during a prompt.
-pub(super) struct TurnGuard(pub TurnOutput);
-
-impl Drop for TurnGuard {
-    fn drop(&mut self) {
-        self.0.finish(TurnState::Interrupted);
     }
 }

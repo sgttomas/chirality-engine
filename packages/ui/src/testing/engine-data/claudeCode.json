@@ -1,0 +1,1698 @@
+{
+  "after": {
+    "account": {
+      "state": "unknown"
+    },
+    "codex": {
+      "message": "cannot start /scratch/claude/missing-codex: No such file or directory (os error 2)",
+      "state": "failed"
+    },
+    "harnessCapabilities": {
+      "antigravity": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume"
+      ],
+      "claudeCode": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume"
+      ],
+      "codex": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume",
+        "steer",
+        "attach",
+        "mention",
+        "fork",
+        "revert",
+        "rename",
+        "archive"
+      ]
+    },
+    "harnesses": [
+      "antigravity",
+      "claudeCode"
+    ],
+    "models": [],
+    "pending": [],
+    "projects": [
+      {
+        "id": "3a69feb9726d5b38",
+        "name": "project",
+        "path": "/scratch/claude/project"
+      }
+    ],
+    "seq": 53,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      }
+    ]
+  },
+  "before": {
+    "account": {
+      "state": "unknown"
+    },
+    "codex": {
+      "message": "cannot start /scratch/claude/missing-codex: No such file or directory (os error 2)",
+      "state": "failed"
+    },
+    "harnessCapabilities": {
+      "antigravity": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume"
+      ],
+      "claudeCode": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume"
+      ],
+      "codex": [
+        "send",
+        "stop",
+        "approve",
+        "question",
+        "resume",
+        "steer",
+        "attach",
+        "mention",
+        "fork",
+        "revert",
+        "rename",
+        "archive"
+      ]
+    },
+    "harnesses": [
+      "antigravity",
+      "claudeCode"
+    ],
+    "models": [],
+    "pending": [],
+    "projects": [
+      {
+        "id": "3a69feb9726d5b38",
+        "name": "project",
+        "path": "/scratch/claude/project"
+      }
+    ],
+    "seq": 3,
+    "threads": []
+  },
+  "configuredOptions": [
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Default (recommended)"
+        },
+        {
+          "id": "opus",
+          "label": "Opus"
+        },
+        {
+          "id": "fable",
+          "label": "Fable"
+        },
+        {
+          "id": "sonnet",
+          "label": "Sonnet"
+        },
+        {
+          "id": "haiku",
+          "label": "Haiku"
+        }
+      ],
+      "current": "sonnet",
+      "id": "model",
+      "label": "Model"
+    },
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Model default"
+        },
+        {
+          "id": "low",
+          "label": "low"
+        },
+        {
+          "id": "medium",
+          "label": "medium"
+        },
+        {
+          "id": "high",
+          "label": "high"
+        },
+        {
+          "id": "xhigh",
+          "label": "xhigh"
+        },
+        {
+          "id": "max",
+          "label": "max"
+        }
+      ],
+      "current": "default",
+      "id": "effort",
+      "label": "Effort"
+    },
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Manual"
+        },
+        {
+          "id": "plan",
+          "label": "Plan"
+        },
+        {
+          "id": "acceptEdits",
+          "label": "Accept edits"
+        },
+        {
+          "id": "dontAsk",
+          "label": "Don’t ask"
+        },
+        {
+          "id": "auto",
+          "label": "Auto"
+        }
+      ],
+      "current": "default",
+      "id": "permissionMode",
+      "label": "Permission mode"
+    }
+  ],
+  "events": [
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": false,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": false,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-1",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "APPROVAL",
+          "threads": [],
+          "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+        },
+        "done": true,
+        "id": "user-2"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Bash"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_marker"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-3",
+        "request": {
+          "detail": "Bash\nWrite a test marker\n/scratch/claude/project/marker.txt\n{\n  \"command\": \"echo approved > marker.txt\",\n  \"description\": \"Write a test marker\"\n}",
+          "kind": "choice",
+          "options": [
+            {
+              "id": "allow",
+              "label": "Allow"
+            },
+            {
+              "id": "deny",
+              "label": "Deny"
+            }
+          ],
+          "title": "Allow Bash?"
+        },
+        "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "needsApproval"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": false,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-3",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": false,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+          "images": [],
+          "kind": "toolCall",
+          "result": "(Bash completed with no output)",
+          "server": null,
+          "status": "completed",
+          "tool": "Bash"
+        },
+        "done": true,
+        "id": "claude-tool-toolu_marker"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_1-0",
+      "kind": "agentMessage",
+      "text": "The approved command finished.",
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "The approved command finished."
+        },
+        "done": true,
+        "id": "claude-msg_1-0"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-1",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-4",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "QUESTION",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-5"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "AskUserQuestion"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_color"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-6",
+        "request": {
+          "fields": [
+            {
+              "id": "Pick a color?",
+              "input": {
+                "choices": [
+                  {
+                    "id": "Red",
+                    "label": "Red — Pick red"
+                  },
+                  {
+                    "id": "Blue",
+                    "label": "Blue — Pick blue"
+                  }
+                ],
+                "kind": "oneOrText"
+              },
+              "label": "Pick a color?",
+              "required": true
+            }
+          ],
+          "kind": "form",
+          "title": "Claude Code has a question"
+        },
+        "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "needsAnswer"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-6",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": "Your questions have been answered: \"Pick a color?\"=\"Blue\". You can now continue with these answers in mind.",
+          "server": null,
+          "status": "completed",
+          "tool": "AskUserQuestion"
+        },
+        "done": true,
+        "id": "claude-tool-toolu_color"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_3-0",
+      "kind": "agentMessage",
+      "text": "The person chose Blue.",
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-4",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "The person chose Blue."
+        },
+        "done": true,
+        "id": "claude-msg_3-0"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-4",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-7",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "MULTIPLE QUESTION",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-8"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "AskUserQuestion"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_colors"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-9",
+        "request": {
+          "fields": [
+            {
+              "id": "Choose colors?",
+              "input": {
+                "choices": [
+                  {
+                    "id": "Red",
+                    "label": "Red — Pick red"
+                  },
+                  {
+                    "id": "Blue",
+                    "label": "Blue — Pick blue"
+                  }
+                ],
+                "kind": "manyOrText"
+              },
+              "label": "Choose colors?",
+              "required": true
+            }
+          ],
+          "kind": "form",
+          "title": "Claude Code has a question"
+        },
+        "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "needsAnswer"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-9",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": "The user answered: \"Choose colors?\"=\"Red, Teal\". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.",
+          "server": null,
+          "status": "completed",
+          "tool": "AskUserQuestion"
+        },
+        "done": true,
+        "id": "claude-tool-toolu_colors"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_5-0",
+      "kind": "agentMessage",
+      "text": "Both the selection and the custom answer arrived.",
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-7",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Both the selection and the custom answer arrived."
+        },
+        "done": true,
+        "id": "claude-msg_5-0"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-7",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-7",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-10",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "HOLD",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-11"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-10",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_6-0",
+      "kind": "agentMessage",
+      "text": "Waiting for Stop",
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-10",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Waiting for Stop"
+        },
+        "done": true,
+        "id": "claude-msg_6-0"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-10",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+        "project": "3a69feb9726d5b38",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "APPROVAL",
+        "unread": true,
+        "updatedAt": 1796225420
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "interrupted"
+      },
+      "thread": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+      "turn": "turn-10",
+      "type": "turnEnded"
+    }
+  ],
+  "instructions": {
+    "/scratch/claude/library/define-work/WORKFLOW.md": "---\nname: define-work\ndescription: A workflow for this test.\n---\n# Define work\nUse the selected workflow."
+  },
+  "options": [
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Default (recommended)"
+        },
+        {
+          "id": "opus",
+          "label": "Opus"
+        },
+        {
+          "id": "fable",
+          "label": "Fable"
+        },
+        {
+          "id": "sonnet",
+          "label": "Sonnet"
+        },
+        {
+          "id": "haiku",
+          "label": "Haiku"
+        }
+      ],
+      "current": "default",
+      "id": "model",
+      "label": "Model"
+    },
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Model default"
+        },
+        {
+          "id": "low",
+          "label": "low"
+        },
+        {
+          "id": "medium",
+          "label": "medium"
+        },
+        {
+          "id": "high",
+          "label": "high"
+        },
+        {
+          "id": "xhigh",
+          "label": "xhigh"
+        },
+        {
+          "id": "max",
+          "label": "max"
+        }
+      ],
+      "current": "default",
+      "id": "effort",
+      "label": "Effort"
+    },
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Manual"
+        },
+        {
+          "id": "plan",
+          "label": "Plan"
+        },
+        {
+          "id": "acceptEdits",
+          "label": "Accept edits"
+        },
+        {
+          "id": "dontAsk",
+          "label": "Don’t ask"
+        },
+        {
+          "id": "auto",
+          "label": "Auto"
+        }
+      ],
+      "current": "default",
+      "id": "permissionMode",
+      "label": "Permission mode"
+    }
+  ],
+  "reads": [
+    {
+      "afterEvents": 14,
+      "view": {
+        "seq": 17,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "harnessSettings": {
+            "values": {
+              "effort": "low",
+              "model": "sonnet",
+              "permissionMode": "default"
+            }
+          },
+          "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+          "project": "3a69feb9726d5b38",
+          "settings": null,
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "APPROVAL",
+          "unread": true,
+          "updatedAt": 1796225420
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "APPROVAL",
+                  "threads": [],
+                  "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "(Bash completed with no output)",
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Bash"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_marker"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The approved command finished."
+                },
+                "done": true,
+                "id": "claude-msg_1-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 28,
+      "view": {
+        "seq": 31,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "harnessSettings": {
+            "values": {
+              "effort": "low",
+              "model": "sonnet",
+              "permissionMode": "default"
+            }
+          },
+          "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+          "project": "3a69feb9726d5b38",
+          "settings": null,
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "APPROVAL",
+          "unread": true,
+          "updatedAt": 1796225420
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "APPROVAL",
+                  "threads": [],
+                  "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "(Bash completed with no output)",
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Bash"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_marker"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The approved command finished."
+                },
+                "done": true,
+                "id": "claude-msg_1-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-4",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "QUESTION",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-5"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "Your questions have been answered: \"Pick a color?\"=\"Blue\". You can now continue with these answers in mind.",
+                  "server": null,
+                  "status": "completed",
+                  "tool": "AskUserQuestion"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_color"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The person chose Blue."
+                },
+                "done": true,
+                "id": "claude-msg_3-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 42,
+      "view": {
+        "seq": 45,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "harnessSettings": {
+            "values": {
+              "effort": "low",
+              "model": "sonnet",
+              "permissionMode": "default"
+            }
+          },
+          "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+          "project": "3a69feb9726d5b38",
+          "settings": null,
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "APPROVAL",
+          "unread": true,
+          "updatedAt": 1796225420
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "APPROVAL",
+                  "threads": [],
+                  "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "(Bash completed with no output)",
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Bash"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_marker"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The approved command finished."
+                },
+                "done": true,
+                "id": "claude-msg_1-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-4",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "QUESTION",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-5"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "Your questions have been answered: \"Pick a color?\"=\"Blue\". You can now continue with these answers in mind.",
+                  "server": null,
+                  "status": "completed",
+                  "tool": "AskUserQuestion"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_color"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The person chose Blue."
+                },
+                "done": true,
+                "id": "claude-msg_3-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-7",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "MULTIPLE QUESTION",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-8"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "The user answered: \"Choose colors?\"=\"Red, Teal\". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.",
+                  "server": null,
+                  "status": "completed",
+                  "tool": "AskUserQuestion"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_colors"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Both the selection and the custom answer arrived."
+                },
+                "done": true,
+                "id": "claude-msg_5-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 50,
+      "view": {
+        "seq": 53,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "harnessSettings": {
+            "values": {
+              "effort": "low",
+              "model": "sonnet",
+              "permissionMode": "default"
+            }
+          },
+          "id": "claudeCode:66e83280-a40f-4351-b53a-c860c2ca2ea0",
+          "project": "3a69feb9726d5b38",
+          "settings": null,
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "APPROVAL",
+          "unread": true,
+          "updatedAt": 1796225420
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "APPROVAL",
+                  "threads": [],
+                  "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "(Bash completed with no output)",
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Bash"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_marker"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The approved command finished."
+                },
+                "done": true,
+                "id": "claude-msg_1-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-4",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "QUESTION",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-5"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "Your questions have been answered: \"Pick a color?\"=\"Blue\". You can now continue with these answers in mind.",
+                  "server": null,
+                  "status": "completed",
+                  "tool": "AskUserQuestion"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_color"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The person chose Blue."
+                },
+                "done": true,
+                "id": "claude-msg_3-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-7",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "MULTIPLE QUESTION",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-8"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "The user answered: \"Choose colors?\"=\"Red, Teal\". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.",
+                  "server": null,
+                  "status": "completed",
+                  "tool": "AskUserQuestion"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_colors"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Both the selection and the custom answer arrived."
+                },
+                "done": true,
+                "id": "claude-msg_5-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-10",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "HOLD",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-11"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Waiting for Stop"
+                },
+                "done": true,
+                "id": "claude-msg_6-0"
+              }
+            ],
+            "state": {
+              "state": "interrupted"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "id": "/scratch/claude/library/define-work/WORKFLOW.md",
+      "name": "define-work",
+      "path": "/scratch/claude/library/define-work/WORKFLOW.md",
+      "source": "/scratch/claude/library",
+      "summary": "A workflow for this test."
+    }
+  ]
+}

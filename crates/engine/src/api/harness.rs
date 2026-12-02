@@ -10,17 +10,19 @@ use ts_rs::TS;
 pub enum Harness {
     Codex,
     Antigravity,
+    ClaudeCode,
 }
 
 /// Additional user-installed harnesses. An omitted executable leaves that harness unconfigured.
 #[derive(Clone, Debug, Default)]
 pub struct HarnessConfig {
     pub antigravity: Option<PathBuf>,
+    pub claude_code: Option<PathBuf>,
 }
 
 impl HarnessConfig {
     pub fn is_empty(&self) -> bool {
-        self.antigravity.is_none()
+        self.antigravity.is_none() && self.claude_code.is_none()
     }
 }
 
@@ -88,6 +90,14 @@ pub enum FormInput {
         min: u32,
         max: Option<u32>,
     },
+    /// A supplied choice or the person's own answer.
+    OneOrText {
+        choices: Vec<HarnessChoice>,
+    },
+    /// Offered choices, a custom answer, or both.
+    ManyOrText {
+        choices: Vec<HarnessChoice>,
+    },
 }
 
 /// An omitted optional field and an explicitly supplied empty value remain distinct.
@@ -98,4 +108,5 @@ pub enum FormValue {
     Text { value: String },
     One { id: String },
     Many { ids: Vec<String> },
+    ManyWithText { ids: Vec<String>, text: String },
 }

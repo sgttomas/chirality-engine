@@ -71,7 +71,7 @@ own, so they need no permission unless the app has its own ACL manifest
 }
 ```
 
-To offer Antigravity, register `plugin_with_harnesses` in place of
+To offer Antigravity and Claude Code, register `plugin_with_harnesses` in place of
 `plugin`. The closure returns the existing Codex configuration together with
 the additional executable paths. Desktop applications can pass an absolute
 path for a CLI installed outside the GUI process’s `PATH`.
@@ -81,7 +81,7 @@ use chirality_engine_tauri::{chirality_engine::HarnessConfig, plugin_with_harnes
 
 let harnesses = HarnessConfig {
     antigravity: Some(agy_path),
-    ..Default::default()
+    claude_code: Some(claude_path),
 };
 let plugin = plugin_with_harnesses(move |app| Ok((engine_config(app)?, harnesses)));
 ```
@@ -140,6 +140,8 @@ unless these name them:
 | Variable | What it names |
 | --- | --- |
 | `CHIRALITY_TEST_CODEX` | The pinned `codex` binary (see the Supplier in `SPEC.md`) |
+| `CHIRALITY_TEST_AGY` | The installed Antigravity executable for the loopback ACP workflow test |
+| `CHIRALITY_TEST_CLAUDE` | The installed Claude Code executable for the loopback Messages workflow test |
 | `CHIRALITY_TEST_LIBRARY` | A Chirality Library edition's `workflows` folder |
 | `CHIRALITY_TEST_SCRATCH` | Where those runs keep their folders; a folder in the system's temporary directory by default |
 

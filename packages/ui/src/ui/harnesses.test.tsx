@@ -21,7 +21,7 @@ async function type(text: string) {
   await settle();
 }
 
-describe.each(["antigravity"] as const)("%s through the shared UI", (harness) => {
+describe.each(["antigravity", "claudeCode"] as const)("%s through the shared UI", (harness) => {
   it("selects the harness, picks a workflow, and sends with the native settings", async () => {
     const transport = new ReplayTransport(engineData(harness));
     localStorage.setItem("chirality.harness", "codex");
@@ -76,7 +76,6 @@ describe.each(["antigravity"] as const)("%s through the shared UI", (harness) =>
     await act(async () => void transport.play((e) => e.type === "turnEnded"));
     await settle();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
   });
 
   it("continues the original conversation after the default changes", async () => {
@@ -89,6 +88,7 @@ describe.each(["antigravity"] as const)("%s through the shared UI", (harness) =>
     await settle();
 
     expect(screen.queryByTitle("Harness")).not.toBeInTheDocument();
+    expect(screen.getByText(harnessNames[harness])).toBeInTheDocument();
     expect(transport.optionReads.at(-1)).toMatchObject({ harness, thread: thread.id });
     expect(screen.queryByRole("button", { name: "Fork" })).not.toBeInTheDocument();
     await type("Continue.");
@@ -167,6 +167,96 @@ it("answers the Antigravity question and stops the next turn with a follow-up dr
   await settle();
   expect(screen.getByText("Stopped")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+});
+
+it("opens Claude Code when Antigravity’s executable is missing", async () => {
+  const transport = new ReplayTransport(engineData("claudeCode"));
+  const readOptions = transport.client.harnessOptions!;
+  transport.client.harnessOptions = (project, harness, thread, settings) => {
+    if (harness === "antigravity") throw new Error("Antigravity executable unavailable");
+    return readOptions(project, harness, thread, settings);
+  };
+  localStorage.setItem("chirality.harness", "antigravity");
+  await mount(transport.client);
+  expect(screen.getByRole("alert")).toHaveTextContent("Antigravity executable unavailable");
+  await chooseHarness("claudeCode");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByTitle("Harness")).toHaveTextContent("Claude Code");
+  await type("Hello.");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(transport.sent[0]).toMatchObject({ command: "start_harness_thread", args: { harness: "claudeCode" } });
+});
+
+it("answers Claude Code’s question and stops its streaming response", async () => {
+  const transport = new ReplayTransport(engineData("claudeCode"));
+  const { store } = await mount(transport.client);
+  const ask = await act(async () => transport.play((e) => e.type === "pending" && e.request.request.kind === "form"));
+  if (ask?.type !== "pending" || ask.request.request.kind !== "form") throw new Error("Missing Claude Code question");
+  await act(() => store.selectThread(ask.request.thread));
+  const form = within(screen.getByRole("dialog", { name: ask.request.request.title }));
+  const field = ask.request.request.fields.find((f) => f.input.kind === "oneOrText")!;
+  if (field.input.kind !== "oneOrText") throw new Error("Missing answer choices");
+  const picked = field.input.choices.find((c) => c.id === "Blue")!;
+  const submit = form.getByRole("button", { name: "Answer" });
+  expect(submit).toBeDisabled();
+  const own = form.getByRole("textbox", { name: "Your answer" });
+  await userEvent.type(own, "Purple");
+  expect(submit).toBeEnabled();
+  await userEvent.click(form.getByRole("radio", { name: picked.label }));
+  expect(own).toHaveValue("");
+  await userEvent.click(form.getByRole("button", { name: "Answer" }));
+  expect(transport.answers).toEqual([{ request: ask.request.id, answer: { kind: "form", values: { [field.id]: { kind: "one", id: picked.id } } } }]);
+  const multi = await act(async () => transport.play((e) => e.type === "pending" && e.request.request.kind === "form"));
+  if (multi?.type !== "pending" || multi.request.request.kind !== "form") throw new Error("Missing Claude Code multi-select");
+  const question = multi.request.request.fields.find((f) => f.input.kind === "manyOrText")!;
+  if (question.input.kind !== "manyOrText") throw new Error("Missing multi-select choices");
+  const red = question.input.choices.find((c) => c.id === "Red")!;
+  const group = within(screen.getByRole("dialog", { name: multi.request.request.title }));
+  const give = group.getByRole("button", { name: "Answer" });
+  expect(give).toBeDisabled();
+  const custom = group.getByRole("textbox", { name: "Your answer" });
+  await userEvent.type(custom, "  ");
+  expect(give).toBeDisabled();
+  await userEvent.clear(custom);
+  await userEvent.type(custom, "Teal");
+  expect(give).toBeEnabled();
+  const checkbox = group.getByRole("checkbox", { name: red.label });
+  await userEvent.click(checkbox);
+  expect(custom).toHaveValue("Teal");
+  await userEvent.click(give);
+  expect(transport.answers[1]).toEqual({ request: multi.request.id, answer: { kind: "form", values: {
+    [question.id]: { kind: "manyWithText", ids: [red.id], text: "Teal" },
+  } } });
+
+  await act(async () => void transport.play((e) => e.type === "itemDelta" && e.text.includes("Waiting for Stop")));
+  expect(screen.getByText(/Waiting for Stop/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(transport.calls).toContain("interrupt");
+  await act(async () => void transport.play());
+  await settle();
+  expect(screen.getByText("Stopped")).toBeInTheDocument();
+});
+
+it("routes by harness when both catalogs offer the same Claude model", async () => {
+  const agy = engineData("antigravity");
+  const claude = engineData("claudeCode");
+  const model = claude.configuredOptions!.find((o) => o.id === "model")!;
+  const choice = model.choices.find((c) => c.id === model.current)!;
+  // Exercise an overlapping catalog using the model returned by the Claude Code recording.
+  const shared = { ...model, choices: [choice] };
+  const transport = new ReplayTransport({
+    ...agy, options: [shared], configuredOptions: [shared],
+    before: { ...agy.before, harnesses: ["antigravity", "claudeCode"] },
+  });
+  localStorage.setItem("chirality.harness", "claudeCode");
+  await mount(transport.client);
+  await chooseHarness("antigravity");
+  await userEvent.click(screen.getByTitle(model.label));
+  await userEvent.click(screen.getByRole("option", { name: choice.label }));
+  await settle();
+  await type("Use this model.");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(transport.sent[0].args).toMatchObject({ harness: "antigravity", settings: { values: { model: choice.id } } });
 });
 
 it("keeps the Codex default while its account is loading", async () => {

@@ -1,0 +1,112 @@
+//! Loopback Messages API for the official Claude Code CLI. Permission requests, tool execution,
+//! session storage, and stream-json output all come from Claude Code.
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+pub async fn start() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((connection, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let _ = respond(connection).await;
+            });
+        }
+    });
+    url
+}
+
+async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
+    let Some((head, bytes)) = super::stub::read_request(&mut stream).await else {
+        return Ok(());
+    };
+    let path = head.lines().next().unwrap_or_default();
+    if !path.starts_with("POST /v1/messages?") && !path.starts_with("POST /v1/messages ") {
+        return stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}").await;
+    }
+    let body: Value = serde_json::from_slice(&bytes)?;
+    let messages = body["messages"].as_array().unwrap();
+    let last = messages.iter().rfind(|m| m["role"] == "user").unwrap();
+    let text = last["content"].to_string();
+    let result = last["content"]
+        .as_array()
+        .and_then(|parts| parts.iter().find(|p| p["type"] == "tool_result"));
+    let content = if let Some(result) = result {
+        if result["is_error"] == true {
+            json!({"type":"text","text":"The tool was refused."})
+        } else if result["content"].to_string().contains("Red, Teal") {
+            json!({"type":"text","text":"Both the selection and the custom answer arrived."})
+        } else if result["content"].to_string().contains("Blue") {
+            json!({"type":"text","text":"The person chose Blue."})
+        } else {
+            json!({"type":"text","text":"The approved command finished."})
+        }
+    } else if text.contains("APPROVAL")
+        && text.contains("# Define work")
+        && body["model"].as_str().is_some_and(|m| m.contains("sonnet"))
+        && body["output_config"]["effort"] == "low"
+    {
+        json!({"type":"tool_use","id":"toolu_marker","name":"Bash","input":{"command":"echo approved > marker.txt","description":"Write a test marker"}})
+    } else if text.contains("QUESTION") {
+        let many = text.contains("MULTIPLE");
+        let (id, question) = if many {
+            ("toolu_colors", "Choose colors?")
+        } else {
+            ("toolu_color", "Pick a color?")
+        };
+        json!({"type":"tool_use","id":id,"name":"AskUserQuestion","input":{"questions":[{
+            "header":"Color","question":question,"multiSelect":many,"options":[
+                {"label":"Red","description":"Pick red"},{"label":"Blue","description":"Pick blue"}
+            ]
+        }]}})
+    } else if text.contains("CONTINUE")
+        && body["model"].as_str().is_some_and(|m| m.contains("sonnet"))
+        && body["output_config"]["effort"] == "low"
+        && messages
+            .iter()
+            .any(|m| m["role"] == "assistant" && m["content"].to_string().contains("The approved command finished."))
+    {
+        json!({"type":"text","text":"The original conversation resumed."})
+    } else if text.contains("HOLD") && !text.contains("CONTINUE") {
+        // After an interrupt, Claude can group the earlier HOLD and new CONTINUE in one user message.
+        json!({"type":"text","text":"Waiting for Stop"})
+    } else {
+        json!({"type":"text","text":"The expected workflow or session history was missing."})
+    };
+    let stream = &mut stream;
+    stream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")
+        .await?;
+    static MESSAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let id = format!("msg_{}", MESSAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let model = &body["model"];
+    event(stream, json!({"type":"message_start","message":{"id":id,"role":"assistant","type":"message","model":model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":30,"output_tokens":0}}})).await?;
+    let tool = content["type"] == "tool_use";
+    let (block, delta) = if tool {
+        (
+            json!({"type":"tool_use","id":content["id"],"name":content["name"],"input":{}}),
+            json!({"type":"input_json_delta","partial_json":content["input"].to_string()}),
+        )
+    } else {
+        (
+            json!({"type":"text","text":""}),
+            json!({"type":"text_delta","text":content["text"]}),
+        )
+    };
+    event(stream, json!({"type":"content_block_start","index":0,"content_block":block})).await?;
+    event(stream, json!({"type":"content_block_delta","index":0,"delta":delta})).await?;
+    if content["text"] == "Waiting for Stop" {
+        // Leave the response open until the client interrupts the active request.
+        let _ = stream.read_u8().await;
+        return Ok(());
+    }
+    event(stream, json!({"type":"content_block_stop","index":0})).await?;
+    event(stream, json!({"type":"message_delta","delta":{"stop_reason":if tool {"tool_use"} else {"end_turn"},"stop_sequence":null},"usage":{"output_tokens":8}})).await?;
+    event(stream, json!({"type":"message_stop"})).await
+}
+
+async fn event(stream: &mut TcpStream, body: Value) -> std::io::Result<()> {
+    let kind = body["type"].as_str().unwrap();
+    stream.write_all(format!("event: {kind}\ndata: {body}\n\n").as_bytes()).await
+}

@@ -75,6 +75,20 @@ activity from a prompt the engine started. A loaded history contains the
 updates Antigravity replays; ACP replay does not supply a terminal status for
 every past turn.
 
+### Claude Code
+
+The adapter runs Anthropic’s unmodified user-installed `claude` executable
+with its programmatic streaming input and output. The person authenticates
+directly in Claude Code with one of its built-in methods. Usage is billed to
+that person’s Anthropic account or configured provider. The app does not
+handle Claude.ai credentials or subscription tokens.
+
+Claude Code supplies the model catalog and reasoning levels. Its tool
+approval callback, question tools and interrupt operation are translated into
+engine requests and events. A resumed process uses the original native
+session ID in the same project. The adapter reads conversation messages from
+Claude Code’s history to repopulate the view.
+
 ### Codex
 
 Codex `0.171.0` (`rust-v0.171.0`), the macOS package
@@ -339,7 +353,7 @@ re-exported as `chirality_engine::embedded`) designed in
 
 ## Known limits
 
-- Each open Antigravity thread or prepared project draft has its own CLI process. Removing the project or quitting the app releases these processes.
+- Each open Antigravity or Claude Code thread or prepared project draft has its own CLI process. Removing the project or quitting the app releases these processes.
 
 - Assignment: a thread started before the engine had its tools (or by another client) cannot assign, message or read; Codex tells its agent the call is unsupported. A turn whose start the engine did not see (another client's) reports only if its thread is assigned. A subagent's task is not in its history, so a read of one starts at its work. A `read` cursor whose turn is gone (the thread reverted under it) is refused. A report not made is said in the turn only until the thread is read again (Codex does not keep it). A project removed and added back while a report's recipient is being resumed for it can still receive that report. A mentioned thread's title and project are those the engine knew when the message was sent. A delivery waiting when the engine stops is not made, and a turn that ends because Codex stopped reports nothing. The sender's title in a mark is the one the engine knew when it sent it (none for a thread Codex has not yet titled); the interface shows the sender's current title. A message the person writes that begins with a mark is shown as from that thread; its turn reports only if that thread assigned this one. After a restart, a close is found by reading the assigner's history, once per report.
 - A legacy-history exchange can stay doubled in a view the person switches away from while its read is pending, and can show doubled briefly before the completion read returns.

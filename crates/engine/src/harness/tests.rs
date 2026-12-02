@@ -34,7 +34,19 @@ impl NativeSession for Delayed {
         "same-native-id"
     }
     fn options(&self) -> Vec<HarnessOption> {
-        vec![]
+        let mode = if self.interrupted.load(Ordering::Acquire) { "plan" } else { "manual" };
+        vec![HarnessOption {
+            id: "mode".into(),
+            label: "Permission mode".into(),
+            current: mode.into(),
+            choices: ["manual", "plan"]
+                .iter()
+                .map(|id| HarnessChoice {
+                    id: (*id).into(),
+                    label: (*id).into(),
+                })
+                .collect(),
+        }]
     }
     fn take_history(&self) -> Vec<Turn> {
         vec![]
@@ -139,6 +151,11 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     assert!(completed_item);
     let view = hub.read(&id).await.unwrap();
     assert_eq!(view.summary.harness, Some(Harness::Antigravity));
+    assert_eq!(
+        view.summary.harness_settings.unwrap().values["mode"],
+        "plan",
+        "the native transition is visible by TurnEnded"
+    );
     assert_eq!(view.turns.len(), 1);
     assert_eq!(view.turns[0].state, TurnState::Interrupted);
     assert!(view.turns[0].items.iter().all(|i| i.done));
@@ -148,6 +165,11 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     let new_hub = Harnesses::new(Default::default(), reopened.clone(), &root.0).unwrap();
     new_hub.list(&project.id);
     assert_eq!(reopened.snapshot().threads[0].id, id);
+    assert_eq!(
+        reopened.native_summary(&id).unwrap().harness_settings.unwrap().values["mode"],
+        "plan",
+        "reopen keeps the final native mode"
+    );
     assert!(reopened.thread(&id).is_none(), "a Codex-internal operation cannot see a native thread");
     let data = std::fs::read_to_string(root.0.join("harness-threads.json")).unwrap();
     assert!(!data.contains("partial text"));
@@ -248,4 +270,144 @@ fn form_values_preserve_multiple_ids_and_free_text_and_validate_optional_and_req
     assert!(output::valid_form(&fields, &values));
     values.insert("q2".into(), FormValue::Text { value: "unknown".into() });
     assert!(!output::valid_form(&fields, &values));
+}
+
+#[tokio::test]
+async fn identical_supplier_session_ids_stay_on_their_original_harness_after_restart() {
+    let dir = Scratch::new();
+    let project = crate::projects::project_for(&dir.0).unwrap();
+    let store = Arc::new(Store::new());
+    store.set_projects(vec![project.clone()]);
+    let hub = Harnesses::new(
+        HarnessConfig {
+            antigravity: Some(dir.0.join("no-agy")),
+            claude_code: Some(dir.0.join("no-claude")),
+        },
+        store.clone(),
+        &dir.0,
+    )
+    .unwrap();
+    let mut ids = Vec::new();
+    for harness in [Harness::Antigravity, Harness::ClaudeCode] {
+        let key = hub.key(&project.id, harness, None).unwrap();
+        let slot = hub.slot(&key).unwrap();
+        *slot.open.lock().await = Some(Open {
+            // Both suppliers choose the same native ID.
+            session: Arc::new(Delayed::default()),
+            live: Arc::new(Mutex::new(Live {
+                turns: vec![],
+                ready: tokio::sync::watch::channel(false).0,
+            })),
+            worker: None,
+        });
+        let id = hub
+            .send(project.id.clone(), harness, None, message(), Default::default(), "visible".into())
+            .await
+            .unwrap();
+        assert_eq!(hub.read(&id).await.unwrap().summary.harness, Some(harness));
+        ids.push(id);
+    }
+    assert_ne!(ids[0], ids[1]);
+    assert!(is_native(&ids[0]) && is_native(&ids[1]));
+    assert!(!is_native(&ThreadId("019acfad-3684-723a-8f73-181fd1019951".into())));
+    hub.close(None).await;
+
+    let store = Arc::new(Store::new());
+    store.set_projects(vec![project.clone()]);
+    let hub = Harnesses::new(
+        HarnessConfig {
+            antigravity: None,
+            claude_code: Some(dir.0.join("no-claude")),
+        },
+        store.clone(),
+        &dir.0,
+    )
+    .unwrap();
+    hub.list(&project.id);
+    assert_eq!(store.snapshot().harnesses, Some(vec![Harness::ClaudeCode]));
+    for (id, harness) in ids.iter().zip([Harness::Antigravity, Harness::ClaudeCode]) {
+        assert_eq!(store.native_summary(id).unwrap().harness, Some(harness));
+        assert!(store.thread(id).is_none());
+    }
+    assert!(hub.options(&project.id, Harness::ClaudeCode, Some(&ids[0]), None).await.is_err());
+    assert!(hub.read(&ids[0]).await.unwrap_err().to_string().contains("Antigravity is not configured"));
+    assert!(hub.read(&ids[1]).await.is_err(), "the configured executable is missing");
+    assert_eq!(store.snapshot().threads.len(), 2);
+}
+
+#[test]
+fn a_custom_answer_can_accompany_only_offered_choices_on_a_question_that_allows_both() {
+    let choice = HarnessChoice {
+        id: "a".into(),
+        label: "First option".into(),
+    };
+    let mut field = FormField {
+        id: "q".into(),
+        required: true,
+        label: "Pick an option".into(),
+        input: FormInput::ManyOrText {
+            choices: vec![choice.clone()],
+        },
+    };
+    let answer = |id: &str, custom: &str| {
+        BTreeMap::from([(
+            "q".into(),
+            FormValue::ManyWithText {
+                ids: vec![id.into()],
+                text: custom.into(),
+            },
+        )])
+    };
+    assert!(output::valid_form(std::slice::from_ref(&field), &answer("a", "Something else")));
+    assert!(!output::valid_form(std::slice::from_ref(&field), &answer("new", "Something else")));
+    assert!(!output::valid_form(std::slice::from_ref(&field), &answer("a", "")));
+    field.input = FormInput::OneOrText { choices: vec![choice] };
+    assert!(!output::valid_form(std::slice::from_ref(&field), &answer("a", "Something else")));
+    assert!(output::valid_form(
+        &[field],
+        &BTreeMap::from([(
+            "q".into(),
+            FormValue::Text {
+                value: "Something else".into()
+            }
+        )])
+    ));
+}
+
+#[test]
+fn aborting_a_worker_reports_failure_to_save_the_changed_permission_mode() {
+    let root = Scratch::new();
+    let project = crate::projects::project_for(&root.0).unwrap();
+    let session = Arc::new(Delayed::default());
+    let id = ThreadId("claudeCode:session".into());
+    let record = Record {
+        harness: Harness::ClaudeCode,
+        native: session.id().into(),
+        project: project.id,
+        title: None,
+        updated_at: now(),
+        settings: current_settings(&session.options()),
+    };
+    let store = Arc::new(Store::new());
+    store.publish_native(record.summary(id.clone()));
+    let index = Arc::new(Index::new(&root.0).unwrap());
+    index.put(&id, record.clone()).unwrap();
+    let live = Arc::new(Mutex::new(Live {
+        turns: vec![],
+        ready: tokio::sync::watch::channel(false).0,
+    }));
+    let out = TurnOutput::begin(store.clone(), live, Default::default(), id.clone(), message()).unwrap();
+    let completion = completion::Completion::new(out, session.clone(), index.clone(), record, id.clone());
+
+    session.interrupted.store(true, Ordering::Release);
+    // A directory in place of the temporary file forces the write to fail, even as an administrator.
+    std::fs::create_dir(root.0.join("harness-threads.tmp")).unwrap();
+    drop(completion);
+    let summary = store.native_summary(&id).unwrap();
+    assert_eq!(summary.harness_settings.unwrap().values["mode"], "plan");
+    let ThreadStatus::Failed { message } = summary.status else {
+        panic!("persistence failure was lost")
+    };
+    assert!(message.contains("The turn stopped") && message.contains("Could not save the harness settings"));
+    assert_eq!(index.get(&id).unwrap().settings.values["mode"], "manual");
 }

@@ -3,4 +3,4 @@
 /**
  * An omitted optional field and an explicitly supplied empty value remain distinct.
  */
-export type FormValue = { "kind": "text", value: string, } | { "kind": "one", id: string, } | { "kind": "many", ids: Array<string>, };
+export type FormValue = { "kind": "text", value: string, } | { "kind": "one", id: string, } | { "kind": "many", ids: Array<string>, } | { "kind": "manyWithText", ids: Array<string>, text: string, };

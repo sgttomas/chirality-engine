@@ -11,6 +11,9 @@
 
 mod admission;
 mod antigravity;
+mod claude;
+mod claude_model;
+mod claude_scratch;
 mod gemini;
 mod assignment_paths;
 mod read_paths;
