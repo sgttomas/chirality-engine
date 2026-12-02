@@ -67,7 +67,12 @@ impl Writer {
             Ok(response) => json!({"subtype":"success","request_id":id,"response":response}),
             Err(error) => json!({"subtype":"error","request_id":id,"error":error.to_string()}),
         };
-        self.send(json!({"type":"control_response","response":reply})).await
+        // Once a reply begins, complete the frame even if Claude withdraws the
+        // request or ends the turn while its stdin pipe is full.
+        let writer = self.clone();
+        tokio::spawn(async move { writer.send(json!({"type":"control_response","response":reply})).await })
+            .await
+            .map_err(invalid)?
     }
 }
 

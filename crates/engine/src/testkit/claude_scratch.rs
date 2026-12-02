@@ -24,6 +24,7 @@ pub async fn run(binary: &Path, scratch: &Path, base_url: &str, case: &str, sign
                 r##"(version 1)
 (allow default)
 (deny file-read* file-write* (subpath (param "PERSON_HOME")))
+(allow file-read-metadata (path-ancestors (param "SCRATCH")))
 (allow file-read* file-write* (subpath (param "SCRATCH")))
 (allow file-read* (literal (param "HARNESS")) (literal (param "TEST_EXE")))
 (deny process-exec (literal "/usr/bin/security"))
