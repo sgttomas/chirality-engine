@@ -70,7 +70,7 @@ export function SubagentControls() {
   if (!pending && !running) return null;
   return (
     <div className="composer-area">
-      {pending?.request.kind === "question" ? <Question key={pending.id} pending={pending} /> : pending ? <Approval key={pending.id} pending={pending} /> : null}
+      {(pending?.request.kind === "question" || pending?.request.kind === "form") ? <Question key={pending.id} pending={pending} /> : pending ? <Approval key={pending.id} pending={pending} /> : null}
       {running && (
         <div className="composer composer--subagent">
           <span className="composer-spacer" />

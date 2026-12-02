@@ -2,12 +2,15 @@
 // transcripts (crates/engine/src/testkit/export.rs) to the real client.
 import { createEngineClient, type EngineClient, type Transport } from "../engine/client";
 import { engineEvent, type EngineCommand } from "../engine/commands";
-import type { Answer, EngineError, Event, Numbered, ProjectId, Snapshot, ThreadView, Workflow, WorkflowDocument, WorkflowId } from "../engine/types";
+import type { Answer, EngineError, Event, HarnessOption, Numbered, ProjectId, Snapshot, ThreadView, Workflow, WorkflowDocument, WorkflowId } from "../engine/types";
 import { threadOf } from "../state/reduce";
 
 export interface EngineData {
   before: Snapshot;
   events: Event[];
+  /** The native session settings offered before its first send. */
+  options?: HarnessOption[];
+  configuredOptions?: HarnessOption[];
   after: Snapshot;
   /** Each thread view the scenario read, after how many of the events. */
   reads: { afterEvents: number; view: ThreadView }[];
@@ -27,6 +30,7 @@ export class ReplayTransport implements Transport {
   /** Commands the recording has no answer for, by name. */
   readonly calls: EngineCommand[] = [];
   readonly reads: string[] = [];
+  readonly optionReads: Record<string, unknown>[] = [];
   /** Each send and start, with what it carried. */
   readonly sent: { command: EngineCommand; args: Record<string, unknown> }[] = [];
   /** Commands to answer with an error instead, as the engine refuses them. */
@@ -67,7 +71,7 @@ export class ReplayTransport implements Transport {
   private async answer(command: EngineCommand, args: Record<string, unknown>): Promise<unknown> {
     const refused = this.refuse.get(command);
     if (refused) throw refused;
-    if (command === "send" || command === "start_thread") this.sent.push({ command, args: structuredClone(args) });
+    if (["send", "start_thread", "send_harness", "start_harness_thread"].includes(command)) this.sent.push({ command, args: structuredClone(args) });
     switch (command) {
       case "snapshot":
         return this.patch(structuredClone(this.data.before));
@@ -85,6 +89,11 @@ export class ReplayTransport implements Transport {
       case "read_file":
         this.reads.push(args.path as string);
         return "hello\n";
+      case "harness_options":
+        this.optionReads.push(structuredClone(args));
+        if (!this.data.options) throw notRecorded;
+        return structuredClone((args.thread || args.settings ? this.data.configuredOptions : undefined) ?? this.data.options);
+      case "start_harness_thread":
       case "start_thread":
         return this.startThread();
       case "add_project":

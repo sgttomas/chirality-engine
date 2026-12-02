@@ -3,6 +3,9 @@
 import { engineEvent, type EngineCommand } from "./commands";
 import type {
   Answer,
+  Harness,
+  HarnessOption,
+  HarnessSettings,
   Message,
   Numbered,
   Project,
@@ -38,6 +41,10 @@ export interface EngineClient {
 
   readThread(thread: ThreadId): Promise<ThreadView>;
   startThread(project: ProjectId, message: Message, settings: TurnSettings): Promise<ThreadId>;
+  /** A native session's choices, refreshed after a setting changes. Optional on Codex-only hosts. */
+  harnessOptions?(project: ProjectId, harness: Harness, thread: ThreadId | null, settings?: HarnessSettings): Promise<HarnessOption[]>;
+  startHarnessThread?(project: ProjectId, harness: Harness, message: Message, settings: HarnessSettings): Promise<ThreadId>;
+  sendHarness?(thread: ThreadId, message: Message, settings: HarnessSettings): Promise<void>;
   send(thread: ThreadId, message: Message, settings: TurnSettings): Promise<void>;
   interrupt(thread: ThreadId): Promise<void>;
   fork(thread: ThreadId, through: TurnId): Promise<ThreadId>;
@@ -86,6 +93,9 @@ export function createEngineClient(t: Transport): EngineClient {
     readWorkflow: (project, workflow) => t.invoke("read_workflow", { project, workflow }),
     readThread: (thread) => t.invoke("read_thread", { thread }),
     startThread: (project, message, settings) => t.invoke("start_thread", { project, message, settings }),
+    harnessOptions: (project, harness, thread, settings) => t.invoke("harness_options", { project, harness, thread, settings }),
+    startHarnessThread: (project, harness, message, settings) => t.invoke("start_harness_thread", { project, harness, message, settings }),
+    sendHarness: (thread, message, settings) => t.invoke("send_harness", { thread, message, settings }),
     send: (thread, message, settings) => t.invoke("send", { thread, message, settings }),
     interrupt: (thread) => t.invoke("interrupt", { thread }),
     fork: (thread, through) => t.invoke("fork", { thread, through }),

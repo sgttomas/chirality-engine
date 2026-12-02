@@ -49,7 +49,7 @@ fn invalid(message: String) -> EngineError {
 }
 
 impl Inner {
-    pub(crate) async fn add_project(&self, path: std::path::PathBuf) -> Result<Project> {
+    pub(crate) async fn add_project(self: &std::sync::Arc<Self>, path: std::path::PathBuf) -> Result<Project> {
         let project = project_for(&path)?;
         let mut projects = self.store.projects();
         if let Some(existing) = projects.iter().find(|p| p.id == project.id) {
@@ -58,7 +58,17 @@ impl Inner {
         projects.push(project.clone());
         save(&self.config.state_dir, &projects)?;
         self.store.set_projects(projects);
-        self.list_threads(&project).await?;
+        self.harnesses.list(&project.id);
+        if self.harnesses.configured() {
+            // Discovery in one harness must never block another, even if Codex stops replying.
+            if self.session().is_ok() {
+                let inner = self.clone();
+                let listed = project.clone();
+                tokio::spawn(async move { let _ = inner.list_threads(&listed).await; });
+            }
+        } else {
+            self.list_threads(&project).await?;
+        }
         Ok(project)
     }
 
@@ -81,6 +91,7 @@ impl Inner {
         }
         save(&self.config.state_dir, &projects)?;
         self.store.set_projects(projects);
+        self.harnesses.close(Some(project)).await;
         let session = self.session().ok();
         for id in self.store.thread_ids() {
             if self.store.thread(&id).is_some_and(|e| &e.project == project) {

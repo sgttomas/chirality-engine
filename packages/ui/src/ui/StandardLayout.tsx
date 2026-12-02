@@ -28,7 +28,7 @@ export interface StandardLayoutProps {
 }
 
 /** Projects and threads on the left, the conversation in the centre, the side panel on the
- * right; first use until the person is signed in with a project. */
+ * right; first use until a project can be opened. */
 export function StandardLayout({ brand = "Chirality", panelTabs = standardTabs, panel, featuredWorkflows, itemView }: StandardLayoutProps) {
   const snapshot = useStore((s) => s.model?.snapshot);
   // A workflow is opened to read only where the panel has a Workflow tab.
@@ -38,7 +38,7 @@ export function StandardLayout({ brand = "Chirality", panelTabs = standardTabs, 
   useWindowTitle(brand);
 
   if (!snapshot) return <div className="app-loading" />;
-  const firstUse = snapshot.account.state !== "signedIn" || snapshot.projects.length === 0;
+  const firstUse = snapshot.projects.length === 0 || (!snapshot.harnesses?.length && snapshot.account.state !== "signedIn");
 
   return (
     <PanelContext.Provider value={control}>

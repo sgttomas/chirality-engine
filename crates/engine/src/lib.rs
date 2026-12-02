@@ -10,6 +10,7 @@ mod account;
 mod assignment;
 mod calls;
 mod events;
+mod harness;
 mod hooks;
 mod mapping;
 mod marker;
@@ -75,12 +76,18 @@ impl Engine {
     /// The engine with its projects, before Codex has started: it can be
     /// shut down from here on, which ends a Codex still starting.
     pub fn new(config: EngineConfig) -> Result<Engine> {
+        Self::new_with_harnesses(config, HarnessConfig::default())
+    }
+
+    /// Makes the engine with additional user-installed harnesses. These start on demand,
+    /// independently of Codex; call `connect` to start the Codex connection.
+    pub fn new_with_harnesses(config: EngineConfig, harnesses: HarnessConfig) -> Result<Engine> {
         let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
         if let Some(tools) = &config.tools {
             tools::validate(tools, hooks.namespace())?;
         }
         let launch = Launch { bin: config.codex_bin.clone(), home: config.codex_home.clone(), settings: transport::settings(&config), env: None, cwd: None };
-        Ok(Engine { inner: Inner::new(config, Arc::new(ProcessConnector { launch }), None, hooks)? })
+        Ok(Engine { inner: Inner::new(config, harnesses, Arc::new(ProcessConnector { launch }), None, hooks)? })
     }
 
     /// Starts Codex and reads the account, models and threads, once: every
@@ -92,7 +99,7 @@ impl Engine {
     #[cfg(test)]
     pub(crate) async fn start_with(config: EngineConfig, connector: Arc<dyn transport::Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
         let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
-        Engine { inner: Inner::new(config, connector, tap, hooks)? }.connected().await
+        Engine { inner: Inner::new(config, HarnessConfig::default(), connector, tap, hooks)? }.connected().await
     }
 
     #[cfg(test)]
@@ -158,7 +165,34 @@ impl Engine {
     // Threads
 
     pub async fn read_thread(&self, thread: &ThreadId) -> Result<ThreadView> {
+        if harness::is_native(thread) { return self.inner.harnesses.read(thread).await; }
         self.inner.read_thread(thread).await
+    }
+
+    /// The model and settings the runtime offers for this project draft or existing thread.
+    /// Passing a selection applies it and returns the resulting (possibly different) choices.
+    pub async fn harness_options(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>, settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
+        self.inner.harnesses.options(project, harness, thread, settings).await
+    }
+
+    /// Starts a thread with a session-oriented harness, taking the project's prepared session if present.
+    pub async fn start_harness_thread(&self, project: &ProjectId, harness: Harness, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
+        self.native_send(project.clone(), harness, None, message, settings).await
+    }
+
+    /// Sends through the harness that owns the thread.
+    pub async fn send_harness(&self, thread: &ThreadId, message: Message, settings: HarnessSettings) -> Result<()> {
+        let summary = self.inner.store.native_summary(thread).ok_or_else(|| EngineError::NotFound { what: format!("harness thread {}", thread.0) })?;
+        self.native_send(summary.project, summary.harness.expect("native thread"), Some(thread.clone()), message, settings).await.map(|_| ())
+    }
+
+    async fn native_send(&self, project: ProjectId, harness: Harness, thread: Option<ThreadId>, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
+        let inner = self.inner.clone();
+        let task = tokio::spawn(async move {
+            let input = harness::prompt(&inner, &project, &message)?;
+            inner.harnesses.send(project, harness, thread, message, settings, input).await
+        });
+        task.await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
     }
 
     /// Starts a thread in a project and sends its first message.
@@ -169,42 +203,53 @@ impl Engine {
     /// Sends a message; starts a turn, or steers the running one. A subagent
     /// takes none: Codex takes its messages only from its parent's agent.
     pub async fn send(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
+        harness::require_codex(thread)?;
         self.inner.send(thread, message, settings).await
     }
 
     /// Stops the thread's running turn; a subagent's too (its parent's agent is not told).
     pub async fn interrupt(&self, thread: &ThreadId) -> Result<()> {
+        if harness::is_native(thread) { return self.inner.harnesses.interrupt(thread).await; }
         self.inner.interrupt(thread).await
     }
 
     /// A new thread holding this one's history up to and including `through`.
     pub async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
+        harness::require_codex(thread)?;
         self.inner.fork(thread, through).await
     }
 
     /// Removes the turns from `from` onward from the conversation. Codex does
     /// not undo their file changes.
     pub async fn revert(&self, thread: &ThreadId, from: &TurnId) -> Result<()> {
+        harness::require_codex(thread)?;
         self.inner.revert(thread, from).await
     }
 
     pub async fn rename(&self, thread: &ThreadId, title: String) -> Result<()> {
+        harness::require_codex(thread)?;
         self.inner.rename(thread, title).await
     }
 
     /// Archives the thread; Codex archives its subagents with it.
     pub async fn archive(&self, thread: &ThreadId) -> Result<()> {
+        harness::require_codex(thread)?;
         self.inner.archive(thread).await
     }
 
     /// The person has looked at the thread.
     pub fn mark_read(&self, thread: &ThreadId) {
+        if harness::is_native(thread) {
+            self.inner.store.change_native(thread, |t| t.unread = false);
+            return;
+        }
         self.inner.mark_read(thread)
     }
 
     // The person's part
 
     pub async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()> {
+        if request.0.starts_with("harness-request-") { return self.inner.harnesses.answer(request, answer); }
         self.inner.answer(request, answer).await
     }
 

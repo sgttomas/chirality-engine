@@ -10,6 +10,8 @@
 //!   (`harness::codex`, `harness::library`).
 
 mod admission;
+mod antigravity;
+mod gemini;
 mod assignment_paths;
 mod read_paths;
 mod report_order;

@@ -1,6 +1,6 @@
 # Chirality engine
 
-A Rust engine that runs the Codex app-server and gives an application a
+A Rust engine that runs the chosen agent harness and gives an application a
 built-in agent working on workflows, with the parts an application builds its
 interface from. See [SPEC.md](SPEC.md).
 
@@ -70,6 +70,26 @@ own, so they need no permission unless the app has its own ACL manifest
   ]
 }
 ```
+
+To offer Antigravity, register `plugin_with_harnesses` in place of
+`plugin`. The closure returns the existing Codex configuration together with
+the additional executable paths. Desktop applications can pass an absolute
+path for a CLI installed outside the GUI process’s `PATH`.
+
+```rust
+use chirality_engine_tauri::{chirality_engine::HarnessConfig, plugin_with_harnesses};
+
+let harnesses = HarnessConfig {
+    antigravity: Some(agy_path),
+    ..Default::default()
+};
+let plugin = plugin_with_harnesses(move |app| Ok((engine_config(app)?, harnesses)));
+```
+
+For live sign-in and acceptance steps, see [Running a Library workflow](docs/harnesses.md).
+A Rust host outside Tauri uses `Engine::new_with_harnesses(config, harnesses)`
+and starts the Codex connection with `connect()`. The original `plugin` and
+`EngineConfig` continue to work for Codex applications.
 
 The engine starts with the app, and the window can show before Codex has
 started; quitting ends Codex, started or still starting.

@@ -1,0 +1,170 @@
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import type { Harness } from "../engine/types";
+import { harnessNames } from "../state/harness";
+import { fakeEngine, mount, settle } from "../testing/render";
+import { engineData, ReplayTransport } from "../testing/replay";
+
+beforeEach(() => localStorage.clear());
+
+async function chooseHarness(harness: Harness) {
+  await userEvent.click(screen.getByTitle("Harness"));
+  await userEvent.click(screen.getByRole("option", { name: harnessNames[harness] }));
+  await settle();
+}
+
+async function type(text: string) {
+  const box = screen.getByRole("textbox");
+  fireEvent.change(box, { target: { value: text, selectionStart: text.length } });
+  await settle();
+}
+
+describe.each(["antigravity"] as const)("%s through the shared UI", (harness) => {
+  it("selects the harness, picks a workflow, and sends with the native settings", async () => {
+    const transport = new ReplayTransport(engineData(harness));
+    localStorage.setItem("chirality.harness", "codex");
+    const { store } = await mount(transport.client);
+    if (!store.get().project) await act(async () => void transport.play((e) => e.type === "projects"));
+    await chooseHarness(harness);
+
+    const option = transport.data.options!.find((o) => o.id === "model")!;
+    const configured = transport.data.configuredOptions!;
+    await userEvent.click(screen.getByTitle(option.label));
+    const selected = option.choices.find((c) => c.id === configured.find((o) => o.id === option.id)?.current)!;
+    await userEvent.click(screen.getByRole("option", { name: selected.label }));
+    await settle();
+    expect(transport.optionReads.at(-1)).toMatchObject({
+      harness,
+      thread: null,
+      settings: { values: { [option.id]: selected.id } },
+    });
+    expect(screen.getByTitle(option.label)).toHaveTextContent(selected.label);
+    expect(screen.queryByTitle("Access")).not.toBeInTheDocument();
+
+    const workflow = transport.data.workflows[0];
+    await userEvent.click(screen.getByTitle("Workflow"));
+    const group = within(screen.getByRole("group", { name: "Workflow" }));
+    await userEvent.click(group.getByRole("button", { name: (label) => label.startsWith(workflow.name) }));
+    await type("Follow this workflow.");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await settle();
+    expect(transport.sent[0]).toMatchObject({
+      command: "start_harness_thread",
+      args: { harness, message: { text: "Follow this workflow.", workflow: workflow.id }, settings: { values: Object.fromEntries(configured.map((o) => [o.id, o.current])) } },
+    });
+    expect(store.get().thread).toBe(transport.data.after.threads[0].id);
+    expect(screen.queryByTitle("Harness")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Thread actions" })).not.toBeInTheDocument();
+
+    const pending = await act(async () => transport.play((e) => e.type === "pending"));
+    if (pending?.type !== "pending" || pending.request.request.kind !== "choice") throw new Error("Missing native approval");
+    const request = pending.request.request;
+    const dialog = within(screen.getByRole("dialog", { name: request.title }));
+    expect(dialog.getAllByRole("button").map((b) => b.textContent)).toEqual(request.options.map((o) => o.label));
+    (document.activeElement as HTMLElement | null)?.blur();
+    await userEvent.keyboard("{Enter}");
+    expect(transport.answers).toEqual([]);
+    const allow = request.options.find((o) => o.id === "allow")!;
+    await userEvent.click(dialog.getByRole("button", { name: allow.label }));
+    expect(transport.answers[0]).toEqual({ request: pending.request.id, answer: { kind: "choice", id: allow.id } });
+
+    const streamed = await act(async () => transport.play((e) => e.type === "itemDelta" && e.kind === "agentMessage"));
+    if (streamed?.type !== "itemDelta") throw new Error("Missing response");
+    expect(screen.getByText(streamed.text)).toBeInTheDocument();
+    await act(async () => void transport.play((e) => e.type === "turnEnded"));
+    await settle();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+  });
+
+  it("continues the original conversation after the default changes", async () => {
+    const data = engineData(harness);
+    const thread = data.after.threads[0];
+    const transport = new ReplayTransport({ ...data, before: data.after, events: [], reads: data.reads.map((r) => ({ ...r, afterEvents: 0 })) });
+    localStorage.setItem("chirality.harness", "codex");
+    const { store } = await mount(transport.client);
+    await act(() => store.selectThread(thread.id));
+    await settle();
+
+    expect(screen.queryByTitle("Harness")).not.toBeInTheDocument();
+    expect(transport.optionReads.at(-1)).toMatchObject({ harness, thread: thread.id });
+    expect(screen.queryByRole("button", { name: "Fork" })).not.toBeInTheDocument();
+    await type("Continue.");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(transport.sent[0]).toMatchObject({ command: "send_harness", args: { thread: thread.id, message: { text: "Continue." } } });
+  });
+});
+
+it("starts a Codex conversation when a configured harness cannot start", async () => {
+  const native = engineData("antigravity").before;
+  const codex = engineData("text_turn");
+  const transport = new ReplayTransport(codex, (s) => ({
+    ...s, account: { state: "signedIn", email: null, plan: null },
+    harnesses: native.harnesses, harnessCapabilities: native.harnessCapabilities,
+  }));
+  transport.refuse.set("harness_options", { kind: "invalid", message: "Executable unavailable" });
+  const { store } = await mount(transport.client);
+  if (!store.get().project) await act(async () => void transport.play((e) => e.type === "projects"));
+  await chooseHarness("antigravity");
+  expect(screen.getByRole("alert")).toHaveTextContent("Executable unavailable");
+  await chooseHarness("codex");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await type("Hello");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await settle();
+  expect(transport.sent[0].command).toBe("start_thread");
+  expect(store.get().thread).toBe(codex.after.threads[0].id);
+  expect(screen.queryByTitle("Harness")).not.toBeInTheDocument();
+});
+
+it("adds the first project while Codex is signed out", async () => {
+  const native = engineData("antigravity");
+  const engine = fakeEngine({ bare: true });
+  const snapshot = engine.snapshot.bind(engine);
+  engine.snapshot = async () => ({
+    ...await snapshot(), harnesses: native.before.harnesses, harnessCapabilities: native.before.harnessCapabilities,
+  });
+  const client = Object.assign(engine, { harnessOptions: async () => native.options! });
+  const { store } = await mount(client);
+  await userEvent.click(screen.getByRole("button", { name: "Add a project folder" }));
+  await settle();
+  expect(store.get().model!.snapshot.account.state).toBe("signedOut");
+  expect(store.get().project).not.toBeNull();
+  expect(screen.getByTitle("Harness")).toHaveTextContent("Antigravity");
+});
+
+it("answers the Antigravity question and stops the next turn with a follow-up draft still in the composer", async () => {
+  const transport = new ReplayTransport(engineData("antigravity"));
+  const { store } = await mount(transport.client);
+  const question = await act(async () => transport.play((e) => e.type === "pending" && e.request.request.kind === "form"));
+  if (question?.type !== "pending") throw new Error("Missing native form");
+  await act(() => store.selectThread(question.request.thread));
+  const first = within(screen.getByRole("dialog"));
+  await userEvent.click(first.getByRole("radio", { name: "Green" }));
+  await userEvent.click(first.getByRole("button", { name: "Answer" }));
+  expect(transport.answers[0]).toEqual({ request: question.request.id, answer: { kind: "form", values: { q1: { kind: "one", id: "2" } } } });
+
+  const grouped = await act(async () => transport.play((e) => e.type === "pending" && e.request.request.kind === "form"));
+  if (grouped?.type !== "pending") throw new Error("Missing grouped form");
+  const form = within(screen.getByRole("dialog"));
+  await userEvent.click(form.getByRole("checkbox", { name: "Blue" }));
+  await userEvent.click(form.getByRole("checkbox", { name: "Green" }));
+  const own = form.getAllByRole("textbox", { name: "Other" });
+  await userEvent.type(own[0], "Yellow");
+  await userEvent.type(own[1], "Charlie");
+  await userEvent.click(form.getByRole("button", { name: "Answer" }));
+  expect(transport.answers[1]).toEqual({ request: grouped.request.id, answer: { kind: "form", values: {
+    q1: { kind: "many", ids: ["1", "2"] }, q1_other: { kind: "text", value: "Yellow" }, q2_other: { kind: "text", value: "Charlie" },
+  } } });
+  await act(async () => void transport.play((e) => e.type === "turnStarted"));
+  await type("Draft for later");
+  expect(screen.queryByRole("button", { name: "Steer" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(transport.calls).toContain("interrupt");
+  await act(async () => void transport.play());
+  await settle();
+  expect(screen.getByText("Stopped")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+});

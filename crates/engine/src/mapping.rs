@@ -320,7 +320,7 @@ pub(crate) fn reply(method: &str, params: &Value, answer: &Answer) -> std::resul
                 Answer::AllowForSession => "acceptForSession",
                 Answer::Decline => "decline",
                 Answer::Cancel => "cancel",
-                Answer::Answers { .. } => return Err(invalid()),
+                Answer::Form { .. } | Answer::Choice { .. } | Answer::Answers { .. } => return Err(invalid()),
             };
             Ok((json!({ "decision": decision }), false))
         }
@@ -332,7 +332,7 @@ pub(crate) fn reply(method: &str, params: &Value, answer: &Answer) -> std::resul
                 Answer::AllowForSession => Ok((granted("session"), false)),
                 Answer::Decline => Ok((json!({ "permissions": {}, "scope": "turn" }), false)),
                 Answer::Cancel => Ok((json!({ "permissions": {}, "scope": "turn" }), true)),
-                Answer::Answers { .. } => Err(invalid()),
+                Answer::Form { .. } | Answer::Choice { .. } | Answer::Answers { .. } => Err(invalid()),
             }
         }
         QUESTION => match answer {
@@ -345,7 +345,7 @@ pub(crate) fn reply(method: &str, params: &Value, answer: &Answer) -> std::resul
             }
             Answer::Decline => Ok((json!({ "answers": {} }), false)),
             Answer::Cancel => Ok((json!({ "answers": {} }), true)),
-            Answer::Allow | Answer::AllowForSession => Err(invalid()),
+            Answer::Form { .. } | Answer::Choice { .. } | Answer::Allow | Answer::AllowForSession => Err(invalid()),
         },
         _ => Err(invalid()),
     }

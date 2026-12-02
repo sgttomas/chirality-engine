@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use chirality_engine::{Answer, Message, Project, ProjectId, RequestId, Result, Snapshot, ThreadId, ThreadView, TurnId, TurnSettings, Workflow, WorkflowDocument, WorkflowId};
+use chirality_engine::{Answer, Harness, HarnessOption, HarnessSettings, Message, Project, ProjectId, RequestId, Result, Snapshot, ThreadId, ThreadView, TurnId, TurnSettings, Workflow, WorkflowDocument, WorkflowId};
 use tauri::ipc::Invoke;
 use tauri::{Runtime, State};
 
@@ -20,6 +20,9 @@ pub(crate) fn handle<R: Runtime>(invoke: Invoke<R>) -> bool {
         read_workflow,
         read_thread,
         start_thread,
+        harness_options,
+        start_harness_thread,
+        send_harness,
         send,
         interrupt,
         fork,
@@ -74,6 +77,18 @@ async fn read_thread(s: S<'_>, thread: ThreadId) -> Result<ThreadView> {
 #[tauri::command(rename = "engine:start_thread")]
 async fn start_thread(s: S<'_>, project: ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
     started(&s).await?.start_thread(&project, message, settings).await
+}
+#[tauri::command(rename = "engine:harness_options")]
+async fn harness_options(s: S<'_>, project: ProjectId, harness: Harness, thread: Option<ThreadId>, settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
+    started(&s).await?.harness_options(&project, harness, thread.as_ref(), settings).await
+}
+#[tauri::command(rename = "engine:start_harness_thread")]
+async fn start_harness_thread(s: S<'_>, project: ProjectId, harness: Harness, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
+    started(&s).await?.start_harness_thread(&project, harness, message, settings).await
+}
+#[tauri::command(rename = "engine:send_harness")]
+async fn send_harness(s: S<'_>, thread: ThreadId, message: Message, settings: HarnessSettings) -> Result<()> {
+    started(&s).await?.send_harness(&thread, message, settings).await
 }
 #[tauri::command(rename = "engine:send")]
 async fn send(s: S<'_>, thread: ThreadId, message: Message, settings: TurnSettings) -> Result<()> {

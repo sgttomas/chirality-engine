@@ -1,0 +1,227 @@
+//! Google's unmodified ACP server. Each open native session has one stdio
+//! connection. Only the agent reads its credentials and persists history.
+mod options;
+mod permission;
+mod projection;
+mod question;
+mod wire;
+
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use tokio::task::JoinSet;
+
+use super::{NativeSession, TurnOutput};
+use crate::api::*;
+use options::OptionSpec;
+use projection::Projection;
+use wire::{Connection, Frame, Writer};
+
+fn invalid(message: impl Into<String>) -> EngineError {
+    EngineError::Invalid { message: message.into() }
+}
+
+struct Session {
+    id: String,
+    conn: Connection,
+    options: Mutex<Vec<OptionSpec>>,
+    history: Mutex<Vec<Turn>>,
+}
+
+pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) -> Result<Arc<dyn NativeSession>> {
+    let conn = Connection::start(bin, &project.path)?;
+    let initialized = conn
+        .setup(
+            "initialize",
+            json!({
+                "protocolVersion":1,
+                "clientInfo":{"name":"chirality-engine","version":env!("CARGO_PKG_VERSION")},
+                "clientCapabilities":{"elicitation":{"form":{}}}
+            }),
+            |_| Ok(()),
+        )
+        .await?;
+    if initialized["protocolVersion"].as_u64() != Some(1) {
+        return Err(invalid("Antigravity does not support ACP version 1"));
+    }
+    let mut params = json!({"cwd":project.path,"mcpServers":[]});
+    let method = if let Some(id) = resume {
+        if initialized.pointer("/agentCapabilities/loadSession") != Some(&Value::Bool(true)) {
+            return Err(invalid("This Antigravity runtime cannot load the conversation history."));
+        }
+        params["sessionId"] = json!(id);
+        "session/load"
+    } else {
+        "session/new"
+    };
+
+    let mut replay = Projection::default();
+    let mut requests = JoinSet::new();
+    let result = conn
+        .setup(method, params, |frame| {
+            if frame.id.is_some() {
+                handle_request(frame, resume, None, conn.writer.clone(), &mut requests);
+            } else if frame.method.as_deref() == Some("session/update")
+                && let Some(id) = resume
+                && frame.params["sessionId"] == id
+            {
+                replay.update(&frame.params["update"], None)?;
+            }
+            Ok(())
+        })
+        .await?;
+    let id = match resume {
+        Some(id) => {
+            if result["sessionId"].as_str().is_some_and(|actual| actual != id) {
+                return Err(invalid("Antigravity loaded another session"));
+            }
+            id
+        }
+        None => result["sessionId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| invalid("Antigravity did not return a session ID"))?,
+    };
+    replay.decode_prompts();
+    Ok(Arc::new(Session {
+        id: id.into(),
+        conn,
+        options: Mutex::new(options::read(&result)?),
+        history: Mutex::new(replay.finish()),
+    }))
+}
+
+#[async_trait::async_trait]
+impl NativeSession for Session {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn alive(&self) -> bool {
+        self.conn.alive()
+    }
+    fn options(&self) -> Vec<HarnessOption> {
+        self.options.lock().unwrap().iter().map(|o| o.view.clone()).collect()
+    }
+    fn take_history(&self) -> Vec<Turn> {
+        std::mem::take(&mut *self.history.lock().unwrap())
+    }
+
+    async fn configure(&self, settings: HarnessSettings) -> Result<Vec<HarnessOption>> {
+        // Setting the model may change the available thinking levels.
+        let mut values: Vec<_> = settings.values.into_iter().collect();
+        values.sort_by_key(|(k, _)| k != "model");
+        for (key, value) in values {
+            let option = self
+                .options
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|o| o.view.id == key)
+                .cloned()
+                .ok_or_else(|| invalid(format!("Antigravity did not offer {key}")))?;
+            if option.view.current == value {
+                continue;
+            }
+            let (method, params) = option.request(&self.id, &value)?;
+            let mut tasks = JoinSet::new();
+            let reply = self
+                .conn
+                .setup(method, params, |frame| {
+                    if frame.id.is_some() {
+                        handle_request(frame, Some(&self.id), None, self.conn.writer.clone(), &mut tasks)
+                    } else {
+                        self.update_settings(&frame)?;
+                    }
+                    Ok(())
+                })
+                .await?;
+            if reply["configOptions"].is_array() {
+                *self.options.lock().unwrap() = options::read(&reply)?;
+            } else if let Some(o) = self.options.lock().unwrap().iter_mut().find(|o| o.view.id == key) {
+                o.view.current = value;
+            }
+        }
+        Ok(self.options())
+    }
+
+    async fn prompt(&self, input: String, settings: HarnessSettings, events: TurnOutput) -> Result<TurnState> {
+        self.configure(settings).await?;
+        let mut turns = Projection::default();
+        let mut requests = JoinSet::new();
+        let response = self
+            .conn
+            .call(
+                "session/prompt",
+                json!({"sessionId":self.id,"prompt":[{"type":"text","text":input}]}),
+                || events.started(),
+                |frame| {
+                    if frame.id.is_some() {
+                        handle_request(frame, Some(&self.id), Some(events.clone()), self.conn.writer.clone(), &mut requests);
+                    } else if frame.method.as_deref() == Some("session/update") && frame.params["sessionId"] == self.id {
+                        self.update_settings(&frame)?;
+                        turns.update(&frame.params["update"], Some(&events))?;
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+        match response["stopReason"].as_str() {
+            Some("cancelled") => Ok(TurnState::Interrupted),
+            Some("end_turn" | "max_tokens" | "max_turn_requests" | "refusal") => Ok(TurnState::Completed),
+            _ => Err(invalid("Antigravity returned an unknown prompt outcome")),
+        }
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        self.conn
+            .writer
+            .send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":self.id}}))
+            .await
+    }
+
+    async fn close(&self) {
+        self.conn.close().await;
+    }
+}
+
+impl Session {
+    fn update_settings(&self, frame: &Frame) -> Result<()> {
+        if frame.params["sessionId"] == self.id && frame.params.pointer("/update/sessionUpdate") == Some(&json!("config_option_update")) {
+            *self.options.lock().unwrap() = options::read(&frame.params["update"])?;
+        }
+        Ok(())
+    }
+}
+
+fn handle_request(frame: Frame, session: Option<&str>, events: Option<TurnOutput>, writer: Writer, requests: &mut JoinSet<()>) {
+    let Some(id) = frame.id else { return };
+    let events = events.filter(|_| session.is_some() && frame.params["sessionId"].as_str() == session);
+    while requests.try_join_next().is_some() {}
+    requests.spawn(async move {
+        match frame.method.as_deref() {
+            Some("session/request_permission") => {
+                let choice = match (events, serde_json::from_value::<permission::Permission>(frame.params)) {
+                    (Some(out), Ok(ask)) => ask.ask(out).await.ok().flatten(),
+                    _ => None,
+                };
+                if let Some(option_id) = choice {
+                    let _ = writer
+                        .reply(id, json!({"outcome":{"outcome":"selected","optionId":option_id}}))
+                        .await;
+                } else {
+                    let _ = writer.cancelled(id).await;
+                }
+            }
+            Some("elicitation/create") => {
+                let result = match (events, serde_json::from_value::<question::Elicitation>(frame.params)) {
+                    (Some(out), Ok(ask)) => ask.ask(out).await.ok(),
+                    _ => None,
+                };
+                let _ = writer.reply(id, result.unwrap_or_else(|| json!({"action":"cancel"}))).await;
+            }
+            _ => {
+                let _ = writer.refuse(id).await;
+            }
+        }
+    });
+}

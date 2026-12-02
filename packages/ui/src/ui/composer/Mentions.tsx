@@ -56,7 +56,7 @@ export function mentionGroups(snapshot: Snapshot, project: ProjectId | null, cur
     .map((p) => ({
       project: p,
       threads: snapshot.threads
-        .filter((t) => t.project === p.id && !t.subagent && t.id !== current && (!q || nameOf(t).toLowerCase().includes(q)))
+        .filter((t) => t.project === p.id && (t.harness ?? "codex") === "codex" && !t.subagent && t.id !== current && (!q || nameOf(t).toLowerCase().includes(q)))
         .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
         .slice(0, q ? SHOWN_FOUND : SHOWN),
     }))

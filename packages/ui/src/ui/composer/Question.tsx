@@ -2,10 +2,16 @@ import { useEffect, useState } from "react";
 
 import type { PendingRequest } from "../../engine/types";
 import { useStoreHandle } from "../../state/store";
+import { NativeForm } from "./NativeForm";
 import { forShortcut } from "./shortcuts";
 
 /** The agent's questions, one at a time: a press answers and moves on. */
 export function Question({ pending }: { pending: PendingRequest }) {
+  if (pending.request.kind === "form") return <NativeForm id={pending.id} request={pending.request} />;
+  return <Questions pending={pending} />;
+}
+
+function Questions({ pending }: { pending: PendingRequest }) {
   const store = useStoreHandle();
   const questions = pending.request.kind === "question" ? pending.request.questions : [];
   const [index, setIndex] = useState(0);
@@ -15,8 +21,9 @@ export function Question({ pending }: { pending: PendingRequest }) {
   const question = questions[index];
 
   const give = (value: string) => {
-    if (sent || !value.trim()) return;
-    const all: [string, string][] = [...answers, [question.id, value.trim()]];
+    const answer = question.options.includes(value) ? value : value.trim();
+    if (sent || !answer) return;
+    const all: [string, string][] = [...answers, [question.id, answer]];
     setOwn("");
     if (index + 1 < questions.length) {
       setAnswers(all);
