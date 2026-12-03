@@ -176,19 +176,36 @@ pub struct HarnessesConfig {
 pub struct HarnessOverride {
     pub path_override: Option<PathBuf>, // Rust only: tests and specialized hosts
 }
+
+impl Engine {
+    pub fn new(config: EngineConfig) -> Result<Engine>;
+    pub fn new_with_native_options(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine>;
+}
+// crates/tauri
+pub fn plugin<R, F>(config: F) -> TauriPlugin<R>;
+pub fn plugin_with_native_options<R, F>(config: F, options: NativeHarnessOptions) -> TauriPlugin<R>;
 ```
 
 The default is the shared folder, installs allowed, update checks on and no
-overrides. `NativeHarnessOptions` is unchanged. The constructors that took a
-separate `HarnessConfig` (`plugin_with_harnesses`, `Engine::new_with_harnesses`
-and their native-options forms) take only `EngineConfig`.
+overrides. `NativeHarnessOptions` is unchanged, so
+`claude_code_tool_policy` (`ClaudeToolPolicy::ApplicationCatalog`) and
+`antigravity_agent` keep their meaning. `Engine::new` and `plugin` use the
+default options. `Engine::new_with_harnesses` and `plugin_with_harnesses` are
+removed, as their only difference, the separate `HarnessConfig`, is now in
+`EngineConfig`.
 
-A harness with a `path_override` is not managed: the engine probes it and
-reports it `Ready` with no update or rollback, and refuses to install, update
-or roll it back. Tests set it from `CHIRALITY_TEST_CODEX`,
+A harness with a `path_override` is not managed. The engine probes it at
+start and when it is launched, and refuses to install, update or roll it
+back. A probe that fails (missing, not a regular file, unreadable, or no
+version) is `InstallState::Failed`; a version below the minimum is
+`Incompatible`. Tests set it from `CHIRALITY_TEST_CODEX`,
 `CHIRALITY_TEST_AGY` and `CHIRALITY_TEST_CLAUDE`.
 
 ### What the snapshot shows
+
+The usable installation and an install or update in flight are separate, so
+an update never hides a working version, and a failed or cancelled update
+leaves it as it was.
 
 ```rust
 pub struct Snapshot {
@@ -200,32 +217,65 @@ pub enum Event {
     Harness { state: HarnessState }, // replaces `Event::Codex`
     // ...
 }
+#[serde(rename_all = "camelCase")]
 pub struct HarnessState {
     pub harness: Harness,
-    pub install: InstallState,
+    pub managed: bool,                        // allow_managed_installs && no path_override && a supported target
+    pub install: InstallState,                // the usable installation only
+    pub operation: Option<HarnessOperation>,  // an install or update in flight, or the last one's failure
     pub runtime: HarnessRuntime,
+    pub running_version: Option<String>,      // Codex: the version its app-server runs; `None` otherwise
+    pub pending_restart: bool,                // Codex: the active version differs from the running one
     pub capabilities: Vec<HarnessAction>,
 }
-// Tagged `state`, camelCase fields.
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum InstallState {
     NotInstalled,
-    Installing { bytes: u64, total: Option<u64> },
     Ready { version: String, path: PathBuf, update_available: Option<String>, rollback_version: Option<String> },
-    Updating { to_version: String, bytes: u64, total: Option<u64> },
-    Incompatible { version: String, minimum: String, update_available: Option<String> },
-    Failed { message: String },
+    Incompatible { version: String, minimum: String, path: PathBuf,
+                   update_available: Option<String>, rollback_version: Option<String> },
+    Failed { message: String }, // no usable installation: a failed `path_override` probe, a corrupt active install
 }
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum HarnessOperation {
+    Installing { bytes: u64, total: Option<u64> },
+    Updating { to_version: String, bytes: u64, total: Option<u64> },
+    Failed { message: String }, // a download, checksum, extraction, probe or rollback that failed
+}
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum HarnessRuntime {
-    Idle,     // not started: Codex before its first use; no process for the others
+    Idle,
     Starting,
     Running,
     Failed { message: String },
 }
 ```
 
-Codex's status (`CodexStatus`) moves into its `HarnessState`. `Failed` holds
-the engine's message for a failed download, checksum, extraction or probe,
-never a supplier's page.
+- **`managed`** says whether the interface offers Install, Update and Roll
+  back for that harness. When it is `false`, a `NotInstalled` harness shows
+  no Install.
+- **`operation`** is `None` when nothing is in flight. Cancel sets it back to
+  `None`, and `install` is unchanged. A failure stays as
+  `operation: Failed` until the next install, update, rollback or
+  `check_harness_updates`.
+- **Messages** are the engine's own wording for what failed, never a
+  supplier's page.
+- **`HarnessRuntime` for Codex** is the one `app-server` process.
+  `running_version` is the version it was started on, and
+  `pending_restart` is set while that differs from the active version (see
+  [Updating Codex](#updating-codex)).
+- **`HarnessRuntime` for Antigravity and Claude Code**, which run one process
+  per open thread:
+  - `Idle`: no session is open, and the last start did not fail.
+  - `Starting`: a session is opening and none is running.
+  - `Running`: at least one session is open.
+  - `Failed`: no session is open and the last start failed.
+
+  A session that fails to start reports its error on that thread and on the
+  call that opened it. It does not mark the harness `Failed` while another
+  session is running.
+
+Codex's status (`CodexStatus`) moves into its `HarnessState`.
 
 ### What a host or the interface calls
 
@@ -236,20 +286,90 @@ impl Engine {
     pub async fn update_harness(&self, harness: Harness) -> Result<()>;
     pub async fn cancel_harness_install(&self, harness: Harness) -> Result<()>;
     pub async fn rollback_harness(&self, harness: Harness) -> Result<()>;
+    pub async fn apply_harness_update(&self, harness: Harness) -> Result<()>;
 }
 ```
 
-Each is also a Tauri command (`engine:check_harness_updates` and so on).
-Install and update return once accepted; progress and the result arrive as
-`Event::Harness`. `check_harness_updates` returns once each channel is read
-and is `Invalid` with `check_updates` off. Nothing is checked or downloaded
-until one of these is called. Codex is connected when first needed, not when
-the engine is made, in `crates/engine` and `crates/tauri` both.
+Each is also a Tauri command (`engine:check_harness_updates`,
+`engine:install_harness`, `engine:update_harness`,
+`engine:cancel_harness_install`, `engine:rollback_harness`,
+`engine:apply_harness_update`). Install and update return once accepted;
+progress and the result arrive as `Event::Harness`. Install, update, cancel
+and roll back are `Invalid` for a harness that is not `managed`.
+
+`check_harness_updates` returns once each channel is read. It is `Invalid`
+with `check_updates` off. A channel that cannot be read (offline, rate
+limited, a server error) leaves that harness's `install` as it was and sets
+no `update_available`; it never makes a `Ready` harness anything else.
+Nothing is checked or downloaded until one of these is called.
+
+### When Codex starts
+
+In `crates/engine` and `crates/tauri` both, making the engine never waits
+for Codex.
+- **Codex is `NotInstalled`, `Incompatible` or `Failed`:** Codex is never
+  started. Projects, Antigravity and Claude Code threads (from the routing
+  index) and the snapshot are usable at once.
+- **Codex is `Ready` and projects exist:** the engine starts `connect()` in
+  the background as soon as it is made. Everything else is usable at once.
+  Codex's runtime shows `Starting`. When it is running, each project's
+  Codex threads are listed (`thread/list`) and the account is read, as after
+  a restart today.
+- **Codex is `Ready` and no project exists:** Codex stays `Idle` until a
+  project is added, the person presses **Sign in**, or a Codex thread is
+  started; each starts `connect()` first.
 
 `FirstUse` and the harnesses view in `packages/ui` show each harness's
-install state: Install, progress and Cancel, then its version, with Update
-when `updateAvailable` is set and Roll back when `rollbackVersion` is. First
-use works with none to three installed. Nothing else is shown.
+state. A `managed` harness that is not installed shows Install. An install
+or update shows its progress and Cancel. Otherwise the harness shows its
+version, with Update when `updateAvailable` is set and Roll back when
+`rollbackVersion` is. **Sign in with ChatGPT** is enabled whenever Codex's
+`install` is `Ready`, whatever its runtime. First use works with none to
+three installed. Nothing else is shown.
+
+### Updating Codex
+
+Codex's one `app-server` serves every Codex thread, so it moves to another
+version only when no Codex work is running.
+- **What is running.** The engine counts Codex's running work: every
+  `turn/start` sent and not yet answered, every running turn, and every
+  running subagent turn. A Codex turn starts only through this admission.
+- **Noticing a new version.** The engine re-reads `active.json` after its
+  own install, update or rollback, on `check_harness_updates`, and before it
+  starts a Codex turn. Another application's promotion is noticed then. A
+  difference from `running_version` sets `pending_restart`.
+- **Restarting.** When `pending_restart` is set and nothing is running, the
+  engine holds admission, restarts `app-server` on the active version, then
+  lets turns start. A turn asked for meanwhile waits for the restart. When
+  work is running, it restarts when the last of it ends.
+- **`apply_harness_update(Harness::Codex)`** restarts at once when nothing
+  is running, holding admission as above. While a Codex turn or subagent is
+  running or starting, it is `Invalid` and stops nothing. With nothing
+  pending, it does nothing.
+- **Roll back** follows the same rule: the rollback changes `active.json`,
+  and the running `app-server` moves to that version on the same terms.
+
+For Antigravity and Claude Code, `apply_harness_update` does nothing. A
+running session keeps the binary it started with, and a new session uses
+the active version.
+
+### Supported targets
+
+| Target | Codex | Claude Code | Antigravity |
+| --- | --- | --- | --- |
+| macOS, Apple silicon | `aarch64-apple-darwin` | `darwin-arm64` | `darwin_arm64` |
+| macOS, Intel | `x86_64-apple-darwin` | `darwin-x64` | `darwin_amd64` |
+| Linux, arm64 (glibc) | `aarch64-unknown-linux-musl` | `linux-arm64` | `linux_arm64` |
+| Linux, x64 (glibc) | `x86_64-unknown-linux-musl` | `linux-x64` | `linux_amd64` |
+| Linux, arm64 (musl) | `aarch64-unknown-linux-musl` | `linux-arm64-musl` | `linux_arm64_musl` |
+| Linux, x64 (musl) | `x86_64-unknown-linux-musl` | `linux-x64-musl` | `linux_amd64_musl` |
+| Windows, x64 | `x86_64-pc-windows-msvc` | `win32-x64` | `windows_amd64` |
+| Windows, arm64 | `aarch64-pc-windows-msvc` | `win32-arm64` | `windows_arm64` |
+
+Codex publishes static musl builds only, used on glibc Linux too. On any
+other target, every harness has `managed: false`. A harness without a
+`path_override` there is `InstallState::Failed` with the engine's message
+that the platform is not supported.
 
 ### The shared folder
 
@@ -257,39 +377,98 @@ use works with none to three installed. Nothing else is shown.
 <app-data>/Chirality/harnesses/
   <harness>/                 codex, antigravity, claude-code
     <version>/               one verified, extracted release
+      .in-use                leased by every process using this version
     .staging-<random>/       a download in progress
-    active.json              the version in use
-    .lock                    held while staging or promoting
+      .owner                 locked by the process staging it
+    active.json              the active and previous versions
+    .lock                    held to resolve, promote, roll back and prune
 ```
 
 `<app-data>` is the platform's per-user application data folder (on macOS,
 `~/Library/Application Support`). Every Chirality application of the user
 shares it, so one install serves them all.
 
-`active.json` names the active version, its executable relative to the
-version folder, its SHA-256 digest, and the previous version. It is written
-to a temporary file and renamed. A promotion keeps the previous version and
-removes any older than those two.
+```json
+{
+  "active":   { "version": "0.173.0", "executable": "bin/codex", "sha256": "…" },
+  "previous": { "version": "0.171.0", "executable": "bin/codex", "sha256": "…" }
+}
+```
+
+`previous` has the same shape as `active`, or is `null`. `executable` is
+relative to the version folder. `active.json` is written to a temporary file
+in the same folder and renamed over the old one.
+
+**Locks.** All are OS advisory file locks (`flock` on Unix, `LockFileEx` on
+Windows), released by the OS when their process ends, so a crash never
+leaves one held.
+- **`.lock`**, exclusive, is held only briefly: to resolve the active
+  version, to promote, to roll back and to prune. A download does not hold
+  it.
+- **`.staging-<random>/.owner`**, exclusive, is held by the process staging
+  that folder until it promotes or abandons it. Whoever takes `.lock`
+  removes each staging folder whose `.owner` it can lock without waiting
+  (left by a crash). A staging folder in progress is left alone.
+- **`<version>/.in-use`**, shared, is the lease. A process takes it when it
+  resolves the version to launch, under `.lock`, and holds it from opening
+  the `Anchor` until the child it launched has exited and been reaped. The
+  engine holds one for Codex's `app-server` and one for each native session.
+
+**Pruning** removes versions other than `active` and `previous`. It runs
+under `.lock` after a promotion and when the engine starts. It takes
+`<version>/.in-use` exclusively without waiting; a version still leased by
+any process is skipped and tried again next time. Pruning is best effort: an
+error (a file still open on Windows, say) leaves that version for later and
+never fails the promotion. So a version another application is still running
+stays on disk until that application's process has exited.
 
 ### Install and update
 
 1. Read the channel for the running platform's target (below).
-2. Download into `.staging-<random>`, reporting bytes.
-3. Check the digest against the channel's checksum. A mismatch fails and
-   removes the staging folder.
-4. Extract, if an archive, and probe the executable: a regular file, its
-   SHA-256 digest, and its version. Below the minimum is `Incompatible`.
-5. Rename the staging folder to `<version>/`, then replace `active.json`.
+2. Create `.staging-<random>/`, lock its `.owner`, and download into it,
+   reporting bytes in `operation`.
+3. Check the download's digest against the channel's checksum. A mismatch
+   fails and removes the staging folder.
+4. Extract, if an archive (below), and open the executable through
+   `Anchor::open` with the expected SHA-256 (`docs/embedding.md`, step 3):
+   nothing in it runs until its digest matches. Then probe its version.
+   Below the minimum fails the update; `install` is unchanged.
+5. Under `.lock`, re-read `active.json`, move the release into `<version>/`
+   (see below), then replace `active.json`, the old `active` becoming
+   `previous`. Prune.
 
-Cancel stops at any step before 5 and removes the staging folder. Roll back
-swaps the active and previous versions in `active.json`. Every launch probes
-the active executable and launches through its `Anchor` (see
-`docs/embedding.md`, step 3), so what was verified and shown is what runs.
+**If `<version>/` already exists** (update, roll back, update again; or a
+crash after a rename), under `.lock`:
+- its executable matches the channel's verified digest: it is reused, and the
+  staging folder removed;
+- it does not match and its `.in-use` can be locked exclusively without
+  waiting: it is removed and replaced by the staging folder;
+- it does not match and is in use: the update fails, and nothing in that
+  folder changes.
 
-A promotion leaves running turns alone. An Antigravity or Claude Code
-process keeps the binary it started with, and a new session starts the
-promoted one. Codex's `app-server` restarts on the promoted version once no
-Codex turn runs, or at once when the person applies it.
+**A crash between moving a release and writing `active.json`** leaves
+`active.json` naming the version before, which stays usable. The new folder
+is either reused by the next update to it, after its digest is checked, or
+pruned.
+
+**Cancel** stops at any step before 5, removes the staging folder, and sets
+`operation` to `None`.
+
+**Roll back**, under `.lock`, re-reads `active.json` and checks `previous`:
+its executable exists, is a regular file, has the recorded `sha256`, and
+passes the probe. It then swaps `active` and `previous`. If `previous` is
+missing or fails a check, `active` is left as it was, `previous` is cleared
+(so `rollback_version` is `None`), and the rollback fails with
+`operation: Failed`.
+
+**Every launch** resolves the active version under `.lock`, takes its lease,
+opens it with `Anchor::open` and the recorded `sha256`, and spawns through
+that `Anchor`, so what was verified and shown is what runs. An active
+executable that no longer matches its digest is `InstallState::Failed`.
+
+A promotion leaves running work alone: an Antigravity or Claude Code process
+keeps the binary it started with, and Codex follows
+[Updating Codex](#updating-codex).
 
 ### Release channels
 
@@ -297,26 +476,38 @@ Observed 2026-12-03. Only unmodified official releases are installed.
 
 | Harness | Channel | Asset | Verified by |
 | --- | --- | --- | --- |
-| Codex (OpenAI) | `https://api.github.com/repos/openai/codex/releases/latest`, `rust-v*` tags | `codex-package-<target>.tar.gz` (`bin/codex` and `codex-path/`) | The asset's SHA-256 `digest`, then the version and `initialize` handshake |
-| Claude Code (Anthropic) | `https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/{stable,latest}`, then `<version>/manifest.json` | `<version>/<platform>/claude` | `platforms.<platform>.checksum` (SHA-256), then `--version` |
-| Antigravity (`agy`, Google) | `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json` | `url` from `{ version, url, sha512 }`, a `.tar.gz` | `sha512`, then `--version` and the ACP handshake |
+| Codex (OpenAI) | `https://api.github.com/repos/openai/codex/releases/latest`, `rust-v*` tags | `codex-package-<target>.tar.gz` (`bin/codex`, or `bin/codex.exe` on Windows, and `codex-path/`) | The asset's SHA-256 `digest`, then the version and `initialize` handshake |
+| Claude Code (Anthropic) | `https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/stable`, then `<version>/manifest.json` | `<version>/<platform>/<binary>`, `<binary>` from `platforms.<platform>.binary` | `platforms.<platform>.checksum` (SHA-256), then `--version` |
+| Antigravity (`agy`, Google) | `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json` | `url` from `{ version, url, sha512 }` | `sha512`, then `--version` and the ACP handshake |
 
-- **Codex** also publishes `.tar.zst` and, for Linux, sigstore bundles.
-  Latest on 2026-12-03: `rust-v0.173.0`.
-- **Claude Code** `stable` was `2.1.332` and `latest` `2.1.336`. A version
-  may also publish `manifest.zst.json`, whose platforms name a compressed
-  `claude.zst`; the engine may use it and falls back to the uncompressed
-  binary. The manifest carries `manifestSignatureEnforcement`; whether the
-  engine checks a signature is settled when this is built. The engine runs
-  the managed binary with `DISABLE_AUTOUPDATER=1`. Sign-in stays in Claude
-  Code's own flow.
-- **Antigravity** platforms are `darwin_arm64`, `darwin_amd64`,
-  `linux_arm64`, `linux_amd64`, `linux_arm64_musl`, `linux_amd64_musl`,
-  `windows_amd64` and `windows_arm64`; `1.5.23` on 2026-12-03. `agy`
-  documents background self-updates during ordinary runs. Before managed
-  Antigravity installs ship, the build verifies how a managed version is kept
-  unchanged (a setting, an environment variable, or a read-only version
-  folder), so rollback holds.
+- **Codex** is read from GitHub's API without authentication, which allows
+  60 requests an hour from one address. A rate-limited, offline or failed
+  read is a failed check only (see `check_harness_updates`). Codex also
+  publishes `.tar.zst` and, for Linux, sigstore bundles. Latest on
+  2026-12-03: `rust-v0.173.0`.
+- **Claude Code** follows the `stable` channel. On 2026-12-03 `stable` was
+  `2.1.332` (`latest`, not followed, was `2.1.336`). The binary is
+  downloaded as named by the manifest (`claude`, or `claude.exe` on both
+  Windows targets), and made executable on Unix. A version may also publish
+  `manifest.zst.json`, whose platforms name a compressed `claude.zst`; the
+  engine may use it and falls back to the uncompressed binary. The manifest
+  carries `manifestSignatureEnforcement`; whether the engine checks a
+  signature is settled when this is built. The engine runs the managed
+  binary with `DISABLE_AUTOUPDATER=1`. Sign-in stays in Claude Code's own
+  flow.
+- **Antigravity**'s asset format follows its `url`: a `.tar.gz` on macOS and
+  Linux, whose `antigravity` executable is installed as `agy`; a direct
+  `.exe` on Windows, installed as `agy.exe`. Any other format fails the
+  install. `1.5.23` on 2026-12-03. `agy` documents background self-updates
+  during ordinary runs. Before managed Antigravity installs ship, the build
+  verifies how a managed version is kept unchanged (a setting, an
+  environment variable, or a read-only version folder), so rollback holds.
+
+**Extraction** writes only regular files and directories inside the staging
+folder. It refuses an entry with `..`, an absolute path, a symlink or hard
+link that leads outside the staging folder, or any other kind of entry
+(device, FIFO). A refused entry fails the install and removes the staging
+folder.
 
 ### Reference versions
 
