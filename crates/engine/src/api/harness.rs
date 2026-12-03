@@ -26,6 +26,23 @@ impl HarnessConfig {
     }
 }
 
+/// Launch settings for the additional native harnesses, supplied by the host.
+#[derive(Clone, Debug, Default)]
+pub struct NativeHarnessOptions {
+    pub claude_code_tool_policy: ClaudeToolPolicy,
+}
+
+/// Tool configuration to request when starting the Claude Code CLI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClaudeToolPolicy {
+    /// Include application tools alongside the supplier's ordinary tools.
+    #[default]
+    Standard,
+    /// Require the application's catalog and Claude Code's restricted launch
+    /// controls. The CLI can refuse settings incompatible with its managed policy.
+    ApplicationCatalog,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

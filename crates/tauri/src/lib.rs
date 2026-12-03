@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub use chirality_engine;
-use chirality_engine::{Engine, EngineConfig, EngineError, HarnessConfig, Result};
+use chirality_engine::{Engine, EngineConfig, EngineError, HarnessConfig, NativeHarnessOptions, Result};
 use serde::Serialize;
 use tauri::ipc::Invoke;
 use tauri::plugin::TauriPlugin;
@@ -130,7 +130,17 @@ where
     R: Runtime,
     F: FnOnce(&AppHandle<R>) -> std::result::Result<(EngineConfig, HarnessConfig), Box<dyn std::error::Error>> + Send + 'static,
 {
-    build_plugin(config, |app| Arc::new(move |code| app.exit(code)))
+    plugin_with_native_options(config, NativeHarnessOptions::default())
+}
+
+/// Configure the launch of user-installed harnesses, including their application tools.
+/// The host supplies the tool implementation in its ordinary engine configuration.
+pub fn plugin_with_native_options<R, F>(config: F, options: NativeHarnessOptions) -> TauriPlugin<R>
+where
+    R: Runtime,
+    F: FnOnce(&AppHandle<R>) -> std::result::Result<(EngineConfig, HarnessConfig), Box<dyn std::error::Error>> + Send + 'static,
+{
+    build_plugin(config, options, |app| Arc::new(move |code| app.exit(code)))
 }
 
 fn plugin_exiting_with<R, F>(config: F, exit: impl FnOnce(AppHandle<R>) -> Exit + Send + 'static) -> TauriPlugin<R>
@@ -138,10 +148,10 @@ where
     R: Runtime,
     F: FnOnce(&AppHandle<R>) -> std::result::Result<EngineConfig, Box<dyn std::error::Error>> + Send + 'static,
 {
-    build_plugin(move |app| Ok((config(app)?, HarnessConfig::default())), exit)
+    build_plugin(move |app| Ok((config(app)?, HarnessConfig::default())), NativeHarnessOptions::default(), exit)
 }
 
-fn build_plugin<R, F>(config: F, exit: impl FnOnce(AppHandle<R>) -> Exit + Send + 'static) -> TauriPlugin<R>
+fn build_plugin<R, F>(config: F, options: NativeHarnessOptions, exit: impl FnOnce(AppHandle<R>) -> Exit + Send + 'static) -> TauriPlugin<R>
 where
     R: Runtime,
     F: FnOnce(&AppHandle<R>) -> std::result::Result<(EngineConfig, HarnessConfig), Box<dyn std::error::Error>> + Send + 'static,
@@ -151,7 +161,7 @@ where
             let (config, harnesses) = config(app)?;
             let wait_for_codex = harnesses.is_empty();
             let exit = exit(app.clone());
-            let engine = Engine::new_with_harnesses(config, harnesses);
+            let engine = Engine::new_with_native_options(config, harnesses, options);
             if let Ok(engine) = &engine {
                 tauri::async_runtime::spawn(forward(app.clone(), engine.clone()));
                 let engine = engine.clone();

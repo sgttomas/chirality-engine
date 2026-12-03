@@ -60,21 +60,24 @@ pub(crate) const RESERVED_NAMESPACES: [&str; 17] = [
 /// starts instead. The tools are always in a namespace, so none can clash with
 /// one of Codex's own (which Codex skips without saying).
 pub(crate) fn validate(tools: &AppTools, builtin_namespace: Option<&str>) -> Result<()> {
+    validate_catalog(&tools.namespace, &tools.tools, builtin_namespace)
+}
+
+pub(crate) fn validate_catalog(ns: &ToolNamespace, tools: &[AppTool], builtin_namespace: Option<&str>) -> Result<()> {
     let invalid = |message: String| Err(EngineError::Invalid { message });
     let identifier = |name: &str, max: usize| !name.is_empty() && name.chars().count() <= max && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     let reserved = |name: &str| name == "mcp" || name.starts_with("mcp__");
-    let ns = &tools.namespace;
     if !identifier(&ns.name, 64) || reserved(&ns.name) || RESERVED_NAMESPACES.contains(&ns.name.as_str()) || builtin_namespace == Some(ns.name.as_str()) {
         return invalid(format!("tool namespace {:?} must be at most 64 letters, digits, _ or -, and not one Codex or the engine keeps", ns.name));
     }
     if ns.description.chars().count() > 1024 {
         return invalid("the tool namespace's description must be at most 1024 characters".into());
     }
-    if tools.tools.is_empty() {
+    if tools.is_empty() {
         return invalid("there must be at least one tool".into());
     }
     let mut seen = HashSet::new();
-    for tool in &tools.tools {
+    for tool in tools {
         if !identifier(&tool.name, 128) || reserved(&tool.name) {
             return invalid(format!("tool name {:?} must be at most 128 letters, digits, _ or -, and not mcp", tool.name));
         }

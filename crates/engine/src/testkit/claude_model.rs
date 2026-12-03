@@ -32,7 +32,9 @@ async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
     let result = last["content"]
         .as_array()
         .and_then(|parts| parts.iter().find(|p| p["type"] == "tool_result"));
-    let content = if let Some(result) = result {
+    let content = if let Some(content) = application_tool(messages, &body["tools"], &text, result) {
+        content
+    } else if let Some(result) = result {
         if result["is_error"] == true {
             json!({"type":"text","text":"The tool was refused."})
         } else if result["content"].to_string().contains("Red, Teal") {
@@ -109,4 +111,44 @@ async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
 async fn event(stream: &mut TcpStream, body: Value) -> std::io::Result<()> {
     let kind = body["type"].as_str().unwrap();
     stream.write_all(format!("event: {kind}\ndata: {body}\n\n").as_bytes()).await
+}
+
+// The scripted model sees only the declared schema and the tool result from Claude.
+// It returns the host's text verbatim so a passing run requires actual delivery.
+fn application_tool(messages: &[Value], tools: &Value, text: &str, result: Option<&Value>) -> Option<Value> {
+    const NAME: &str = "mcp__estimate__read_label";
+    if let Some(result) = result {
+        let requested = messages
+            .iter()
+            .rev()
+            .filter(|m| m["role"] == "assistant")
+            .find_map(|m| m["content"].as_array()?.iter().rev().find(|b| b["type"] == "tool_use"));
+        if requested.is_some_and(|call| call["name"] == NAME) {
+            let returned = if result["is_error"] == true {
+                "Application tool refused"
+            } else {
+                let value = &result["content"];
+                value
+                    .as_str()
+                    .or_else(|| value.as_array()?.iter().find_map(|v| v["text"].as_str()))
+                    .unwrap_or("Missing tool answer")
+            };
+            return Some(json!({"type":"text","text":returned}));
+        }
+        return None;
+    }
+    if !text.contains("APPTOOL_") {
+        return None;
+    }
+    let offered = tools.as_array()?;
+    let names: Vec<_> = offered.iter().filter_map(|t| t["name"].as_str()).collect();
+    let tool = offered.iter().find(|t| t["name"] == NAME)?;
+    let schema = &tool["input_schema"];
+    let expected = json!({"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false});
+    let restricted = text.contains("APPTOOL_RESTRICTED");
+    if schema != &expected || (restricted && names != [NAME]) || (!restricted && !names.contains(&"Bash")) {
+        return Some(json!({"type":"text","text":"Incorrect application tool offer"}));
+    }
+    let arg = if text.contains("WAIT") { "wait" } else { "ready" };
+    Some(json!({"type":"tool_use","id":format!("toolu_{}",uuid::Uuid::new_v4().simple()),"name":NAME,"input":{"label":arg}}))
 }

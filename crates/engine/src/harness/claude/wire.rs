@@ -13,7 +13,7 @@ use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 
 use super::invalid;
-use crate::{EngineError, Result};
+use crate::{EngineError, ClaudeToolPolicy, Result};
 
 #[derive(Deserialize)]
 pub(super) struct Frame {
@@ -105,8 +105,21 @@ pub(super) struct Connection {
 }
 
 impl Connection {
-    pub fn start(bin: &Path, cwd: &Path, id: &str, resume: bool) -> Result<Self> {
-        let mut child = Command::new(bin)
+    pub fn start(bin: &Path, cwd: &Path, id: &str, resume: bool, app_tools: bool, policy: ClaudeToolPolicy) -> Result<Self> {
+        let mut command = Command::new(bin);
+        if app_tools {
+            // The MCP endpoint and its authorization header arrive in initialize on stdin.
+            command.arg("--await-initialize");
+        }
+        if policy == ClaudeToolPolicy::ApplicationCatalog {
+            if !app_tools {
+                return Err(invalid("Claude Code needs an application tool catalog for restricted mode."));
+            }
+            command
+                .args(["--restricted", "--tools", "", "--strict-mcp-config"])
+                .env("ENABLE_TOOL_SEARCH", "false");
+        }
+        let mut child = command
             .args([
                 "-p",
                 "--input-format",

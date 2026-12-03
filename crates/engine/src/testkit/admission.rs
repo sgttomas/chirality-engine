@@ -390,7 +390,7 @@ async fn shutdown_ends_a_codex_still_starting() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.hold("initialize");
     let root = std::env::temp_dir().join(format!("chirality-hung-start-{}", std::process::id()));
-    let engine = Engine { inner: crate::session::Inner::new(config(&root), Default::default(), connector, None, std::sync::Arc::new(crate::assignment::Assignments::default())).unwrap() };
+    let engine = Engine { inner: crate::session::Inner::new(config(&root), Default::default(), Default::default(), connector, None, std::sync::Arc::new(crate::assignment::Assignments::default())).unwrap() };
     let starting = tokio::spawn({
         let engine = engine.clone();
         async move { engine.connect().await }
@@ -414,7 +414,7 @@ async fn a_start_shut_down_while_it_reads_is_not_started() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.hold("account/read");
     let root = std::env::temp_dir().join(format!("chirality-shut-reading-{}", std::process::id()));
-    let engine = Engine { inner: crate::session::Inner::new(config(&root), Default::default(), connector, None, std::sync::Arc::new(crate::assignment::Assignments::default())).unwrap() };
+    let engine = Engine { inner: crate::session::Inner::new(config(&root), Default::default(), Default::default(), connector, None, std::sync::Arc::new(crate::assignment::Assignments::default())).unwrap() };
     let starting = tokio::spawn({
         let engine = engine.clone();
         async move { engine.connect().await }

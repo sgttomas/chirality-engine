@@ -36,6 +36,32 @@ handle the native choice and form variants when adopting this revision. Hosts
 that construct snapshots or thread summaries by literal also need the new
 optional harness fields.
 
+## Application tools
+
+Set `EngineConfig::tools` to the application's `AppTools`. The ordinary
+`plugin_with_harnesses` and `Engine::new_with_harnesses` constructors offer
+that catalog to Claude Code alongside its native tools. The official CLI
+manages approvals. The engine registers a fresh loopback MCP endpoint over
+private stdio whenever it opens or resumes the native session.
+
+A host can request Claude Code's restricted tool launch with
+`plugin_with_native_options(config, options)` or
+`Engine::new_with_native_options(config, harnesses, options)`. Set
+`options.claude_code_tool_policy` to `ClaudeToolPolicy::ApplicationCatalog`.
+That policy requires an application catalog. The adapter waits for Claude to
+confirm the server's dynamic registration and tool names. Administrative
+policy can refuse the configuration. The effective tools a model sees depend
+on its runtime; scripted qualification inspects that model request.
+
+A host that launches the supplier itself can use `chirality_engine::mcp::Bridge`.
+Give the endpoint only to that supplier. Hold the lease returned by `begin`
+for the active turn, revoke it on Stop, and call `close` at shutdown. Use
+`start_raw` when the application needs the original argument text for exact
+numeric or duplicate-key validation. The callback's MCP item ID identifies
+the engine invocation. The supplier owns its transcript item IDs. The host
+retains authority over domain effects, including an operation that continues
+after the supplier stops waiting for its result.
+
 ## Exercise the installed runtime without an account
 
 ```sh

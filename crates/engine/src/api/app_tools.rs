@@ -1,5 +1,4 @@
-//! The application's own tools, which the engine gives the agent beside its
-//! own (namespace `chirality`) and whose calls the application answers.
+//! Tools supplied by the application and answered by its handler in the calling turn.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -11,7 +10,9 @@ use super::{ItemId, ProjectId, ThreadId, TurnId};
 ///
 /// Codex fixes a thread's tools when the thread starts and keeps them with it:
 /// a resumed or forked thread has the tools it was started with, and a thread
-/// started without them never has them.
+/// started without them never has them. Claude Code receives
+/// the current catalog through a private MCP endpoint for each native session;
+/// reopening a thread creates a fresh endpoint.
 ///
 /// [`crate::Engine::start`] refuses names Codex refuses, its own
 /// namespaces, and the engine's (`chirality`). A catalog Codex refuses otherwise (an argument schema it
@@ -65,7 +66,9 @@ pub struct ToolCall {
     pub project: Option<ProjectId>,
     /// The turn of that thread that made the call.
     pub turn: TurnId,
-    /// The call's item in the thread, [`Item::id`].
+    /// The Codex call item's ID. For MCP this is an engine-issued call ID:
+    /// the supplier's MCP connection does not identify the transcript item
+    /// in `tools/call`.
     pub item: ItemId,
     pub namespace: Option<String>,
     pub tool: String,
@@ -104,8 +107,9 @@ pub type ToolFuture = Pin<Box<dyn Future<Output = ToolOutput> + Send>>;
 /// returning a future of [`ToolOutput`] is one.
 ///
 /// Each call is answered with what its future gives. Codex cancels a call
-/// when its turn is interrupted or ends, or Codex stops; the engine then drops
-/// the future. A future that panics answers its call as failed.
+/// when its turn is interrupted or ends, or Codex stops. A native session's
+/// MCP calls are similarly withdrawn on Stop, turn end and session close.
+/// The engine drops the handler future on cancellation. A future that panics answers its call as failed.
 ///
 /// A handler may now and then run, at least in part, for a call whose answer
 /// never reaches the agent: Codex cancelled it, its thread was archived, or

@@ -1,6 +1,8 @@
 //! With CHIRALITY_TEST_CLAUDE, exercise the installed Claude CLI against a loopback Messages API.
 //! Only the isolated child process runs the engine. No environment change affects other tests.
 
+mod app_tools;
+
 use super::harness::{Run, library, scratch};
 use crate::*;
 use serde_json::{Value, json};

@@ -294,3 +294,46 @@ pub fn settings(access: Access) -> TurnSettings {
 pub fn text(text: &str) -> Message {
     Message { text: text.into(), attachments: Vec::new(), workflow: None, threads: Vec::new() }
 }
+
+/// On macOS the child can use its scratch profile and loopback; the account's
+/// real home, system keychains and external network are inaccessible.
+#[cfg(target_os = "macos")]
+pub(super) fn isolated_command(binary: &Path, scratch: &Path) -> tokio::process::Command {
+    use tokio::process::Command;
+    let test = std::env::current_exe().unwrap();
+    // A supplier may resolve macOS accounts independently of HOME.
+    let mut sandbox = Command::new("/usr/bin/sandbox-exec");
+    sandbox
+        .arg("-D")
+        .arg(format!("PERSON_HOME={}", std::env::var("HOME").unwrap()))
+        .arg("-D")
+        .arg(format!("HARNESS={}", binary.display()))
+        .arg("-D")
+        .arg(format!("TEST_EXE={}", test.display()))
+        .arg("-D")
+        .arg(format!("SCRATCH={}", scratch.display()))
+        .arg("-p")
+        .arg(
+            r##"(version 1)
+(allow default)
+(deny file-read* file-write* (subpath (param "PERSON_HOME")))
+(allow file-read-metadata (path-ancestors (param "SCRATCH")))
+(allow file-read* file-write* (subpath (param "SCRATCH")))
+(allow file-read* (literal (param "HARNESS")) (literal (param "TEST_EXE")))
+(deny process-exec (literal "/usr/bin/security"))
+(deny mach-lookup (global-name-regex #"(?i:securityd|keychain|SecurityAgent)"))
+(deny file-read* (subpath "/Library/Keychains") (subpath "/System/Library/Keychains"))
+(deny network*)
+(allow network* (local unix-socket))
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+"##,
+        )
+        .arg(test);
+    sandbox
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn isolated_command(_: &Path, _: &Path) -> tokio::process::Command {
+    tokio::process::Command::new(std::env::current_exe().unwrap())
+}

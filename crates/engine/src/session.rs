@@ -144,10 +144,10 @@ pub(crate) struct Inner {
 
 impl Inner {
     /// The engine with its projects, before Codex: [`Inner::connect`] starts it.
-    pub fn new(config: EngineConfig, harness_config: HarnessConfig, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Result<Arc<Inner>> {
+    pub fn new(config: EngineConfig, harness_config: HarnessConfig, native_options: NativeHarnessOptions, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Result<Arc<Inner>> {
         let projects = crate::projects::load(&config.state_dir)?;
         let store = Arc::new(Store::new());
-        let harnesses = crate::harness::Harnesses::new(harness_config, store.clone(), &config.state_dir)?;
+        let harnesses = crate::harness::Harnesses::new(harness_config, native_options, config.tools.clone().map(Arc::new), store.clone(), &config.state_dir)?;
         let inner = Arc::new(Inner {
             store, harnesses,
             config,

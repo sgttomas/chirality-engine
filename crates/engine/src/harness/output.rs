@@ -90,6 +90,10 @@ pub(super) struct TurnOutput {
 }
 
 impl TurnOutput {
+    pub fn turn_id(&self) -> &TurnId {
+        &self.turn
+    }
+
     pub fn begin(store: Arc<Store>, live: Arc<Mutex<Live>>, replies: Arc<Replies>, thread: ThreadId, message: Message) -> Result<Self> {
         let mut view = live.lock().unwrap();
         if view.running() {
