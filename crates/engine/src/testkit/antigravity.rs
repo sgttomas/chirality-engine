@@ -6,11 +6,22 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use tokio::time::timeout;
 
-use super::harness::{Run, library, scratch};
+use super::harness::{Run, isolated_command, library, scratch};
+
+mod app_tools;
 use crate::*;
 
 #[tokio::test]
 async fn live_antigravity_workflow() {
+    run_isolated("testkit::antigravity::isolated_workflow").await;
+}
+
+#[tokio::test]
+async fn live_antigravity_app_tools() {
+    run_isolated("testkit::antigravity::app_tools::isolated_app_tools").await;
+}
+
+async fn run_isolated(case: &str) {
     let Some(bin) = std::env::var_os("CHIRALITY_TEST_AGY") else {
         return;
     };
@@ -26,22 +37,9 @@ async fn live_antigravity_workflow() {
         r#"{"auth":{"type":"gemini-api-key"},"modelProvider":"gemini"}"#,
     )
     .unwrap();
-    let test = std::env::current_exe().unwrap();
-    #[cfg(target_os = "macos")]
-    let mut process = {
-        let mut command = tokio::process::Command::new("/usr/bin/sandbox-exec");
-        command.args(["-p", r#"(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))"#]).arg(test);
-        command
-    };
-    #[cfg(not(target_os = "macos"))]
-    let mut process = tokio::process::Command::new(test);
+    let mut process = isolated_command(&bin, &run.root);
     process
-        .args([
-            "--ignored",
-            "--exact",
-            "testkit::antigravity::isolated_workflow",
-            "--nocapture",
-        ])
+        .args(["--ignored", "--exact", case, "--nocapture"])
         .kill_on_drop(true)
         .current_dir(&run.root)
         .env_clear()
@@ -58,8 +56,11 @@ async fn live_antigravity_workflow() {
     for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
         process.env(name, "http://127.0.0.1:9");
     }
-    if let Some(root) = library() {
-        process.env("CHIRALITY_TEST_LIBRARY", root);
+    if let Some(library) = library() {
+        let source = run.root.join("source-library/evaluation-report");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::copy(library.join("evaluation-report/WORKFLOW.md"), source.join("WORKFLOW.md")).unwrap();
+        process.env("CHIRALITY_TEST_LIBRARY", run.root.join("source-library"));
     }
     if std::env::var_os("CHIRALITY_EXPORT").is_some() {
         process.env("CHIRALITY_EXPORT", "1");
@@ -73,19 +74,23 @@ async fn live_antigravity_workflow() {
 }
 
 fn engine(root: &Path) -> Engine {
+    engine_with(root, None, NativeHarnessOptions::default())
+}
+
+fn engine_with(root: &Path, tools: Option<AppTools>, options: NativeHarnessOptions) -> Engine {
     let config = EngineConfig {
         codex_bin: root.join("unavailable-codex"),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: vec![root.join("library")],
         codex_settings: vec![],
-        tools: None,
+        tools,
     };
     let harnesses = HarnessConfig {
         antigravity: Some(std::env::var_os("CHIRALITY_TEST_AGY").unwrap().into()),
         ..Default::default()
     };
-    Engine::new_with_harnesses(config, harnesses).unwrap()
+    Engine::new_with_native_options(config, harnesses, options).unwrap()
 }
 
 fn message(text: &str, workflow: Option<WorkflowId>) -> Message {

@@ -62,8 +62,8 @@ and Codex access levels described below belong to Codex threads.
 An application owns its domain tool catalog, authorization and results. The
 engine gives its catalog to the selected harness and sends each admitted call
 to its handler with the calling project, thread and turn. Codex receives
-dynamic tools. Claude Code connects to an authenticated local MCP server
-dedicated to its process. Discovery is allowed before the first prompt. Only
+dynamic tools. Claude Code and Antigravity connect to an authenticated local
+MCP server dedicated to each process. Discovery is allowed before the first prompt. Only
 a running turn can dispatch a call. Stop, completion and shutdown withdraw
 the turn’s authority. Reopening a native thread registers the current catalog
 with a fresh endpoint. The application remains responsible for the outcome of

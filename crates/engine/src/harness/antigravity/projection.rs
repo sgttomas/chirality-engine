@@ -2,18 +2,69 @@
 use super::super::TurnOutput;
 use super::invalid;
 use crate::api::*;
+use crate::mcp::Endpoint;
 use serde_json::Value;
 use std::collections::HashMap;
 
+pub(super) struct Catalog {
+    namespace: String,
+    names: Vec<String>,
+}
+
+impl Catalog {
+    pub fn from_endpoint(endpoint: &Endpoint) -> Self {
+        Self {
+            namespace: endpoint.name().into(),
+            names: endpoint.tool_names().to_owned(),
+        }
+    }
+
+    // The eager and lazy forms are supplier-reported function names, not the
+    // display title. agy adds toolSummary to an eager call and strips it at MCP.
+    fn call(&self, tool: &Value) -> Option<(String, Value)> {
+        let function = tool["name"].as_str()?;
+        let input = &tool["rawInput"];
+        let (name, arguments) = if function == "call_mcp_tool" {
+            if input["ServerName"].as_str()? != self.namespace {
+                return None;
+            }
+            (input["ToolName"].as_str()?, &input["Arguments"])
+        } else {
+            (
+                function.strip_prefix("mcp_")?.strip_prefix(&self.namespace)?.strip_prefix('_')?,
+                input,
+            )
+        };
+        if !self.names.iter().any(|n| n == name) {
+            return None;
+        }
+        let mut arguments = arguments.clone();
+        if function != "call_mcp_tool"
+            && let Some(object) = arguments.as_object_mut()
+        {
+            object.remove("toolSummary");
+        }
+        Some((name.into(), arguments))
+    }
+}
+
 #[derive(Default)]
-pub(super) struct Projection {
+pub(super) struct Projection<'a> {
+    catalog: Option<&'a Catalog>,
     turns: Vec<Turn>,
     last: Option<(String, Option<String>, ItemId)>,
     tools: HashMap<String, Value>,
     sequence: u64,
 }
 
-impl Projection {
+impl<'a> Projection<'a> {
+    pub fn new(catalog: Option<&'a Catalog>) -> Self {
+        Self {
+            catalog,
+            ..Default::default()
+        }
+    }
+
     pub fn finish(self) -> Vec<Turn> {
         self.turns
     }
@@ -104,7 +155,7 @@ impl Projection {
                 for (k, v) in update.as_object().expect("tagged update") {
                     tool[k] = v.clone();
                 }
-                let item = tool_item(key, tool);
+                let item = tool_item(key, tool, self.catalog);
                 if let Some(out) = live {
                     out.item(item);
                 } else {
@@ -166,7 +217,7 @@ impl Projection {
     }
 }
 
-fn tool_item(key: &str, tool: &Value) -> Item {
+fn tool_item(key: &str, tool: &Value, catalog: Option<&Catalog>) -> Item {
     let status = match tool["status"].as_str() {
         Some("completed") => ToolCallStatus::Completed,
         Some("failed") => ToolCallStatus::Failed,
@@ -189,7 +240,25 @@ fn tool_item(key: &str, tool: &Value) -> Item {
         .flatten()
         .filter(|e| e["type"] == "diff")
         .collect();
-    let body = if tool["kind"] == "execute" {
+    let application = catalog.and_then(|c| c.call(tool).map(|(name, args)| (c.namespace.clone(), name, args)));
+    let body = if let Some((server, name, args)) = application {
+        let images = tool["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part.get("content"))
+            .filter(|part| part["type"] == "image")
+            .filter_map(|part| Some(format!("data:{};base64,{}", part["mimeType"].as_str()?, part["data"].as_str()?)))
+            .collect();
+        ItemBody::ToolCall {
+            server: Some(server),
+            tool: name,
+            arguments: args.to_string(),
+            status,
+            result: text.or_else(|| output.as_str().map(str::to_owned)),
+            images,
+        }
+    } else if tool["kind"] == "execute" {
         ItemBody::Command {
             command: input["CommandLine"]
                 .as_str()
