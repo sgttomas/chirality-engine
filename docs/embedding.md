@@ -2,7 +2,9 @@
 
 Part of the engine's design (`SPEC.md`). Designed 2026-11-22 for SWBPIPE,
 revised after five rounds of review. Step 1 (the core) and step 2 (calls,
-`calls.rs`) are built.
+`calls.rs`) are built, and everything up to step 3 describes the built
+engine. Step 3 (the shared containment and terminal-cause interface, at the
+end) is designed for v0.4.0 and not built.
 
 SWBPIPE runs one Codex per session, with one ephemeral thread, no built-in
 capability, and remote control off; any built-in activity ends the session.
@@ -476,3 +478,170 @@ no credential and left nothing running.
 **Not observed:**
 - the variable's effect, which needs a sign-in;
 - a `thread/closed` from Codex.
+
+## Step 3 — Shared containment & terminal-cause interface
+
+Designed with the owner (2026-12-03) for v0.4.0; not built. A breaking
+change to the types above, with no deprecated forms kept. It moves into the
+engine what each contained host would otherwise rebuild, and adds no copy of
+supplier text. Every new type here is `Copy` and holds fixed codes only.
+
+**Shared probe and launch anchor.** A module of its own (`probe.rs`) in
+`crates/embedded`, which the ordinary engine already depends on, so contained
+hosts and the managed harnesses (`docs/harnesses.md`) use the same code.
+Nothing in it is specific to Codex.
+
+```rust
+pub fn probe(path: &Path, version_args: &[&str]) -> Result<Probe, ProbeError>;
+pub struct Probe {
+    pub path: PathBuf,
+    pub sha256: [u8; 32],
+    pub version: String, // the probe's output, cut to 256 bytes
+    pub anchor: Anchor,
+}
+pub struct Anchor { /* Unix: the open file, and its (dev, ino, size, mode, mtime, ctime) */ }
+impl Anchor {
+    pub fn command(&self) -> Result<std::process::Command, ProbeError>;
+}
+pub enum ProbeError { NotRegularFile, Unreadable, VersionFailed, Changed }
+```
+
+- `probe` opens the file once, refuses anything but a regular file, hashes
+  what it opened, and runs the version probe through the anchor.
+- `Anchor::command` checks, immediately before it returns, that the path
+  still names the held file (the identity above, compared with the held
+  descriptor's), and builds the launch from that identity; a different file
+  is `Changed`. Where the platform can execute the held descriptor, it does.
+  So a file swapped between what was inspected or shown and what is launched
+  is never launched, without hashing again at launch.
+
+**Typed wire classifications.** The host never parses `json` again to learn
+what the engine already read. `size_of::<EmbeddedEvent>() <= 128` holds, and
+the memory ledger does not change: no new allocation, nothing unescaped
+through serde_json.
+
+```rust
+pub enum EmbeddedEvent {
+    Refused { method: String, thread: Option<String>, reason: RefusalReason, json: String },
+    Notification { method: Method, turn: Option<TurnId>, item: Option<ItemRef>,
+                   activity: Option<ItemActivity>, status: Option<String>, json: String },
+    Closed { cause: TerminationCause },
+    // the others as above
+}
+pub enum RefusalReason {
+    UnsupportedMethod,   // a request that is not `item/tool/call`
+    InvalidCallId,       // its `callId` is not an identity
+    MissingToolIdentity, // no `namespace` or `tool`
+    ForeignTool,         // another namespace, or a tool not in it
+    WrongContext,        // not the running turn on the held, open thread
+    MissingArguments,
+    ArgumentTooLarge,    // over `argument_bytes`
+    PendingLimit,        // `pending_calls` already pending
+}
+pub enum ItemActivity {
+    Conversation,              // userMessage, agentMessage, reasoning
+    CatalogToolCall,           // dynamicToolCall naming the namespace and one of its tools
+    ForeignToolCall,           // dynamicToolCall naming anything else; mcpToolCall
+    BuiltInTool(BuiltInToolKind),
+    UnrecognizedToolCall,      // a type the engine does not know, or one with an escape
+    Other,                     // a known item that is not a tool (a plan, a compaction)
+}
+pub enum BuiltInToolKind { Command, FileChange, WebSearch, ImageView, Subagent }
+```
+
+- A refusal's reason is the first admission check it fails, in the order
+  listed; the refusal written to Codex is unchanged.
+- `activity` is set on `ItemStarted` and `ItemCompleted`, and on
+  `TurnStarted` and `TurnCompleted` when their turn carries items. For a turn,
+  it is the first item, in wire order, that is neither `Conversation` nor
+  `CatalogToolCall`; else `CatalogToolCall` if one is there; else
+  `Conversation`.
+- The scan reads `item.type` as a constant and a tool call's `namespace` and
+  `tool` into stack buffers, compared with the configured names. It lives in
+  its own module (`activity.rs`), called from `consumer.rs`, which keeps
+  that file under 600 lines.
+- An unknown type is `UnrecognizedToolCall`, not `Other`, so a strict host
+  fails closed on whatever Codex adds.
+
+**Opt-in policy.**
+
+```rust
+pub struct EmbeddedConfig {
+    pub policy: EmbeddedPolicy, // default `Permissive`
+    // the others as above
+}
+pub enum EmbeddedPolicy {
+    Permissive,
+    StrictCatalogOnly { require_remote_control_disabled: bool },
+}
+```
+
+`Permissive` is the built engine: every event goes to the host, which applies
+its own rule. `StrictCatalogOnly` is SWBPIPE's rule above, applied by the
+consumer as each frame is classified, so a violation closes the engine at
+once with a typed cause:
+- `RemoteControl` other than `Disabled`, when required:
+  `Boundary(RemoteControlNotDisabled)`;
+- an item that is `ForeignToolCall` or `BuiltInTool`:
+  `Boundary(ForeignOrBuiltInTool)`; `UnrecognizedToolCall`:
+  `Boundary(UnrecognizedToolActivity)`;
+- a call refused as `ArgumentTooLarge`: `Boundary(ArgumentTooLarge)`;
+- any other ending event (another refusal, `Unheld`, `Unmapped`,
+  `ThreadClosed`, a status other than `active` or `idle`, `Error`, `Warning`,
+  `ConfigWarning`): `StrictPolicy(PolicyViolation)`, naming which.
+
+**The terminal cause.** `Option<Fault>` is replaced by one `TerminationCause`,
+latched once and only ever raised.
+
+```rust
+pub enum TerminationCause {     // highest first
+    External(u32),              // the host's own refusal, by its own code
+    Boundary(BoundaryCause),
+    Protocol(Fault),            // these two rank equal; the first stays
+    StrictPolicy(PolicyViolation),
+    Transport(TransportEnd),
+    HostClosed,                 // `close()` or drop
+}
+pub enum BoundaryCause { RemoteControlNotDisabled, ForeignOrBuiltInTool, UnrecognizedToolActivity, ArgumentTooLarge }
+pub enum PolicyViolation { Refused(RefusalReason), Unheld, Unmapped, ThreadClosed, ThreadStatus, Error, Warning, ConfigWarning }
+pub enum Fault { InvalidFrame, RepeatedId, TooManyRequests, WrongTurn, OverBudget }
+pub enum TransportEnd { InputEnded, OutputClosed, OutputFull }
+pub enum EmbeddedError {
+    Closed { cause: TerminationCause },
+    // `Invalid` and `Codex` as above
+}
+impl EmbeddedEngine {
+    pub fn close_with_cause(&self, code: u32); // closes, or raises the latched cause
+    pub fn terminal_cause(&self) -> Option<TerminationCause>; // `None` while open
+}
+```
+
+- A cause replaces the latched one only if it ranks higher. So
+  `close_with_cause` after `close()` (the person pressed Stop just after a
+  relay refused a model-facing tool offer) still records `External`, and a
+  later `close()` never lowers it.
+- `terminal_cause()` stays readable after close, for as long as the handle
+  lives. `Closed` carries the cause at close; a cause raised after `Closed`
+  was read is seen through `terminal_cause()`.
+- **Draining at the end of the pipe.** Before a `TransportEnd` is latched,
+  frames already buffered in `from_codex` are taken without waiting
+  (`try_recv`), within the existing budget, and classified only: no `Call`
+  is dispatched, no event is published and nothing is written. A boundary,
+  protocol or policy cause found there is latched first, so a violating
+  frame sent just before Codex hung up is never hidden by the end of its
+  output. A frame the budget cannot take ends the drain.
+- The latch is a few bytes in the fixed row; `max_bytes` does not change.
+  The latch and the two methods live in their own module (`cause.rs`), which
+  keeps `lib.rs` under 600 lines.
+
+The counting-allocator test adds: the drain with buffered frames at each
+transport end; each strict-policy close; activity scans of escaped and
+over-long types and tool names; and `close_with_cause` before and after
+`close()`.
+
+**What stays with the application.** The domain tool catalog, what its
+arguments mean, authorization and outcomes; OS sandboxing (Seatbelt);
+outbound model relays; credentials; and its own wording, including any
+checked or unchecked installation badge it shows. `probe`, `Anchor` and
+`TerminationCause` are not specific to Codex, so a contained session on
+another harness can use them when one is designed.
