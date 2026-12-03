@@ -40,9 +40,11 @@ optional harness fields.
 
 Set `EngineConfig::tools` to the application's `AppTools`. The ordinary
 `plugin_with_harnesses` and `Engine::new_with_harnesses` constructors offer
-that catalog to Claude Code alongside its native tools. The official CLI
-manages approvals. The engine registers a fresh loopback MCP endpoint over
-private stdio whenever it opens or resumes the native session.
+that catalog to Claude Code and Antigravity alongside their native tools.
+The official CLIs manage approvals. On opening or resuming a native session,
+the engine supplies a fresh loopback MCP endpoint via stdio. Antigravity
+1.5.22 can retain registration details in its private session database. Close
+revokes the endpoint; the old header grants no authority to a reopened session.
 
 A host can request Claude Code's restricted tool launch with
 `plugin_with_native_options(config, options)` or
@@ -53,12 +55,23 @@ confirm the server's dynamic registration and tool names. Administrative
 policy can refuse the configuration. The effective tools a model sees depend
 on its runtime; scripted qualification inspects that model request.
 
+For Antigravity, `options.antigravity_agent` selects an existing named agent
+in the host-controlled project. The caller supplies its definition in
+`.agents/agents/<name>.md`. An eager MCP tool declaration can expose a domain
+operation directly; the ordinary lazy gateway can also dispatch it. A named
+agent is a launch selection. Its effective tools and resource access depend
+on the runtime and can change on native resume. A host requiring a fresh
+restricted session should always create one. Antigravity 1.5.13 omits the
+result from some completed native tool items even when the model has already
+received it.
+
 A host that launches the supplier itself can use `chirality_engine::mcp::Bridge`.
 Give the endpoint only to that supplier. Hold the lease returned by `begin`
 for the active turn, revoke it on Stop, and call `close` at shutdown. Use
 `start_raw` when the application needs the original argument text for exact
 numeric or duplicate-key validation. The callback's MCP item ID identifies
-the engine invocation. The supplier owns its transcript item IDs. The host
+the engine invocation. Claude Code can attach a vendor tool-use ID; the
+bridge assigns the callback ID independently of that metadata. The host
 retains authority over domain effects, including an operation that continues
 after the supplier stops waiting for its result.
 

@@ -74,9 +74,13 @@ pub(super) struct Connection {
 }
 
 impl Connection {
-    pub fn start(bin: &Path, cwd: &Path) -> Result<Self> {
-        let mut child = Command::new(bin)
-            .arg("acp")
+    pub fn start(bin: &Path, cwd: &Path, agent: Option<&str>) -> Result<Self> {
+        let mut command = Command::new(bin);
+        command.arg("acp");
+        if let Some(name) = agent {
+            command.arg("--agent").arg(name);
+        }
+        let mut child = command
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

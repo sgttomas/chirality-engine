@@ -57,6 +57,8 @@ async fn serve(mut stream: TcpStream, scratch: &Path) {
     let is_agent = body.get("tools").is_some();
     let part = if !is_agent {
         json!({"text":"Local workflow check"})
+    } else if last_request.contains("Measure application") {
+        measure(&body, last_request, last_parts.and_then(|parts| parts.iter().find_map(|p| p.get("functionResponse"))))
     } else if last_request.contains("Pause for Stop") {
         std::fs::write(scratch.join("model-waiting"), "").unwrap();
         let _ = tokio::time::timeout(std::time::Duration::from_secs(45), stream.read_u8()).await;
@@ -115,4 +117,28 @@ async fn serve(mut stream: TcpStream, scratch: &Path) {
         data.len()
     );
     let _ = stream.write_all(response.as_bytes()).await;
+}
+
+/// Echo only the measurement supplied by the unmodified CLI's tool result.
+fn measure(body: &Value, prompt: &str, output: Option<&Value>) -> Value {
+    let location = ["named", "east", "wait", "west"].into_iter()
+        .find(|s| prompt.contains(&format!("Measure application {s}"))).expect("measurement site");
+    let declarations: Vec<_> = body["tools"].as_array().into_iter().flatten()
+        .filter_map(|t| t["functionDeclarations"].as_array()).flatten()
+        .filter_map(|tool| tool["name"].as_str()).collect();
+    let named = location == "named";
+    let function = if named { "call_mcp_tool" } else { "mcp_domain_measure" };
+    if !declarations.contains(&function) || declarations.contains(&"run_command") == named {
+        return json!({"text":"The expected tool offer is missing."});
+    }
+    if let Some(result) = output {
+        let reading = result.pointer("/response/output").and_then(Value::as_str).and_then(|s| s.lines().find(|l| l.starts_with("measurement-")));
+        return json!({"text":reading.unwrap_or("Measurement declined.")});
+    }
+    let args = if named {
+        json!({"ServerName":"domain","ToolName":"measure","Arguments":{"location":location}})
+    } else {
+        json!({"location":location,"toolSummary":"Read the application measurement"})
+    };
+    json!({"functionCall":{"name":function,"args":args}})
 }

@@ -10,7 +10,7 @@ use super::{ItemId, ProjectId, ThreadId, TurnId};
 ///
 /// Codex fixes a thread's tools when the thread starts and keeps them with it:
 /// a resumed or forked thread has the tools it was started with, and a thread
-/// started without them never has them. Claude Code receives
+/// started without them never has them. Claude Code and Antigravity receive
 /// the current catalog through a private MCP endpoint for each native session;
 /// reopening a thread creates a fresh endpoint.
 ///
@@ -66,9 +66,9 @@ pub struct ToolCall {
     pub project: Option<ProjectId>,
     /// The turn of that thread that made the call.
     pub turn: TurnId,
-    /// The Codex call item's ID. For MCP this is an engine-issued call ID:
-    /// the supplier's MCP connection does not identify the transcript item
-    /// in `tools/call`.
+    /// The Codex call item's ID. For MCP this is an engine-issued invocation
+    /// ID. Suppliers can attach optional transcript metadata; the bridge
+    /// assigns this ID independently.
     pub item: ItemId,
     pub namespace: Option<String>,
     pub tool: String,

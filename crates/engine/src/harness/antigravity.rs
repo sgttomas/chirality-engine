@@ -14,8 +14,9 @@ use tokio::task::JoinSet;
 
 use super::{NativeSession, TurnOutput};
 use crate::api::*;
+use crate::mcp::Endpoint;
 use options::OptionSpec;
-use projection::Projection;
+use projection::{Catalog, Projection};
 use wire::{Connection, Frame, Writer};
 
 fn invalid(message: impl Into<String>) -> EngineError {
@@ -25,13 +26,23 @@ fn invalid(message: impl Into<String>) -> EngineError {
 struct Session {
     id: String,
     conn: Connection,
+    catalog: Option<Catalog>,
     cancel_requests: watch::Sender<bool>,
     options: Mutex<Vec<OptionSpec>>,
     history: Mutex<Vec<Turn>>,
 }
 
-pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) -> Result<Arc<dyn NativeSession>> {
-    let conn = Connection::start(bin, &project.path)?;
+pub(super) async fn open(
+    bin: &Path,
+    project: &Project,
+    resume: Option<&str>,
+    endpoint: Option<&Endpoint>,
+    agent: Option<&str>,
+) -> Result<Arc<dyn NativeSession>> {
+    if let Some(name) = agent {
+        check_agent_definition(&project.path, name)?;
+    }
+    let conn = Connection::start(bin, &project.path, agent)?;
     let initialized = conn
         .setup(
             "initialize",
@@ -46,7 +57,18 @@ pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) ->
     if initialized["protocolVersion"].as_u64() != Some(1) {
         return Err(invalid("Antigravity does not support ACP version 1"));
     }
-    let mut params = json!({"cwd":project.path,"mcpServers":[]});
+    // Both new and loaded native sessions receive this connection's current
+    // endpoint. Never save an MCP URL or its authorization with the thread.
+    let servers: Vec<_> = endpoint
+        .into_iter()
+        .map(|e| {
+            json!({
+                "type":"http", "name":e.name(), "url":e.url(),
+                "headers":[{"name":"Authorization","value":e.authorization()}]
+            })
+        })
+        .collect();
+    let mut params = json!({"cwd":project.path,"mcpServers":servers});
     let method = if let Some(id) = resume {
         if initialized.pointer("/agentCapabilities/loadSession") != Some(&Value::Bool(true)) {
             return Err(invalid("This Antigravity runtime cannot load the conversation history."));
@@ -57,7 +79,8 @@ pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) ->
         "session/new"
     };
 
-    let mut replay = Projection::default();
+    let catalog = endpoint.map(Catalog::from_endpoint);
+    let mut replay = Projection::new(catalog.as_ref());
     let mut requests = JoinSet::new();
     let result = conn
         .setup(method, params, |frame| {
@@ -84,6 +107,14 @@ pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) ->
             .filter(|s| !s.is_empty())
             .ok_or_else(|| invalid("Antigravity did not return a session ID"))?,
     };
+    // ACP session setup can succeed even when an MCP server failed to connect.
+    // This verifies discovery on the new endpoint, including on session/load.
+    if let Some(endpoint) = endpoint
+        && let Err(error) = endpoint.wait_for_discovery().await
+    {
+        conn.close().await;
+        return Err(error);
+    }
     replay.decode_prompts();
     Ok(Arc::new(Session {
         id: id.into(),
@@ -91,7 +122,24 @@ pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) ->
         cancel_requests: watch::channel(false).0,
         options: Mutex::new(options::read(&result)?),
         history: Mutex::new(replay.finish()),
+        catalog,
     }))
+}
+
+/// agy can fall back to its ordinary tools when the named agent is missing.
+/// Selection refers to a definition the host already manages in this project.
+fn check_agent_definition(project: &Path, name: &str) -> Result<()> {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+        return Err(invalid("Invalid Antigravity agent name."));
+    }
+    let file = project.join(".agents/agents").join(format!("{name}.md"));
+    let resolved = file
+        .canonicalize()
+        .map_err(|_| invalid(format!("Cannot find the Antigravity agent {name} in this project.")))?;
+    if !resolved.starts_with(project) || !resolved.is_file() {
+        return Err(invalid("The Antigravity agent definition must be a file in this project."));
+    }
+    Ok(())
 }
 
 #[async_trait::async_trait]
@@ -150,7 +198,7 @@ impl NativeSession for Session {
     async fn prompt(&self, input: String, settings: HarnessSettings, events: TurnOutput) -> Result<TurnState> {
         self.configure(settings).await?;
         self.cancel_requests.send_replace(false);
-        let mut turns = Projection::default();
+        let mut turns = Projection::new(self.catalog.as_ref());
         let mut requests = JoinSet::new();
         let response = self
             .conn

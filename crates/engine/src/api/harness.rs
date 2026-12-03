@@ -30,6 +30,8 @@ impl HarnessConfig {
 #[derive(Clone, Debug, Default)]
 pub struct NativeHarnessOptions {
     pub claude_code_tool_policy: ClaudeToolPolicy,
+    /// The name of an existing Antigravity agent definition selected by the host.
+    pub antigravity_agent: Option<String>,
 }
 
 /// Tool configuration to request when starting the Claude Code CLI.

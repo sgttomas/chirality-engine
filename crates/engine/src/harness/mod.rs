@@ -212,7 +212,14 @@ impl Harnesses {
                     .antigravity
                     .as_deref()
                     .ok_or_else(|| invalid("Antigravity is not configured."))?;
-                antigravity::open(bin, project, native).await
+                antigravity::open(
+                    bin,
+                    project,
+                    native,
+                    endpoint,
+                    self.native_options.antigravity_agent.as_deref(),
+                )
+                .await
             }
             Harness::ClaudeCode => {
                 let bin = self
@@ -254,9 +261,9 @@ impl Harnesses {
             let record = key.thread.as_ref().map(|id| self.record(id)).transpose()?;
             let native = record.as_ref().map(|r| r.native.as_str());
             let project = self.project(&key.project)?;
-            let tools = match (&self.app_tools, key.harness) {
-                (Some(app), Harness::ClaudeCode) => Some(slot.during(Bridge::start(app.clone(), project.id.clone())).await?),
-                _ => None,
+            let tools = match &self.app_tools {
+                Some(app) => Some(slot.during(Bridge::start(app.clone(), project.id.clone())).await?),
+                None => None,
             };
             let connected = slot
                 .during(self.connect(key.harness, &project, native, tools.as_ref().map(Bridge::endpoint)))
