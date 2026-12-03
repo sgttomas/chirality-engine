@@ -496,7 +496,7 @@ hosts and the managed harnesses (`docs/harnesses.md`) use the same code.
 Nothing in it is specific to Codex.
 
 ```rust
-pub struct Anchor { /* the open file, shared (`Arc<File>`); its (dev, ino, size, mode, mtime, ctime); its SHA-256 */ }
+pub struct Anchor { /* the open file, shared (`Arc<File>`); its (dev, ino, size, mode, mtime, ctime); its SHA-256; on Windows, its final path */ }
 pub struct Probe {
     pub path: PathBuf,
     pub sha256: [u8; 32],
@@ -509,6 +509,7 @@ pub struct SpawnSpec<'a> {
     pub env_clear: bool,
     pub current_dir: Option<&'a Path>,
     pub stdin: Pipe, pub stdout: Pipe, pub stderr: Pipe,
+    pub lease: Option<&'a File>, // inherited by the child (the managed `.in-use` lease, `docs/harnesses.md`)
 }
 pub enum Pipe { Piped, Null, Inherit }
 impl Anchor {
@@ -528,40 +529,64 @@ pub enum AnchorError {
 - **Nothing runs before its digest is checked.** `Anchor::open` opens the
   path once, following symlinks (so a `path_override` through a Homebrew or
   `~/.local/bin` link works). It requires the opened file to be a regular
-  file (`fstat`), streams its SHA-256 from that descriptor, and records its
-  identity. When `expected_sha256` is given, a different digest is
-  `DigestMismatch`, and the file is never run. Without one (a host's own
-  executable), the caller reads `sha256()` and decides before calling
-  `version`. `open` runs nothing.
+  file, streams its SHA-256 from that open file, and records its identity.
+  When `expected_sha256` is given, a different digest is `DigestMismatch`,
+  and the file is never run. Without one (a host's own executable), the
+  caller reads `sha256()` and decides before calling `version`. `open` runs
+  nothing.
 - **`version`** runs the file through `spawn` with the given arguments, no
   input, at most 4 KiB of output read (256 bytes kept), and a 10-second
   limit, after which the child is killed and reaped (`VersionTimedOut`). A
-  non-zero exit or no output is `VersionFailed`.
+  non-zero exit or no output is `VersionFailed`. So the probe and the launch
+  execute the same bytes by the same mechanism.
 - **`spawn` is the only way to launch.** It never hands out a `Command`, so
-  nothing launched can outlive the file it checked. `spawn` holds the
-  descriptor until the child has been created. Immediately before it
-  spawns, it checks the held descriptor's identity again (`fstat`: size,
-  mtime and ctime change with any write) and, where it launches by path,
-  that the path still names that file. A difference is `Changed`. Per
-  platform:
-  - **Linux:** it executes the held descriptor through
-    `/proc/self/fd/<fd>`, so the path is not resolved again at `execve`.
-    If `/proc` is unavailable, `spawn` is `Unsupported`; a file the kernel
-    cannot execute from a descriptor (a `#!` script) fails as `Spawn`.
-  - **macOS:** it has no way to execute a regular file by descriptor. It
-    launches by path after the checks above, with the descriptor held, so
-    the inode cannot be reused and a renamed or replaced path is refused.
-    A rewrite of the file in place, between that check and `execve`, by a
-    process that can write it, is outside this guarantee.
-  - **Windows:** it opens the file with sharing for reading only (no
-    write, no delete), held from `open` through `spawn`, so no other process
-    can change, rename or remove it in between. If the process cannot be
-    created while that handle is held, `spawn` fails as `Spawn` and never
-    retries without it.
+  nothing launched can outlive the file it checked. The `Anchor` holds the
+  open file from `open` until `spawn` (and each `version`) has created its
+  child. Immediately before creating it, `spawn` checks the held file's
+  identity again (`fstat` on Unix: `dev`, `ino`, size, mode, mtime and
+  ctime, which change with any write); a difference is `Changed`. It never
+  looks the original path up again. Per platform:
+  - **macOS:** `open` uses `O_RDONLY`, `fstat` and the digest come from
+    that descriptor, and `(dev, ino, size, mode, mtime, ctime)` is recorded.
+    `spawn` re-checks `fstat` on the held descriptor and launches through
+    Darwin's volume file system, `/.vol/<dev>/<ino>`, as SWBPIPE does:
+    the kernel resolves the inode the anchor holds, not a name, so renaming
+    or replacing the original path or a directory on it changes nothing. If
+    `/.vol` cannot resolve that inode (a volume without volfs support), the
+    result is `Unsupported` and nothing is launched.
+  - **Linux:** `open` uses `O_RDONLY`; `fstat` and the digest come from
+    that descriptor. `spawn` re-checks `fstat` and executes the held
+    descriptor through `/proc/self/fd/<fd>`, so no path is resolved at
+    `execve`. If `/proc` is unavailable, the result is `Unsupported`; a file
+    the kernel cannot execute from a descriptor (a `#!` script) fails as
+    `Spawn`.
+  - **Windows:** `open` uses `CreateFileW` with `FILE_SHARE_READ` only (no
+    `FILE_SHARE_WRITE`, no `FILE_SHARE_DELETE`), checks that the handle is a
+    regular file, hashes through it, and resolves its final path with
+    `GetFinalPathNameByHandleW`, so a symlink or reparse point on the way is
+    resolved once, at `open`. The handle stays open through every `version`
+    and `spawn`, which call `CreateProcessW` on that final path. While the
+    handle is held, the OS refuses any other open for writing, renaming or
+    deleting, so the file at that path is the one hashed. If the handle
+    cannot be taken with that sharing, or the final path cannot be
+    resolved, `open` fails (`Unreadable` or `Unsupported`); if the process
+    cannot be created while the handle is held, `spawn` fails as `Spawn`
+    and never retries without it.
 
-  When the platform's guarantee cannot be established, `spawn` returns an
+  When the platform's guarantee cannot be established, the call returns an
   `AnchorError` and launches nothing; it never falls back to a weaker
   launch.
+- **The boundary.** On macOS and Linux an unprivileged process cannot stop
+  another process from writing a file it may write. A process with write
+  permission (the same user changing the mode first, or root), or one that
+  already held a writable descriptor to that inode before `open`, can change
+  the bytes in place between the digest and `execve`; `Changed` catches a
+  write before the last `fstat`, not one after it. The managed installs
+  narrow this: a release is staged in a private folder and made read-only
+  (`0555`; the read-only attribute on Windows) before it is promoted
+  (`docs/harnesses.md`), so ordinary writes fail without a deliberate
+  change of mode. Windows enforces the guarantee for as long as the handle
+  is held.
 
 **Codex's wire at the pin (0.171.0).** Recorded and reviewed in
 `crates/embedded/fixtures/codex/`:
@@ -569,9 +594,11 @@ pub enum AnchorError {
   `item.namespace` (nullable) and `item.tool`. The request
   `item/tool/call` carries `callId` equal to that `item.id`.
 - `turn/started` carries `turn.items: []` (`itemsView: "notLoaded"`).
-  `turn/completed` carries a summary (`itemsView: "summary"`) that can omit
-  the turn's tool calls; at the pin it held the agent's message only, and an
-  interrupted turn's was empty.
+  A completed turn's `turn/completed` carries a summary
+  (`itemsView: "summary"`) that can omit the turn's tool calls; at the pin
+  each of the four held the agent's message only. The interrupted turn's
+  `turn/completed` carries `itemsView: "notLoaded"` and `items: []`.
+- The pinned `Turn` requires `items` to be an array.
 
 So a turn's activity describes only the items its notification carries.
 Item notifications are what a strict host relies on.
@@ -648,10 +675,12 @@ new diagnostic, and the refusal written is the same either way.)
   3. `CatalogToolCall`;
   4. `Conversation`.
 
-  So a plan followed by a command is `BuiltInTool(Command)`. `items` absent,
-  `null` or `[]` gives `None`. `items` that is not an array, an entry that
-  is not an object, and an entry whose `type` is missing or escaped are
-  each `UnrecognizedToolCall`.
+  So a plan followed by a command is `BuiltInTool(Command)`. `items: []`
+  gives `None`. An omitted `items` key (no `items` in `turn`) gives `None`,
+  so a later turn summary that leaves the field out still reads. A present
+  `items` that is not an array, `null` included, is malformed and gives
+  `UnrecognizedToolCall`, as do an entry that is not an object and an entry
+  whose `type` is missing or escaped.
 - The scan reads `type` as a constant and a tool call's `namespace` and
   `tool` into stack buffers, compared with the configured names; nothing is
   unescaped through serde_json and nothing is allocated. It lives in its own
@@ -740,11 +769,12 @@ up must not be hidden by the end of its output.
   held, and no frame is ever held outside the locks. The consumer task keeps
   only its end-of-task signal.
 - **Every path.** Any task that ends the engine with a `TransportEnd` runs
-  the drain inside `close_step`, with both locks held: `OutputClosed` or
+  the drain inside `close_step`, with both locks held, never awaiting:
+  `OutputClosed` or
   `OutputFull` from `connect` (a failed `initialize`), `open_thread`,
   `send_text`, `interrupt`, `answer` or the consumer's own writes; and
   `InputEnded` from the consumer. For `InputEnded`, `poll_recv` returning
-  `None` means the channel is already empty, so that drain takes nothing; the
+  `Ready(None)` means the channel is already empty, so that drain takes nothing; the
   drain matters for an output fault while frames are still queued.
 - **Order in `close_step`.** It marks the engine closed and takes
   `to_codex` first, so nothing more is admitted, published or written. Then
@@ -752,18 +782,27 @@ up must not be hidden by the end of its output.
   are still held for classification. Then it latches the highest cause, and
   only then drops the guards and the receiver (and with it any frame left)
   and aborts the consumer.
-- **A finite set.** The drain reads `len()` of the receiver once when it
-  starts, at most the channel's capacity, which the host chose, and takes at
-  most that many frames with `try_recv`, never waiting. Frames that arrive
-  after the drain starts are not read, so a producer refilling the channel
-  cannot extend it.
+- **A finite set, never waiting.** The drain observes only the prefix of
+  the queue that is already ready. It reads `len()` once when it starts and
+  makes at most `min(len, capacity)` polls, each
+  `poll_recv(&mut Context::from_waker(Waker::noop()))`. It does not call
+  `try_recv`: in the locked Tokio 1.54.1, `try_recv` can park the calling
+  thread while a concurrent sender finishes publishing a slot it reserved,
+  and `close_step` holds both engine locks. `Poll::Ready(Some(frame))` is
+  classified (below). `Poll::Pending`, whether the queue is empty or its
+  head slot is still being written by a sender, and `Poll::Ready(None)` end
+  the drain at once. So neither `close_step` nor `finished()` ever waits on
+  a sender, and a producer refilling the channel cannot extend the drain.
+  The frames read before the stop still count toward the cause; a frame
+  whose sender is still publishing it when the drain stops is never read.
 - **Classify only.** Each frame is charged one at a time, at its class, under
   `FRAME_HAND`, decoded within the decoding row, and classified as above,
   then freed before the next. Requests are recorded, so a repeat still
   faults. No `Call` is dispatched, no event published, nothing written, no
   slot filled.
 - **The highest cause.** The drain keeps the highest-ranked cause it finds,
-  the first one of equal rank, and goes through every frame in its set. It
+  the first one of equal rank, and goes through every ready frame in its
+  set. It
   may stop at the first `Boundary`, which nothing from Codex outranks. A
   frame over `FRAME_HAND` or the budget latches `Protocol(OverBudget)`,
   which outranks the `TransportEnd`, and ends the drain.
@@ -786,12 +825,15 @@ bytes for SWBPIPE's limits):
 The counting-allocator test adds:
 - deeply nested `turn.items` (depth 127 and 128, inside and around items),
   in normal processing and in the drain;
-- `turn.items` with a plan followed by a command, a non-array `items`, a
-  non-object entry, and escaped or over-long types and tool names;
+- `turn.items` with a plan followed by a command, `items: null`, a
+  non-array `items`, an omitted `items`, a non-object entry, and escaped or over-long types and tool names;
 - the drain with buffered frames at each transport end, including an output
   failure in a caller task while a boundary frame is queued, and the
   consumer handling a boundary frame while a caller's write fails (either
   order latches `Boundary`);
+- the drain stopping on a head slot a concurrent sender has reserved and
+  not yet published (`Poll::Pending`), with `close_step` and `finished()`
+  returning while that sender is held, and the frames before it classified;
 - each strict-policy close, with nothing written for a refused request;
 - `close_with_cause` before and after `close()`.
 

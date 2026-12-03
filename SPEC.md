@@ -115,7 +115,8 @@ channels are in [`docs/harnesses.md`](docs/harnesses.md).
   process keeps the binary it started with; new sessions use the promoted
   version. Codex's one `app-server` moves to a newly active version
   (an update, a rollback, or another application's promotion) once no Codex
-  turn or subagent runs. The snapshot shows the version it runs and that a
+  turn or subagent runs, including one Codex started itself, confirmed
+  with Codex before it stops. The snapshot shows the version it runs and that a
   restart is pending. The person can apply it at once when nothing runs;
   while something runs, applying is refused and stops nothing.
 - **Codex never holds up the application.** Codex is not started when it is
@@ -436,8 +437,13 @@ Step 3, designed for v0.4.0, moves into the engine what each contained host
 would otherwise rebuild:
 - a shared executable probe and launch anchor (`probe`, `Anchor`), used by
   the managed installs too: nothing runs before its digest is checked, and
-  the only launch is through the anchor, so the file shown is the file
-  launched, or the launch fails with a typed error;
+  the version probe and every launch go through the anchor, which executes
+  the file it opened and hashed (by descriptor, by file identity, or through
+  a handle that refuses writers, per platform), never a path looked up
+  again. Where a platform cannot establish that, the launch fails with a
+  typed error. A process that can write the file and changes it in place
+  while the anchor holds it is outside what macOS and Linux can enforce
+  without privilege; managed versions are read-only to narrow that;
 - typed classifications of each refusal (`RefusalReason`) and item
   (`ItemActivity`), every item in a turn scanned, with no JSON for the host
   to parse again;

@@ -331,23 +331,49 @@ three installed. Nothing else is shown.
 
 Codex's one `app-server` serves every Codex thread, so it moves to another
 version only when no Codex work is running.
-- **What is running.** The engine counts Codex's running work: every
-  `turn/start` sent and not yet answered, every running turn, and every
-  running subagent turn. A Codex turn starts only through this admission.
+- **What is running.** Not every Codex turn starts through the engine: at
+  the pin a parent's subagents start their own turns
+  (`crates/engine/fixtures/codex/subagent.ndjson`), and a worker can still
+  be running after its parent's turn has completed
+  (`subagent_message.ndjson`). Codex work is running while any of these
+  holds:
+  1. an engine request that starts or stops work (`thread/start`,
+     `turn/start`, `turn/interrupt`) has been sent and not yet answered;
+  2. any Codex thread in the snapshot, top-level or subagent, is `Running`
+     or `Waiting` (Codex's `thread/status/changed` is `active`), or has a
+     `turn/started` without its `turn/completed`;
+  3. a subagent item (`subAgentActivity`, `collabAgentToolCall`), including
+     a parent's wait, has started and not completed. This covers the
+     interval in which a subagent is being started and has not yet
+     announced its own status or turn.
 - **Noticing a new version.** The engine re-reads `active.json` after its
-  own install, update or rollback, on `check_harness_updates`, and before it
-  starts a Codex turn. Another application's promotion is noticed then. A
-  difference from `running_version` sets `pending_restart`.
-- **Restarting.** When `pending_restart` is set and nothing is running, the
-  engine holds admission, restarts `app-server` on the active version, then
-  lets turns start. A turn asked for meanwhile waits for the restart. When
-  work is running, it restarts when the last of it ends.
-- **`apply_harness_update(Harness::Codex)`** restarts at once when nothing
-  is running, holding admission as above. While a Codex turn or subagent is
-  running or starting, it is `Invalid` and stops nothing. With nothing
-  pending, it does nothing.
-- **Roll back** follows the same rule: the rollback changes `active.json`,
-  and the running `app-server` moves to that version on the same terms.
+  own install, update or rollback, on `check_harness_updates`, before it
+  starts a Codex turn, and first in every restart below, `apply` included.
+  Another application's promotion is noticed then, even when no turn or
+  check ran in between. A difference from `running_version` sets
+  `pending_restart`.
+- **Restarting.** Automatic restart, `apply_harness_update(Harness::Codex)`
+  and `rollback_harness(Harness::Codex)` all go through these steps:
+  1. Re-read `active.json`.
+  2. Hold admission: no new engine request of (1) is sent; one asked for
+     meanwhile waits. If (1), (2) or (3) holds, release admission; the
+     restart waits for the last of that work to end with `pending_restart`
+     set, and an explicit `apply_harness_update` returns `Invalid` and stops
+     nothing.
+  3. Confirm with Codex: handle every notification already received, then
+     `thread/read` each thread Codex has loaded in this `app-server`
+     (subagents included) and require each to be idle or not loaded. If
+     any reports active, or a `thread/status/changed` to active,
+     `turn/started` or subagent item arrives during the confirmation, the
+     restart is abandoned: admission is released, `pending_restart` stays
+     set, and an explicit `apply_harness_update` returns `Invalid`.
+  4. Only then stop `app-server`, start it on the active version, update
+     `running_version`, clear `pending_restart`, and release admission.
+- **`apply_harness_update(Harness::Codex)`** with nothing pending after its
+  re-read does nothing.
+- **Roll back** changes `active.json` under `.lock` whatever is running,
+  since the running `app-server` keeps its lease on its own version; the
+  move to the rolled-back version follows the steps above.
 
 For Antigravity and Claude Code, `apply_harness_update` does nothing. A
 running session keeps the binary it started with, and a new session uses
@@ -376,8 +402,9 @@ that the platform is not supported.
 ```text
 <app-data>/Chirality/harnesses/
   <harness>/                 codex, antigravity, claude-code
-    <version>/               one verified, extracted release
+    <version>/               one verified, extracted release, read-only
       .in-use                leased by every process using this version
+      .verified.json         Codex: each file's derived SHA-256
     .staging-<random>/       a download in progress
       .owner                 locked by the process staging it
     active.json              the active and previous versions
@@ -396,12 +423,14 @@ shares it, so one install serves them all.
 ```
 
 `previous` has the same shape as `active`, or is `null`. `executable` is
-relative to the version folder. `active.json` is written to a temporary file
+relative to the version folder, and `sha256` is the executable's own digest,
+derived from the verified download (see Install and update), not the
+channel's digest of the download. `active.json` is written to a temporary file
 in the same folder and renamed over the old one.
 
 **Locks.** All are OS advisory file locks (`flock` on Unix, `LockFileEx` on
-Windows), released by the OS when their process ends, so a crash never
-leaves one held.
+Windows), released by the OS when the last process holding them ends, so a
+crash never leaves one held.
 - **`.lock`**, exclusive, is held only briefly: to resolve the active
   version, to promote, to roll back and to prune. A download does not hold
   it.
@@ -413,6 +442,22 @@ leaves one held.
   resolves the version to launch, under `.lock`, and holds it from opening
   the `Anchor` until the child it launched has exited and been reaped. The
   engine holds one for Codex's `app-server` and one for each native session.
+  The child holds it too: `Anchor::spawn` (`SpawnSpec::lease`) passes the
+  child an inheritable
+  copy of the locked `.in-use` descriptor: without `CLOEXEC` on Unix, where
+  a `flock` lock belongs to the open file and stays held while any copy of
+  the descriptor is open; an inheritable handle, opened with
+  `FILE_SHARE_READ` only, on Windows. If the application crashes, the OS
+  keeps the lease until the child has exited too. The child's stdin ends
+  with its parent, so the supplier process exits promptly, and pruning
+  waits for it. On Windows, pruning deletes `.in-use` before anything else
+  in the version, and that delete fails while any process still has the
+  file open, which pruning treats as in use.
+  A supplier runtime that closes descriptors it did not expect on startup
+  drops its copy. Then the lease is held by the parent alone, and a crash
+  releases it while the child is still exiting on its stdin's end. A test
+  crashes a parent whose child keeps the inherited descriptor open, and
+  shows that a prune skips the version until the child exits.
 
 **Pruning** removes versions other than `active` and `previous`. It runs
 under `.lock` after a promotion and when the engine starts. It takes
@@ -425,38 +470,63 @@ stays on disk until that application's process has exited.
 ### Install and update
 
 1. Read the channel for the running platform's target (below).
-2. Create `.staging-<random>/`, lock its `.owner`, and download into it,
-   reporting bytes in `operation`.
-3. Check the download's digest against the channel's checksum. A mismatch
-   fails and removes the staging folder.
-4. Extract, if an archive (below), and open the executable through
-   `Anchor::open` with the expected SHA-256 (`docs/embedding.md`, step 3):
-   nothing in it runs until its digest matches. Then probe its version.
-   Below the minimum fails the update; `install` is unchanged.
-5. Under `.lock`, re-read `active.json`, move the release into `<version>/`
-   (see below), then replace `active.json`, the old `active` becoming
-   `previous`. Prune.
+2. Create `.staging-<random>/`, private to the user (`0700` on Unix), lock
+   its `.owner`, and download into it, reporting bytes in `operation`.
+3. Check the downloaded file against the digest its channel publishes: the
+   Codex tarball's SHA-256, the Claude Code binary's SHA-256, Antigravity's
+   `.tar.gz` or `.exe` SHA-512. A mismatch fails and removes the staging
+   folder. This digest describes the download only; it is never compared
+   with an extracted executable.
+4. Extract (below) or copy from those verified bytes into the staging
+   folder, and compute the SHA-256 of the executable as it is written: the
+   **derived executable digest**. For Codex, also write
+   `<staging>/.verified.json`, listing the relative path and SHA-256 of the
+   executable and of every regular file under `codex-path/`. Create the
+   empty `.in-use`. Make the release read-only before it is promoted:
+   folders and executables `0555`, other files `0444` on Unix, the
+   read-only attribute on Windows (a lock needs only read access). Ordinary
+   writes to a promoted version then fail unless the mode is changed first;
+   pruning and replacement restore write permission before removing. Then
+   open the executable with
+   `Anchor::open(staged_executable, Some(&derived_executable_digest))`
+   (`docs/embedding.md`, step 3), so nothing in it runs until it matches,
+   and probe its version through that `Anchor`. Below the minimum fails the
+   update; `install` is unchanged.
+5. Under `.lock`, re-read `active.json` and move the release into
+   `<version>/` (see below). If the re-read `active` is already this
+   version, `previous` is kept unchanged, never replaced by `active`:
+   `active.json` is left as it is when that `<version>/` was reused intact,
+   and otherwise only `active` is rewritten. Otherwise `active.json` is
+   replaced, the old `active` becoming `previous`. Either way `active.sha256`
+   is the derived executable digest. Prune.
+
+`previous` is always `null` or a version other than `active`'s. So two
+applications that both promote v2 from v1 leave `active = v2`,
+`previous = v1`, whichever commits second, and v1 is not pruned. A test runs
+those two promotions and one rollback, which restores v1.
 
 **If `<version>/` already exists** (update, roll back, update again; or a
-crash after a rename), under `.lock`:
-- its executable matches the channel's verified digest: it is reused, and the
-  staging folder removed;
-- it does not match and its `.in-use` can be locked exclusively without
-  waiting: it is removed and replaced by the staging folder;
-- it does not match and is in use: the update fails, and nothing in that
-  folder changes.
+crash after a rename), under `.lock`, it is compared with the staged release:
+- its executable has the staged release's derived executable digest, and,
+  for Codex, every file its own `.verified.json` lists is present with the
+  digest listed there and that list matches the staged one: it is reused,
+  and the staging folder removed;
+- otherwise, if its `.in-use` can be locked exclusively without waiting: it
+  is removed and replaced by the staging folder;
+- otherwise (in use): the update fails, and nothing in that folder changes.
 
 **A crash between moving a release and writing `active.json`** leaves
 `active.json` naming the version before, which stays usable. The new folder
-is either reused by the next update to it, after its digest is checked, or
-pruned.
+is either reused by the next update to it, after it is compared with the
+staged release as above, or pruned.
 
 **Cancel** stops at any step before 5, removes the staging folder, and sets
 `operation` to `None`.
 
 **Roll back**, under `.lock`, re-reads `active.json` and checks `previous`:
-its executable exists, is a regular file, has the recorded `sha256`, and
-passes the probe. It then swaps `active` and `previous`. If `previous` is
+its executable exists, is a regular file, has the recorded `sha256`, for
+Codex every file in its `.verified.json` matches, and it passes the probe.
+It then swaps `active` and `previous`. If `previous` is
 missing or fails a check, `active` is left as it was, `previous` is cleared
 (so `rollback_version` is `None`), and the rollback fails with
 `operation: Failed`.
