@@ -2,7 +2,9 @@
 
 Part of the engine's design (`SPEC.md`). Designed 2026-11-22 for SWBPIPE,
 revised after five rounds of review. Step 1 (the core) and step 2 (calls,
-`calls.rs`) are built.
+`calls.rs`) are built, and everything up to step 3 describes the built
+engine. Step 3 (the shared containment and terminal-cause interface, at the
+end) is designed for v0.4.0 and not built.
 
 SWBPIPE runs one Codex per session, with one ephemeral thread, no built-in
 capability, and remote control off; any built-in activity ends the session.
@@ -476,3 +478,368 @@ no credential and left nothing running.
 **Not observed:**
 - the variable's effect, which needs a sign-in;
 - a `thread/closed` from Codex.
+
+## Step 3 — Shared containment & terminal-cause interface
+
+Designed with the owner (2026-12-03) for v0.4.0; not built. A breaking
+change to the types above, with no deprecated forms kept. It moves into the
+engine what each contained host would otherwise rebuild, and adds no copy of
+supplier text. The classification, policy and cause types below
+(`RefusalReason`, `ItemActivity`, `BuiltInToolKind`, `EmbeddedPolicy`,
+`TerminationCause` and its parts, `AnchorError`) are `Copy` and hold fixed
+codes only. `Probe` and `Anchor` are not: they own a path, a string and an
+open file.
+
+**Shared probe and launch anchor.** A module of its own (`probe.rs`) in
+`crates/embedded`, which the ordinary engine already depends on, so contained
+hosts and the managed harnesses (`docs/harnesses.md`) use the same code.
+Nothing in it is specific to Codex.
+
+```rust
+pub struct Anchor { /* the open file, shared (`Arc<File>`); its (dev, ino, size, mode, mtime, ctime); its SHA-256; on Windows, its final path */ }
+pub struct Probe {
+    pub path: PathBuf,
+    pub sha256: [u8; 32],
+    pub version: String, // the version output, cut to 256 bytes
+    pub anchor: Anchor,
+}
+pub struct SpawnSpec<'a> {
+    pub args: &'a [&'a OsStr],
+    pub env: &'a [(&'a OsStr, Option<&'a OsStr>)], // `None` removes the variable
+    pub env_clear: bool,
+    pub current_dir: Option<&'a Path>,
+    pub stdin: Pipe, pub stdout: Pipe, pub stderr: Pipe,
+    pub lease: Option<&'a File>, // inherited by the child (the managed `.in-use` lease, `docs/harnesses.md`)
+}
+pub enum Pipe { Piped, Null, Inherit }
+impl Anchor {
+    pub fn open(path: &Path, expected_sha256: Option<&[u8; 32]>) -> Result<Anchor, AnchorError>;
+    pub fn sha256(&self) -> [u8; 32];
+    pub async fn version(&self, args: &[&OsStr]) -> Result<String, AnchorError>;
+    pub fn spawn(&self, spec: &SpawnSpec) -> Result<tokio::process::Child, AnchorError>;
+}
+/// `Anchor::open`, then `Anchor::version`.
+pub async fn probe(path: &Path, expected_sha256: Option<&[u8; 32]>, version_args: &[&OsStr]) -> Result<Probe, AnchorError>;
+pub enum AnchorError {
+    NotRegularFile, Unreadable, DigestMismatch, Changed,
+    VersionFailed, VersionTimedOut, Unsupported, Spawn(std::io::ErrorKind),
+}
+```
+
+- **Nothing runs before its digest is checked.** `Anchor::open` opens the
+  path once, following symlinks (so a `path_override` through a Homebrew or
+  `~/.local/bin` link works). It requires the opened file to be a regular
+  file, streams its SHA-256 from that open file, and records its identity.
+  When `expected_sha256` is given, a different digest is `DigestMismatch`,
+  and the file is never run. Without one (a host's own executable), the
+  caller reads `sha256()` and decides before calling `version`. `open` runs
+  nothing.
+- **`version`** runs the file through `spawn` with the given arguments, no
+  input, at most 4 KiB of output read (256 bytes kept), and a 10-second
+  limit, after which the child is killed and reaped (`VersionTimedOut`). A
+  non-zero exit or no output is `VersionFailed`. So the probe and the launch
+  execute the same bytes by the same mechanism.
+- **`spawn` is the only way to launch.** It never hands out a `Command`, so
+  nothing launched can outlive the file it checked. The `Anchor` holds the
+  open file from `open` until `spawn` (and each `version`) has created its
+  child. Immediately before creating it, `spawn` checks the held file's
+  identity again (`fstat` on Unix: `dev`, `ino`, size, mode, mtime and
+  ctime, which change with any write); a difference is `Changed`. It never
+  looks the original path up again. Per platform:
+  - **macOS:** `open` uses `O_RDONLY`, `fstat` and the digest come from
+    that descriptor, and `(dev, ino, size, mode, mtime, ctime)` is recorded.
+    `spawn` re-checks `fstat` on the held descriptor and launches through
+    Darwin's volume file system, `/.vol/<dev>/<ino>`, as SWBPIPE does:
+    the kernel resolves the inode the anchor holds, not a name, so renaming
+    or replacing the original path or a directory on it changes nothing. If
+    `/.vol` cannot resolve that inode (a volume without volfs support), the
+    result is `Unsupported` and nothing is launched.
+  - **Linux:** `open` uses `O_RDONLY`; `fstat` and the digest come from
+    that descriptor. `spawn` re-checks `fstat` and executes the held
+    descriptor through `/proc/self/fd/<fd>`, so no path is resolved at
+    `execve`. If `/proc` is unavailable, the result is `Unsupported`; a file
+    the kernel cannot execute from a descriptor (a `#!` script) fails as
+    `Spawn`.
+  - **Windows:** `open` uses `CreateFileW` with `FILE_SHARE_READ` only (no
+    `FILE_SHARE_WRITE`, no `FILE_SHARE_DELETE`), checks that the handle is a
+    regular file, hashes through it, and resolves its final path with
+    `GetFinalPathNameByHandleW`, so a symlink or reparse point on the way is
+    resolved once, at `open`. The handle stays open through every `version`
+    and `spawn`, which call `CreateProcessW` on that final path. While the
+    handle is held, the OS refuses any other open for writing, renaming or
+    deleting, so the file at that path is the one hashed. If the handle
+    cannot be taken with that sharing, or the final path cannot be
+    resolved, `open` fails (`Unreadable` or `Unsupported`); if the process
+    cannot be created while the handle is held, `spawn` fails as `Spawn`
+    and never retries without it.
+
+  When the platform's guarantee cannot be established, the call returns an
+  `AnchorError` and launches nothing; it never falls back to a weaker
+  launch.
+- **The boundary.** On macOS and Linux an unprivileged process cannot stop
+  another process from writing a file it may write. A process with write
+  permission (the same user changing the mode first, or root), or one that
+  already held a writable descriptor to that inode before `open`, can change
+  the bytes in place between the digest and `execve`; `Changed` catches a
+  write before the last `fstat`, not one after it. The managed installs
+  narrow this: a release is staged in a private folder and made read-only
+  (`0555`; the read-only attribute on Windows) before it is promoted
+  (`docs/harnesses.md`), so ordinary writes fail without a deliberate
+  change of mode. Windows enforces the guarantee for as long as the handle
+  is held.
+
+**Codex's wire at the pin (0.171.0).** Recorded and reviewed in
+`crates/embedded/fixtures/codex/`:
+- `item/started` and `item/completed` of a `dynamicToolCall` carry
+  `item.namespace` (nullable) and `item.tool`. The request
+  `item/tool/call` carries `callId` equal to that `item.id`.
+- `turn/started` carries `turn.items: []` (`itemsView: "notLoaded"`).
+  A completed turn's `turn/completed` carries a summary
+  (`itemsView: "summary"`) that can omit the turn's tool calls; at the pin
+  each of the four held the agent's message only. The interrupted turn's
+  `turn/completed` carries `itemsView: "notLoaded"` and `items: []`.
+- The pinned `Turn` requires `items` to be an array.
+
+So a turn's activity describes only the items its notification carries.
+Item notifications are what a strict host relies on.
+
+**Typed wire classifications.** The host never parses `json` again to learn
+what the engine already read. `size_of::<EmbeddedEvent>() <= 128` holds.
+
+```rust
+pub enum EmbeddedEvent {
+    Refused { method: String, thread: Option<String>, reason: RefusalReason, json: String },
+    Notification { method: Method, turn: Option<TurnId>, item: Option<ItemRef>,
+                   activity: Option<ItemActivity>, status: Option<String>, json: String },
+    Closed { cause: TerminationCause },
+    // the others as above
+}
+pub enum RefusalReason {
+    UnsupportedMethod,   // a request that is not `item/tool/call`
+    InvalidCallId,       // its `callId` is not an identity
+    MissingToolIdentity, // no `namespace` or `tool`
+    ForeignTool,         // another namespace, or a tool not in it
+    WrongContext,        // not the running turn on the held, open thread
+    MissingArguments,
+    ArgumentTooLarge,    // over `argument_bytes`
+    PendingLimit,        // `pending_calls` already pending
+}
+pub enum ItemActivity {
+    Conversation,
+    CatalogToolCall,
+    ForeignToolCall,
+    BuiltInTool(BuiltInToolKind),
+    UnrecognizedToolCall,
+    Other,
+}
+pub enum BuiltInToolKind {
+    Command, FileChange, Mcp, WebSearch, ImageView, ImageGeneration, Subagent, OtherToolCall,
+}
+```
+
+**Requests.** Each is recorded first, as built: a repeated identity or one
+request too many is `Protocol(RepeatedId)` or `Protocol(TooManyRequests)`,
+before any admission check. Then the checks run in the order
+`RefusalReason` lists them, and a refusal's reason is the first that fails.
+`UnsupportedMethod` comes before `InvalidCallId` on purpose: a request that
+is not a tool call is named as such, whatever its `callId`. (The built
+`admit` reaches the method test only with a valid `callId`; the order is a
+new diagnostic, and the refusal written is the same either way.)
+
+**Items.** Every type at the pin is classified deliberately:
+
+| `item.type` at 0.171.0 | `ItemActivity` |
+| --- | --- |
+| `userMessage`, `agentMessage`, `reasoning` | `Conversation` |
+| `dynamicToolCall` with the configured `namespace` and one of its tools | `CatalogToolCall` |
+| `dynamicToolCall` with another or `null` namespace, or another tool | `ForeignToolCall` |
+| `commandExecution` | `BuiltInTool(Command)` |
+| `fileChange` | `BuiltInTool(FileChange)` |
+| `mcpToolCall` | `BuiltInTool(Mcp)` |
+| `webSearch` | `BuiltInTool(WebSearch)` |
+| `imageView` | `BuiltInTool(ImageView)` |
+| `imageGeneration` | `BuiltInTool(ImageGeneration)` |
+| `collabAgentToolCall`, `subAgentActivity` | `BuiltInTool(Subagent)` |
+| `functionCallOutput`; an unknown type ending in `ToolCall` | `BuiltInTool(OtherToolCall)` |
+| `plan`, `contextCompaction`, `sleep`, `hookPrompt`, `enteredReviewMode`, `exitedReviewMode` | `Other` |
+| any other type | `UnrecognizedToolCall` |
+
+- **On `item/started` and `item/completed`** `activity` is the item's. An
+  escaped or missing `item.type` there stays as built (`consumer.rs:520`):
+  the frame is `Unmapped`, which a strict host ends on.
+- **On `turn/started` and `turn/completed`** the scan reads every item in
+  `turn.items` independently and keeps the highest:
+  1. `ForeignToolCall`, `BuiltInTool`, `UnrecognizedToolCall` (the
+     boundary kinds), the first in wire order among them;
+  2. `Other`;
+  3. `CatalogToolCall`;
+  4. `Conversation`.
+
+  So a plan followed by a command is `BuiltInTool(Command)`. `items: []`
+  gives `None`. An omitted `items` key (no `items` in `turn`) gives `None`,
+  so a later turn summary that leaves the field out still reads. A present
+  `items` that is not an array, `null` included, is malformed and gives
+  `UnrecognizedToolCall`, as do an entry that is not an object and an entry
+  whose `type` is missing or escaped.
+- The scan reads `type` as a constant and a tool call's `namespace` and
+  `tool` into stack buffers, compared with the configured names; nothing is
+  unescaped through serde_json and nothing is allocated. It lives in its own
+  module (`activity.rs`), called from `consumer.rs`, which keeps that file
+  under 600 lines.
+
+**Opt-in policy.**
+
+```rust
+pub struct EmbeddedConfig {
+    pub policy: EmbeddedPolicy, // default `Permissive`
+    // the others as above
+}
+pub enum EmbeddedPolicy {
+    Permissive,
+    StrictCatalogOnly { require_remote_control_disabled: bool },
+}
+```
+
+`Permissive` is the built engine: every event goes to the host, which applies
+its own rule; a refused request is written to Codex as `-32601` and
+published as `Refused { reason }`. `StrictCatalogOnly` is SWBPIPE's rule
+above, applied by the consumer as each frame is classified, so a violation
+closes the engine at once with a typed cause:
+- `RemoteControl` other than `Disabled`, when
+  `require_remote_control_disabled`: `Boundary(RemoteControlNotDisabled)`.
+  With it `false`, such a status does not close the engine; `send_text`
+  still requires `Disabled`, as built.
+- an item or turn whose activity is `ForeignToolCall` or `BuiltInTool`:
+  `Boundary(ForeignOrBuiltInTool)`; `UnrecognizedToolCall`:
+  `Boundary(UnrecognizedToolActivity)`; `Other`:
+  `StrictPolicy(OtherItem)`.
+- a request refused as `ArgumentTooLarge`: `Boundary(ArgumentTooLarge)`;
+  refused for another reason: `StrictPolicy(Refused(reason))`.
+- any other ending event (`Unheld`, `Unmapped`, `ThreadClosed`, a status
+  other than `active` or `idle`, `Error`, `Warning`, `ConfigWarning`):
+  `StrictPolicy`, naming which.
+
+A strict close publishes nothing for the violating frame and writes nothing
+to Codex: a refused request is not answered with `-32601`, so no write can
+fail. The host reads only `Closed { cause }`, and Codex sees its input end.
+
+**The terminal cause.** `Option<Fault>` is replaced by one `TerminationCause`,
+latched once and only ever raised.
+
+```rust
+pub enum TerminationCause {     // highest first
+    External(u32),              // the host's own refusal, by its own code
+    Boundary(BoundaryCause),
+    Protocol(Fault),            // these two rank equal; the first stays
+    StrictPolicy(PolicyViolation),
+    Transport(TransportEnd),
+    HostClosed,                 // `close()` or drop
+}
+pub enum BoundaryCause { RemoteControlNotDisabled, ForeignOrBuiltInTool, UnrecognizedToolActivity, ArgumentTooLarge }
+pub enum PolicyViolation { Refused(RefusalReason), OtherItem, Unheld, Unmapped, ThreadClosed, ThreadStatus, Error, Warning, ConfigWarning }
+pub enum Fault { InvalidFrame, RepeatedId, TooManyRequests, WrongTurn, OverBudget }
+pub enum TransportEnd { InputEnded, OutputClosed, OutputFull }
+pub enum EmbeddedError {
+    Closed { cause: TerminationCause },
+    // `Invalid` and `Codex` as above
+}
+impl EmbeddedEngine {
+    pub fn close_with_cause(&self, code: u32); // closes, or raises the latched cause
+    pub fn terminal_cause(&self) -> Option<TerminationCause>; // `None` while open
+}
+```
+
+- A cause replaces the latched one only if it ranks higher. So
+  `close_with_cause` after `close()` (the person pressed Stop just after a
+  relay refused a model-facing tool offer) still records `External`, and a
+  later `close()` never lowers it.
+- `terminal_cause()` stays readable after close, for as long as the handle
+  lives. `Closed` carries the cause at close; a cause raised after `Closed`
+  was read is seen through `terminal_cause()`.
+- The latch and the two methods live in their own module (`cause.rs`), which
+  keeps `lib.rs` under 600 lines.
+
+**Draining at the end of the pipe.** A frame Codex sent just before it hung
+up must not be hidden by the end of its output.
+- **One owner.** `from_codex` moves into `State`
+  (`Option<mpsc::Receiver<String>>`) when `connect` takes the transport,
+  before `initialize` is written. The consumer polls it with `poll_fn`: each
+  poll takes both locks (writer, then state), calls `poll_recv`, and on a
+  frame handles it before releasing them. Nothing is awaited while a lock is
+  held, and no frame is ever held outside the locks. The consumer task keeps
+  only its end-of-task signal.
+- **Every path.** Any task that ends the engine with a `TransportEnd` runs
+  the drain inside `close_step`, with both locks held, never awaiting:
+  `OutputClosed` or
+  `OutputFull` from `connect` (a failed `initialize`), `open_thread`,
+  `send_text`, `interrupt`, `answer` or the consumer's own writes; and
+  `InputEnded` from the consumer. For `InputEnded`, `poll_recv` returning
+  `Ready(None)` means the channel is already empty, so that drain takes nothing; the
+  drain matters for an output fault while frames are still queued.
+- **Order in `close_step`.** It marks the engine closed and takes
+  `to_codex` first, so nothing more is admitted, published or written. Then
+  it drains, while the record, the thread, the turn and the configured names
+  are still held for classification. Then it latches the highest cause, and
+  only then drops the guards and the receiver (and with it any frame left)
+  and aborts the consumer.
+- **A finite set, never waiting.** The drain observes only the prefix of
+  the queue that is already ready. It reads `len()` once when it starts and
+  makes at most `min(len, capacity)` polls, each
+  `poll_recv(&mut Context::from_waker(Waker::noop()))`. It does not call
+  `try_recv`: in the locked Tokio 1.54.1, `try_recv` can park the calling
+  thread while a concurrent sender finishes publishing a slot it reserved,
+  and `close_step` holds both engine locks. `Poll::Ready(Some(frame))` is
+  classified (below). `Poll::Pending`, whether the queue is empty or its
+  head slot is still being written by a sender, and `Poll::Ready(None)` end
+  the drain at once. So neither `close_step` nor `finished()` ever waits on
+  a sender, and a producer refilling the channel cannot extend the drain.
+  The frames read before the stop still count toward the cause; a frame
+  whose sender is still publishing it when the drain stops is never read.
+- **Classify only.** Each frame is charged one at a time, at its class, under
+  `FRAME_HAND`, decoded within the decoding row, and classified as above,
+  then freed before the next. Requests are recorded, so a repeat still
+  faults. No `Call` is dispatched, no event published, nothing written, no
+  slot filled.
+- **The highest cause.** The drain keeps the highest-ranked cause it finds,
+  the first one of equal rank, and goes through every ready frame in its
+  set. It
+  may stop at the first `Boundary`, which nothing from Codex outranks. A
+  frame over `FRAME_HAND` or the budget latches `Protocol(OverBudget)`,
+  which outranks the `TransportEnd`, and ends the drain.
+- **`finished()`** still resolves only once the consumer task has ended and
+  every charge outside the fixed row is released; each drained frame's
+  charge is released before `close_step` returns.
+
+**Memory.** No new allocation, and `max_bytes` does not change (2,515,968
+bytes for SWBPIPE's limits):
+- The event shape stays within 128 bytes: `Option<ItemActivity>` and
+  `RefusalReason` are a byte each, `TerminationCause` 8 bytes.
+- The turn scan runs `wire::pick` inside `wire::elements`, so two
+  serde_json scratch stacks are live at once. `Shared::handle` precharges
+  `VALIDATION_NESTING` (320 bytes, the same nested pattern `budget.rs`
+  prices for configuration) in place of `NESTING` (192 bytes) for every
+  frame, since a frame's route is known only once decoding begins. With the
+  facts' 2,304 bytes this stays inside the 4 KiB decoding row.
+- The latch is a few bytes in the fixed row.
+
+The counting-allocator test adds:
+- deeply nested `turn.items` (depth 127 and 128, inside and around items),
+  in normal processing and in the drain;
+- `turn.items` with a plan followed by a command, `items: null`, a
+  non-array `items`, an omitted `items`, a non-object entry, and escaped or over-long types and tool names;
+- the drain with buffered frames at each transport end, including an output
+  failure in a caller task while a boundary frame is queued, and the
+  consumer handling a boundary frame while a caller's write fails (either
+  order latches `Boundary`);
+- the drain stopping on a head slot a concurrent sender has reserved and
+  not yet published (`Poll::Pending`), with `close_step` and `finished()`
+  returning while that sender is held, and the frames before it classified;
+- each strict-policy close, with nothing written for a refused request;
+- `close_with_cause` before and after `close()`.
+
+**What stays with the application.** The domain tool catalog, what its
+arguments mean, authorization and outcomes; OS sandboxing (Seatbelt);
+outbound model relays; credentials; and its own wording, including any
+checked or unchecked installation badge it shows. `probe`, `Anchor` and
+`TerminationCause` are not specific to Codex, so a contained session on
+another harness can use them when one is designed.
