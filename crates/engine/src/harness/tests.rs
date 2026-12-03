@@ -86,12 +86,13 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     let project = crate::projects::project_for(&root.0).unwrap();
     let store = Arc::new(Store::new());
     store.set_projects(vec![project.clone()]);
-    let hub = Arc::new(Harnesses::new(Default::default(), store.clone(), &root.0).unwrap());
+    let hub = Arc::new(Harnesses::new(Default::default(), Default::default(), None, store.clone(), &root.0).unwrap());
     let session = Arc::new(Delayed::default());
     let key = hub.key(&project.id, Harness::Antigravity, None).unwrap();
     let slot = hub.slot(&key).unwrap();
     *slot.open.lock().await = Some(Open {
         session: session.clone(),
+        tools: None,
         live: Arc::new(Mutex::new(Live {
             turns: vec![],
             ready: tokio::sync::watch::channel(false).0,
@@ -162,7 +163,7 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     hub.close(None).await;
 
     let reopened = Arc::new(Store::new());
-    let new_hub = Harnesses::new(Default::default(), reopened.clone(), &root.0).unwrap();
+    let new_hub = Harnesses::new(Default::default(), Default::default(), None, reopened.clone(), &root.0).unwrap();
     new_hub.list(&project.id);
     assert_eq!(reopened.snapshot().threads[0].id, id);
     assert_eq!(
@@ -283,6 +284,8 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
             antigravity: Some(dir.0.join("no-agy")),
             claude_code: Some(dir.0.join("no-claude")),
         },
+        Default::default(),
+        None,
         store.clone(),
         &dir.0,
     )
@@ -294,6 +297,7 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
         *slot.open.lock().await = Some(Open {
             // Both suppliers choose the same native ID.
             session: Arc::new(Delayed::default()),
+            tools: None,
             live: Arc::new(Mutex::new(Live {
                 turns: vec![],
                 ready: tokio::sync::watch::channel(false).0,
@@ -319,6 +323,8 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
             antigravity: None,
             claude_code: Some(dir.0.join("no-claude")),
         },
+        Default::default(),
+        None,
         store.clone(),
         &dir.0,
     )
@@ -410,4 +416,129 @@ fn aborting_a_worker_reports_failure_to_save_the_changed_permission_mode() {
     };
     assert!(message.contains("The turn stopped") && message.contains("Could not save the harness settings"));
     assert_eq!(index.get(&id).unwrap().settings.values["mode"], "manual");
+}
+
+#[tokio::test]
+async fn restricted_native_launch_requires_a_host_catalog() {
+    let root = Scratch::new();
+    let project = crate::projects::project_for(&root.0).unwrap();
+    let store = Arc::new(Store::new());
+    store.set_projects(vec![project.clone()]);
+    let hub = Harnesses::new(
+        HarnessConfig {
+            claude_code: Some(root.0.join("unexpected-executable")),
+            antigravity: None,
+        },
+        NativeHarnessOptions {
+            claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog,
+            ..Default::default()
+        },
+        None,
+        store,
+        &root.0,
+    )
+    .unwrap();
+    let err = hub.options(&project.id, Harness::ClaudeCode, None, None).await.unwrap_err();
+    assert!(err.to_string().contains("requires application tools"), "{err}");
+}
+
+/// The supplier may take time to read its first prompt. A Stop during this gap must
+/// withdraw an admitted tool call before that supplier can acknowledge the Stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starting() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn call(endpoint: &Endpoint, id: u64) -> serde_json::Value {
+        let addr = endpoint.url().strip_prefix("http://").unwrap().strip_suffix("/mcp").unwrap();
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let body = serde_json::json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"read","arguments":{}}}).to_string();
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            endpoint.authorization(),
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+    }
+
+    let root = Scratch::new();
+    let project = crate::projects::project_for(&root.0).unwrap();
+    let store = Arc::new(Store::new());
+    store.set_projects(vec![project.clone()]);
+    let (calls_tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(AppTools {
+        namespace: ToolNamespace {
+            name: "estimate".into(),
+            description: "Estimate tools".into(),
+        },
+        tools: vec![AppTool {
+            name: "read".into(),
+            description: "Read".into(),
+            input_schema: serde_json::json!({"type":"object"}),
+        }],
+        handler: Arc::new(move |call: ToolCall| {
+            calls_tx.send(call).unwrap();
+            std::future::pending::<ToolOutput>()
+        }),
+    });
+    let hub = Arc::new(Harnesses::new(Default::default(), Default::default(), Some(app.clone()), store.clone(), &root.0).unwrap());
+    let bridge = Bridge::start(app, project.id.clone()).await.unwrap();
+    let endpoint = bridge.endpoint().clone();
+    let key = hub.key(&project.id, Harness::ClaudeCode, None).unwrap();
+    let slot = hub.slot(&key).unwrap();
+    let session = Arc::new(Delayed::default());
+    *slot.open.lock().await = Some(Open {
+        tools: Some(bridge),
+        session: session.clone(),
+        live: Arc::new(Mutex::new(Live {
+            turns: vec![],
+            ready: tokio::sync::watch::channel(false).0,
+        })),
+        worker: None,
+    });
+    assert!(
+        call(&endpoint, 1).await.get("error").is_some(),
+        "draft discovery has no authority to dispatch"
+    );
+    let mut events = store.subscribe();
+    let id = hub
+        .send(
+            project.id.clone(),
+            Harness::ClaudeCode,
+            None,
+            message(),
+            Default::default(),
+            "Go".into(),
+        )
+        .await
+        .unwrap();
+    let pending = {
+        let endpoint = endpoint.clone();
+        tokio::spawn(async move { call(&endpoint, 2).await })
+    };
+    let admitted = tokio::time::timeout(Duration::from_secs(3), calls.recv()).await.unwrap().unwrap();
+    assert_eq!((admitted.thread, admitted.project), (id.clone(), Some(project.id)));
+    let turn = loop {
+        if let Event::TurnStarted { turn, .. } = events.recv().await.unwrap().event {
+            break turn;
+        }
+    };
+    assert_eq!(admitted.turn, turn);
+    let stopping = tokio::spawn({
+        let (hub, id) = (hub.clone(), id.clone());
+        async move { hub.interrupt(&id).await }
+    });
+    let refused = tokio::time::timeout(Duration::from_secs(3), pending).await.unwrap().unwrap();
+    assert!(refused.get("error").is_some());
+    assert!(call(&endpoint, 3).await.get("error").is_some(), "Stop already withdrew the grant");
+    assert!(calls.try_recv().is_err());
+    assert!(
+        !session.interrupted.load(Ordering::Acquire),
+        "the supplier has not accepted a prompt yet"
+    );
+    session.release.notify_one();
+    stopping.await.unwrap().unwrap();
+    hub.close(None).await;
 }

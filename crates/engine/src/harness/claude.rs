@@ -1,6 +1,7 @@
 //! A user-installed Claude Code binary. Its programmatic CLI owns authentication,
 //! tool execution and the session store. Each thread resumes its exact native UUID.
 mod history;
+mod mcp;
 mod options;
 mod permissions;
 mod projection;
@@ -16,20 +17,28 @@ use uuid::Uuid;
 
 use super::{NativeSession, TurnOutput, invalid};
 use crate::api::*;
+use crate::mcp::Endpoint;
 use options::Options;
-use projection::Projection;
+use projection::{CatalogNames, Projection};
 use wire::{Connection, Frame, TurnFrame};
 
 struct Session {
     id: String,
     conn: Connection,
+    catalog_names: Option<CatalogNames>,
     options: Mutex<Options>,
     history: Mutex<Vec<Turn>>,
     awaiting_first_init: AtomicBool,
     interrupted: Arc<AtomicBool>,
 }
 
-pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) -> Result<Arc<dyn NativeSession>> {
+pub(super) async fn open(
+    bin: &Path,
+    project: &Project,
+    resume: Option<&str>,
+    endpoint: Option<&Endpoint>,
+    policy: ClaudeToolPolicy,
+) -> Result<Arc<dyn NativeSession>> {
     let id = match resume {
         Some(id) => Uuid::parse_str(id)
             .map_err(|_| invalid("Invalid Claude Code session ID."))?
@@ -37,7 +46,7 @@ pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) ->
             .to_string(),
         None => Uuid::new_v4().to_string(),
     };
-    let history = if resume.is_some() {
+    let mut history = if resume.is_some() {
         let path = project.path.clone();
         let id = id.clone();
         tokio::task::spawn_blocking(move || history::read(&path, &id))
@@ -46,12 +55,25 @@ pub(super) async fn open(bin: &Path, project: &Project, resume: Option<&str>) ->
     } else {
         Vec::new()
     };
-    let conn = Connection::start(bin, &project.path, &id, resume.is_some())?;
-    let reply = conn.control(json!({"subtype":"initialize"}), None).await?;
+    let conn = Connection::start(bin, &project.path, &id, resume.is_some(), endpoint.is_some(), policy)?;
+    let reply = match mcp::initialize(&conn, endpoint, policy).await {
+        Ok(reply) => reply,
+        Err(error) => {
+            conn.close().await;
+            return Err(error);
+        }
+    };
+    let catalog_names = endpoint.map(CatalogNames::from_endpoint);
+    if let Some(names) = &catalog_names {
+        for item in history.iter_mut().flat_map(|turn| &mut turn.items) {
+            names.apply(item);
+        }
+    }
     Ok(Arc::new(Session {
         id,
         options: Mutex::new(Options::new(reply)?),
         conn,
+        catalog_names,
         history: Mutex::new(history),
         awaiting_first_init: AtomicBool::new(resume.is_none()),
         interrupted: Arc::new(AtomicBool::new(false)),
@@ -165,7 +187,7 @@ impl NativeSession for Session {
                     self.options.lock().unwrap().observe(&frame);
                 }
                 "result" => return self.end(frame),
-                _ => projection.update(&frame, &out),
+                _ => projection.update(&frame, &out, self.catalog_names.as_ref()),
             }
         }
     }

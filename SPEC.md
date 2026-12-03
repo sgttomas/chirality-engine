@@ -56,8 +56,18 @@ adapter translates its supplier’s protocol. The harness keeps the conversation
 and supplies the settings and approval choices it supports. The engine may
 persist routing information such as the project and native session identifier.
 It reads conversation history from the supplier when reopening a thread.
-The UI offers actions according to the harness’s capabilities. Fork, steer,
-dynamic tools and access levels described below are Codex features.
+The UI offers actions according to the harness’s capabilities. Fork, steer
+and Codex access levels described below belong to Codex threads.
+
+An application owns its domain tool catalog, authorization and results. The
+engine gives its catalog to the selected harness and sends each admitted call
+to its handler with the calling project, thread and turn. Codex receives
+dynamic tools. Claude Code connects to an authenticated local MCP server
+dedicated to its process. Discovery is allowed before the first prompt. Only
+a running turn can dispatch a call. Stop, completion and shutdown withdraw
+the turn’s authority. Reopening a native thread registers the current catalog
+with a fresh endpoint. The application remains responsible for the outcome of
+work it has already admitted if its caller disconnects.
 
 An application may configure additional user-installed executable paths.
 Each harness starts independently. An absent executable, sign-in requirement

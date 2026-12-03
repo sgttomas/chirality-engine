@@ -7,9 +7,14 @@ publish.workspace = true
 
 [dependencies]
 async-trait = "0.1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+subtle = "2"
 chirality-engine-embedded = { path = "../embedded" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 tokio.workspace = true
 ts-rs.workspace = true

@@ -11,6 +11,7 @@ mod assignment;
 mod calls;
 mod events;
 mod harness;
+pub mod mcp;
 mod hooks;
 mod mapping;
 mod marker;
@@ -82,12 +83,17 @@ impl Engine {
     /// Makes the engine with additional user-installed harnesses. These start on demand,
     /// independently of Codex; call `connect` to start the Codex connection.
     pub fn new_with_harnesses(config: EngineConfig, harnesses: HarnessConfig) -> Result<Engine> {
+        Self::new_with_native_options(config, harnesses, NativeHarnessOptions::default())
+    }
+
+    /// Makes an engine with host-selected launch settings for its native harnesses.
+    pub fn new_with_native_options(config: EngineConfig, harnesses: HarnessConfig, options: NativeHarnessOptions) -> Result<Engine> {
         let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
         if let Some(tools) = &config.tools {
             tools::validate(tools, hooks.namespace())?;
         }
         let launch = Launch { bin: config.codex_bin.clone(), home: config.codex_home.clone(), settings: transport::settings(&config), env: None, cwd: None };
-        Ok(Engine { inner: Inner::new(config, harnesses, Arc::new(ProcessConnector { launch }), None, hooks)? })
+        Ok(Engine { inner: Inner::new(config, harnesses, options, Arc::new(ProcessConnector { launch }), None, hooks)? })
     }
 
     /// Starts Codex and reads the account, models and threads, once: every
@@ -99,7 +105,7 @@ impl Engine {
     #[cfg(test)]
     pub(crate) async fn start_with(config: EngineConfig, connector: Arc<dyn transport::Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
         let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
-        Engine { inner: Inner::new(config, HarnessConfig::default(), connector, tap, hooks)? }.connected().await
+        Engine { inner: Inner::new(config, HarnessConfig::default(), NativeHarnessOptions::default(), connector, tap, hooks)? }.connected().await
     }
 
     #[cfg(test)]

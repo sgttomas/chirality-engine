@@ -89,6 +89,26 @@ fn the_applications_tools_are_given_to_the_engine() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The desktop's native launch selection reaches the engine before a supplier is opened.
+#[test]
+fn restricted_claude_requires_the_desktops_catalog() {
+    use chirality_engine_tauri::{chirality_engine::{ClaudeToolPolicy, NativeHarnessOptions}, plugin_with_native_options};
+
+    let root = std::env::temp_dir().join(format!("chirality-tauri-native-options-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    let config = config(root.join("no-codex"), &root, None);
+    let harnesses = HarnessConfig { claude_code: Some(root.join("no-claude")), ..Default::default() };
+    let options = NativeHarnessOptions { claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog, ..Default::default() };
+    let app = mock_builder().plugin(plugin_with_native_options(move |_| Ok((config, harnesses)), options))
+        .invoke_handler(commands(|_| false)).build(mock_context(noop_assets())).unwrap();
+    let webview = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+    let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({"path":root.join("project")})).unwrap()).unwrap();
+    let error = call(&webview, "engine:harness_options", json!({"project":project.id,"harness":"claudeCode"})).unwrap_err();
+    assert!(matches!(serde_json::from_value::<EngineError>(error).unwrap(), EngineError::Invalid { message } if message.contains("requires application tools")));
+    tauri::async_runtime::block_on(shutdown(app.handle()));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn the_interface_reaches_the_real_engine_without_a_window() {
     let Some(codex) = codex_or_skip() else { return };

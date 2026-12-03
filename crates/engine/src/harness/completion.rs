@@ -6,10 +6,12 @@ use super::{
     NativeSession, TurnOutput, current_settings,
     index::{Index, Record},
 };
-use crate::{Result, ThreadId, TurnState};
+use crate::mcp::{Bridge, TurnLease};
+use crate::{Result, ThreadId, TurnId, TurnState};
 
 pub(super) struct Completion {
     output: Option<TurnOutput>,
+    tools: Option<TurnLease>,
     session: Arc<dyn NativeSession>,
     index: Arc<Index>,
     record: Record,
@@ -20,6 +22,7 @@ impl Completion {
     pub fn new(output: TurnOutput, session: Arc<dyn NativeSession>, index: Arc<Index>, record: Record, id: ThreadId) -> Self {
         Self {
             output: Some(output),
+            tools: None,
             session,
             index,
             record,
@@ -27,7 +30,14 @@ impl Completion {
         }
     }
 
+    pub fn admit_tools(&mut self, tools: &Bridge, turn: &TurnId) -> Result<()> {
+        self.tools = Some(tools.begin(self.id.clone(), turn.clone())?);
+        Ok(())
+    }
+
     pub fn end(&mut self, result: Result<TurnState>) {
+        // Revoke before publishing a terminal state, including on worker abort.
+        drop(self.tools.take());
         let Some(output) = self.output.take() else { return };
         let mut state = match result {
             Ok(TurnState::Running) => TurnState::Failed {

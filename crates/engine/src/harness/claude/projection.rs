@@ -1,9 +1,41 @@
 //! Project partial text while it streams, then replace the same item with
 //! Claude's complete block. A user frame with a tool_result finishes its tool.
 use super::{TurnOutput, wire::Frame};
+use crate::mcp::Endpoint;
 use crate::{Item, ItemBody, ItemId, TextKind, ToolCallStatus};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+/// Claude records MCP tool names as mcp__{server}__{tool}. Only a tool in
+/// the active application catalog gets the app's short name and namespace.
+/// Removed tools retain their native names when an older transcript is read.
+pub(super) struct CatalogNames {
+    namespace: String,
+    tools: HashSet<String>,
+}
+
+impl CatalogNames {
+    pub fn from_endpoint(endpoint: &Endpoint) -> Self {
+        Self {
+            namespace: endpoint.name().into(),
+            tools: endpoint.tool_names().iter().cloned().collect(),
+        }
+    }
+
+    pub fn apply(&self, item: &mut Item) {
+        let ItemBody::ToolCall { server, tool, .. } = &mut item.body else {
+            return;
+        };
+        let name = tool
+            .strip_prefix("mcp__")
+            .and_then(|n| n.strip_prefix(&self.namespace))
+            .and_then(|n| n.strip_prefix("__"));
+        if let Some(name) = name.and_then(|n| self.tools.get(n)) {
+            *server = Some(self.namespace.clone());
+            tool.clone_from(name);
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Projection {
@@ -13,14 +45,14 @@ pub(super) struct Projection {
 }
 
 impl Projection {
-    pub fn update(&mut self, frame: &Frame, out: &TurnOutput) {
+    pub fn update(&mut self, frame: &Frame, out: &TurnOutput, catalog: Option<&CatalogNames>) {
         // A child agent's output is a tool result in this conversation.
         if frame.parent_tool_use_id.is_some() {
             return;
         }
         match frame.kind.as_str() {
             "stream_event" => self.stream(frame, out),
-            "assistant" => self.assistant(&frame.message, out),
+            "assistant" => self.assistant(&frame.message, out, catalog),
             "user" => self.results(&frame.message, out),
             _ => {}
         }
@@ -56,7 +88,7 @@ impl Projection {
         }
     }
 
-    fn assistant(&mut self, message: &Value, out: &TurnOutput) {
+    fn assistant(&mut self, message: &Value, out: &TurnOutput, catalog: Option<&CatalogNames>) {
         let Some(blocks) = message["content"].as_array() else { return };
         let id = message["id"].as_str().unwrap_or(&self.message);
         for (pos, block) in blocks.iter().enumerate() {
@@ -74,7 +106,10 @@ impl Projection {
                 },
                 Some("tool_use") => {
                     let Some(tool_id) = block["id"].as_str() else { continue };
-                    let Some(item) = tool_item(block) else { continue };
+                    let Some(mut item) = tool_item(block) else { continue };
+                    if let Some(names) = catalog {
+                        names.apply(&mut item);
+                    }
                     out.item(item.clone());
                     self.tools.insert(tool_id.into(), item);
                     continue;
@@ -136,4 +171,31 @@ pub(super) fn finish_tool(item: &mut Item, block: &Value) {
         });
     }
     item.done = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_current_catalog_names_get_the_app_namespace() {
+        let names = CatalogNames {
+            namespace: "my__app".into(),
+            tools: ["read__label".into()].into_iter().collect(),
+        };
+        for (native, expected) in [
+            ("mcp__my__app__read__label", Some("read__label")),
+            ("mcp__my__app__removed", None),
+            ("mcp__my__app2__read__label", None),
+            ("Bash", None),
+        ] {
+            let mut item = tool_item(&serde_json::json!({"id":"t","name":native,"input":{}})).unwrap();
+            names.apply(&mut item);
+            let ItemBody::ToolCall { server, tool, .. } = item.body else {
+                panic!("expected tool item")
+            };
+            assert_eq!(server.as_deref(), expected.map(|_| "my__app"));
+            assert_eq!(tool, expected.unwrap_or(native));
+        }
+    }
 }

@@ -35,8 +35,8 @@ pub struct EngineConfig {
     pub workflow_roots: Vec<PathBuf>,
     /// Extra `-c key=value` settings passed to `codex app-server`.
     pub codex_settings: Vec<String>,
-    /// The application's own tools, given to the agent in every thread the engine starts,
-    /// beside the engine's own for working with other threads (namespace `chirality`).
+    /// The application tools offered to Codex and Claude Code.
+    /// Codex also receives the engine's tools for working with other threads.
     pub tools: Option<AppTools>,
 }
 
