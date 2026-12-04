@@ -5,7 +5,9 @@
 import path from 'node:path';
 import { STRUCTURE_PATH, homesOf, parseStructure } from './product-structure.mjs';
 import { changedFiles, git, mergeBase, resolveCommit, showFile } from './git-diff.mjs';
-import { stripRustCommentsAndStrings } from './rust-paths.mjs';
+import { cfgTestItems, declaredFiles, moduleItems, productionFiles } from './rust-modules.mjs';
+
+export { cfgTestItems };
 
 const RUST_MODULES = new Set(['MOD-01', 'MOD-02', 'MOD-03', 'MOD-04']);
 const UI_MODULE = 'MOD-05';
@@ -18,77 +20,35 @@ export function isRustTestFile(file) {
   return base === 'tests.rs' || base.endsWith('_tests.rs');
 }
 
-const CFG_TEST = /#\s*\[\s*cfg\s*\(\s*(?:all\s*\(\s*)?test\b[^\]]*\]/g;
-
-function lineAt(text, index) {
-  let n = 1;
-  for (let i = 0; i < index; i += 1) if (text.charCodeAt(i) === 10) n += 1;
-  return n;
-}
-
-// The items a `#[cfg(test)]` attribute gates in one Rust source: inline
-// items as line ranges, and `mod name;` declarations as module files.
-export function cfgTestItems(source) {
-  const code = stripRustCommentsAndStrings(source);
-  const ranges = [];
-  const modules = [];
-  for (const m of code.matchAll(CFG_TEST)) {
-    let i = m.index + m[0].length;
-    // Further attributes on the same item.
-    for (;;) {
-      while (/\s/.test(code[i] ?? '')) i += 1;
-      if (code[i] !== '#') break;
-      const close = code.indexOf(']', i);
-      if (close === -1) break;
-      i = close + 1;
-    }
-    const semi = code.indexOf(';', i);
-    const brace = code.indexOf('{', i);
-    if (semi !== -1 && (brace === -1 || semi < brace)) {
-      const decl = /^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(code.slice(i, semi).trim());
-      // Stripping keeps lines, not offsets: `#[path = "..."]` is read from the source's lines.
-      const raw = source.split('\n').slice(lineAt(code, m.index) - 1, lineAt(code, semi)).join('\n');
-      const pathAttr = /#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]/.exec(raw)?.[1] ?? null;
-      if (decl) modules.push({ name: decl[1], path: pathAttr });
-      continue;
-    }
-    if (brace === -1) continue;
-    let depth = 0;
-    let end = brace;
-    for (; end < code.length; end += 1) {
-      if (code[end] === '{') depth += 1;
-      else if (code[end] === '}' && (depth -= 1) === 0) break;
-    }
-    ranges.push([lineAt(code, m.index), lineAt(code, end)]);
-  }
-  return { ranges, modules };
-}
-
-// The file a `mod name;` in `file` names.
-function moduleFiles(file, decl) {
-  const dir = path.posix.dirname(file);
-  if (decl.path) return [path.posix.normalize(path.posix.join(dir, decl.path))];
-  const base = path.posix.basename(file, '.rs');
-  const owner = ['lib', 'main', 'mod'].includes(base) ? dir : path.posix.join(dir, base);
-  return [path.posix.join(owner, `${decl.name}.rs`), path.posix.join(owner, decl.name, 'mod.rs')];
-}
-
 function lsTree(root, rev) {
   return git(root, ['ls-tree', '-r', '-z', '--name-only', rev]).split('\0').filter(Boolean);
 }
 
-// Rust files at `rev` that only `#[cfg(test)]` code reaches, and what lies under them.
+// Outside tests (`crates/*/tests/` and the like) are never product code and
+// say nothing about which product files are test-only.
+const OUTSIDE_TESTS = /^crates\/[^/]+\/(?:tests|benches|examples)\//;
+
+// Rust files at `rev` that only `#[cfg(test)]` code reaches, and what lies
+// under them; a file a production target compiles never is.
 export function rustTestOnlyFiles(root, rev, files = lsTree(root, rev)) {
+  const texts = new Map();
+  const read = (f) => {
+    if (!texts.has(f)) texts.set(f, showFile(root, rev, f));
+    return texts.get(f);
+  };
+  const production = productionFiles(files, read);
   const testOnly = new Set();
-  for (const file of files.filter((f) => f.startsWith('crates/') && f.endsWith('.rs'))) {
-    const text = showFile(root, rev, file);
+  for (const file of files.filter((f) => f.startsWith('crates/') && f.endsWith('.rs') && !OUTSIDE_TESTS.test(f))) {
+    const text = read(file);
     if (text === null || !text.includes('cfg')) continue;
-    for (const decl of cfgTestItems(text).modules) {
-      for (const target of moduleFiles(file, decl)) testOnly.add(target);
+    const loaded = /^crates\/[^/]+\/src\/(?:lib|main|bin\/[^/]+)\.rs$/.test(file) ? 'root' : 'module';
+    for (const item of moduleItems(text)) {
+      if (!item.test || item.kind === 'inline') continue;
+      for (const target of declaredFiles(file, loaded, item)) testOnly.add(target.file);
     }
   }
   const prefixes = [...testOnly].map((f) => (f.endsWith('/mod.rs') ? f.slice(0, -'mod.rs'.length) : `${f.slice(0, -'.rs'.length)}/`));
-  return (file) => testOnly.has(file) || prefixes.some((p) => file.startsWith(p));
+  return (file) => !production.has(file) && (testOnly.has(file) || prefixes.some((p) => file.startsWith(p)));
 }
 
 function moduleOf(structure, file) {

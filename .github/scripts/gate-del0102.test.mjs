@@ -17,7 +17,8 @@ import { cfgTestItems, changedProductLines, productKind } from './changed-lines.
 import { assess, parseLcov } from './changed-coverage.mjs';
 import { checkWarrants, jobSteps, parseWarrant } from './warrant-check.mjs';
 import { diagnostics, judge } from './clippy-changed.mjs';
-import { rustVerdict } from './thin-path.mjs';
+import { rustArgs, rustVerdict } from './thin-path.mjs';
+import { META, restore, stamp } from './cache-mtimes.mjs';
 import { disarmAll, client } from './disarm-armed-prs.mjs';
 import { parseStructure } from './product-structure.mjs';
 
@@ -31,9 +32,9 @@ before(() => {
 });
 after(cleanup);
 
-// A commit on the base that changes `files` (path -> text appended, or a function of the old text).
-function change(files) {
-  sh(repo, ['checkout', '-q', '--detach', baseSha]);
+// A commit on `from` (the base) that changes `files` (path -> text appended, or a function of the old text).
+function change(files, from = baseSha) {
+  sh(repo, ['checkout', '-q', '--detach', from]);
   for (const [file, edit] of Object.entries(files)) {
     const old = fs.existsSync(path.join(repo, file)) ? read(repo, file) : '';
     write(repo, file, typeof edit === 'function' ? edit(old) : old + edit);
@@ -290,6 +291,162 @@ describe('REQ-006 the thin path names the broken stage', () => {
     const result = JSON.parse(fs.readFileSync(out, 'utf8'));
     assert.deepEqual(result, { commit: sh(REPO, ['rev-parse', 'HEAD']).trim(), mode: 'mod05', stages: { 'mod05-ui': 'pass' }, failed: null });
     fs.rmSync(out);
+  });
+});
+
+// A stand-in `cargo` on PATH: logs its arguments, prints `out`, exits `status`.
+function stubCargo({ out = '', status = 0 } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-cargo-'));
+  write(dir, 'out.txt', out);
+  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\nfs.appendFileSync(${JSON.stringify(path.join(dir, 'log.txt'))}, JSON.stringify(process.argv.slice(2)) + '\\n');\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(path.join(dir, 'out.txt'))}, 'utf8'));\nprocess.exit(${status});\n`);
+  fs.chmodSync(path.join(dir, 'cargo'), 0o755);
+  const calls = () => (fs.existsSync(path.join(dir, 'log.txt')) ? read(dir, 'log.txt').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, calls, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+const compilerMessage = (level, spans, text) => JSON.stringify({ reason: 'compiler-message', message: { level, message: text, rendered: text, code: { code: 'clippy::x' }, spans } });
+const span = (file, line, primary, expansion = null) => ({ file_name: file, line_start: line, line_end: line, is_primary: primary, expansion });
+
+describe('Round 1 defects', () => {
+  // AC-004 AC-005: a file a production target compiles is product code, whatever test code also includes it.
+  const checkedByBoth = (head, file) => {
+    const changed = changedProductLines({ root: repo, base: baseSha, head, kinds: ['rust'] }).files.find((f) => f.path === file);
+    assert.ok(changed, `${file} has changed product lines`);
+    const lcov = path.join(os.tmpdir(), `defect-${process.pid}.lcov`);
+    fs.writeFileSync(lcov, `SF:${path.join(repo, file)}\n${changed.lines.map((n) => `DA:${n},0`).join('\n')}\nend_of_record\n`);
+    const cov = runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--scope', 'rust', '--lcov-rust', lcov]);
+    fs.rmSync(lcov);
+    assert.equal(cov.status, 1, cov.stdout + cov.stderr);
+    assert.match(cov.stdout, new RegExp(`^uncovered: ${file.replace(/[.]/g, '\\.')}:${changed.lines[0]}$`, 'm'));
+    const cargo = stubCargo();
+    const mut = runScript('diff-mutants.mjs', ['--base', baseSha, '--head', head, '--root', repo], REPO, cargo.env);
+    const calls = cargo.calls();
+    cargo.done();
+    assert.equal(mut.status, 0, mut.stderr);
+    assert.match(mut.stdout, new RegExp(`^diff-mutants: .*${file.replace(/[.]/g, '\\.')} \\(`, 'm'));
+    assert.equal(calls[0]?.[0], 'mutants');
+  };
+  const probe = '\npub(crate) fn defect_probe(x: u32) -> u32 {\n    x + 1\n}\n';
+
+  test('defect: a shipped module also declared #[cfg(test)] #[path] in lib.rs is still checked', () => {
+    const head = change({ 'crates/engine/src/lib.rs': (t) => t.replace('mod marker;\n', 'mod marker;\n#[cfg(test)]\n#[path = "marker.rs"]\nmod _hide_marker;\n'), 'crates/engine/src/marker.rs': probe });
+    checkedByBoth(head, 'crates/engine/src/marker.rs');
+  });
+
+  test('defect: a shipped module an integration test includes under #[cfg(test)] #[path] is still checked', () => {
+    const head = change({ 'crates/engine/tests/hide.rs': '#[cfg(test)]\n#[path = "../src/marker.rs"]\nmod marker;\n', 'crates/engine/src/marker.rs': probe });
+    checkedByBoth(head, 'crates/engine/src/marker.rs');
+  });
+
+  test('defect: a ; inside [] does not end a #[cfg(test)] item before its body', () => {
+    const src = '#[cfg(test)]\nfn helper(x: [u8; 4]) -> u8 {\n    x[0]\n}\nfn shipped() {}\n';
+    assert.deepEqual(cfgTestItems(src), { ranges: [[1, 4]], modules: [] });
+  });
+
+  test('defect: a crate named by workspace = true from [workspace.dependencies] reaches its dependents', () => {
+    const moved = change({
+      'Cargo.toml': (t) => t.replace('[workspace.dependencies]\n', '[workspace.dependencies]\nchirality-engine-embedded = { path = "crates/embedded/" }\n'),
+      'crates/engine/Cargo.toml': (t) => t.replace('chirality-engine-embedded = { path = "../embedded" }', 'chirality-engine-embedded = { workspace = true }'),
+    });
+    const r = classify({ root: repo, base: moved, head: change({ 'crates/embedded/src/budget.rs': '\n' }, moved) });
+    assert.deepEqual([r.rustPackages, r.bindings], [CRATES, true]);
+    const tables = { 'Cargo.toml': '[workspace]\nmembers = ["crates/a/", "crates/b"]\n\n[workspace.dependencies.a] # shared\npath = "crates/a/"\n', 'crates/a/Cargo.toml': '[package]\nname = "a"\n', 'crates/b/Cargo.toml': '[package]\nname = "b"\n\n[dependencies]\na.workspace = true\n' };
+    assert.deepEqual(workspaceAt((f) => tables[f] ?? null).map((c) => [c.name, c.deps]), [['a', []], ['b', ['a']]]);
+  });
+
+  test('defect: a manifest-only change still runs clippy, and an error fails', () => {
+    const head = change({ 'crates/engine/Cargo.toml': '\n[lints.clippy]\nlarge_enum_variant = "deny"\n' });
+    const run = (out, status) => {
+      const cargo = stubCargo({ out, status });
+      const r = runScript('clippy-changed.mjs', ['--base', baseSha, '--head', head, '--root', repo], REPO, cargo.env);
+      const calls = cargo.calls();
+      cargo.done();
+      return { ...r, calls };
+    };
+    let r = run(`${compilerMessage('error', [span('crates/engine/src/events.rs', 10, true)], 'large size difference between variants')}\n`, 101);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.deepEqual(r.calls, [['clippy', '--workspace', '--all-targets', '--locked', '--message-format=json']]);
+    assert.match(r.stdout, /^error: crates\/engine\/src\/events\.rs:10: clippy::x large size difference between variants$/m);
+    r = run('', 101);
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /cargo clippy exited 101/);
+    assert.equal(run('', 0).status, 0);
+  });
+
+  test('defect: a warning any of whose spans lies on a changed line fails', () => {
+    const lines = new Map([['crates/a.rs', new Set([9])]]);
+    const expanded = diagnostics(compilerMessage('warning', [span('crates/a.rs', 3, true, { span: span('crates/a.rs', 9, false) })], 'in a macro'));
+    const secondary = diagnostics(compilerMessage('warning', [span('crates/a.rs', 3, true), span('crates/a.rs', 9, false)], 'two spans'));
+    const elsewhere = diagnostics(compilerMessage('warning', [span('crates/a.rs', 3, true), span('crates/b.rs', 9, false)], 'not here'));
+    assert.deepEqual(judge([...expanded, ...secondary, ...elsewhere], lines).failing.map((d) => d.message), ['in a macro', 'two spans']);
+  });
+
+  // AC-001: every step the job runs is found, however YAML writes it.
+  const warrants = (edit, outside) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warrants-'));
+    for (const f of ['.github/workflows/checks.yml', 'execution/PRODUCT_STRUCTURE.md', 'execution/PKG-01/DEL-01-01/ScopeOfWork.md', 'execution/PKG-01/DEL-01-02/ScopeOfWork.md']) write(dir, f, read(REPO, f));
+    write(dir, '.github/workflows/checks.yml', edit(read(dir, '.github/workflows/checks.yml')));
+    if (outside) write(path.dirname(dir), outside, 'outside\n');
+    try {
+      return checkWarrants({ root: dir });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      if (outside) fs.rmSync(path.join(path.dirname(dir), outside), { force: true });
+    }
+  };
+  const before = '      # Warrant: DEL-01-02 AC-001 — every step';
+
+  test('defect: a step written as a lone - needs a warrant', () => {
+    const r = warrants((t) => t.replace(before, `      -\n        name: Sneaky\n        run: "false"\n\n${before}`));
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => /"Sneaky": no purpose warrant/.test(p)), r.problems.join('\n'));
+  });
+
+  test('defect: a comment after steps: is still the job\'s steps', () => {
+    const r = warrants((t) => t.replace('    steps:\n', '    steps: # every gate step\n'));
+    assert.deepEqual(r.problems, []);
+    assert.ok(r.steps.length >= 20);
+  });
+
+  test('defect: a - line inside a run: | block is not a step', () => {
+    const yaml = 'jobs:\n  harness:\n    steps:\n      # Warrant: DEL-01-02 AC-001 — a.\n      -\n        name: A\n        run: |\n          - name: Phantom\n      # Warrant: DEL-01-02 AC-001 — b.\n      - name: B\n        run: >-\n          - name: Phantom too\n';
+    assert.deepEqual(jobSteps(yaml, 'harness').map((s) => [s.name, Boolean(s.warrant)]), [['A', true], ['B', true]]);
+  });
+
+  test('defect: a defect: warrant cannot name a file outside the repository', () => {
+    const outside = `warrant-outside-${process.pid}.txt`;
+    const r = warrants((t) => t.replace('# Warrant: DEL-01-02 AC-001 —', `# Warrant: defect: ../${outside} —`), outside);
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => p.includes(`defect: ../${outside} is not a file of the repository`)), r.problems.join('\n'));
+  });
+});
+
+describe('REQ-008 the cached Rust build is reused', () => {
+  test('files unchanged since the stamped commit take its build start; changed ones keep theirs', () => {
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'cache-target-'));
+    const stamped = change({ 'crates/engine/src/marker.rs': '\n' });
+    const mtime = (f) => Math.floor(fs.statSync(path.join(repo, f)).mtimeMs / 1000);
+    const built = Date.now() - 3_600_000;
+    assert.equal(restore({ root: repo, target, now: built }).reason, 'no stamp in the cache');
+    assert.equal(stamp({ root: repo, target }).sha, stamped);
+    const meta = JSON.parse(read(target, META));
+    assert.deepEqual(meta, { sha: stamped, started: Math.floor(built / 1000) - 1, dirty: [] });
+    change({ 'crates/embedded/src/budget.rs': '\n' }, stamped);
+    write(repo, 'crates/tauri/src/lib.rs', `${read(repo, 'crates/tauri/src/lib.rs')}\n`);
+    const now = Date.now();
+    const r = restore({ root: repo, target, now });
+    assert.deepEqual([r.sha, r.changed], [stamped, 2]);
+    assert.equal(mtime('crates/engine/src/marker.rs'), meta.started);
+    for (const f of ['crates/embedded/src/budget.rs', 'crates/tauri/src/lib.rs']) assert.ok(mtime(f) > meta.started, f);
+    sh(repo, ['checkout', '-q', '--', 'crates/tauri/src/lib.rs']);
+    write(target, META, JSON.stringify({ ...meta, sha: 'f'.repeat(40) }));
+    assert.match(restore({ root: repo, target, now }).reason, /is not a commit here/);
+    fs.rmSync(target, { recursive: true, force: true });
+  });
+
+  test('the thin path builds with the packages the tests built', () => {
+    assert.deepEqual(rustArgs([]), ['test', '--locked', '-p', 'chirality-engine-tauri', '--test', 'thin_path']);
+    assert.deepEqual(rustArgs(CRATES).filter((a) => a !== '-p').slice(2, 5), CRATES);
   });
 });
 

@@ -70,20 +70,29 @@ export function routeOf(files) {
   return { route: 'doc', reason: 'docs only' };
 }
 
-// The workspace at `rev`: `[{ name, dir, deps: [name] }]`, in member order.
+const crateDir = (p) => path.posix.normalize(p).replace(/\/+$/, '') || '.';
+// Development dependencies build the tests this route runs, so they are edges here.
+const withDevDependencies = (text) => text.replace(/^(\s*\[\s*(?:target\s*\.\s*(?:"[^"]*"|'[^']*'|[^\].]+)\s*\.\s*)?)dev-dependencies\b/gm, '$1dependencies');
+
+// The workspace at `rev`: `[{ name, dir, deps: [name] }]`, in member order. A
+// member's `name.workspace = true` takes its path from the root's
+// `[workspace.dependencies]`.
 export function workspaceAt(read) {
   const rootToml = read('Cargo.toml');
   if (rootToml === null) return [];
   const members = /members\s*=\s*\[([^\]]*)\]/m.exec(rootToml)?.[1] ?? '';
-  const dirs = [...members.matchAll(/"([^"]+)"/g)].map((m) => m[1].replace(/\/+$/, ''));
+  const dirs = [...members.matchAll(/"([^"]+)"/g)].map((m) => crateDir(m[1]));
+  const inherited = new Map(cargoDependencies(rootToml).filter((d) => d.path).map((d) => [d.name, crateDir(d.path)]));
   const crates = dirs.map((dir) => {
     const text = read(`${dir}/Cargo.toml`) ?? '';
     const pkg = /^\s*\[package\]\s*$([\s\S]*?)(?=^\s*\[|$(?![\s\S]))/m.exec(text)?.[1] ?? '';
     const name = /^\s*name\s*=\s*"([^"]+)"/m.exec(pkg)?.[1] ?? path.posix.basename(dir);
-    const pathDeps = cargoDependencies(text).filter((d) => d.path).map((d) => path.posix.normalize(path.posix.join(dir, d.path)));
+    const pathDeps = cargoDependencies(withDevDependencies(text))
+      .map((d) => (d.path ? crateDir(path.posix.join(dir, d.path)) : d.workspace ? inherited.get(d.name) : null))
+      .filter(Boolean);
     return { name, dir, pathDeps };
   });
-  return crates.map((c) => ({ name: c.name, dir: c.dir, deps: crates.filter((o) => c.pathDeps.includes(o.dir)).map((o) => o.name) }));
+  return crates.map((c) => ({ name: c.name, dir: c.dir, deps: crates.filter((o) => o !== c && c.pathDeps.includes(o.dir)).map((o) => o.name) }));
 }
 
 // `seeds` and every workspace crate that depends on one of them, in member order.

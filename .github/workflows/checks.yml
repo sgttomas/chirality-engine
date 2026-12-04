@@ -128,6 +128,11 @@ jobs:
             ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-
             ${{ runner.os }}-cargo-gate-
 
+      # Warrant: DEL-01-02 AC-009 — files unchanged since the cached build keep its time, so Cargo rebuilds only what changed; before any build.
+      - name: Restore source times
+        if: steps.route.outputs.rust == 'true'
+        run: node .github/scripts/cache-mtimes.mjs restore
+
       # Warrant: DEL-01-02 AC-004 — cargo-llvm-cov 0.9.3 and LLVM's tools, pinned, for Rust coverage.
       - name: Install coverage tools
         if: steps.route.outputs.rust == 'true'
@@ -162,7 +167,8 @@ jobs:
           cargo llvm-cov clean --profraw-only
           args=()
           for p in $PACKAGES; do args+=(-p "$p"); done
-          cargo test --locked "${args[@]}"
+          # Unit, integration and harness-less tests; the one doc-test is ignored, and nightly runs doc-tests.
+          cargo test --locked --tests "${args[@]}"
 
       # Warrant: DEL-01-02 AC-008; IF-03 — the bindings and their barrel equal a fresh `npm run bindings`.
       - name: Bindings zero-drift
@@ -178,7 +184,7 @@ jobs:
           args=()
           for p in $PACKAGES; do args+=(-p "$p"); done
           rm -rf src/engine/bindings
-          TS_RS_EXPORT_DIR="$PWD/src/engine/bindings" cargo test --locked "${args[@]}" export_bindings
+          TS_RS_EXPORT_DIR="$PWD/src/engine/bindings" cargo test --locked --tests "${args[@]}" export_bindings
           node scripts/bindings-index.mjs
           drift="$(git status --porcelain --untracked-files=all -- src/engine/bindings src/engine/types.ts)"
           if [ -n "$drift" ]; then
@@ -192,7 +198,7 @@ jobs:
       - name: Thin path
         if: steps.route.outputs.thin_path != 'none'
         shell: bash
-        run: node .github/scripts/thin-path.mjs --stage "${{ steps.route.outputs.thin_path }}" --output "$RUNNER_TEMP/thin-path.json" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: node .github/scripts/thin-path.mjs --stage "${{ steps.route.outputs.thin_path }}" --rust-packages "${{ steps.route.outputs.rust_packages }}" --output "$RUNNER_TEMP/thin-path.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Warrant: DEL-01-02 AC-004 — every changed executable Rust product line is executed by a test.
       - name: Rust changed-line coverage
@@ -215,11 +221,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Mutants build uninstrumented, in their own target directory.
+          # Mutants build uninstrumented, in their own target directory, outside the cached target/.
           for v in $(env | sed -n 's/^\([A-Za-z_]*LLVM_COV[A-Za-z_]*\)=.*/\1/p'); do unset "$v"; done
           unset RUSTC_WRAPPER LLVM_PROFILE_FILE
-          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target/mutants" node .github/scripts/diff-mutants.mjs \
+          CARGO_TARGET_DIR="$RUNNER_TEMP/mutants-target" node .github/scripts/diff-mutants.mjs \
             --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" --skip-baseline --timeout 300 --jobs 2
+
+      # Warrant: DEL-01-02 AC-009 — the commit and build start the saved cache was built from, without coverage data.
+      - name: Stamp Cargo cache
+        if: steps.route.outputs.rust == 'true' && (github.event_name == 'push' || steps.cargo-cache.outputs.cache-matched-key == '')
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo llvm-cov clean --profraw-only
+          node .github/scripts/cache-mtimes.mjs stamp
 
       # Warrant: DEL-01-02 AC-009 — main's Rust build, saved for the next pull request (and a pull request's, when nothing was cached).
       - name: Save Cargo cache

@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Clippy on the changed lines (DEL-01-02 REQ-002): runs
-// `cargo clippy --workspace --all-targets --locked` over every target and
-// fails on any error, and on any warning whose primary span lies on a line
-// the commit pair adds or modifies. Warnings on lines the pair leaves alone
-// (from a newer toolchain's lints) are listed and do not fail.
+// `cargo clippy --workspace --all-targets --locked` over every target, on
+// every engine-route change (a manifest can turn a lint into an error), and
+// fails on any error, any failed run, and any warning one of whose spans
+// (macro expansions included) lies on a line the commit pair adds or
+// modifies. Warnings on lines the pair leaves alone (from a newer toolchain's
+// lints) are listed and do not fail.
 //
 //   node .github/scripts/clippy-changed.mjs --base <rev> --head <rev> [--root <dir>] [--json]
 
@@ -23,6 +25,16 @@ export function changedRustLines(root, base, head) {
   return { pair, lines };
 }
 
+// Every span of a diagnostic, each macro expansion's call site included.
+function spansOf(m) {
+  const out = [];
+  const add = (span) => {
+    for (let s = span; s; s = s.expansion?.span) out.push({ file: s.file_name, from: s.line_start, to: s.line_end });
+  };
+  for (const span of m.spans ?? []) add(span);
+  return out;
+}
+
 // Diagnostics from cargo's JSON messages, one per rendered text.
 export function diagnostics(stdout) {
   const seen = new Map();
@@ -36,8 +48,9 @@ export function diagnostics(stdout) {
     }
     if (msg.reason !== 'compiler-message' || !['warning', 'error'].includes(msg.message?.level)) continue;
     const m = msg.message;
-    if (!m.spans?.length && m.level === 'warning') continue;
-    const primary = m.spans.find((s) => s.is_primary) ?? m.spans[0] ?? null;
+    const spans = m.spans ?? [];
+    if (spans.length === 0 && m.level === 'warning') continue;
+    const primary = spans.find((s) => s.is_primary) ?? spans[0] ?? null;
     const key = m.rendered ?? m.message;
     if (!seen.has(key)) {
       seen.set(key, {
@@ -47,6 +60,7 @@ export function diagnostics(stdout) {
         file: primary?.file_name ?? null,
         from: primary?.line_start ?? 0,
         to: primary?.line_end ?? 0,
+        spans: spansOf(m),
       });
     }
   }
@@ -54,12 +68,13 @@ export function diagnostics(stdout) {
 }
 
 export function judge(found, lines) {
-  const onChanged = (d) => {
-    const changed = d.file && lines.get(d.file);
+  const touches = (s) => {
+    const changed = s.file && lines.get(s.file);
     if (!changed) return false;
-    for (let n = d.from; n <= d.to; n += 1) if (changed.has(n)) return true;
+    for (let n = s.from; n <= s.to; n += 1) if (changed.has(n)) return true;
     return false;
   };
+  const onChanged = (d) => (d.spans ?? [d]).some(touches);
   const failing = found.filter((d) => d.level === 'error' || onChanged(d));
   const standing = found.filter((d) => !failing.includes(d));
   return { failing, standing, ok: failing.length === 0 };
@@ -67,8 +82,6 @@ export function judge(found, lines) {
 
 export function clippyChanged({ root = process.cwd(), base, head }) {
   const { pair, lines } = changedRustLines(root, base, head);
-  // No Rust line changed: no warning can be on one, and the test build reports errors.
-  if (lines.size === 0) return { base: pair.base, head: pair.head, failing: [], standing: [], ok: true, skipped: true };
   const run = spawnSync('cargo', ['clippy', '--workspace', '--all-targets', '--locked', '--message-format=json'], {
     cwd: root,
     encoding: 'utf8',
@@ -77,8 +90,8 @@ export function clippyChanged({ root = process.cwd(), base, head }) {
   });
   const found = diagnostics(run.stdout ?? '');
   const result = { base: pair.base, head: pair.head, ...judge(found, lines) };
-  if (run.status !== 0 && result.failing.length === 0) {
-    result.failing.push({ level: 'error', code: null, message: `cargo clippy exited ${run.status ?? run.signal}`, file: null, from: 0, to: 0 });
+  if (run.status !== 0) {
+    result.failing.push({ level: 'error', code: null, message: `cargo clippy exited ${run.status ?? run.signal ?? run.error?.message}`, file: null, from: 0, to: 0 });
     result.ok = false;
   }
   return result;
@@ -87,7 +100,6 @@ export function clippyChanged({ root = process.cwd(), base, head }) {
 const where = (d) => (d.file ? `${d.file}:${d.from}` : '-');
 
 export function renderText(result) {
-  if (result.skipped) return 'clippy-changed: no changed Rust lines\n';
   const lines = [`clippy-changed: ${result.failing.length} on changed lines or errors, ${result.standing.length} standing warnings elsewhere`];
   for (const d of result.standing) lines.push(`  standing: ${where(d)}: ${d.code ?? d.level}: ${d.message}`);
   for (const d of result.failing) lines.push(`${d.level}: ${where(d)}: ${d.code ?? ''} ${d.message}`.replace(/ {2,}/g, ' '));

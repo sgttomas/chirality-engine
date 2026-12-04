@@ -4,11 +4,13 @@
 // interface's store (MOD-05), and writes a compact result naming the commit
 // and each stage's pass or failure.
 //
-//   node .github/scripts/thin-path.mjs --stage all|mod05 [--root <dir>] [--output <file>]
+//   node .github/scripts/thin-path.mjs --stage all|mod05 [--rust-packages "<pkg> ..."] [--root <dir>] [--output <file>]
 //
 // `all` runs `crates/tauri/tests/thin_path.rs` and hands the data the adapter
 // carried to `packages/ui/src/thinPath.test.ts`; `mod05` runs only the
-// interface stage, on the engine's committed data, and no Rust.
+// interface stage, on the engine's committed data, and no Rust. Given the
+// packages `harness` tested, the test is built with the same package
+// selection (and so the same features), reusing that build.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,13 +21,20 @@ import { resolveCommit } from './git-diff.mjs';
 
 export const STAGES = ['mod02-engine', 'mod04-tauri', 'mod05-ui'];
 const UI_TEST = 'src/thinPath.test.ts';
+export const THIN_PATH_CRATE = 'chirality-engine-tauri';
 
 function tail(text, n = 15) {
   return text.trim().split('\n').slice(-n).join('\n');
 }
 
-function rustStages(root, dataFile) {
-  const run = spawnSync('cargo', ['test', '--locked', '-p', 'chirality-engine-tauri', '--test', 'thin_path'], {
+// The cargo arguments of the Rust stages: `packages` selected, the thin path's crate among them.
+export function rustArgs(packages = []) {
+  const selected = [...new Set([...packages, THIN_PATH_CRATE])];
+  return ['test', '--locked', ...selected.flatMap((p) => ['-p', p]), '--test', 'thin_path'];
+}
+
+function rustStages(root, dataFile, packages) {
+  const run = spawnSync('cargo', rustArgs(packages), {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, THIN_PATH_OUTPUT: dataFile },
@@ -68,7 +77,7 @@ function uiStage(root, dataFile) {
   return { ok: run.status === 0, detail: run.status === 0 ? null : tail(`${run.stdout ?? ''}\n${run.stderr ?? ''}`, 25) };
 }
 
-export function thinPath({ root = process.cwd(), stage }) {
+export function thinPath({ root = process.cwd(), stage, rustPackages = [] }) {
   const commit = resolveCommit(root, 'HEAD');
   const result = { commit, mode: stage, stages: {}, failed: null, detail: null };
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'thin-path-'));
@@ -76,7 +85,7 @@ export function thinPath({ root = process.cwd(), stage }) {
     let data = null;
     if (stage === 'all') {
       data = path.join(tmp, 'engine-data.json');
-      const rust = rustStages(root, data);
+      const rust = rustStages(root, data, rustPackages);
       Object.assign(result, { stages: rust.stages, failed: rust.failed, detail: rust.detail });
       if (rust.failed) {
         result.stages['mod05-ui'] = 'not run';
@@ -101,7 +110,7 @@ export function renderText(result) {
 function main(argv) {
   const opts = { root: process.cwd() };
   for (let i = 0; i < argv.length; i += 1) {
-    const key = { '--stage': 'stage', '--root': 'root', '--output': 'output' }[argv[i]];
+    const key = { '--stage': 'stage', '--root': 'root', '--output': 'output', '--rust-packages': 'rustPackages' }[argv[i]];
     if (key && argv[i + 1] !== undefined) {
       opts[key] = argv[i + 1];
       i += 1;
@@ -110,10 +119,11 @@ function main(argv) {
     }
   }
   if (opts.bad !== undefined || !['all', 'mod05'].includes(opts.stage)) {
-    console.error('usage: thin-path.mjs --stage all|mod05 [--root <dir>] [--output <file>]');
+    console.error('usage: thin-path.mjs --stage all|mod05 [--rust-packages "<pkg> ..."] [--root <dir>] [--output <file>]');
     process.exit(2);
   }
   opts.root = path.resolve(opts.root);
+  opts.rustPackages = (opts.rustPackages ?? '').split(/[\s,]+/).filter(Boolean);
   const result = thinPath(opts);
   if (opts.output) {
     fs.mkdirSync(path.dirname(path.resolve(opts.output)), { recursive: true });
