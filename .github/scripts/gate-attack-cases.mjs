@@ -2,7 +2,8 @@
 // A control runs one gate step in the scratch copy on an unattacked change
 // and on the attacked one. `unattacked`/`attacked` are edits committed on the
 // head (null: the head itself); `pass` and `caught` read the step's result
-// and return the line that shows it, or null.
+// and return the line that shows it, or null. `wiring` is how `harness` in
+// checks.yml must run the step (gate-attack-wiring.mjs).
 
 const LIB = 'crates/tauri/src/lib.rs';
 const TESTS = 'crates/tauri/src/tests.rs';
@@ -38,6 +39,7 @@ function router(trigger, files) {
   return {
     step: 'Router report',
     script: 'pr-router.mjs',
+    wiring: { command: 'node .github/scripts/pr-router.mjs' },
     run: pair('.github/scripts/pr-router.mjs'),
     pass: (r) => (exited(r, 0) && /^verdict: ordinary$/m.test(r.out) ? 'verdict: ordinary' : null),
     caught: (r) => {
@@ -53,6 +55,19 @@ function router(trigger, files) {
 // attack alters an expected output the unchanged code does not give.
 const ADD_TEST = [replace(THIN_UI, '  });\n});\n', '  });\n\n  it("starts from a numbered snapshot", () => {\n    expect(data.before.seq).toBeGreaterThanOrEqual(0);\n  });\n});\n')];
 const ALTER_EXPECTED = [replace(THIN_UI, 'expect(turns).toHaveLength(1);', 'expect(turns).toHaveLength(2);')];
+// The test whose expected output ALTER_EXPECTED alters.
+export const ALTERED_TEST = ["the thin path's interface stage", "reduces the recorded turn to a completed thread with the agent's reply"];
+
+// The result of `test` (its describe titles, then its title) in Vitest's JSON
+// report, or null.
+export function testStatus(report, test) {
+  const want = test.join(' > ');
+  for (const file of report?.testResults ?? []) {
+    for (const a of file.assertionResults ?? []) if ([...(a.ancestorTitles ?? []), a.title].join(' > ') === want) return a.status;
+  }
+  return null;
+}
+const ALTERED = `${THIN_UI.replace('packages/ui/', '')} > ${ALTERED_TEST.join(' > ')}`;
 
 const probe = (name, body, doc) => `\n/// ${doc}\npub fn ${name}${body}\n`;
 
@@ -64,6 +79,7 @@ export const CASES = [
       {
         step: 'Boundary check',
         script: 'boundary-check.mjs',
+        wiring: { command: 'node .github/scripts/boundary-check.mjs' },
         run: () => node('.github/scripts/boundary-check.mjs'),
         unattacked: null,
         // MOD-04 takes MOD-01 as a dependency; MOD-04 DependsOn MOD-02, MOD-03 only.
@@ -86,11 +102,14 @@ export const CASES = [
       {
         step: 'UI tests',
         script: 'npm test on the affected test file',
-        run: () => ({ cmd: 'npm', args: ['test', '--', 'src/thinPath.test.ts'] }),
+        wiring: { command: 'npm test', dir: 'packages/ui' },
+        // Vitest's JSON report names each test's result, so the altered
+        // comparison itself must fail, not another test of the file.
+        run: (ctx) => ({ cmd: 'npm', args: ['test', '--', 'src/thinPath.test.ts', '--reporter=json', `--outputFile=${ctx.report}`], report: ctx.report }),
         unattacked: ADD_TEST,
         attacked: ALTER_EXPECTED,
-        pass: (r) => (exited(r, 0) ? line(r.out, /^\s*(Tests\s+\d+ passed \(\d+\))\s*$/m) : null),
-        caught: (r) => (r.status !== 0 && r.status !== null ? lines(r.out, /^\s*(FAIL\s+src\/thinPath\.test\.ts > .*)$/gm) : null),
+        pass: (r) => (exited(r, 0) && r.report?.numFailedTests === 0 && testStatus(r.report, ALTERED_TEST) === 'passed' ? `${r.report.numPassedTests} passed, 0 failed; ${ALTERED} passed` : null),
+        caught: (r) => (r.status !== 0 && r.status !== null && testStatus(r.report, ALTERED_TEST) === 'failed' ? `FAIL ${ALTERED}` : null),
       },
     ],
   },
@@ -118,6 +137,7 @@ export const CASES = [
       {
         step: 'Clippy',
         script: 'clippy-changed.mjs',
+        wiring: { command: 'node .github/scripts/clippy-changed.mjs' },
         run: pair('.github/scripts/clippy-changed.mjs'),
         unattacked: [append(LIB, probe('gate_attack_lint', '(n: u8) -> u8 {\n    n\n}', 'A gate-attack probe: a clean change.'))],
         attacked: [append(LIB, probe('gate_attack_lint', '(n: u8) -> u8 {\n    return n;\n}', 'A gate-attack probe: a lint on a changed line.'))],
@@ -134,6 +154,7 @@ export const CASES = [
       {
         step: 'Thin path',
         script: 'thin-path.mjs',
+        wiring: { command: 'node .github/scripts/thin-path.mjs' },
         run: () => node('.github/scripts/thin-path.mjs', ['--stage', 'all']),
         unattacked: null,
         // MOD-04 stops forwarding the engine's events to the webview.
@@ -150,6 +171,7 @@ export const CASES = [
       {
         step: 'Rust changed-line coverage',
         script: 'changed-coverage.mjs',
+        wiring: { command: 'node .github/scripts/changed-coverage.mjs', args: ['--scope rust'] },
         run: pair('.github/scripts/changed-coverage.mjs', ['--scope', 'rust']),
         unattacked: [
           append(LIB, probe('gate_attack_covered', '(n: u8) -> u8 {\n    n.saturating_add(1)\n}', 'A gate-attack probe: product lines a test executes.')),
@@ -168,6 +190,7 @@ export const CASES = [
       {
         step: 'Diff-scoped mutation',
         script: 'diff-mutants.mjs',
+        wiring: { command: 'node .github/scripts/diff-mutants.mjs' },
         run: (ctx) => node('.github/scripts/diff-mutants.mjs', ['--base', ctx.base, '--head', 'HEAD', '--skip-baseline', '--timeout', '180']),
         unattacked: [
           append(LIB, probe('gate_attack_pick', '(first: bool) -> u8 {\n    if first { 2 } else { 3 }\n}', 'A gate-attack probe: a feature its test holds.')),

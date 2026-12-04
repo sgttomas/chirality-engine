@@ -259,14 +259,32 @@ jobs:
         if: steps.route.outputs.gate_scripts == 'true'
         run: node --test .github/scripts/gate-attacks.test.mjs
 
-      # Warrant: DEL-01-03 AC-001 AC-003 — the interface install and Rust components the suite's cases run on, where this route has none.
+      # Warrant: DEL-01-03 AC-001 AC-003 — the Cargo registry main's build cached, for the suite's offline builds, where this route restored none.
+      - name: Gate attack Cargo cache
+        if: steps.gate-attacks.outputs.run == 'true' && steps.route.outputs.rust != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-
+            ${{ runner.os }}-cargo-gate-
+
+      # Warrant: DEL-01-03 AC-001 AC-003 — the interface install, Rust components and locked Cargo dependencies the suite's cases run on offline, where this route has none.
       - name: Gate attack setup
         if: steps.gate-attacks.outputs.run == 'true'
         shell: bash
+        env:
+          ROUTE_RUST: ${{ steps.route.outputs.rust }}
         run: |
           set -euo pipefail
           if [ ! -x packages/ui/node_modules/.bin/vitest ]; then (cd packages/ui && npm ci --no-audit --no-fund); fi
           rustup component add clippy llvm-tools-preview
+          if [ "$ROUTE_RUST" != "true" ]; then cargo fetch --locked; fi
 
       # Warrant: DEL-01-03 AC-001 AC-003 — cargo-llvm-cov 0.9.3, pinned, for the coverage case, where this route installed none.
       - name: Gate attack coverage tool

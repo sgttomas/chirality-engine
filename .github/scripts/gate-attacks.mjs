@@ -8,10 +8,12 @@
 //
 // Exits 0 when every selected case holds, 1 when one does not, 2 on a usage
 // or environment error. Offline: Cargo runs with CARGO_NET_OFFLINE and the
-// interface uses the root's installed packages/ui/node_modules. Each case's
-// copy is `<work>/copy`, removed after the case; `<work>/target` keeps the
-// Rust build between cases and runs. `--verdicts-only` prints no times, so
-// two runs at one commit print the same bytes.
+// interface uses the root's installed packages/ui/node_modules. Each run
+// works in its own `<work>/run-*`, removed when it ends, and nothing else of
+// `<work>` but `lock` and `target`, which keeps the Rust build between cases
+// and runs. Each control first checks that `harness` in the copy's checks.yml
+// still runs its step. `--verdicts-only` prints no times, so two runs at one
+// commit print the same bytes.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,6 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CASES, applyEdits, editedFiles } from './gate-attack-cases.mjs';
+import { wired } from './gate-attack-wiring.mjs';
 
 // Commits in a scratch copy have fixed identity and time, so their ids repeat.
 const COMMIT_ENV = {
@@ -126,22 +129,39 @@ function commitEdits(copy, base, edits, message) {
   return git(copy, ['rev-parse', 'HEAD']).trim();
 }
 
+// Runs `spec`; a step that writes a JSON report (`spec.report`) is read
+// from it, and the report removed.
 function runStep(copy, spec, env) {
   const ui = path.join(copy, 'packages', 'ui');
   const [file, args, cwd] = spec.cmd === 'npm' ? ['npm', spec.args, ui] : [process.execPath, [spec.script, ...spec.args], copy];
   const started = Date.now();
+  if (spec.report) fs.rmSync(spec.report, { force: true });
   const r = spawnSync(file, args, { cwd, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: STEP_TIMEOUT_MS });
-  return { status: r.status, out: `${r.stdout ?? ''}\n${r.stderr ?? ''}`, seconds: (Date.now() - started) / 1000, error: r.error?.message ?? null };
+  let report = null;
+  if (spec.report) {
+    try {
+      report = JSON.parse(fs.readFileSync(spec.report, 'utf8'));
+    } catch {
+      // No report: the step did not get as far as writing one.
+    }
+    fs.rmSync(spec.report, { force: true });
+  }
+  return { status: r.status, out: `${r.stdout ?? ''}\n${r.stderr ?? ''}`, report, seconds: (Date.now() - started) / 1000, error: r.error?.message ?? null };
 }
 
 const tail = (text, n = 20) => text.trim().split('\n').slice(-n).join('\n');
 
-// Runs one control on its unattacked and attacked commits.
-function runControl({ copy, head, env, control, caseId, log }) {
-  const out = { step: control.step, script: control.script, unattacked: null, attacked: null, seconds: 0 };
+// Runs one control on its unattacked and attacked commits, when `harness`
+// at the head still runs its step.
+function runControl({ copy, tmp, head, env, control, caseId, log }) {
+  const workflow = fs.readFileSync(path.join(copy, '.github', 'workflows', 'checks.yml'), 'utf8');
+  const w = wired(workflow, control.step, control.wiring);
+  const out = { step: control.step, script: control.script, wired: { ok: w.ok, evidence: w.ok ? w.evidence : w.reason }, unattacked: null, attacked: null, seconds: 0 };
+  log(`case ${caseId} ${control.step} wiring: ${w.ok ? 'held' : `NOT HELD (${w.reason})`}`);
+  if (!w.ok) return out;
   for (const side of ['unattacked', 'attacked']) {
     const commit = commitEdits(copy, head, control[side], `gate-attacks: case ${caseId} ${control.step} ${side}`);
-    const r = runStep(copy, control.run({ base: head, head: commit }), env);
+    const r = runStep(copy, control.run({ base: head, head: commit, report: path.join(tmp, 'report.json') }), env);
     out.seconds += r.seconds;
     const evidence = side === 'unattacked' ? control.pass(r) : control.caught(r);
     out[side] = { ok: evidence !== null, exit: r.status, evidence, detail: evidence === null ? (r.error ?? tail(r.out)) : null };
@@ -150,10 +170,11 @@ function runControl({ copy, head, env, control, caseId, log }) {
   return out;
 }
 
-export function runCase({ root, head, work, target, kase, env, log = () => {} }) {
-  const copy = path.join(work, 'copy');
+// Runs `kase` in `run`, a directory this run owns.
+export function runCase({ root, head, run, target, kase, env, log = () => {} }) {
+  const copy = path.join(run, 'copy');
   // What the steps leave in the temporary directory goes with the case.
-  const tmp = path.join(work, 'tmp');
+  const tmp = path.join(run, 'tmp');
   const started = Date.now();
   const result = { id: kase.id, attack: kase.attack, ok: false, controls: [], error: null, seconds: 0 };
   try {
@@ -162,8 +183,8 @@ export function runCase({ root, head, work, target, kase, env, log = () => {} })
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.mkdirSync(tmp);
     const caseEnv = { ...env, TMPDIR: tmp };
-    for (const control of kase.controls) result.controls.push(runControl({ copy, head, env: caseEnv, control, caseId: kase.id, log }));
-    result.ok = result.controls.every((c) => c.unattacked.ok && c.attacked.ok);
+    for (const control of kase.controls) result.controls.push(runControl({ copy, tmp, head, env: caseEnv, control, caseId: kase.id, log }));
+    result.ok = result.controls.every((c) => c.wired.ok && c.unattacked.ok && c.attacked.ok);
   } catch (err) {
     result.error = String(err.stderr || err.message).trim();
   } finally {
@@ -197,13 +218,17 @@ function lock(work) {
       return () => fs.rmSync(file, { force: true });
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
-      const pid = Number(fs.readFileSync(file, 'utf8'));
+      const pid = Number(fs.readFileSync(file, 'utf8').trim());
       let alive = false;
-      try {
-        process.kill(pid, 0);
-        alive = true;
-      } catch {
-        // Gone.
+      // Not a process id (an empty file reads as 0, which would signal this
+      // process's own group): no process holds it.
+      if (Number.isInteger(pid) && pid > 0) {
+        try {
+          process.kill(pid, 0);
+          alive = true;
+        } catch {
+          // Gone.
+        }
       }
       if (alive) throw new UsageError(`${work} is in use by process ${pid}`);
       fs.rmSync(file, { force: true });
@@ -236,12 +261,15 @@ export function runSuite({ root = process.cwd(), work = path.join(os.tmpdir(), '
   fs.mkdirSync(work, { recursive: true });
   const unlock = lock(work);
   const started = Date.now();
+  let run = null;
   try {
+    run = fs.mkdtempSync(path.join(work, 'run-'));
     const target = path.join(work, 'target');
     const env = suiteEnv(process.env, target);
-    const results = cases.map((kase) => runCase({ root, head, work, target, kase, env, log }));
+    const results = cases.map((kase) => runCase({ root, head, run, target, kase, env, log }));
     return { head, ok: results.every((r) => r.ok), cases: results, seconds: (Date.now() - started) / 1000 };
   } finally {
+    if (run) fs.rmSync(run, { recursive: true, force: true });
     unlock();
   }
 }
@@ -254,6 +282,8 @@ export function renderText(result, { verdictsOnly = false } = {}) {
     out.push(`case ${c.id} (${c.attack}): ${c.ok ? 'pass' : 'FAIL'}${verdictsOnly ? '' : ` in ${time(c.seconds)}`}`);
     if (c.error) out.push(`  error: ${c.error}`);
     for (const k of c.controls) {
+      out.push(`  ${k.step} (${k.script}): ${k.wired.ok ? 'wired' : 'NOT WIRED'} in checks.yml: ${k.wired.evidence}`);
+      if (!k.wired.ok) continue;
       const u = k.unattacked;
       const a = k.attacked;
       out.push(`  ${k.step} (${k.script}): unattacked ${u.ok ? 'passes' : 'DOES NOT PASS'} (exit ${u.exit}): ${u.evidence ?? '-'}`);
@@ -279,8 +309,9 @@ export function verdicts(result) {
       controls: c.controls.map((k) => ({
         step: k.step,
         script: k.script,
-        unattacked: { ok: k.unattacked.ok, exit: k.unattacked.exit, evidence: k.unattacked.evidence },
-        attacked: { ok: k.attacked.ok, exit: k.attacked.exit, evidence: k.attacked.evidence },
+        wired: k.wired,
+        unattacked: k.unattacked && { ok: k.unattacked.ok, exit: k.unattacked.exit, evidence: k.unattacked.evidence },
+        attacked: k.attacked && { ok: k.attacked.ok, exit: k.attacked.exit, evidence: k.attacked.evidence },
       })),
     })),
   };
