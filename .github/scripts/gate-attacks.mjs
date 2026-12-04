@@ -29,10 +29,8 @@ const COMMIT_ENV = {
   GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
   GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
 };
-// Source files a case leaves as at the head are dated here, before any build
-// in `<work>/target`, so Cargo reuses it; edited files keep the copy's time.
-const UNEDITED_TIME = new Date('2000-01-01T00:00:00Z');
-const STAMP = '.gate-attacks-head';
+// `<work>/target` records the head its build is of and when that build began.
+const STAMP = '.gate-attacks-head.json';
 const STEP_TIMEOUT_MS = 25 * 60 * 1000;
 // Set by `harness` (cargo llvm-cov show-env) or a developer's shell; each
 // would change what the gate's own steps build or measure.
@@ -78,29 +76,33 @@ function inside(child, parent) {
 }
 
 // A fresh copy of `head` at `copy`: a clone sharing the root's objects, so the
-// root's repository is only read. Unedited files are dated before the kept
-// build once that build is of this head.
+// root's repository is only read. Files no case edits are dated to when the
+// kept build of this head began, so Cargo reuses what it built from them and
+// rebuilds what it built for another head; edited files keep the copy's time.
 export function makeCopy({ root, head, copy, target, edited }) {
   fs.rmSync(copy, { recursive: true, force: true });
   git(path.dirname(copy), ['clone', '--quiet', '--shared', '--no-checkout', root, copy]);
   git(copy, ['checkout', '--quiet', '--detach', head]);
   const stampFile = path.join(target, STAMP);
-  let stamped = null;
+  let stamp = null;
   try {
-    stamped = fs.readFileSync(stampFile, 'utf8').trim();
+    stamp = JSON.parse(fs.readFileSync(stampFile, 'utf8'));
   } catch {
     // No build kept yet.
   }
-  if (stamped === head) {
-    const skip = new Set(edited);
-    for (const file of git(copy, ['ls-files', '-z']).split('\0').filter(Boolean)) {
-      if (skip.has(file)) continue;
-      const abs = path.join(copy, file);
-      if (fs.lstatSync(abs, { throwIfNoEntry: false })?.isFile()) fs.utimesSync(abs, UNEDITED_TIME, UNEDITED_TIME);
-    }
-  } else {
+  if (stamp?.head !== head || !Number.isInteger(stamp.since) || stamp.since * 1000 > Date.now()) {
+    // After every build kept so far began, and before any of this head's.
+    stamp = { head, since: Math.floor(Date.now() / 1000) + 1 };
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, stamp.since * 1000 - Date.now() + 10));
     fs.mkdirSync(target, { recursive: true });
-    fs.writeFileSync(stampFile, `${head}\n`);
+    fs.writeFileSync(stampFile, `${JSON.stringify(stamp)}\n`);
+  }
+  const since = new Date(stamp.since * 1000);
+  const skip = new Set(edited);
+  for (const file of git(copy, ['ls-files', '-z']).split('\0').filter(Boolean)) {
+    if (skip.has(file)) continue;
+    const abs = path.join(copy, file);
+    if (fs.lstatSync(abs, { throwIfNoEntry: false })?.isFile()) fs.utimesSync(abs, since, since);
   }
 }
 
