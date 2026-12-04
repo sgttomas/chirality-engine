@@ -86,6 +86,33 @@ impl Drop for Starting {
     }
 }
 
+/// An open session counted until its process ends or this is dropped, whichever is first.
+pub(crate) struct Counted {
+    running: Arc<Mutex<Option<Running>>>,
+    watch: tokio::task::JoinHandle<()>,
+}
+
+impl Counted {
+    pub fn until(running: Running, exited: impl Future<Output = ()> + Send + 'static) -> Counted {
+        let running = Arc::new(Mutex::new(Some(running)));
+        let watch = tokio::spawn({
+            let running = running.clone();
+            async move {
+                exited.await;
+                running.lock().unwrap().take();
+            }
+        });
+        Counted { running, watch }
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.watch.abort();
+        self.running.lock().unwrap().take();
+    }
+}
+
 /// An open session, counted until dropped.
 pub(crate) struct Running {
     runtimes: Arc<Runtimes>,

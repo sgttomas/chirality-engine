@@ -230,7 +230,23 @@ async fn the_child_inherits_the_lease_and_holds_it_until_it_exits() {
     assert!(matches!(probe.try_lock(), Err(std::fs::TryLockError::WouldBlock)), "still leased by the child");
     child.start_kill().unwrap();
     child.wait().await.unwrap();
+    // A process another test is starting can hold a copy for the instant between its fork and exec.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while matches!(probe.try_lock(), Err(std::fs::TryLockError::WouldBlock)) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     probe.try_lock().expect("free once the child has exited");
+}
+
+/// Windows launches only a final path naming an `.exe`: anything else is
+/// completed or interpreted by process creation, so it is not the anchored file.
+#[test]
+fn only_an_exe_is_launched_on_windows() {
+    assert!(names_an_exe(Path::new(r"\\?\Volume{0}\tools\codex.EXE")));
+    assert!(names_an_exe(Path::new("claude.exe")));
+    for other in ["codex", "run.bat", "run.cmd", "tool.exe.txt", ".exe"] {
+        assert!(!names_an_exe(Path::new(other)), "{other}");
+    }
 }
 
 #[test]

@@ -76,7 +76,7 @@ fn installs(root: &std::path::Path) -> Arc<Installs> {
 }
 
 fn overridden(root: &std::path::Path, antigravity: Option<std::path::PathBuf>, claude_code: Option<std::path::PathBuf>) -> Arc<Installs> {
-    Arc::new(Installs::new(&crate::testkit::harness::harnesses(root, None, antigravity, claude_code)))
+    Installs::alone(&crate::testkit::harness::harnesses(root, None, antigravity, claude_code))
 }
 
 fn message() -> Message {

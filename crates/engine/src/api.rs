@@ -46,18 +46,18 @@ pub use harness::*;
 mod app_tools;
 pub use app_tools::*;
 
-/// Everything an interface shows, at one moment.
+/// Everything an interface shows, at one moment: every harness, in
+/// [`Harness`] order, and the rest. `seq` is the [`Numbered::seq`] of the
+/// last event it includes (0 before any).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Snapshot {
-    /// Every harness, in [`Harness`] order.
     pub harnesses: Vec<HarnessState>,
     pub account: Account,
     pub models: Vec<Model>,
     pub projects: Vec<Project>,
     pub threads: Vec<ThreadSummary>,
     pub pending: Vec<PendingRequest>,
-    /// The [`Numbered::seq`] of the last event it includes (0 before any).
     #[ts(type = "number")]
     pub seq: u64,
 }

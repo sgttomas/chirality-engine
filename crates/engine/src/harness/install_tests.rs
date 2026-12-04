@@ -51,32 +51,39 @@ fn this_platform_is_a_supported_target_and_the_shared_folder_is_the_users() {
     assert_eq!(relative("bin/../../codex"), None);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub(crate) mod managed {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     pub fn script(path: &Path, body: &str) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testkit::script_exe::script_exe(path, body);
     }
 
-    fn sha(path: &Path) -> String {
+    pub fn sha(path: &Path) -> String {
         use sha2::Digest;
         hex(&sha2::Sha256::digest(std::fs::read(path).unwrap()))
     }
 
-    /// A managed version of `harness` in `<dir>/<harness>/<version>/`, active, with `previous` named.
+    /// A managed version of `harness` in `<dir>/<harness>/<version>/`, active, with `previous` named;
+    /// Codex's with its `.verified.json`.
     pub fn install(dir: &Path, harness: Harness, version: &str, prints: &str, previous: Option<&str>) -> PathBuf {
         let folder = dir.join(folder_name(harness));
         let exe = folder.join(version).join("bin/tool");
-        script(&exe, &format!("echo '{prints}'"));
+        script(&exe, &format!("test \"$1\" = --version && {{ echo '{prints}'; exit 0; }}\ntouch '{}'", folder.join(version).join("started").display()));
         std::fs::write(folder.join(version).join(".in-use"), b"").unwrap();
         let entry = |v: &str| Entry { version: v.into(), executable: "bin/tool".into(), sha256: sha(&exe) };
         let file = ActiveFile { active: entry(version), previous: previous.map(entry) };
         std::fs::write(folder.join("active.json"), serde_json::to_vec(&file).unwrap()).unwrap();
+        if harness == Harness::Codex {
+            verified(&folder.join(version), &["bin/tool"]);
+        }
         exe
+    }
+
+    /// Writes `.verified.json` listing `files` with their digests now.
+    pub fn verified(version: &Path, files: &[&str]) {
+        let files = files.iter().map(|f| VerifiedFile { path: (*f).into(), sha256: sha(&version.join(f)) }).collect();
+        std::fs::write(version.join(".verified.json"), serde_json::to_vec(&Verified { files }).unwrap()).unwrap();
     }
 
     pub fn config(dir: &Path) -> HarnessesConfig {
@@ -87,11 +94,13 @@ pub(crate) mod managed {
     async fn the_active_version_is_verified_probed_and_offered_with_its_rollback() {
         let dir = Scratch::new();
         let exe = install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332 (Claude Code)", Some("2.1.300"));
-        let installs = Installs::new(&config(&dir.0));
+        let installs = Installs::alone(&config(&dir.0));
         assert!(installs.managed(Harness::ClaudeCode));
         let ready = InstallState::Ready { version: "2.1.332".into(), path: exe, update_available: None, rollback_version: Some("2.1.300".into()) };
+        assert_eq!(installs.quick(Harness::ClaudeCode), None, "it has to be checked");
         assert_eq!(installs.inspect(Harness::ClaudeCode).await, ready);
-        assert_eq!(installs.inspect(Harness::Antigravity).await, InstallState::NotInstalled, "no active.json");
+        assert_eq!(installs.quick(Harness::Antigravity), Some(InstallState::NotInstalled), "no active.json, known at once");
+        assert_eq!(installs.inspect(Harness::Antigravity).await, InstallState::NotInstalled);
     }
 
     #[tokio::test]
@@ -100,7 +109,7 @@ pub(crate) mod managed {
         let marker = dir.0.join("ran");
         let exe = install(&dir.0, Harness::Antigravity, "1.5.23", "1.5.23", None);
         std::fs::write(&exe, format!("#!/bin/sh\ntouch '{}'\necho 1.5.23\n", marker.display())).unwrap();
-        let installs = Installs::new(&config(&dir.0));
+        let installs = Installs::alone(&config(&dir.0));
         let InstallState::Failed { message } = installs.inspect(Harness::Antigravity).await else { panic!("not failed") };
         assert!(message.contains("does not match"), "{message}");
         assert!(!marker.exists(), "nothing ran");
@@ -110,24 +119,42 @@ pub(crate) mod managed {
     async fn codex_below_its_minimum_is_incompatible() {
         let dir = Scratch::new();
         let exe = install(&dir.0, Harness::Codex, "0.170.0", "codex-cli 0.170.0", None);
-        let state = Installs::new(&config(&dir.0)).inspect(Harness::Codex).await;
+        let state = Installs::alone(&config(&dir.0)).inspect(Harness::Codex).await;
         assert_eq!(state, InstallState::Incompatible { version: "0.170.0".into(), minimum: "0.171.0".into(), path: exe, update_available: None, rollback_version: None });
     }
 
+    /// Codex's `.verified.json` is required and covers its executable and every helper put on its `PATH`.
     #[tokio::test]
-    async fn a_codex_file_that_differs_from_its_verified_list_is_failed() {
+    async fn codex_is_ready_only_with_a_verified_list_covering_every_file() {
         let dir = Scratch::new();
         install(&dir.0, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
         let version = dir.0.join("codex/0.171.0");
         std::fs::create_dir_all(version.join("codex-path")).unwrap();
         std::fs::write(version.join("codex-path/rg"), b"rg").unwrap();
-        let list = Verified { files: vec![VerifiedFile { path: "codex-path/rg".into(), sha256: hex(&[0u8; 32]) }] };
+        let failed = |expected: &'static str| {
+            let dir = dir.0.clone();
+            async move {
+                let state = Installs::alone(&config(&dir)).inspect(Harness::Codex).await;
+                let InstallState::Failed { message } = &state else { panic!("not failed: {state:?}") };
+                assert!(message.contains(expected), "{message}");
+            }
+        };
+        std::fs::remove_file(version.join(".verified.json")).unwrap();
+        failed("file list is missing").await;
+        std::fs::write(version.join(".verified.json"), br#"{"files":[]}"#).unwrap();
+        failed("does not cover its executable").await;
+        verified(&version, &["bin/tool"]);
+        failed("codex-path/rg is not in its file list").await;
+        let list = Verified { files: vec![VerifiedFile { path: "bin/tool".into(), sha256: sha(&version.join("bin/tool")) }, VerifiedFile { path: "codex-path/rg".into(), sha256: hex(&[0u8; 32]) }] };
         std::fs::write(version.join(".verified.json"), serde_json::to_vec(&list).unwrap()).unwrap();
-        let InstallState::Failed { message } = Installs::new(&config(&dir.0)).inspect(Harness::Codex).await else { panic!("not failed") };
-        assert!(message.contains("codex-path/rg"), "{message}");
-        let list = Verified { files: vec![VerifiedFile { path: "codex-path/rg".into(), sha256: sha(&version.join("codex-path/rg")) }] };
-        std::fs::write(version.join(".verified.json"), serde_json::to_vec(&list).unwrap()).unwrap();
-        assert!(matches!(Installs::new(&config(&dir.0)).inspect(Harness::Codex).await, InstallState::Ready { .. }));
+        failed("codex-path/rg").await;
+        verified(&version, &["bin/tool", "codex-path/rg"]);
+        assert!(matches!(Installs::alone(&config(&dir.0)).inspect(Harness::Codex).await, InstallState::Ready { .. }));
+        std::fs::write(version.join("codex-path/rg"), b"changed").unwrap();
+        failed("codex-path/rg").await;
+        verified(&version, &["bin/tool", "codex-path/rg"]);
+        std::fs::write(version.join("codex-path/extra"), b"extra").unwrap();
+        failed("codex-path/extra is not in its file list").await;
     }
 
     #[tokio::test]
@@ -138,29 +165,46 @@ pub(crate) mod managed {
         let mut harnesses = config(&dir.0);
         harnesses.claude_code.path_override = Some(exe.clone());
         harnesses.antigravity.path_override = Some(dir.0.join("missing-agy"));
-        let installs = Installs::new(&harnesses);
+        let installs = Installs::alone(&harnesses);
         assert!(!installs.managed(Harness::ClaudeCode));
         assert!(installs.managed(Harness::Codex));
         assert_eq!(installs.inspect(Harness::ClaudeCode).await, InstallState::Ready { version: "2.1.336".into(), path: exe, update_available: None, rollback_version: None });
         let InstallState::Failed { message } = installs.inspect(Harness::Antigravity).await else { panic!("not failed") };
         assert!(message.contains("cannot be used"), "{message}");
+        assert_eq!(installs.quick(Harness::Antigravity), Some(InstallState::Failed { message }), "known at once, in the same words");
         let silent = dir.0.join("own/silent");
         script(&silent, "exit 0");
         harnesses.codex.path_override = Some(silent);
-        let InstallState::Failed { message } = Installs::new(&harnesses).inspect(Harness::Codex).await else { panic!("not failed") };
+        let InstallState::Failed { message } = Installs::alone(&harnesses).inspect(Harness::Codex).await else { panic!("not failed") };
         assert!(message.contains("did not report its version"), "{message}");
     }
 
     #[test]
-    fn a_launch_holds_the_versions_lease_until_it_is_dropped() {
+    fn a_harness_folder_whose_lock_cannot_be_taken_is_failed_not_missing() {
         let dir = Scratch::new();
         install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332", None);
-        let installs = Installs::new(&config(&dir.0));
-        let launch = installs.launch(Harness::ClaudeCode).unwrap();
+        std::fs::create_dir_all(dir.0.join("claude-code/.lock")).unwrap();
+        let InstallState::Failed { message } = Installs::alone(&config(&dir.0)).resolve(Harness::ClaudeCode).err().unwrap() else { panic!("not failed") };
+        assert!(message.contains("cannot be read"), "{message}");
+        let none = HarnessesConfig { managed_dir: Some(dir.0.join("nothing-here")), ..HarnessesConfig::default() };
+        assert!(matches!(Installs::alone(&none).resolve(Harness::ClaudeCode), Err(InstallState::NotInstalled)));
+    }
+
+    #[tokio::test]
+    async fn a_launch_holds_the_versions_lease_until_it_is_dropped() {
+        let dir = Scratch::new();
+        install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332", None);
+        let installs = Installs::alone(&config(&dir.0));
+        let launch = installs.launch(Harness::ClaudeCode).await.unwrap();
         assert!(launch.managed());
         let in_use = File::open(dir.0.join("claude-code/2.1.332/.in-use")).unwrap();
         assert!(in_use.try_lock().is_err(), "leased");
         drop(launch);
+        // A process another test is starting can hold a copy for the instant between its fork and exec.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while matches!(in_use.try_lock(), Err(std::fs::TryLockError::WouldBlock)) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         in_use.try_lock().expect("free once the launch is gone");
     }
 }

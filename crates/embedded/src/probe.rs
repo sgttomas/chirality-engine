@@ -76,8 +76,8 @@ pub struct SpawnSpec<'a> {
     pub stdin: Pipe,
     pub stdout: Pipe,
     pub stderr: Pipe,
-    /// Inherited by the child: on Unix the descriptor, without `CLOEXEC` in the
-    /// child only; on Windows an inheritable copy of the handle.
+    /// Held by the child: on Unix the descriptor, without `CLOEXEC` in the
+    /// child only; on Windows a copy of the handle placed in that child alone.
     pub lease: Option<&'a File>,
 }
 
@@ -375,7 +375,7 @@ mod platform {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
     use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, FILE_SHARE_READ, GetFinalPathNameByHandleW, VOLUME_NAME_GUID};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -406,26 +406,43 @@ mod platform {
         }
     }
 
+    /// The final path, only when it names an `.exe`: Rust's process creation
+    /// completes a name without one and runs a batch file through `cmd.exe`,
+    /// either of which would run something other than the anchored file.
     pub fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
+        if !names_an_exe(&anchor.final_path) {
+            return Err(AnchorError::Unsupported);
+        }
         Ok(anchor.final_path.clone())
     }
 
+    /// Nothing is made inheritable: once the child exists, a copy of the lease
+    /// handle is placed in it, so no other child created meanwhile can take one.
     pub fn spawn(mut command: Command, lease: Option<&File>) -> Result<Child, AnchorError> {
-        // An inheritable copy, closed in this process once the child has it.
-        let _inherited = match lease {
-            Some(lease) => {
-                let mut copy: HANDLE = std::ptr::null_mut();
-                let me = unsafe { GetCurrentProcess() };
-                let ok = unsafe { DuplicateHandle(me, lease.as_raw_handle() as HANDLE, me, &mut copy, 0, 1, DUPLICATE_SAME_ACCESS) };
-                if ok == 0 {
-                    return Err(AnchorError::Spawn(std::io::Error::last_os_error().kind()));
+        let mut child = command.spawn().map_err(|e| AnchorError::Spawn(e.kind()))?;
+        if let Some(lease) = lease {
+            let process = child.raw_handle().ok_or(AnchorError::Spawn(std::io::ErrorKind::Other))? as HANDLE;
+            let mut copy: HANDLE = std::ptr::null_mut();
+            let me = unsafe { GetCurrentProcess() };
+            let ok = unsafe { DuplicateHandle(me, lease.as_raw_handle() as HANDLE, process, &mut copy, 0, 0, DUPLICATE_SAME_ACCESS) };
+            if ok == 0 {
+                let kind = std::io::Error::last_os_error().kind();
+                // A child that has already ended holds nothing; one still running without its lease is ended.
+                if !matches!(child.try_wait(), Ok(Some(_))) {
+                    let _ = child.start_kill();
+                    return Err(AnchorError::Spawn(kind));
                 }
-                Some(unsafe { OwnedHandle::from_raw_handle(copy as _) })
             }
-            None => None,
-        };
-        command.spawn().map_err(|e| AnchorError::Spawn(e.kind()))
+        }
+        Ok(child)
     }
+}
+
+/// The path ends in `.exe`, in any case.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn names_an_exe(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe")
 }
 
 #[cfg(test)]

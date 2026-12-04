@@ -3,4 +3,4 @@
 /**
  * The usable installation only.
  */
-export type InstallState = { "state": "notInstalled" } | { "state": "ready", version: string, path: string, updateAvailable: string | null, rollbackVersion: string | null, } | { "state": "incompatible", version: string, minimum: string, path: string, updateAvailable: string | null, rollbackVersion: string | null, } | { "state": "failed", message: string, };
+export type InstallState = { "state": "checking" } | { "state": "notInstalled" } | { "state": "ready", version: string, path: string, updateAvailable: string | null, rollbackVersion: string | null, } | { "state": "incompatible", version: string, minimum: string, path: string, updateAvailable: string | null, rollbackVersion: string | null, } | { "state": "failed", message: string, };

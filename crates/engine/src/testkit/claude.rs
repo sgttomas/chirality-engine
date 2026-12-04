@@ -42,6 +42,8 @@ async fn live_claude_workflow() {
         assert!(library().is_none());
         let read = std::fs::read_to_string(root.join("engine.json"))
             .unwrap()
+            .replace(binary.canonicalize().unwrap().to_str().unwrap(), "/work/claude")
+            .replace(binary.to_str().unwrap(), "/work/claude")
             .replace(root.to_str().unwrap(), "/scratch/claude");
         let destination = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ui/src/testing/engine-data/claudeCode.json");
         std::fs::write(destination, read + "\n").unwrap();

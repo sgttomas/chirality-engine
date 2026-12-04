@@ -7,14 +7,8 @@ import type { Project } from "./Project";
 import type { ThreadSummary } from "./ThreadSummary";
 
 /**
- * Everything an interface shows, at one moment.
+ * Everything an interface shows, at one moment: every harness, in
+ * [`Harness`] order, and the rest. `seq` is the [`Numbered::seq`] of the
+ * last event it includes (0 before any).
  */
-export type Snapshot = { 
-/**
- * Every harness, in [`Harness`] order.
- */
-harnesses: Array<HarnessState>, account: Account, models: Array<Model>, projects: Array<Project>, threads: Array<ThreadSummary>, pending: Array<PendingRequest>, 
-/**
- * The [`Numbered::seq`] of the last event it includes (0 before any).
- */
-seq: number, };
+export type Snapshot = { harnesses: Array<HarnessState>, account: Account, models: Array<Model>, projects: Array<Project>, threads: Array<ThreadSummary>, pending: Array<PendingRequest>, seq: number, };

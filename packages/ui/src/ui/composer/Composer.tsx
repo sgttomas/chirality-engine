@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { Attachment, Harness, ThreadSummary, TurnSettings, Workflow } from "../../engine/types";
-import { defaultHarness, harnessNames, harnessProblem, harnessState, readyHarnesses, rememberHarness, supports } from "../../state/harness";
+import { defaultHarness, harnessNames, harnessState, installProblem, readyHarnesses, rememberHarness, runtimeProblem, supports } from "../../state/harness";
 import { draftKey, emptyDraft, type Draft } from "../../state/drafts";
 import { isRunning, nameOf, pendingFor, shortPath } from "../../state/selectors";
 import { remember, remembered, resolveSettings } from "../../state/settings";
@@ -79,18 +79,22 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const snapshot = useStore((s) => s.model!.snapshot);
   const edit = (change: Partial<Draft> | ((d: Draft) => Partial<Draft>)) => store.editDraft(key, change);
 
-  const nativeOptions = useHarnessOptions(project, thread, harness, running);
+  // An installation that cannot run says why, in place of its controls, and its settings are not asked for.
+  // A native runtime's failed start keeps the controls, whose Retry asks again; Codex's says why.
+  const state = harnessState(snapshot, harness);
+  const unavailable = installProblem(state);
+  const checking = state?.install.state === "checking";
+  const nativeOptions = useHarnessOptions(project, thread, harness, running || !!unavailable || checking);
   const steer = supports(snapshot, harness, "steer");
   const canAttach = supports(snapshot, harness, "attach");
   const canMention = supports(snapshot, harness, "mention");
-  // A harness that cannot run says why, in place of its controls; Codex asks for a sign-in when signed out.
-  const problem = harnessProblem(harnessState(snapshot, harness));
+  const problem = unavailable ?? (native ? null : runtimeProblem(state));
   const needsSignIn = !native && !problem && (snapshot.account.state === "signedOut" || snapshot.account.state === "signingIn");
   const [wanted, setSettings] = useState(() => summary?.settings ?? remembered());
   const settings = resolveSettings(models, wanted);
   const canSend = native
-    ? !problem && supports(snapshot, harness, "send") && (!running || steer) && nativeOptions.menu.state === "ready" && (canAttach || !attachments.length) && (canMention || !mentioned.length)
-    : !problem && !needsSignIn;
+    ? !problem && !checking && supports(snapshot, harness, "send") && (!running || steer) && nativeOptions.menu.state === "ready" && (canAttach || !attachments.length) && (canMention || !mentioned.length)
+    : !problem && !checking && !needsSignIn;
   // The mention being typed, kept in a ref too so a caret move heard before the next render sees it.
   const [mention, setMentionState] = useState<Mention | null>(null);
   const open = useRef<Mention | null>(null);
@@ -277,6 +281,7 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
           </button>}
           <WorkflowPicker workflows={workflows} picked={workflow} onPick={(w) => select(w, keep)} onOpen={() => void store.refreshWorkflows(project)} />
           {problem ? <span role="alert">{problem}</span>
+            : checking ? <span className="faint" role="status">Checking…</span>
             : native ? !running && <HarnessControls {...nativeOptions} />
             : needsSignIn ? <SignIn />
             : <Controls models={models} settings={settings} onChange={choose} />}

@@ -6,19 +6,10 @@ import type { HarnessRuntime } from "./HarnessRuntime";
 import type { InstallState } from "./InstallState";
 
 /**
- * One harness: its usable installation, an install or update in flight, and its runtime.
+ * One harness: its usable installation, an install or update in flight, and
+ * its runtime. `managed`: the engine installs, updates and rolls it back (no
+ * `path_override`, installs allowed, a supported platform).
+ * `running_version`: Codex's, the version its `app-server` runs.
+ * `pending_restart`: Codex's installed version differs from the running one.
  */
-export type HarnessState = { harness: Harness, 
-/**
- * The engine installs, updates and rolls it back (no `path_override`,
- * installs allowed, a supported platform).
- */
-managed: boolean, install: InstallState, operation: HarnessOperation | null, runtime: HarnessRuntime, 
-/**
- * Codex: the version its `app-server` runs.
- */
-runningVersion: string | null, 
-/**
- * Codex: the installed version differs from the running one.
- */
-pendingRestart: boolean, capabilities: Array<HarnessAction>, };
+export type HarnessState = { harness: Harness, managed: boolean, install: InstallState, operation: HarnessOperation | null, runtime: HarnessRuntime, runningVersion: string | null, pendingRestart: boolean, capabilities: Array<HarnessAction>, };

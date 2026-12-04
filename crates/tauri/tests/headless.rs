@@ -7,6 +7,9 @@
 //! the run (a folder in the system's temporary directory by default).
 
 mod support;
+#[path = "../../engine/src/testkit/script_exe.rs"]
+mod script_exe;
+use script_exe::script_exe;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -101,8 +104,7 @@ fn restricted_claude_requires_the_desktops_catalog() {
     let root = std::env::temp_dir().join(format!("chirality-tauri-native-options-{}", std::process::id()));
     std::fs::create_dir_all(root.join("project")).unwrap();
     let claude = root.join("claude");
-    std::fs::write(&claude, "#!/bin/sh\necho '2.1.332 (Claude Code)'\n").unwrap();
-    std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    script_exe(&claude, "echo '2.1.332 (Claude Code)'");
     let mut config = config(root.join("no-codex"), &root, None);
     config.harnesses.claude_code.path_override = Some(claude);
     let options = NativeHarnessOptions { claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog, ..Default::default() };
@@ -130,7 +132,8 @@ fn the_interface_reaches_the_real_engine_without_a_window() {
     let estimate = "---\nname: estimate\ndescription: 'Estimate the work.'\n---\n# Estimate\nList the parts.\n";
     std::fs::write(root.join("project/.chirality/workflows/estimate/WORKFLOW.md"), estimate).unwrap();
     std::fs::write(root.join("project/notes/WORKFLOW.md"), "# Not a workflow\n").unwrap();
-    // Codex inherits these: every outside host is unreachable.
+    // Codex inherits these: every outside host is unreachable, loopback (the stub model) direct.
+    unsafe { std::env::set_var("NO_PROXY", "127.0.0.1,localhost") };
     for name in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
         unsafe { std::env::set_var(name, "http://127.0.0.1:9") };
     }

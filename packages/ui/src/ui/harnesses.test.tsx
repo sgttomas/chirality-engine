@@ -287,3 +287,39 @@ it("restores the view when Retry opens a previously unavailable session", async 
   await settle();
   expect(store.get().model?.views[thread]?.turns.length).toBeGreaterThan(0);
 });
+
+it("keeps Retry for a native start that failed, and recovers with it", async () => {
+  const data = engineData("antigravity");
+  const states = harnessStates(["antigravity"]);
+  const transport = new ReplayTransport({ ...data, before: { ...data.before, harnesses: states } });
+  const message = "Sign in with agy acp --login in a terminal, then try again.";
+  transport.refuse.set("harness_options", { kind: "invalid", message });
+  const { store } = await mount(transport.client);
+  if (!store.get().project) await act(async () => void transport.play((e) => e.type === "projects"));
+  await settle();
+  const failed = { ...states[1], runtime: { state: "failed", message } } as const;
+  await act(async () => transport.emit({ type: "harness", state: failed }));
+  await settle();
+  expect(store.get().model!.snapshot.harnesses[1].runtime).toEqual(failed.runtime);
+  expect(screen.getByText(message)).toBeInTheDocument();
+  transport.refuse.clear();
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle();
+  const option = data.options!.find((o) => o.id === "model")!;
+  expect(screen.getByTitle(option.label)).toBeInTheDocument();
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+});
+
+it("asks no settings of a harness that is not installed, and says why", async () => {
+  const data = engineData("antigravity");
+  const states = harnessStates(["codex"], { antigravity: { install: { state: "failed", message: "Antigravity at /missing cannot be used." } } });
+  const transport = new ReplayTransport({ ...data, before: { ...data.before, harnesses: states } });
+  const thread = data.after.threads[0].id;
+  const { store } = await mount(transport.client);
+  await act(async () => void transport.play());
+  await act(() => store.selectThread(thread));
+  await settle();
+  expect(screen.getByRole("alert")).toHaveTextContent("Antigravity at /missing cannot be used.");
+  expect(transport.optionReads).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+});

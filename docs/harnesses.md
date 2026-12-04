@@ -199,7 +199,10 @@ removed, as their only difference, the separate `HarnessConfig`, is now in
 
 A harness with a `path_override` is not managed. The engine probes it at
 start and when it is launched, and refuses to install, update or roll it
-back. A probe that fails (missing, not a regular file, unreadable, or no
+back. Each launch opens the executable once and launches that same anchor:
+when its digest differs from the one last probed, its version is probed again
+on that anchor, and the minimum enforced, before anything runs. A launch that
+finds a harness unusable publishes its `install` as it found it. A probe that fails (missing, not a regular file, unreadable, or no
 version) is `InstallState::Failed`; a version below the minimum is
 `Incompatible`. Tests set it from `CHIRALITY_TEST_CODEX`,
 `CHIRALITY_TEST_AGY` and `CHIRALITY_TEST_CLAUDE`.
@@ -233,6 +236,7 @@ pub struct HarnessState {
 }
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum InstallState {
+    Checking,     // being checked as the engine starts; a call for it waits
     NotInstalled,
     Ready { version: String, path: PathBuf, update_available: Option<String>, rollback_version: Option<String> },
     Incompatible { version: String, minimum: String, path: PathBuf,
@@ -276,7 +280,8 @@ pub enum HarnessRuntime {
 
   A session that fails to start reports its error on that thread and on the
   call that opened it. It does not mark the harness `Failed` while another
-  session is running.
+  session is running. A session whose process ends on its own is no longer
+  counted, so the runtime follows the processes without another call.
 
 Codex's status (`CodexStatus`, removed) is its `HarnessState`.
 
@@ -309,12 +314,18 @@ Nothing is checked or downloaded until one of these is called.
 ### When Codex starts
 
 In `crates/engine` and `crates/tauri` both, making the engine never waits
-for Codex.
+for Codex, or for any harness's probe. `Engine::new` must be called within a
+Tokio runtime (`Invalid` otherwise); the Tauri plugin makes it in the app's.
+What needs nothing run (an unsupported target, no `active.json`, a missing
+`path_override`) is in the first snapshot. Each other harness is `Checking`
+until its hash and version probe, in a task of its own, finishes and is
+published as `Event::Harness`; a call for that harness waits for that check
+only.
 - **Codex is `NotInstalled`, `Incompatible` or `Failed`:** Codex is never
   started. Projects, Antigravity and Claude Code threads (from the routing
   index) and the snapshot are usable at once.
 - **Codex is `Ready` and projects exist:** the engine starts `connect()` in
-  the background as soon as it is made. Everything else is usable at once.
+  the background as soon as its check finishes. Everything else is usable at once.
   Codex's runtime shows `Starting`. When it is running, each project's
   Codex threads are listed (`thread/list`) and the account is read, as after
   a restart today.
@@ -431,7 +442,10 @@ derived from the verified download (see Install and update), not the
 channel's digest of the download. `active.json` is written to a temporary file
 in the same folder and renamed over the old one. Codex's `.verified.json` is
 `{ "files": [{ "path": "codex-path/rg", "sha256": "…" }] }`, each `path`
-relative to the version folder.
+relative to the version folder. It is required: a managed Codex is `Ready`,
+and launched, only when the list covers its executable (with the digest
+`active.json` gives) and every file in the `codex-path` folder put on its
+`PATH`, and each listed file has its listed digest.
 
 **Locks.** All are OS advisory file locks (`flock` on Unix, `LockFileEx` on
 Windows), released by the OS when the last process holding them ends, so a

@@ -2,6 +2,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chirality_engine::{EngineConfig, HarnessOverride, HarnessesConfig};
+#[path = "../../engine/src/testkit/script_exe.rs"]
+mod script_exe;
+use script_exe::script_exe;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
 /// The interface's client names exactly these commands.
@@ -113,13 +116,11 @@ fn quitting_holds_the_exit_until_the_engine_has_shut_down() {
 #[test]
 fn quitting_ends_a_codex_that_never_finishes_starting() {
     let _one = ONE_CODEX.lock().unwrap_or_else(|e| e.into_inner());
-    use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(format!("chirality-exit-hung-{}", std::process::id()));
     std::fs::create_dir_all(root.join("home")).unwrap();
     let bin = root.join("hung-codex");
     let pid_file = root.join("pid");
-    std::fs::write(&bin, format!("#!/bin/sh\ntest \"$1\" != --version || {{ echo 'codex-cli 0.171.0'; exit 0; }}\necho $$ > '{}'\nexec /bin/sleep 90\n", pid_file.display())).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script_exe(&bin, &format!("test \"$1\" != --version || {{ echo 'codex-cli 0.171.0'; exit 0; }}\necho $$ > '{}'\nexec /bin/sleep 90", pid_file.display()));
     with_a_project(&root);
     let config = EngineConfig {
         harnesses: harnesses(&root, bin),

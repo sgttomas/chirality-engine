@@ -70,6 +70,10 @@ async fn run_isolated(case: &str) {
         .unwrap()
         .unwrap();
     assert!(status.success());
+    let exported = run.root.join("engine.json");
+    if exported.is_file() {
+        std::fs::copy(&exported, Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ui/src/testing/engine-data/antigravity.json")).unwrap();
+    }
     std::fs::remove_dir_all(run.root).unwrap();
 }
 
@@ -331,15 +335,14 @@ async fn isolated_workflow() {
         assert!(library().is_none());
         let data = json!({"before":before,"events":events,"after":after,"reads":[{"afterEvents":events.len(),"view":read}],
             "workflows":workflows,"instructions":{(doc.workflow.id.0):doc.body},"options":options,"configuredOptions":configured});
+        // The executable's own path and the scratch root are the run's, not the fixture's.
+        let agy = std::env::var("CHIRALITY_TEST_AGY").unwrap();
         let text = serde_json::to_string_pretty(&data)
             .unwrap()
+            .replace(&agy, "/work/agy")
             .replace(&root.display().to_string(), "/work/run");
-        std::fs::write(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../packages/ui/src/testing/engine-data/antigravity.json"),
-            text + "\n",
-        )
-        .unwrap();
+        // Kept in the scratch root: the parent, outside the sandbox, copies it to the interface package.
+        std::fs::write(root.join("engine.json"), text + "\n").unwrap();
     }
     let levels = |menu: &[HarnessOption]| menu.iter().find(|o| o.id == "thought_level").unwrap().choices.clone();
     let original_levels = levels(&options);

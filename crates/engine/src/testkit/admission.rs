@@ -433,15 +433,13 @@ async fn a_start_shut_down_while_it_reads_is_not_started() {
 /// is shut down, and its Codex with it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_start_given_up_on_shuts_its_engine_down() {
-    use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
     let root = std::env::temp_dir().join(format!("chirality-start-given-up-{}", std::process::id()));
     std::fs::create_dir_all(root.join("home")).unwrap();
     let (pid_file, proceed, bootstrapped) = (root.join("pid"), root.join("proceed"), root.join("bootstrapped"));
     let bin = root.join("supplier");
     let script = format!(
-        r#"#!/bin/sh
-test "$1" != --version || {{ echo 'codex-cli 0.171.0'; exit 0; }}
+        r#"test "$1" != --version || {{ echo 'codex-cli 0.171.0'; exit 0; }}
 test ! -f '{pid}' || exit 0
 echo $$ > '{pid}'
 IFS= read -r init || exit 0
@@ -459,8 +457,7 @@ while IFS= read -r more; do :; done
         proceed = proceed.display(),
         bootstrapped = bootstrapped.display()
     );
-    std::fs::write(&bin, script).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    super::script_exe::script_exe(&bin, &script);
     let starting = tokio::spawn(Engine::start(EngineConfig { harnesses: super::harness::harnesses(&root, Some(bin), None, None), ..config(&root) }));
     let appears = |path: std::path::PathBuf| async move {
         tokio::time::timeout(Duration::from_secs(3), async {

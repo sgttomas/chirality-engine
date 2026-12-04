@@ -151,6 +151,9 @@ impl NativeSession for Session {
     fn alive(&self) -> bool {
         self.conn.alive()
     }
+    fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        self.conn.exited()
+    }
     fn options(&self) -> Vec<HarnessOption> {
         self.options.lock().unwrap().iter().map(|o| o.view.clone()).collect()
     }

@@ -511,7 +511,7 @@ pub struct SpawnSpec<'a> {
     pub env_clear: bool,
     pub current_dir: Option<&'a Path>,
     pub stdin: Pipe, pub stdout: Pipe, pub stderr: Pipe,
-    pub lease: Option<&'a File>, // inherited by the child (the managed `.in-use` lease, `docs/harnesses.md`)
+    pub lease: Option<&'a File>, // held by the child alone (the managed `.in-use` lease, `docs/harnesses.md`)
 }
 pub enum Pipe { Piped, Null, Inherit }
 impl Anchor {
@@ -578,7 +578,13 @@ pub enum AnchorError {
     cannot be taken with that sharing, or the final path cannot be
     resolved, `open` fails (`Unreadable` or `Unsupported`); if the process
     cannot be created while the handle is held, `spawn` fails as `Spawn`
-    and never retries without it.
+    and never retries without it. The final path must name an `.exe` (in
+    any case); anything else is `Unsupported` before any process is
+    created, since process creation would complete a name without one, or
+    run a `.bat` or `.cmd` through `cmd.exe`. No handle is made
+    inheritable: once the child exists, a copy of the lease handle is
+    duplicated into that child alone, so a process another thread creates
+    meanwhile takes none (a child that cannot be given it is ended, `Spawn`).
 
   When the platform's guarantee cannot be established, the call returns an
   `AnchorError` and launches nothing; it never falls back to a weaker

@@ -59,7 +59,11 @@ impl Inner {
         save(&self.config.state_dir, &projects)?;
         self.store.set_projects(projects);
         self.harnesses.list(&project.id);
-        if self.session().is_ok() {
+        if self.session().is_ok() && self.native_in_use() {
+            // Discovery in one harness never holds up another, even if Codex stops replying.
+            let (inner, listed) = (self.clone(), project.clone());
+            tokio::spawn(async move { inner.list_threads(&listed).await });
+        } else if self.session().is_ok() {
             self.list_threads(&project).await?;
         } else if self.codex_unusable().is_none() {
             // Adding a project starts Codex when it is installed, in the
@@ -68,6 +72,11 @@ impl Inner {
             tokio::spawn(async move { inner.connect().await });
         }
         Ok(project)
+    }
+
+    /// Antigravity or Claude Code is ready, or still being checked.
+    fn native_in_use(&self) -> bool {
+        [Harness::Antigravity, Harness::ClaudeCode].into_iter().any(|h| matches!(self.store.harness(h).install, InstallState::Ready { .. } | InstallState::Checking))
     }
 
     pub(crate) fn read_file(&self, project: &ProjectId, path: PathBuf) -> Result<String> {

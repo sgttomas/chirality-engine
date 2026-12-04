@@ -22,8 +22,8 @@ export function readyHarnesses(snapshot: Snapshot): Harness[] {
   return snapshot.harnesses.filter((h) => h.install.state === "ready").map((h) => h.harness);
 }
 
-/** Why a harness cannot run now, or null: its installation, or its runtime's failure. */
-export function harnessProblem(state: HarnessState | undefined): string | null {
+/** Why a harness's installation cannot run, or null when it is ready or still being checked. */
+export function installProblem(state: HarnessState | undefined): string | null {
   if (!state) return null;
   const name = harnessNames[state.harness];
   switch (state.install.state) {
@@ -33,9 +33,15 @@ export function harnessProblem(state: HarnessState | undefined): string | null {
       return `${name} ${state.install.version} needs ${state.install.minimum} or later.`;
     case "failed":
       return state.install.message;
+    case "checking":
     case "ready":
-      return state.runtime.state === "failed" ? state.runtime.message : null;
+      return null;
   }
+}
+
+/** A ready installation's runtime failure, which a retry can clear; else null. */
+export function runtimeProblem(state: HarnessState | undefined): string | null {
+  return state?.install.state === "ready" && state.runtime.state === "failed" ? state.runtime.message : null;
 }
 
 /** A harness's installation in a few words: its version, or why it has none. */
@@ -43,6 +49,8 @@ export function installText(state: HarnessState): string {
   switch (state.install.state) {
     case "ready":
       return state.install.version;
+    case "checking":
+      return "Checking…";
     case "notInstalled":
       return "Not installed";
     case "incompatible":

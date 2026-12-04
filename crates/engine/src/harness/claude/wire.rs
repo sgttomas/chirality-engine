@@ -169,6 +169,14 @@ impl Connection {
             writer,
         })
     }
+    /// Resolves once the child has been reaped.
+    pub fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        let mut reaped = self.reaped.clone();
+        Box::pin(async move {
+            let _ = reaped.wait_for(|done| *done).await;
+        })
+    }
+
     pub fn alive(&self) -> bool {
         self.state.lock().unwrap().ended.is_none() && !*self.reaped.borrow() && !*self.stop.borrow()
     }

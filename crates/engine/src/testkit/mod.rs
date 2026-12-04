@@ -24,6 +24,7 @@ pub(crate) mod catalog;
 mod export;
 mod fake;
 mod lazy_codex;
+mod launch_checks;
 mod history;
 mod history_live;
 mod peers;
@@ -32,6 +33,8 @@ mod tool_calls;
 pub(crate) mod harness;
 mod record;
 mod scenarios;
+#[cfg(unix)]
+pub(crate) mod script_exe;
 mod subagents;
 pub(crate) mod stub;
 mod transcript;

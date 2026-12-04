@@ -72,21 +72,21 @@ impl Harness {
     }
 }
 
-/// One harness: its usable installation, an install or update in flight, and its runtime.
+/// One harness: its usable installation, an install or update in flight, and
+/// its runtime. `managed`: the engine installs, updates and rolls it back (no
+/// `path_override`, installs allowed, a supported platform).
+/// `running_version`: Codex's, the version its `app-server` runs.
+/// `pending_restart`: Codex's installed version differs from the running one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HarnessState {
     pub harness: Harness,
-    /// The engine installs, updates and rolls it back (no `path_override`,
-    /// installs allowed, a supported platform).
     pub managed: bool,
     pub install: InstallState,
     pub operation: Option<HarnessOperation>,
     pub runtime: HarnessRuntime,
-    /// Codex: the version its `app-server` runs.
     pub running_version: Option<String>,
-    /// Codex: the installed version differs from the running one.
     pub pending_restart: bool,
     pub capabilities: Vec<HarnessAction>,
 }
@@ -96,6 +96,8 @@ pub struct HarnessState {
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum InstallState {
+    /// Being checked as the engine starts: a call for the harness waits for it.
+    Checking,
     NotInstalled,
     Ready { version: String, path: PathBuf, update_available: Option<String>, rollback_version: Option<String> },
     Incompatible { version: String, minimum: String, path: PathBuf, update_available: Option<String>, rollback_version: Option<String> },

@@ -122,6 +122,7 @@ pub(crate) fn engine_error(error: RpcError) -> EngineError {
 pub(crate) struct Inner {
     pub store: Arc<Store>,
     pub harnesses: crate::harness::Harnesses,
+    pub installs: Arc<Installs>,
     pub config: EngineConfig,
     connector: Arc<dyn Connector>,
     tap: Option<Tap>,
@@ -144,25 +145,14 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
-    /// The engine with its projects and each harness's installation, before
-    /// Codex: [`Inner::connect`] starts it. `codex` is Codex's installation
-    /// when the caller gives its connection (tests), else it is inspected.
-    pub fn new(config: EngineConfig, native_options: NativeHarnessOptions, installs: Arc<Installs>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>, codex: Option<InstallState>) -> Result<Arc<Inner>> {
+    /// The engine with its projects, before any harness is checked:
+    /// [`Inner::check_harnesses`] checks them, and starts Codex when it is due.
+    pub fn new(config: EngineConfig, native_options: NativeHarnessOptions, installs: Arc<Installs>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Result<Arc<Inner>> {
         let projects = crate::projects::load(&config.state_dir)?;
-        let store = Arc::new(Store::new());
-        let inspect: Vec<Harness> = Harness::ALL.into_iter().filter(|h| *h != Harness::Codex || codex.is_none()).collect();
-        let mut found = crate::harness::install::inspect_all(&installs, &inspect);
-        found.extend(codex.map(|install| (Harness::Codex, install)));
-        for (harness, install) in found {
-            let managed = installs.managed(harness);
-            store.change_harness(harness, |s| {
-                s.managed = managed;
-                s.install = install;
-            });
-        }
-        let harnesses = crate::harness::Harnesses::new(installs, native_options, config.tools.clone().map(Arc::new), store.clone(), &config.state_dir)?;
+        let store = installs.store().clone();
+        let harnesses = crate::harness::Harnesses::new(installs.clone(), native_options, config.tools.clone().map(Arc::new), store.clone(), &config.state_dir)?;
         let inner = Arc::new(Inner {
-            store, harnesses,
+            store, harnesses, installs,
             config,
             connector,
             tap,
@@ -183,9 +173,49 @@ impl Inner {
         Ok(inner)
     }
 
+    /// Checks each harness's installation without waiting: what needs nothing
+    /// run is published at once, the rest is `Checking` until its probe, in a
+    /// task of its own, finishes. A call for a harness waits for its own check
+    /// only. Codex starts as its check finishes `Ready` with projects. `codex`
+    /// is Codex's installation when the caller gives its connection (tests).
+    pub fn check_harnesses(self: &Arc<Self>, codex: Option<InstallState>) {
+        for harness in Harness::ALL {
+            let given = if harness == Harness::Codex { codex.clone() } else { None };
+            let known = given.or_else(|| self.installs.quick(harness));
+            let managed = self.installs.managed(harness);
+            self.store.change_harness(harness, |s| {
+                s.managed = managed;
+                s.install = known.clone().unwrap_or(InstallState::Checking);
+            });
+            if known.is_some() {
+                self.checked(harness);
+                continue;
+            }
+            let (inner, installs) = (Arc::downgrade(self), self.installs.clone());
+            tokio::spawn(async move {
+                let state = installs.inspect(harness).await;
+                installs.publish(harness, state);
+                match inner.upgrade() {
+                    Some(inner) => inner.checked(harness),
+                    None => installs.mark_checked(harness),
+                }
+            });
+        }
+    }
+
+    /// The harness's first check has finished; Codex starts if it is due.
+    fn checked(self: &Arc<Self>, harness: Harness) {
+        self.installs.mark_checked(harness);
+        if harness == Harness::Codex && self.starts_codex_at_once() {
+            let inner = self.clone();
+            tokio::spawn(async move { inner.connect().await });
+        }
+    }
+
     /// Starts Codex and reads the account, models and each project's threads,
     /// once: every caller waits for the same start.
     pub async fn connect(self: &Arc<Self>) -> Result<()> {
+        self.installs.checked(Harness::Codex).await;
         if let Some(message) = self.codex_unusable() {
             return Err(EngineError::CodexUnavailable { message });
         }
@@ -216,14 +246,9 @@ impl Inner {
         })
     }
 
-    /// Why Codex cannot be started: it is not installed, too old, or unusable.
+    /// Why Codex cannot be started: it is being checked, not installed, too old, or unusable.
     pub fn codex_unusable(&self) -> Option<String> {
-        match self.store.harness(Harness::Codex).install {
-            InstallState::Ready { .. } => None,
-            InstallState::NotInstalled => Some("Codex is not installed".into()),
-            InstallState::Incompatible { version, minimum, .. } => Some(format!("Codex {version} is older than {minimum}")),
-            InstallState::Failed { message } => Some(message),
-        }
+        crate::harness::install::unusable(Harness::Codex, &self.store.harness(Harness::Codex).install)
     }
 
     /// Codex's installation is ready and a project exists: Codex starts without being asked.
@@ -246,7 +271,10 @@ impl Inner {
         let reaped = {
             let mut current = self.current.lock().unwrap();
             self.shutting_down.store(true, Ordering::SeqCst);
-            self.store.change_harness(Harness::Codex, |s| s.runtime = HarnessRuntime::Failed { message: SHUT_DOWN.into() });
+            self.store.change_harness(Harness::Codex, |s| {
+                s.runtime = HarnessRuntime::Failed { message: SHUT_DOWN.into() };
+                s.running_version = None;
+            });
             let mut reaped = Vec::new();
             if let Some(session) = current.take() {
                 session.client.close();
@@ -283,11 +311,17 @@ impl Inner {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
-    /// Sets Codex's runtime unless the engine has shut down, whose runtime is the last.
+    /// Sets Codex's runtime unless the engine has shut down, whose runtime is
+    /// the last. Only a running Codex has a running version.
     fn set_status(&self, runtime: HarnessRuntime) {
         let _current = self.current.lock().unwrap();
         if !self.shutting_down.load(Ordering::SeqCst) {
-            self.store.change_harness(Harness::Codex, |s| s.runtime = runtime);
+            self.store.change_harness(Harness::Codex, |s| {
+                if runtime != HarnessRuntime::Running {
+                    s.running_version = None;
+                }
+                s.runtime = runtime;
+            });
         }
     }
 

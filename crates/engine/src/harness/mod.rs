@@ -50,8 +50,8 @@ struct Open {
     session: Arc<dyn NativeSession>,
     live: Arc<Mutex<Live>>,
     worker: Option<JoinHandle<()>>,
-    /// Counts the session in its harness's runtime until it is dropped.
-    running: Option<runtime::Running>,
+    /// Counts the session in its harness's runtime until its process ends or it is dropped.
+    running: Option<runtime::Counted>,
 }
 
 struct Slot {
@@ -194,8 +194,8 @@ impl Harnesses {
         if harness == Harness::ClaudeCode && policy == ClaudeToolPolicy::ApplicationCatalog && endpoint.is_none() {
             return Err(invalid("The restricted Claude Code launch requires application tools."));
         }
-        // Resolved again for each session: a new session runs the version active now.
-        let launch = self.installs.launch_blocking(harness).await.map_err(|e| invalid(e.message(harness)))?;
+        // Resolved and validated again for each session: a new session runs the version active now.
+        let launch = self.installs.launch(harness).await.map_err(|message| invalid(sentence(message)))?;
         match harness {
             Harness::Antigravity => antigravity::open(launch, project, native, endpoint, self.native_options.antigravity_agent.as_deref()).await,
             _ => claude::open(launch, project, native, endpoint, policy).await,
@@ -223,14 +223,17 @@ impl Harnesses {
             }
         }
         if entry.is_none() {
-            let usable = matches!(self.store.harness(key.harness).install, InstallState::Ready { .. });
-            if !usable && key.harness != Harness::Codex {
-                return Err(invalid(format!("{} is not installed.", key.harness.name())));
+            self.installs.checked(key.harness).await;
+            if let Some(message) = install::unusable(key.harness, &self.store.harness(key.harness).install)
+                && key.harness != Harness::Codex
+            {
+                return Err(invalid(sentence(message)));
             }
             let starting = self.runtimes.starting(key.harness);
             match self.open(slot, key).await {
                 Ok(mut open) => {
-                    open.running = Some(starting.opened());
+                    // Counted until its process ends, even with no call to notice.
+                    open.running = Some(runtime::Counted::until(starting.opened(), open.session.exited()));
                     *entry = Some(open);
                 }
                 Err(error) => {
@@ -545,6 +548,11 @@ pub(super) fn user_message(input: &str) -> ItemBody {
         threads: vec![],
         from: None,
     }
+}
+
+/// A message ending as a sentence.
+fn sentence(message: String) -> String {
+    if message.ends_with('.') { message } else { format!("{message}.") }
 }
 
 fn current_settings(options: &[HarnessOption]) -> HarnessSettings {

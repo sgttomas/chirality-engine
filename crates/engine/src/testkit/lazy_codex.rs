@@ -9,10 +9,10 @@ use super::fake::FakeCodex;
 use super::harness::{codex_state, harnesses};
 use crate::*;
 
-struct Root(PathBuf);
+pub(super) struct Root(pub PathBuf);
 
 impl Root {
-    fn new(name: &str) -> Root {
+    pub fn new(name: &str) -> Root {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!("chirality-lazy-{name}-{}-{n}", std::process::id()));
@@ -23,7 +23,7 @@ impl Root {
         Root(root.canonicalize().unwrap())
     }
 
-    fn config(&self, harnesses: HarnessesConfig) -> EngineConfig {
+    pub fn config(&self, harnesses: HarnessesConfig) -> EngineConfig {
         EngineConfig {
             harnesses,
             codex_home: Some(self.0.join("home")),
@@ -35,7 +35,7 @@ impl Root {
     }
 
     /// A project the person added before this start.
-    fn with_project(&self) -> Project {
+    pub fn with_project(&self) -> Project {
         let project = crate::projects::project_for(&self.0.join("project")).unwrap();
         crate::projects::save(&self.0.join("state"), std::slice::from_ref(&project)).unwrap();
         project
@@ -49,9 +49,8 @@ impl Drop for Root {
 }
 
 #[cfg(unix)]
-fn script(path: &Path, body: &str) {
-    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+pub(super) fn script(path: &Path, body: &str) {
+    super::script_exe::script_exe(path, body);
 }
 
 async fn no_connection(wires: &mut tokio::sync::mpsc::UnboundedReceiver<super::fake::Wire>) {
@@ -96,6 +95,7 @@ async fn a_ready_codex_with_projects_starts_in_the_background() {
     }
     assert_eq!(codex_state(&engine.snapshot()).running_version.as_deref(), Some("0.171.0"));
     engine.shutdown().await;
+    assert_eq!(codex_state(&engine.snapshot()).running_version, None, "nothing runs once it has shut down");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -131,7 +131,7 @@ async fn a_ready_codex_without_projects_waits_for_a_project_or_a_sign_in() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 #[tokio::test]
 async fn codex_below_its_minimum_is_incompatible_and_never_started() {
     let root = Root::new("old");
@@ -140,6 +140,7 @@ async fn codex_below_its_minimum_is_incompatible_and_never_started() {
     let started = root.0.join("started");
     script(&codex, &format!("test \"$1\" = --version && {{ echo 'codex-cli 0.170.0'; exit 0; }}\ntouch '{}'", started.display()));
     let engine = Engine::new(root.config(harnesses(&root.0, Some(codex.clone()), None, None))).unwrap();
+    engine.checked().await;
     let state = codex_state(&engine.snapshot()).clone();
     assert!(!state.managed, "a path override is not managed");
     assert_eq!(state.install, InstallState::Incompatible { version: "0.170.0".into(), minimum: "0.171.0".into(), path: codex, update_available: None, rollback_version: None });
@@ -166,7 +167,7 @@ async fn a_path_override_that_cannot_be_probed_is_failed() {
 
 /// The host's launch settings reach the native harness: the restricted Claude
 /// Code launch is refused without an application catalog, before anything runs.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 #[tokio::test]
 async fn native_options_are_kept_by_the_engine() {
     let root = Root::new("options");
@@ -176,6 +177,7 @@ async fn native_options_are_kept_by_the_engine() {
     script(&claude, &format!("test \"$1\" = --version && {{ echo '2.1.332 (Claude Code)'; exit 0; }}\ntouch '{}'", started.display()));
     let options = NativeHarnessOptions { claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog, ..Default::default() };
     let engine = Engine::new_with_native_options(root.config(harnesses(&root.0, None, None, Some(claude))), options).unwrap();
+    engine.checked().await;
     assert!(matches!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::Ready { .. }));
     let error = engine.harness_options(&project.id, Harness::ClaudeCode, None, None).await.unwrap_err();
     assert!(error.to_string().contains("requires application tools"), "{error}");
@@ -192,7 +194,7 @@ async fn live_codex_is_probed_and_launched_through_its_anchor() {
     let Some(codex) = super::harness::codex() else { return };
     let root = Root::new("live-anchor");
     let config = root.config(harnesses(&root.0, Some(codex.clone()), None, None));
-    let installs = std::sync::Arc::new(crate::harness::install::Installs::new(&config.harnesses));
+    let installs = crate::harness::install::Installs::alone(&config.harnesses);
     let InstallState::Ready { version, path, .. } = installs.inspect(Harness::Codex).await else { panic!("the pinned Codex is not ready") };
     assert_eq!((version.as_str(), path), ("0.171.0", codex.clone()));
     let probed = crate::embedded::probe::probe(&codex, None, &[std::ffi::OsStr::new("--version")]).await.unwrap();

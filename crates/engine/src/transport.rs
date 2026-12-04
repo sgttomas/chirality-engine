@@ -15,7 +15,7 @@ use tokio::process::Child;
 
 use crate::api::Harness;
 use crate::embedded::probe::{Pipe, SpawnSpec};
-use crate::harness::install::{Installs, Launchable};
+use crate::harness::install::{Installs, Launchable, package_tools};
 use tokio::sync::{mpsc, oneshot};
 
 /// One live connection: lines out, lines in. `incoming` ends when Codex ends.
@@ -120,13 +120,6 @@ impl Launch {
     }
 }
 
-/// `<package>/codex-path` for a binary at `<package>/bin/codex`, if present.
-fn package_tools(bin: &Path) -> Option<PathBuf> {
-    let package = bin.canonicalize().ok()?.parent()?.parent()?.to_path_buf();
-    let tools = package.join("codex-path");
-    tools.is_dir().then_some(tools)
-}
-
 pub(crate) struct ProcessConnector {
     pub launch: Launch,
     pub installs: Arc<Installs>,
@@ -136,8 +129,9 @@ impl Connector for ProcessConnector {
     fn connect(&self) -> ConnectFuture {
         let (launch, installs) = (self.launch.clone(), self.installs.clone());
         Box::pin(async move {
-            // Resolved again at each start: the version active now, its lease taken, opened with its digest.
-            let exe = installs.launch_blocking(Harness::Codex).await.map_err(|e| e.message(Harness::Codex))?;
+            // Resolved and validated again at each start: the version active now, its lease taken,
+            // opened with its digest; that same anchor and lease are launched.
+            let exe = installs.launch(Harness::Codex).await?;
             spawn(&launch, exe)
         })
     }
@@ -268,6 +262,7 @@ impl Stopper for ProcessStopper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::script_exe::script_exe;
     use std::process::Stdio;
 
     fn launch() -> Launch {
@@ -303,9 +298,7 @@ mod tests {
     async fn the_end_is_marked_before_the_lines_still_buffered_are_read() {
         let dir = std::env::temp_dir().join(format!("chirality-transport-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("lines.sh");
-        std::fs::write(&script, "#!/bin/sh\ni=0\nwhile [ $i -lt 512 ]; do echo \"{\\\"n\\\":$i}\"; i=$((i+1)); done\n").unwrap();
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let script = script_exe(&dir.join("lines"), "i=0\nwhile [ $i -lt 512 ]; do echo \"{\\\"n\\\":$i}\"; i=$((i+1)); done");
         let Connection { mut incoming, ended, .. } = spawn(&launch(), anchored(&script)).unwrap();
         for _ in 0..500 {
             if ended.is_set() {
@@ -328,9 +321,8 @@ mod tests {
     async fn reaped_is_once_the_process_has_ended() {
         let dir = std::env::temp_dir().join(format!("chirality-reaped-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (script, pid_file) = (dir.join("slow.sh"), dir.join("pid"));
-        std::fs::write(&script, format!("#!/bin/sh\necho $$ > {}\nexec sleep 1\n", pid_file.display())).unwrap();
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let pid_file = dir.join("pid");
+        let script = script_exe(&dir.join("slow"), &format!("echo $$ > {}\nexec sleep 1", pid_file.display()));
         let connection = spawn(&launch(), anchored(&script)).unwrap();
         let mut pid = String::new();
         for _ in 0..200 {

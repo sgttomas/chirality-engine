@@ -89,6 +89,9 @@ impl NativeSession for Session {
     fn alive(&self) -> bool {
         self.conn.alive()
     }
+    fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        self.conn.exited()
+    }
     fn take_history(&self) -> Vec<Turn> {
         std::mem::take(&mut *self.history.lock().unwrap())
     }
