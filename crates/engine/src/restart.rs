@@ -10,7 +10,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::*;
-use crate::harness::install::{installed_version, stopped, unusable};
+use crate::harness::folder;
+use crate::harness::install::{stopped, unusable};
 use crate::session::{Inner, Session};
 
 /// What an explicit apply says while Codex works.
@@ -38,43 +39,47 @@ enum Refused {
 }
 
 impl Inner {
-    /// Re-reads Codex's `active.json`: a version other than the one installed
-    /// is checked and published, which marks a restart pending while it
-    /// differs from the version running. An entry a restart abandoned is
+    /// Re-reads Codex's `active.json` and checks the entry it names, unless
+    /// that entry was the last checked: a version other than the one running
+    /// marks a restart pending, which follows once Codex is idle. An entry
+    /// found unusable (failed, too old, or reporting another version) is
     /// neither checked nor restarted to again until `active.json` changes.
     pub(crate) async fn notice_codex(self: &Arc<Self>) {
         let Some(active) = self.installs.active_entry(Harness::Codex).await else { return };
-        {
-            let mut abandoned = self.abandoned.lock().unwrap();
-            if abandoned.as_ref() == Some(&active) {
-                return;
-            }
-            abandoned.take();
-        }
-        let install = self.store.harness(Harness::Codex).install;
-        if installed_version(&install) != Some(active.version.as_str()) {
-            self.installs.refresh(Harness::Codex).await;
-            self.revive_connection();
-        }
-        if self.store.harness(Harness::Codex).pending_restart {
+        if self.verify_codex(&active).await && self.store.harness(Harness::Codex).pending_restart {
             self.restart_when_idle();
         }
     }
 
-    /// Before a connection is made: a restart that has stopped Codex is
-    /// waited for until its replacement runs or has failed; and while no Codex
-    /// runs after a start that ended, `active.json` is read again, so a
-    /// version another application made active meanwhile is the one started.
+    /// Whether `active` is a version to run: known from the check that last
+    /// read exactly this entry (version, executable and digest), or checked
+    /// and published now. A check of a changed entry is a changed active
+    /// version, and revives a start that no longer holds.
+    async fn verify_codex(&self, active: &folder::Entry) -> bool {
+        let _one = self.verifying.lock().await;
+        if let Some(ready) = self.installs.known(Harness::Codex, active) {
+            return ready;
+        }
+        self.installs.refresh(Harness::Codex).await;
+        self.revive_connection();
+        // `active.json` changed again meanwhile: not known to be ready.
+        self.installs.known(Harness::Codex, active).unwrap_or(false)
+    }
+
+    /// Before a connection is made: a restart or replacement under way, while
+    /// no Codex runs or the one running has ended, is waited for until it has
+    /// a live Codex or has failed. Then, while no Codex runs after a start
+    /// that ended, a managed Codex's `active.json` is read again, so an entry
+    /// another application made active meanwhile is the one started. An
+    /// override's start stays as it ended (one that keeps dying stays stopped).
     pub(crate) async fn before_connect(self: &Arc<Self>) {
-        if self.session().is_ok() {
+        if self.live_session().is_some() {
             return;
         }
         drop(self.restarting.lock().await);
-        if self.session().is_err() && self.connected.ended().is_some() {
-            let active = self.installs.active_entry(Harness::Codex).await;
-            if active.as_ref().map(|a| a.version.as_str()) != installed_version(&self.store.harness(Harness::Codex).install) {
-                self.installs.refresh(Harness::Codex).await;
-                self.revive_connection();
+        if self.live_session().is_none() && self.connected.ended().is_some() && self.installs.managed(Harness::Codex) {
+            if let Some(active) = self.installs.active_entry(Harness::Codex).await {
+                self.verify_codex(&active).await;
             }
         }
     }
@@ -84,12 +89,14 @@ impl Inner {
     /// restarting it), no longer holds, and the next connection starts the
     /// version active then. A running Codex is left alone; a start under way
     /// is too, but if it fails, its failure is not kept for later callers.
+    /// Whether Codex stopped for good is asked only of a start that had
+    /// already ended, so a start that succeeds meanwhile is never dropped.
     pub(crate) fn revive_connection(&self) {
         if self.is_shut_down() {
             return;
         }
-        let gone = self.session().is_err() && matches!(self.store.harness(Harness::Codex).runtime, HarnessRuntime::Failed { .. });
-        self.connected.reset_if(move |started| started.is_err() || gone);
+        self.connected.reset_if(Result::is_err);
+        self.connected.reset_ended_if(|_| self.session().is_err() && matches!(self.store.harness(Harness::Codex).runtime, HarnessRuntime::Failed { .. }));
     }
 
     /// No Codex runs after a move to another version stopped it and its
@@ -162,28 +169,26 @@ impl Inner {
         });
     }
 
-    /// The restart's steps: re-read `active.json`, which must name a usable
-    /// version to move to (one that does not is remembered as abandoned);
-    /// hold admission unless work runs; confirm with Codex that none does;
-    /// only then stop Codex and start it on the active version.
+    /// The restart's steps: re-read `active.json`, whose entry must be
+    /// verified as a usable version to move to (one found unusable is
+    /// remembered with its entry); hold admission unless work runs; confirm
+    /// with Codex that none does; only then stop Codex and start it on the
+    /// active version.
     async fn restart_codex(self: &Arc<Self>) -> std::result::Result<(), Refused> {
         let _one = self.restarting.lock().await;
         let active = self.installs.active_entry(Harness::Codex).await;
-        if active.as_ref().map(|a| a.version.as_str()) != installed_version(&self.store.harness(Harness::Codex).install) {
-            self.installs.refresh(Harness::Codex).await;
-            self.revive_connection();
-        }
+        let ready = match &active {
+            Some(active) => self.verify_codex(active).await,
+            None => false,
+        };
         let state = self.store.harness(Harness::Codex);
         if !state.pending_restart {
             return Ok(());
         }
         match (&active, &state.install) {
-            (Some(active), InstallState::Ready { version, .. }) if &active.version == version => {
-                self.abandoned.lock().unwrap().take();
-            }
+            (Some(active), InstallState::Ready { version, .. }) if ready && &active.version == version => {}
             (_, install) => {
-                *self.abandoned.lock().unwrap() = active;
-                let message = unusable(Harness::Codex, install).unwrap_or_else(|| "Codex's active version cannot be read.".into());
+                let message = unusable(Harness::Codex, install).unwrap_or_else(|| "Codex's active version cannot be used.".into());
                 return Err(Refused::Abandoned(EngineError::Invalid { message }));
             }
         }
@@ -208,9 +213,9 @@ impl Inner {
         self.tool_calls.close_session(session.generation);
         self.work.reset();
         // No Codex runs if this fails: the next connection starts one, on whatever is active then.
-        let incoming = self.open().await.map_err(Refused::Abandoned)?;
+        let (next, incoming) = self.open().await.map_err(Refused::Abandoned)?;
         forget.0 = None;
-        tokio::spawn(self.clone().run(incoming));
+        tokio::spawn(self.clone().run(next, incoming));
         drop(hold);
         // Its threads are listed again, as after any restart.
         for project in self.store.projects() {
@@ -250,6 +255,26 @@ impl Inner {
             biased;
             () = stopped(self.installs.stop_signal()) => false,
             confirmed = tokio::time::timeout(CONFIRM, confirm) => confirmed.unwrap_or(false),
+        }
+    }
+
+    /// What a dead process leaves: its requests can no longer be answered and
+    /// its running turns have ended.
+    pub(crate) fn after_death(&self, generation: u64) {
+        self.store.resolve(|p| p.generation == generation);
+        self.tool_calls.close();
+        self.hooks.codex_stopped();
+        let message = "Codex stopped during this turn".to_string();
+        for id in self.store.thread_ids() {
+            let ended = self.store.update_thread(&id, |entry| {
+                let turn = entry.active_turn.take()?;
+                entry.last_ended = Some(turn.clone());
+                entry.failed = Some(message.clone());
+                Some(turn)
+            });
+            if let Some(Some(turn)) = ended {
+                self.store.emit(Event::TurnEnded { thread: id, turn, state: TurnState::Failed { message: message.clone() } });
+            }
         }
     }
 }

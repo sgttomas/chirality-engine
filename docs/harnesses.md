@@ -390,7 +390,12 @@ version only when no Codex work is running.
   Another application's promotion is noticed then, even when no turn or
   check ran in between. A `Ready` version that differs from
   `running_version` sets `pending_restart`; an incompatible or failed one
-  does not.
+  does not. What a check found is remembered with the exact entry it read
+  (version, executable and `sha256`): an entry is checked again only once
+  `active.json` names a different one, and an entry not yet checked is
+  checked before anything is stopped for it, whatever version an earlier
+  entry's executable reported. A failed entry's executable is not probed
+  again until then.
 - **Restarting.** Automatic restart, `apply_harness_update(Harness::Codex)`
   and `rollback_harness(Harness::Codex)` all go through these steps:
   1. Re-read `active.json`.
@@ -416,16 +421,23 @@ version only when no Codex work is running.
      stop it, nor the restart that follows the work when Codex reports some,
      and a connection asked for while it replaces Codex waits for it. A start
      that failed is made again once the active version changes, including a
-     start that was under way when it changed and failed afterwards.
+     start that was under way when it changed and failed afterwards; a start
+     under way that succeeds is kept. When a start succeeds while another
+     version has become active (a rollback while it started), the restart
+     then pending follows once Codex is idle.
 
   Step 1 abandons the restart when `active.json` can no longer be read or
-  names a version that is not `Ready`. An abandoned restart is not tried
-  again, nor its entry checked again before a turn, until `active.json`
-  names a different entry.
+  its entry is not `Ready` at the version it names. An abandoned restart is
+  not tried again, nor its entry checked again before a turn, until
+  `active.json` names a different entry.
 - **Codex dies.** Its replacement is started under the same lock as a
-  restart: a connection asked for meanwhile waits for it. If that start
-  fails, the next connection starts Codex again; once it keeps dying, a
-  connection fails rather than answering as if Codex ran. Shutdown waits
+  restart: a connection asked for meanwhile, including once the running
+  Codex's connection has ended but before its replacement begins, waits for
+  it. Only the session that died is replaced; a newer one is never touched.
+  If that start fails, the next connection starts Codex again; once it
+  keeps dying, a connection fails rather than answering as if Codex ran,
+  until a managed Codex's `active.json` names another entry (a
+  `path_override` stays stopped). Shutdown waits
   for a restart or replacement under way, including the reaping of the Codex
   it stopped.
 - **`apply_harness_update(Harness::Codex)`** with nothing pending after its
@@ -592,7 +604,8 @@ those two promotions and one rollback, which restores v1.
 **If `<version>/` already exists** (update, roll back, update again; or a
 crash after a rename), under `.lock`, it is compared with the staged release:
 - it is a real folder, not a link, its `.in-use` and executable are regular
-  files reached through no link, its executable has the staged release's
+  files reached through no link, its executable can be run by this process
+  (on Unix, its execute permission) and has the staged release's
   derived executable digest, and,
   for Codex, every file its own `.verified.json` lists is present with the
   digest listed there and that list matches the staged one: it is reused,

@@ -16,17 +16,17 @@ use crate::harness::install::tests::managed::{install, sha};
 use crate::harness::install::tests::{ActiveFile, Entry};
 use crate::*;
 
-type Wires = tokio::sync::mpsc::UnboundedReceiver<Wire>;
+pub(super) type Wires = tokio::sync::mpsc::UnboundedReceiver<Wire>;
 
 /// The next Codex started, held at its handshake: the connection and the `initialize` request.
-async fn started(wires: &mut Wires) -> (Wire, serde_json::Value) {
+pub(super) async fn started(wires: &mut Wires) -> (Wire, serde_json::Value) {
     let mut next = tokio::time::timeout(Duration::from_secs(10), wires.recv()).await.expect("a Codex is started").unwrap();
     let initialize = next.next().await;
     assert_eq!(initialize["method"], "initialize");
     (next, initialize)
 }
 
-fn fail(wire: &Wire, initialize: &serde_json::Value) {
+pub(super) fn fail(wire: &Wire, initialize: &serde_json::Value) {
     wire.send(json!({ "id": initialize["id"], "error": { "code": -32603, "message": "broken" } }));
 }
 
@@ -144,8 +144,8 @@ async fn shutdown_during_an_apply_waits_for_the_stopped_codex_to_be_reaped() {
 }
 
 /// `active.json` names 0.173.0, whose executable says it is 0.172.0: the
-/// restart is abandoned, and a later re-read of the same file neither
-/// checks it nor restarts to it again. A changed file is tried.
+/// entry is found unusable and remembered, and a later re-read of the same
+/// file neither checks it nor restarts to it again. A changed file is tried.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_abandoned_active_version_is_not_tried_again_until_it_changes() {
     let (engine, _wires, _wire, _connector, project) = start_engine("restart-abandoned", None).await;
@@ -153,12 +153,13 @@ async fn an_abandoned_active_version_is_not_tried_again_until_it_changes() {
     install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.172.0", None);
     let inner = engine.inner().clone();
     inner.notice_codex().await;
+    let entry = inner.installs.active_entry(Harness::Codex).await.unwrap();
+    assert_eq!(inner.installs.known(Harness::Codex, &entry), Some(false), "{:?}", codex_state(&engine.snapshot()));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while inner.abandoned.lock().unwrap().is_none() || inner.restart_due.load(Ordering::SeqCst) {
+    while inner.restart_due.load(Ordering::SeqCst) {
         assert!(tokio::time::Instant::now() < deadline, "{:?}", codex_state(&engine.snapshot()));
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    assert_eq!(inner.abandoned.lock().unwrap().as_ref().map(|e| e.version.as_str()), Some("0.173.0"));
 
     inner.notice_codex().await;
     let mut due = usize::from(inner.restart_due.load(Ordering::SeqCst));
@@ -167,12 +168,13 @@ async fn an_abandoned_active_version_is_not_tried_again_until_it_changes() {
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
     assert_eq!(due, 0, "the unchanged entry is not tried again");
-    assert!(inner.abandoned.lock().unwrap().is_some());
+    assert_eq!(inner.installs.known(Harness::Codex, &entry), Some(false));
     assert_eq!(codex_state(&engine.snapshot()).running_version.as_deref(), Some("0.171.0"));
 
     install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
     inner.notice_codex().await;
-    assert!(inner.abandoned.lock().unwrap().is_none(), "a changed entry is no longer abandoned");
+    let changed = inner.installs.active_entry(Harness::Codex).await.unwrap();
+    assert_eq!(inner.installs.known(Harness::Codex, &changed), Some(true), "a changed entry is checked");
     assert!(codex_state(&engine.snapshot()).pending_restart);
     engine.shutdown().await;
 }

@@ -83,6 +83,25 @@ impl<T: Clone + Send + Sync + 'static> Once<T> {
             }
         }
     }
+
+    /// [`Once::reset`], only when the work had already ended when this was
+    /// called, with a result `stale` takes as no longer holding. Work under
+    /// way, or begun again meanwhile, is never reset. `stale` is asked
+    /// without the lock held, so it may look at anything.
+    pub fn reset_ended_if(&self, stale: impl FnOnce(&T) -> bool) {
+        let (ended, result) = {
+            let slot = self.0.lock().unwrap();
+            let Some(run) = slot.as_ref() else { return };
+            let Some(result) = run.done.borrow().clone() else { return };
+            (run.done.clone(), result)
+        };
+        if stale(&result) {
+            let mut slot = self.0.lock().unwrap();
+            if slot.as_ref().is_some_and(|run| run.done.same_channel(&ended)) {
+                slot.take();
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -131,5 +150,27 @@ mod tests {
             assert_eq!(once.ended(), kept.then_some(7));
         }
         assert_eq!(once.run(|| async { 9 }).await, Some(7), "a result that still holds is kept");
+    }
+
+    /// A reset of ended work only is not applied to work under way, even
+    /// when the result it then ends with is one `stale` would take.
+    #[tokio::test]
+    async fn a_reset_of_ended_work_leaves_work_under_way() {
+        let once = Once::<u32>::default();
+        let (release, held) = tokio::sync::oneshot::channel::<()>();
+        let running = once.run(|| async move {
+            let _ = held.await;
+            7
+        });
+        tokio::pin!(running);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(20), &mut running).await.is_err(), "begun, and waiting");
+        once.reset_ended_if(|_| true);
+        release.send(()).unwrap();
+        assert_eq!(running.await, Some(7));
+        assert_eq!(once.ended(), Some(7), "kept: it was under way");
+        once.reset_ended_if(|n| *n == 8);
+        assert_eq!(once.ended(), Some(7), "a result that still holds is kept");
+        once.reset_ended_if(|n| *n == 7);
+        assert_eq!(once.ended(), None);
     }
 }

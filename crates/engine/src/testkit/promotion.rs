@@ -155,6 +155,36 @@ async fn a_linked_release_or_lease_is_never_reused() {
     refused(&installs).await;
 }
 
+/// A copy of the release being installed is already there, its executable
+/// no longer executable (mode 0444). The update does not reuse it: the copy
+/// is replaced from the verified staging folder and the update is `Ready`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_release_whose_executable_cannot_run_is_replaced_not_reused() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, server) = (Scratch::new("unrunnable"), Server::start().await);
+    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    let installs = application(&dir, &server);
+    installs.install(Harness::ClaudeCode, false).await.unwrap();
+    done(&installs, Harness::ClaudeCode).await;
+    let folder = dir.managed().join("claude-code");
+    let elsewhere = Scratch::new("unrunnable-elsewhere");
+    let other = application(&elsewhere, &server);
+    server.claude("2.1.340", &tool("2.1.340 (Claude Code)", ""), None);
+    other.install(Harness::ClaudeCode, false).await.unwrap();
+    assert!(done(&other, Harness::ClaudeCode).await.operation.is_none());
+    let copy = folder.join("2.1.340");
+    assert!(std::process::Command::new("cp").arg("-Rp").arg(elsewhere.managed().join("claude-code/2.1.340")).arg(&copy).status().unwrap().success());
+    let executables: Vec<_> = std::fs::read_dir(&copy).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_file() && std::fs::metadata(p).unwrap().permissions().mode() & 0o111 != 0).collect();
+    assert_eq!(executables.len(), 1, "{executables:?}");
+    std::fs::set_permissions(&executables[0], std::fs::Permissions::from_mode(0o444)).unwrap();
+
+    installs.install(Harness::ClaudeCode, true).await.unwrap();
+    let state = done(&installs, Harness::ClaudeCode).await;
+    assert!(state.operation.is_none() && matches!(&state.install, InstallState::Ready { version, .. } if version == "2.1.340"), "{state:?}");
+    assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.332".into())));
+    assert_ne!(std::fs::metadata(&executables[0]).unwrap().permissions().mode() & 0o111, 0, "replaced from staging");
+}
+
 /// A parent that crashes leaves its child holding the inherited `.in-use`:
 /// pruning skips that version until the child has exited.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

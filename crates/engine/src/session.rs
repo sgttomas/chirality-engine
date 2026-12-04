@@ -34,6 +34,8 @@ pub(crate) struct Session {
     pub client: Arc<RpcClient>,
     pub generation: u64,
     pub(crate) stopper: Arc<dyn Stopper>,
+    /// Stopped to move to another version: its end is not a death.
+    pub(crate) retired: AtomicBool,
     /// Threads this process has started, resumed or forked, with the access
     /// Codex reported when it resumed or forked one.
     loaded: Mutex<HashMap<ThreadId, Option<Access>>>,
@@ -109,14 +111,12 @@ pub(crate) struct Inner {
     probes: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// The Codex work running, which a move to another Codex version waits for.
     pub work: crate::codex_work::CodexWork,
-    /// The generation of the Codex stopped to move to another version: its end is not a death.
-    pub(crate) retired: AtomicU64,
     /// One move to another Codex version at a time.
     pub(crate) restarting: tokio::sync::Mutex<()>,
     /// A restart waits for Codex's work to end.
     pub(crate) restart_due: AtomicBool,
-    /// The `active.json` entry a restart abandoned, not tried again while it is unchanged.
-    pub(crate) abandoned: Mutex<Option<crate::harness::folder::Entry>>,
+    /// One check of a changed `active.json` entry at a time.
+    pub(crate) verifying: tokio::sync::Mutex<()>,
     /// The ChatGPT sign-in under way, to cancel it.
     pub login: Mutex<Option<String>>,
     /// The application's tool calls being answered.
@@ -147,10 +147,9 @@ impl Inner {
             attempts: tokio::sync::watch::channel(0).0,
             probes: Mutex::default(),
             work: Default::default(),
-            retired: AtomicU64::new(0),
             restarting: Default::default(),
             restart_due: AtomicBool::new(false),
-            abandoned: Mutex::new(None),
+            verifying: Default::default(),
             login: Mutex::new(None),
             tool_calls: Default::default(),
             admission: Default::default(),
@@ -196,13 +195,13 @@ impl Inner {
             }
             let (inner, installs) = (Arc::downgrade(self), self.installs.clone());
             let probe = tokio::spawn(async move {
-                let state = installs.inspect(harness).await;
+                let (state, found) = installs.inspect_found(harness).await;
                 // Versions no process runs any more are removed as the engine starts.
                 installs.prune(harness).await;
                 match inner.upgrade() {
-                    Some(inner) => inner.probed(harness, state),
+                    Some(inner) => inner.probed(harness, state, found),
                     None => {
-                        installs.publish(harness, state);
+                        installs.publish_found(harness, state, found);
                         installs.mark_checked(harness);
                     }
                 }
@@ -213,14 +212,14 @@ impl Inner {
 
     /// A first check's result, published unless the engine has shut down:
     /// nothing a probe found is said after that. Under the same lock as shutdown.
-    fn probed(self: &Arc<Self>, harness: Harness, state: InstallState) {
+    fn probed(self: &Arc<Self>, harness: Harness, state: InstallState, found: Option<crate::harness::folder::Entry>) {
         {
             let _current = self.current.lock().unwrap();
             if self.shutting_down.load(Ordering::SeqCst) {
                 self.installs.mark_checked(harness);
                 return;
             }
-            self.installs.publish(harness, state);
+            self.installs.publish_found(harness, state, found);
         }
         self.checked(harness);
     }
@@ -247,7 +246,7 @@ impl Inner {
         }
         let inner = self.clone();
         let started = self.connected.run(|| async move {
-            let incoming = inner.open().await?;
+            let (session, incoming) = inner.open().await?;
             inner.read_account().await;
             inner.read_models().await;
             for project in inner.store.projects() {
@@ -257,12 +256,24 @@ impl Inner {
                 // Shut down while it read: not started.
                 return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
             }
-            tokio::spawn(inner.clone().run(incoming));
+            tokio::spawn(inner.clone().run(session, incoming));
             Ok(())
         });
         started.await.unwrap_or_else(|| Err(EngineError::CodexUnavailable { message: "the engine's start ended".into() }))?;
-        // A start that held once is no answer while no Codex runs (it stopped, and was not started again).
-        self.session().map(drop)
+        // A start that held once is no answer while no Codex runs (it stopped, and was not started
+        // again), nor while the one running has ended: a replacement under way is waited for.
+        if self.live_session().is_none() {
+            drop(self.restarting.lock().await);
+        }
+        match self.live_session() {
+            Some(_) => Ok(()),
+            None => Err(self.session().err().unwrap_or_else(|| EngineError::CodexUnavailable { message: "Codex stopped".into() })),
+        }
+    }
+
+    /// The running Codex, unless its connection has already ended.
+    pub fn live_session(&self) -> Option<Arc<Session>> {
+        self.current.lock().unwrap().clone().filter(|s| !s.client.has_ended())
     }
 
     pub fn session(&self) -> Result<Arc<Session>> {
@@ -388,12 +399,14 @@ impl Inner {
         if self.shutting_down.load(Ordering::SeqCst) || !current.as_ref().is_some_and(|c| Arc::ptr_eq(c, old)) {
             return false;
         }
-        self.retired.store(old.generation, Ordering::SeqCst);
+        old.retired.store(true, Ordering::SeqCst);
         current.take();
         true
     }
 
-    pub(crate) async fn open(&self) -> Result<mpsc::UnboundedReceiver<Incoming>> {
+    /// Starts Codex and makes it the running one. A restart pending once it
+    /// runs (the active version changed while it started) follows once idle.
+    pub(crate) async fn open(self: &Arc<Self>) -> Result<(Arc<Session>, mpsc::UnboundedReceiver<Incoming>)> {
         let _attempt = self.begin_attempt()?;
         self.set_status(HarnessRuntime::Starting);
         let failed = |message: String| {
@@ -440,66 +453,74 @@ impl Inner {
             }
         };
         client.notify("initialized", None).map_err(|e| failed(e.to_string()))?;
-        let refused = {
+        let opened = {
             let mut current = self.current.lock().unwrap();
             if self.shutting_down.load(Ordering::SeqCst) {
                 client.close();
                 stopper.kill();
-                Some(stopper.reaped())
+                Err(stopper.reaped())
             } else {
-                *current = Some(Arc::new(Session { client, generation, stopper, loaded: Mutex::default(), unkept: Mutex::default() }));
+                let session = Arc::new(Session { client, generation, stopper, retired: AtomicBool::new(false), loaded: Mutex::default(), unkept: Mutex::default() });
+                *current = Some(session.clone());
                 self.tool_calls.open(generation);
                 let running = version(&response.user_agent);
                 self.store.change_harness(Harness::Codex, |s| {
                     s.runtime = HarnessRuntime::Running;
                     s.running_version = Some(running);
                 });
-                None
+                Ok(session)
             }
         };
-        if let Some(reaped) = refused {
-            // Shutdown waits for this attempt, so for this Codex to be reaped too.
-            let _ = tokio::time::timeout(REAP_TIMEOUT, reaped).await;
-            return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
+        let session = match opened {
+            Ok(session) => session,
+            Err(reaped) => {
+                // Shutdown waits for this attempt, so for this Codex to be reaped too.
+                let _ = tokio::time::timeout(REAP_TIMEOUT, reaped).await;
+                return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
+            }
+        };
+        if self.store.harness(Harness::Codex).pending_restart {
+            self.restart_when_idle();
         }
-        Ok(incoming)
+        Ok((session, incoming))
     }
 
-    pub(crate) async fn run(self: Arc<Self>, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
+    /// Handles what `session` sends until its connection ends; then, unless
+    /// it was stopped (shutdown, or a move to another version), starts its
+    /// replacement and goes on with that. Only its own session is acted on:
+    /// a newer one that runs meanwhile is never this loop's.
+    pub(crate) async fn run(self: Arc<Self>, mut session: Arc<Session>, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
         let mut deaths: Vec<Instant> = Vec::new();
+        let ended = |session: &Session| self.shutting_down.load(Ordering::SeqCst) || session.retired.load(Ordering::SeqCst);
         loop {
-            let generation = self.generation.load(Ordering::SeqCst);
-            // This generation's client counts what is handled, even once it is no
-            // longer current; it hears when nothing more will be.
-            let client = self.current.lock().unwrap().as_ref().filter(|s| s.generation == generation).map(|s| s.client.clone());
             while let Some(message) = incoming.recv().await {
                 // A Codex stopped to move to another version, confirmed idle first: what it still sends is not acted on.
-                if self.retired.load(Ordering::SeqCst) == generation {
+                if session.retired.load(Ordering::SeqCst) {
                     break;
                 }
                 match message {
                     Incoming::Notification { method, params } => self.on_notification(&method, params).await,
-                    Incoming::Request { id, method, params } => self.on_request(generation, id, &method, params),
+                    Incoming::Request { id, method, params } => self.on_request(session.generation, id, &method, params),
                 }
-                if let Some(client) = &client {
-                    client.mark_handled();
-                }
+                // Counted on its own client, even once it is no longer current.
+                session.client.mark_handled();
             }
-            if let Some(client) = &client {
-                client.stop_handling();
-            }
+            session.client.stop_handling();
             // Shut down, or stopped to move to another version: not a death.
-            if self.shutting_down.load(Ordering::SeqCst) || self.retired.load(Ordering::SeqCst) == generation {
+            if ended(&session) {
                 return;
             }
             // Its replacement is started as a restart is: a connection asked for meanwhile waits for it.
             let recovering = self.restarting.lock().await;
-            if self.shutting_down.load(Ordering::SeqCst) || self.retired.load(Ordering::SeqCst) == generation {
-                return;
+            {
+                let mut current = self.current.lock().unwrap();
+                if ended(&session) || !current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &session)) {
+                    return;
+                }
+                current.take();
             }
-            self.current.lock().unwrap().take();
             self.work.reset();
-            self.after_death(generation);
+            self.after_death(session.generation);
             deaths.retain(|at| at.elapsed() < DEATH_WINDOW);
             deaths.push(Instant::now());
             if deaths.len() > MAX_DEATHS {
@@ -507,7 +528,7 @@ impl Inner {
                 return;
             }
             match self.open().await {
-                Ok(next) => incoming = next,
+                Ok(next) => (session, incoming) = next,
                 Err(_) => {
                     // No Codex runs: the next connection starts one again.
                     self.forget_connection();
@@ -519,26 +540,6 @@ impl Inner {
             // thread it ended) is in its listing, as at the start.
             for project in self.store.projects() {
                 let _ = self.list_threads(&project).await;
-            }
-        }
-    }
-
-    /// What a dead process leaves: its requests can no longer be answered and
-    /// its running turns have ended.
-    fn after_death(&self, generation: u64) {
-        self.store.resolve(|p| p.generation == generation);
-        self.tool_calls.close();
-        self.hooks.codex_stopped();
-        let message = "Codex stopped during this turn".to_string();
-        for id in self.store.thread_ids() {
-            let ended = self.store.update_thread(&id, |entry| {
-                let turn = entry.active_turn.take()?;
-                entry.last_ended = Some(turn.clone());
-                entry.failed = Some(message.clone());
-                Some(turn)
-            });
-            if let Some(Some(turn)) = ended {
-                self.store.emit(Event::TurnEnded { thread: id, turn, state: TurnState::Failed { message: message.clone() } });
             }
         }
     }

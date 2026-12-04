@@ -71,6 +71,8 @@ pub(crate) struct Installs {
     store: Arc<Store>,
     /// Each harness's executable as last probed: its digest and the version it reported.
     probed: Mutex<HashMap<Harness, ([u8; 32], String)>>,
+    /// The `active.json` entry each published check read, and whether it was ready.
+    found: Mutex<HashMap<Harness, (folder::Entry, bool)>>,
     /// Each harness's first check has finished.
     checked: [watch::Sender<bool>; 3],
     /// True once the engine shuts down: a check stops (its probe killed and
@@ -97,6 +99,7 @@ impl Installs {
             dir,
             store,
             probed: Mutex::default(),
+            found: Mutex::default(),
             checked: Harness::ALL.map(|_| watch::channel(false).0),
             stop: watch::channel(false).0,
             shut: Mutex::new(false),
@@ -168,6 +171,29 @@ impl Installs {
         self.change(harness, |s| s.install = install);
     }
 
+    /// [`Installs::publish`]es a check's state, remembering with it the
+    /// `active.json` entry that check read (none for an override), and
+    /// whether it found that entry ready at the version it names.
+    pub fn publish_found(&self, harness: Harness, install: InstallState, found: Option<folder::Entry>) {
+        let mut known = self.found.lock().unwrap();
+        match found {
+            Some(entry) => {
+                let ready = matches!(&install, InstallState::Ready { version, .. } if *version == entry.version);
+                known.insert(harness, (entry, ready));
+            }
+            None => {
+                known.remove(&harness);
+            }
+        }
+        self.publish(harness, install);
+    }
+
+    /// Whether `entry` is ready at the version it names, when it is the entry
+    /// the last published check read; `None` when it is not (or none was).
+    pub fn known(&self, harness: Harness, entry: &folder::Entry) -> Option<bool> {
+        self.found.lock().unwrap().get(&harness).filter(|(known, _)| known == entry).map(|(_, ready)| *ready)
+    }
+
     /// Changes the harness's state unless the engine has shut down.
     pub(super) fn change(&self, harness: Harness, change: impl FnOnce(&mut HarnessState)) {
         let shut = self.shut.lock().unwrap();
@@ -200,10 +226,17 @@ impl Installs {
         }
     }
 
-    /// Resolves the executable: the override, or the active version under
-    /// `.lock` with its lease taken; opened with its digest. Hashes, so
-    /// blocks; a wait for `.lock` ends when `stop` turns true.
+    /// [`Installs::resolve_found`], for tests.
+    #[cfg(all(test, unix))]
     pub fn resolve(&self, harness: Harness, stop: &watch::Receiver<bool>) -> std::result::Result<Resolved, InstallState> {
+        self.resolve_found(harness, stop, &mut None)
+    }
+
+    /// Resolves the executable: the override, or the active version under
+    /// `.lock` with its lease taken; opened with its digest. Sets `found` to
+    /// the `active.json` entry it read, whether that entry then resolves or
+    /// not. Hashes, so blocks; a wait for `.lock` ends when `stop` turns true.
+    fn resolve_found(&self, harness: Harness, stop: &watch::Receiver<bool>, found: &mut Option<folder::Entry>) -> std::result::Result<Resolved, InstallState> {
         let name = harness.name();
         let failed = |message: String| InstallState::Failed { message };
         if let Some(path) = &self.config.get(harness).path_override {
@@ -226,6 +259,7 @@ impl Installs {
                 Err(()) => return Err(damaged("cannot be read")),
                 Ok(Some(file)) => file,
             };
+            *found = Some(file.active.clone());
             let version_dir = folder.join(component(&file.active.version).ok_or_else(|| damaged("cannot be read"))?);
             let lease = folder::lease(&version_dir).ok_or_else(|| damaged("is incomplete"))?;
             (file, version_dir, lease)
@@ -257,16 +291,21 @@ impl Installs {
     /// The installation as it is now: resolved, its version probed through the
     /// anchor (the child holding a managed version's lease) unless these same
     /// bytes were probed before; with the anchor and lease to launch when it
-    /// is ready. Given up once the engine shuts down. Publishes nothing.
-    pub async fn check(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<Launchable>) {
+    /// is ready; and the `active.json` entry it read (`None` for an override,
+    /// or when none was read). Given up once the engine shuts down.
+    /// Publishes nothing.
+    async fn check(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<Launchable>, Option<folder::Entry>) {
         let name = harness.name();
         let stop = self.stop_signal();
-        let not_checked = || (InstallState::Failed { message: format!("{name} could not be checked.") }, None);
+        let not_checked = || (InstallState::Failed { message: format!("{name} could not be checked.") }, None, None);
         if *stop.borrow() {
             return not_checked();
         }
         let (installs, resolving_stop) = (self.clone(), stop.clone());
-        let mut resolving = tokio::task::spawn_blocking(move || installs.resolve(harness, &resolving_stop));
+        let mut resolving = tokio::task::spawn_blocking(move || {
+            let mut found = None;
+            (installs.resolve_found(harness, &resolving_stop, &mut found), found)
+        });
         let resolved = tokio::select! {
             biased;
             () = stopped(stop.clone()) => {
@@ -276,11 +315,19 @@ impl Installs {
             }
             resolved = &mut resolving => resolved,
         };
-        let resolved = match resolved {
-            Ok(Ok(resolved)) => resolved,
-            Ok(Err(state)) => return (state, None),
+        let (resolved, found) = match resolved {
+            Ok((Ok(resolved), found)) => (resolved, found),
+            Ok((Err(state), found)) => return (state, None, found),
             Err(_) => return not_checked(),
         };
+        let (state, launch) = self.probe(harness, resolved, stop).await;
+        (state, launch, found)
+    }
+
+    /// The resolved executable's version: probed through its anchor unless
+    /// these same bytes were probed before.
+    async fn probe(&self, harness: Harness, resolved: Resolved, stop: watch::Receiver<bool>) -> (InstallState, Option<Launchable>) {
+        let name = harness.name();
         let sha256 = resolved.launch.anchor.sha256();
         let known = self.probed.lock().unwrap().get(&harness).filter(|(digest, _)| *digest == sha256).map(|(_, version)| version.clone());
         let version = match known {
@@ -313,23 +360,30 @@ impl Installs {
     }
 
     /// [`Installs::check`]'s state.
+    #[cfg(test)]
     pub async fn inspect(self: &Arc<Self>, harness: Harness) -> InstallState {
         self.check(harness).await.0
     }
 
+    /// [`Installs::check`]'s state, with the `active.json` entry it read.
+    pub async fn inspect_found(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<folder::Entry>) {
+        let (state, _, found) = self.check(harness).await;
+        (state, found)
+    }
+
     /// [`Installs::check`]'s state, published unless the engine has shut down.
     pub async fn refresh(self: &Arc<Self>, harness: Harness) -> InstallState {
-        let state = self.inspect(harness).await;
-        self.publish(harness, state.clone());
+        let (state, found) = self.inspect_found(harness).await;
+        self.publish_found(harness, state.clone(), found);
         state
     }
 
     /// The executable to launch now, validated as [`Installs::check`] does; the
     /// state found is published, so a launch refused is in the snapshot too.
     pub async fn launch(self: &Arc<Self>, harness: Harness) -> std::result::Result<Launchable, String> {
-        let (state, launch) = self.check(harness).await;
+        let (state, launch, found) = self.check(harness).await;
         let refused = unusable(harness, &state);
-        self.publish(harness, state);
+        self.publish_found(harness, state, found);
         match (launch, refused) {
             (Some(launch), None) => Ok(launch),
             (_, refused) => Err(refused.unwrap_or_else(|| format!("{} could not be checked.", harness.name()))),

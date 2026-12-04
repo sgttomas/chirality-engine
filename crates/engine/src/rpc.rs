@@ -113,6 +113,10 @@ impl RpcClient {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
         let _guard = Remove(&self.pending, id);
+        // The connection ended before this was registered, so it was not failed with the rest: no answer will come.
+        if self.ended.is_set() {
+            return Err(RpcError::Closed);
+        }
         let params = serde_json::to_value(params).map_err(|e| RpcError::Decode(e.to_string()))?;
         self.send(json!({ "id": id, "method": method, "params": params }))?;
         rx.await.unwrap_or(Err(RpcError::Closed))
@@ -160,6 +164,12 @@ impl RpcClient {
     /// Whether the connection's source has ended, even if lines it delivered before still wait.
     pub fn has_ended(&self) -> bool {
         self.ended.is_set()
+    }
+
+    /// Whether frames are still handled: [`RpcClient::stop_handling`] has not been called.
+    #[cfg(all(test, unix))]
+    pub fn is_handling(&self) -> bool {
+        !self.handled.borrow().closed
     }
 
     /// Closes Codex's input, which asks it to end; nothing it sent is handled after this.
@@ -270,6 +280,8 @@ mod tests {
         out.recv().await.unwrap();
         drop(inbound);
         assert_eq!(second.await.unwrap(), Err(RpcError::Closed));
+        let third = tokio::time::timeout(std::time::Duration::from_millis(500), client.request_value("z", json!({})));
+        assert_eq!(third.await.expect("failed at once, not left waiting"), Err(RpcError::Closed), "asked after the connection ended");
     }
 
     /// A wait for frames to be handled ends once they never will be: the
