@@ -610,9 +610,16 @@ pub enum AnchorError {
     placed in it alone (`DuplicateHandle`, not inheritable), and only then
     are its threads resumed (`ResumeThread`, repeated for each thread until
     its previous suspend count is 0 or 1). Every thread is listed from one
-    snapshot, and the snapshot closed, before the first is resumed; a walk
-    that ends on any error but `ERROR_NO_MORE_FILES`, or finds no thread,
-    fails with nothing resumed. It runs no instruction without
+    snapshot, and the snapshot closed, then each is opened
+    (`OpenThread` with `THREAD_SUSPEND_RESUME` and
+    `THREAD_QUERY_LIMITED_INFORMATION`) and checked to belong to the child
+    (`GetProcessIdOfThread` equals its process id), all before the first is
+    resumed. Until then the child is wholly suspended and its process handle
+    held, so no listed thread exits on its own; once open and checked, each
+    handle names that thread alone, and its id cannot be reused while it is
+    held. A walk that ends on any error but
+    `ERROR_NO_MORE_FILES`, no thread found, or a thread not opened or not
+    the child's fails with nothing resumed. It runs no instruction without
     its lease, and a process another thread creates meanwhile takes none.
     Once it is resumed, the limit is cleared (`LimitFlags = 0`) and the job
     handle closed, so the running child keeps `.in-use` until it exits. If
@@ -620,10 +627,10 @@ pub enum AnchorError {
     `ResumeThread` included, Windows closes the job handle and ends the
     suspended child, which releases the lease; nothing is left suspended
     holding it. (Before the assignment the child holds no lease.) A child
-    that cannot be assigned, given its lease, or have its threads listed is
-    ended before any of its code runs. Once its first thread is resumed, a
-    child that fails after (a later thread not opened or resumed, or its
-    limit not cleared) may already have begun to run. Either way it is
+    that cannot be assigned, given its lease, or have its threads listed,
+    opened and checked is ended before any of its code runs. Once its first
+    thread is resumed, a child that fails after (a later thread not resumed,
+    or its limit not cleared) may already have begun to run. Either way it is
     terminated (`start_kill`, which calls `TerminateProcess`), its job closed
     with the limit still set, and waited for up to 5 seconds (`Spawn`). If
     that wait times out, its end has been requested both ways, but neither

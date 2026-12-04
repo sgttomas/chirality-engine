@@ -6,7 +6,7 @@ use super::*;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_NO_MORE_FILES, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
 };
@@ -16,7 +16,10 @@ use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject,
 };
-use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, GetCurrentProcess, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    CREATE_SUSPENDED, GetCurrentProcess, GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
+    WaitForSingleObject,
+};
 
 /// How long a child that failed its handoff is waited for once ended.
 const END_WAIT_MS: u32 = 5000;
@@ -67,13 +70,13 @@ pub fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
 /// keeps its lease until it exits.
 ///
 /// A failure before the first thread is resumed (the job, the lease's copy,
-/// or listing the threads) ends the child before any of its code runs. Once
-/// one thread is resumed, a failure (resuming a later thread, or clearing
-/// kill-on-close) ends a child that may already have begun to run. Either way
-/// `start_kill` is called and its job closed with kill-on-close still set,
-/// then it is waited for up to `END_WAIT_MS` (`Spawn`); if that wait times
-/// out, its end has been requested both ways but neither its exit nor the
-/// lease's release is confirmed on return.
+/// or listing, opening and checking the threads) ends the child before any of
+/// its code runs. Once one thread is resumed, a failure (resuming a later
+/// thread, or clearing kill-on-close) ends a child that may already have begun
+/// to run. Either way `start_kill` is called and its job closed with
+/// kill-on-close still set, then it is waited for up to `END_WAIT_MS`
+/// (`Spawn`); if that wait times out, its end has been requested both ways
+/// but neither its exit nor the lease's release is confirmed on return.
 pub fn spawn(mut command: Command, lease: Option<&File>) -> Result<Child, AnchorError> {
     let Some(lease) = lease else {
         return command.spawn().map_err(|e| AnchorError::Spawn(e.kind()));
@@ -170,24 +173,37 @@ fn hand_over(child: &Child, lease: &File) -> Result<(), std::io::ErrorKind> {
 
 /// Resumes each thread of the child, found by its process id, until it runs:
 /// `ResumeThread` returns the count before it, so a thread is running only
-/// once that count is 0 or 1. Every thread is listed, and the snapshot closed,
-/// before the first is resumed, so a walk that ends on anything but its last
-/// entry, or finds no thread, fails with none of the child's code run.
+/// once that count is 0 or 1. Every thread is listed (the snapshot closed),
+/// opened, and checked to belong to the child before the first is resumed.
+/// Until then the child is wholly suspended and its process handle held, so
+/// no listed thread exits on its own; once open and checked, a handle names
+/// that thread alone, and its id cannot be reused while it is held. A walk that ends on anything but its last entry,
+/// no thread found, or a thread not opened or not the child's fails with none
+/// of the child's code run.
 fn resume(child: &Child) -> Result<(), std::io::ErrorKind> {
-    let threads = threads_of(child.id().ok_or(std::io::ErrorKind::Other)?)?;
-    if threads.is_empty() {
+    let pid = child.id().ok_or(std::io::ErrorKind::Other)?;
+    let ids = threads_of(pid)?;
+    if ids.is_empty() {
         return Err(std::io::ErrorKind::NotFound);
     }
-    for id in threads {
-        let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, id) };
-        if thread.is_null() {
-            return Err(last_error());
-        }
-        let resumed = resume_thread(thread);
-        unsafe { CloseHandle(thread) };
-        resumed?;
+    let threads = ids.into_iter().map(|id| open_thread(id, pid)).collect::<Result<Vec<_>, _>>()?;
+    threads.iter().try_for_each(|thread| resume_thread(thread.as_raw_handle() as HANDLE))
+}
+
+/// Opens thread `id` to resume it (with limited query access too), only if
+/// `GetProcessIdOfThread` says it belongs to process `pid`.
+fn open_thread(id: u32, pid: u32) -> Result<OwnedHandle, std::io::ErrorKind> {
+    let raw = unsafe { OpenThread(THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION, 0, id) };
+    if raw.is_null() {
+        return Err(last_error());
     }
-    Ok(())
+    // SAFETY: `raw` is an open thread handle that nothing else owns.
+    let thread = unsafe { OwnedHandle::from_raw_handle(raw) };
+    match unsafe { GetProcessIdOfThread(raw) } {
+        0 => Err(last_error()),
+        owner if owner == pid => Ok(thread),
+        _ => Err(std::io::ErrorKind::InvalidData),
+    }
 }
 
 /// The ids of every thread of process `pid`, from one complete snapshot walk.
