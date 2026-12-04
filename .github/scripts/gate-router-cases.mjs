@@ -137,6 +137,25 @@ export function routerCases(baseRepo) {
     assertReason(result, 'a', /router-case\.test\.ts: test code inserted into an existing test at head lines 7$/);
   });
 
+  // A helper's body inside describe( is test code: the callback deferral never climbs out of it.
+  const helpers = [
+    ['an arrow helper', '    const checkRows = () => {\n', '      let expected = 1;\n', '      assert.equal([1].length, expected);\n    };\n    it("counts rows", checkRows);\n'],
+    ['a named function helper', '    function helper() {\n', '      let expected = 1;\n', '      assert.equal([1].length, expected);\n    }\n    it("counts rows", helper);\n'],
+    ['an arrow helper whose body opens on its own line', '    const helper =\n      () => {\n', '      let expected = 1;\n', '      assert.equal([1].length, expected);\n      };\n    it("counts rows", helper);\n'],
+  ];
+  for (const [name, open, first, rest] of helpers) {
+    test(`defect: a line inserted into ${name} inside a multiline describe( is (a)`, () => {
+      const base = `import { assert, describe, it } from "vitest";\ndescribe(\n  "rows",\n  () => {\n${open}${first}${rest}  },\n);\n`;
+      const at = base.split('\n').indexOf(first.trimEnd()) + 2;
+      const { result } = pair(
+        b(),
+        (d) => replaceOnce(d, TS_TEST, first, `${first}      expected += 1;\n`),
+        (d) => write(d, TS_TEST, base)
+      );
+      assertReason(result, 'a', new RegExp(`router-case\\.test\\.ts: test code inserted into an existing test at head lines ${at}$`));
+    });
+  }
+
   test('AC-003 (a) edit under .github/', () => {
     const { result } = pair(b(), (d) => append(d, '.github/workflows/checks.yml', '# case\n'));
     assertReason(result, 'a', /^\.github\/workflows\/checks\.yml: edit under \.github\/$/);

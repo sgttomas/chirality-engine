@@ -138,12 +138,16 @@ describe('REQ-002 routes', () => {
   });
 });
 
+// Every Deliverable's ScopeOfWork.md, so any warranted step resolves as in the repository.
+const scopes = () => fs.readdirSync(path.join(REPO, 'execution'), { withFileTypes: true })
+  .filter((p) => p.isDirectory() && /^PKG-\d{2}$/.test(p.name))
+  .flatMap((p) => fs.readdirSync(path.join(REPO, 'execution', p.name)).filter((d) => /^DEL-\d{2}-\d{2}$/.test(d)).map((d) => `execution/${p.name}/${d}/ScopeOfWork.md`))
+  .filter((f) => fs.existsSync(path.join(REPO, f)));
+
 describe('REQ-001 warrants', () => {
   const copy = (edit) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warrants-'));
-    for (const f of ['.github/workflows/checks.yml', 'execution/PRODUCT_STRUCTURE.md', 'execution/PKG-01/DEL-01-01/ScopeOfWork.md', 'execution/PKG-01/DEL-01-02/ScopeOfWork.md']) {
-      write(dir, f, read(REPO, f));
-    }
+    for (const f of ['.github/workflows/checks.yml', 'execution/PRODUCT_STRUCTURE.md', ...scopes()]) write(dir, f, read(REPO, f));
     if (edit) write(dir, '.github/workflows/checks.yml', edit(read(dir, '.github/workflows/checks.yml')));
     const result = checkWarrants({ root: dir });
     fs.rmSync(dir, { recursive: true, force: true });
@@ -401,11 +405,6 @@ describe('Round 1 defects', () => {
   });
 
   // AC-001: every step the job runs is found, however YAML writes it.
-  // Every Deliverable's ScopeOfWork.md, so any warranted step resolves as in the repository.
-  const scopes = () => fs.readdirSync(path.join(REPO, 'execution'), { withFileTypes: true })
-    .filter((p) => p.isDirectory() && /^PKG-\d{2}$/.test(p.name))
-    .flatMap((p) => fs.readdirSync(path.join(REPO, 'execution', p.name)).filter((d) => /^DEL-\d{2}-\d{2}$/.test(d)).map((d) => `execution/${p.name}/${d}/ScopeOfWork.md`))
-    .filter((f) => fs.existsSync(path.join(REPO, f)));
   const warrants = (edit, outside, setup) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warrants-'));
     for (const f of ['.github/workflows/checks.yml', 'execution/PRODUCT_STRUCTURE.md', ...scopes()]) write(dir, f, read(REPO, f));
