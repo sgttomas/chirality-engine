@@ -81,13 +81,21 @@ pub(crate) trait Stopper: Send + Sync {
 }
 
 pub(crate) type ConnectFuture = std::pin::Pin<Box<dyn Future<Output = Result<Connection, String>> + Send>>;
+pub(crate) type PrepareFuture = std::pin::Pin<Box<dyn Future<Output = Result<Option<Launchable>, String>> + Send>>;
 
 /// Makes a fresh connection to Codex.
 pub(crate) trait Connector: Send + Sync {
-    fn connect(&self) -> ConnectFuture;
+    /// The executable the next connection launches, resolved, checked and
+    /// leased now (`None` when the connector launches no executable), so a
+    /// move to another version stops nothing until its replacement is ready.
+    fn prepare(&self) -> PrepareFuture {
+        Box::pin(async { Ok(None) })
+    }
+    /// A connection, launching `prepared` when given rather than resolving again.
+    fn connect(&self, prepared: Option<Launchable>) -> ConnectFuture;
 }
 
-/// How the engine launches `codex app-server`; the executable is resolved at each launch.
+/// How the engine launches `codex app-server`; the executable is resolved at each launch, or prepared before it.
 #[derive(Clone, Debug)]
 pub(crate) struct Launch {
     pub home: Option<PathBuf>,
@@ -126,12 +134,20 @@ pub(crate) struct ProcessConnector {
 }
 
 impl Connector for ProcessConnector {
-    fn connect(&self) -> ConnectFuture {
+    fn prepare(&self) -> PrepareFuture {
+        let installs = self.installs.clone();
+        Box::pin(async move { installs.launch(Harness::Codex).await.map(Some) })
+    }
+
+    fn connect(&self, prepared: Option<Launchable>) -> ConnectFuture {
         let (launch, installs) = (self.launch.clone(), self.installs.clone());
         Box::pin(async move {
-            // Resolved and validated again at each start: the version active now, its lease taken,
-            // opened with its digest; that same anchor and lease are launched.
-            let exe = installs.launch(Harness::Codex).await?;
+            // Resolved and validated again at each start, unless prepared: the version active
+            // now, its lease taken, opened with its digest; that same anchor and lease are launched.
+            let exe = match prepared {
+                Some(exe) => exe,
+                None => installs.launch(Harness::Codex).await?,
+            };
             spawn(&launch, exe)
         })
     }

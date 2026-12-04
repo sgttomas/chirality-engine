@@ -12,9 +12,10 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::api::*;
-use crate::harness::install::Installs;
+use crate::harness::install::{Installs, Launchable};
 use crate::hooks::EngineHooks;
 use crate::once::Once;
+use crate::restart::Handled;
 use crate::protocol as p;
 use crate::rpc::{Incoming, RpcClient, RpcError, Tap};
 use crate::store::Store;
@@ -36,6 +37,8 @@ pub(crate) struct Session {
     pub(crate) stopper: Arc<dyn Stopper>,
     /// Stopped to move to another version: its end is not a death.
     pub(crate) retired: AtomicBool,
+    /// True once its end has been handled: a replacement runs, or none will.
+    pub(crate) done: tokio::sync::watch::Sender<bool>,
     /// Threads this process has started, resumed or forked, with the access
     /// Codex reported when it resumed or forked one.
     loaded: Mutex<HashMap<ThreadId, Option<Access>>>,
@@ -96,7 +99,7 @@ pub(crate) struct Inner {
     pub harnesses: crate::harness::Harnesses,
     pub installs: Arc<Installs>,
     pub config: EngineConfig,
-    connector: Arc<dyn Connector>,
+    pub(crate) connector: Arc<dyn Connector>,
     tap: Option<Tap>,
     current: Mutex<Option<Arc<Session>>>,
     /// The Codex being started, before it answers `initialize`: shutdown ends it.
@@ -241,12 +244,15 @@ impl Inner {
             return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
         }
         self.before_connect().await;
-        if let Some(message) = self.codex_unusable() {
+        // A live Codex is used as it is, whatever a later start would find.
+        if self.live_session().is_none()
+            && let Some(message) = self.codex_unusable()
+        {
             return Err(EngineError::CodexUnavailable { message });
         }
         let inner = self.clone();
         let started = self.connected.run(|| async move {
-            let (session, incoming) = inner.open().await?;
+            let (session, incoming) = inner.open(None).await?;
             inner.read_account().await;
             inner.read_models().await;
             for project in inner.store.projects() {
@@ -262,9 +268,7 @@ impl Inner {
         started.await.unwrap_or_else(|| Err(EngineError::CodexUnavailable { message: "the engine's start ended".into() }))?;
         // A start that held once is no answer while no Codex runs (it stopped, and was not started
         // again), nor while the one running has ended: a replacement under way is waited for.
-        if self.live_session().is_none() {
-            drop(self.restarting.lock().await);
-        }
+        self.join_recovery().await;
         match self.live_session() {
             Some(_) => Ok(()),
             None => Err(self.session().err().unwrap_or_else(|| EngineError::CodexUnavailable { message: "Codex stopped".into() })),
@@ -404,16 +408,16 @@ impl Inner {
         true
     }
 
-    /// Starts Codex and makes it the running one. A restart pending once it
-    /// runs (the active version changed while it started) follows once idle.
-    pub(crate) async fn open(self: &Arc<Self>) -> Result<(Arc<Session>, mpsc::UnboundedReceiver<Incoming>)> {
+    /// Starts Codex (`prepared`, when given) and makes it the running one. A restart
+    /// pending once it runs (the active version changed while it started) follows once idle.
+    pub(crate) async fn open(self: &Arc<Self>, prepared: Option<Launchable>) -> Result<(Arc<Session>, mpsc::UnboundedReceiver<Incoming>)> {
         let _attempt = self.begin_attempt()?;
         self.set_status(HarnessRuntime::Starting);
         let failed = |message: String| {
             self.set_status(HarnessRuntime::Failed { message: message.clone() });
             EngineError::CodexUnavailable { message }
         };
-        let connection = self.connector.connect().await.map_err(failed)?;
+        let connection = self.connector.connect(prepared).await.map_err(failed)?;
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         // Requests the connection delivered before ending are taken from no more.
         let calls = self.tool_calls.clone();
@@ -460,7 +464,7 @@ impl Inner {
                 stopper.kill();
                 Err(stopper.reaped())
             } else {
-                let session = Arc::new(Session { client, generation, stopper, retired: AtomicBool::new(false), loaded: Mutex::default(), unkept: Mutex::default() });
+                let session = Arc::new(Session { client, generation, stopper, retired: AtomicBool::new(false), done: tokio::sync::watch::channel(false).0, loaded: Mutex::default(), unkept: Mutex::default() });
                 *current = Some(session.clone());
                 self.tool_calls.open(generation);
                 let running = version(&response.user_agent);
@@ -506,6 +510,8 @@ impl Inner {
                 session.client.mark_handled();
             }
             session.client.stop_handling();
+            // Callers that saw this end go on once it is handled, however this goes.
+            let handled = Handled(session.clone());
             // Shut down, or stopped to move to another version: not a death.
             if ended(&session) {
                 return;
@@ -527,7 +533,7 @@ impl Inner {
                 self.set_status(HarnessRuntime::Failed { message: "Codex keeps stopping".into() });
                 return;
             }
-            match self.open().await {
+            match self.open(None).await {
                 Ok(next) => (session, incoming) = next,
                 Err(_) => {
                     // No Codex runs: the next connection starts one again.
@@ -535,7 +541,7 @@ impl Inner {
                     return;
                 }
             }
-            drop(recovering);
+            drop((handled, recovering));
             // What Codex did while the engine could not hear it (a subagent it started, a
             // thread it ended) is in its listing, as at the start.
             for project in self.store.projects() {

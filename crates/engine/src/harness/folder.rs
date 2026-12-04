@@ -157,6 +157,29 @@ pub(crate) fn open_regular(path: &Path, lease: bool) -> std::io::Result<File> {
     Ok(file)
 }
 
+/// Whether this process may run `executable`, a regular file. On Unix, its
+/// execute permission; on Windows, the file opened, never through a link,
+/// for reading and execution, which its access control list must allow.
+pub(crate) fn runnable(executable: &Path) -> bool {
+    #[cfg(unix)]
+    return rustix::fs::access(executable, rustix::fs::Access::EXEC_OK).is_ok() && std::fs::metadata(executable).is_ok_and(|m| m.is_file());
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_READ_DATA: u32 = 0x0001;
+        const FILE_EXECUTE: u32 = 0x0020;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let mut options = std::fs::OpenOptions::new();
+        options.access_mode(FILE_READ_DATA | FILE_EXECUTE).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        options.open(executable).and_then(|file| file.metadata()).is_ok_and(|m| m.is_file())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = executable;
+        true
+    }
+}
+
 /// `dir` is a folder itself, not a link to one.
 pub(crate) fn real_dir(dir: &Path) -> bool {
     std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())

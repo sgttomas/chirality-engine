@@ -75,10 +75,10 @@ async fn a_retired_sessions_loop_leaves_a_newer_session_alone() {
     let (engine, mut wires, _wire, _connector, _project) = start_engine("retired-loop", None).await;
     let inner = engine.inner().clone();
     retire(&inner, &inner.session().unwrap());
-    let (second, incoming) = inner.open().await.unwrap();
+    let (second, incoming) = inner.open(None).await.unwrap();
     let _second_wire = wires.recv().await.unwrap();
     retire(&inner, &second);
-    let (third, next) = inner.open().await.unwrap();
+    let (third, next) = inner.open(None).await.unwrap();
     let third_wire = wires.recv().await.unwrap();
     tokio::spawn(inner.clone().run(third.clone(), next));
 
@@ -167,5 +167,21 @@ async fn a_connection_on_an_ended_transport_waits_for_its_replacement() {
     tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
     let live = inner.live_session().expect("a live Codex");
     assert!(!Arc::ptr_eq(&live, &ended) && !replacement.is_ended());
+    engine.shutdown().await;
+}
+
+/// On a single-threaded runtime, a connection asked for at once after the
+/// running Codex's connection ends, before its loop has run: it waits for
+/// that end to be handled, and answers with the replacement running.
+#[tokio::test]
+async fn a_connection_asked_for_as_the_transport_ends_waits_for_its_replacement() {
+    let body = "test \"$1\" = --version && { echo 'codex-cli 0.171.0'; exit 0; }";
+    let (engine, mut wires, wire, _connector, _project) = super::fake::start_engine_on("eof-at-once", None, |root| Some(crate::testkit::script_exe::script_exe(&root.join("override/codex"), body))).await;
+    let inner = engine.inner().clone();
+    wire.kill();
+    tokio::time::timeout(Duration::from_secs(10), inner.connect()).await.expect("answers").expect("the replacement runs");
+    let replacement = wires.try_recv().expect("a replacement was started");
+    let live = inner.live_session().expect("a live Codex");
+    assert!(!live.client.has_ended() && !replacement.is_ended());
     engine.shutdown().await;
 }

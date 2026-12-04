@@ -202,7 +202,11 @@ A harness with a `path_override` is not managed. The engine probes it at
 start and when it is launched, and refuses to install, update or roll it
 back. Each launch opens the executable once and launches that same anchor:
 when its digest differs from the one last probed, its version is probed again
-on that anchor, and the minimum enforced, before anything runs. A launch that
+on that anchor, and the minimum enforced, before anything runs. Bytes probed
+before say nothing of the file now named: every check first requires that
+this process may run that file (on Unix, its execute permission; on Windows,
+opening it, never through a link, for reading and execution), and is
+`Failed` otherwise. A launch that
 finds a harness unusable publishes its `install` as it found it. A call that
 would open an Antigravity or Claude Code session the snapshot shows unusable
 checks it again first, so an executable put right is used without a restart. A probe that fails (missing, not a regular file, unreadable, or no
@@ -311,7 +315,10 @@ and roll back are `Invalid` for a harness that is not `managed`.
 
 `check_harness_updates` reads each managed harness's `active.json` again
 (so another application's promotion shows), then the channel of each one
-installed, and returns once each is read. It is `Invalid` with
+installed, and returns once each is read. When it finds another entry
+active, even at the same version (another executable or `sha256`), that is
+a changed active version, as a promotion is: a start that failed is made
+again. It is `Invalid` with
 `check_updates` off. A successful read clears that harness's last
 `operation: Failed`. A channel that cannot be read (offline, rate
 limited, a server error) leaves that harness's `install` as it was and sets
@@ -395,7 +402,9 @@ version only when no Codex work is running.
   `active.json` names a different one, and an entry not yet checked is
   checked before anything is stopped for it, whatever version an earlier
   entry's executable reported. A failed entry's executable is not probed
-  again until then.
+  again until then. When `active.json` is gone or cannot be read after a
+  check had read an entry, the installation is checked again, so the
+  snapshot says `NotInstalled` or `Failed` and no restart stays pending.
 - **Restarting.** Automatic restart, `apply_harness_update(Harness::Codex)`
   and `rollback_harness(Harness::Codex)` all go through these steps:
   1. Re-read `active.json`.
@@ -413,7 +422,14 @@ version only when no Codex work is running.
      active, `turn/started` or subagent item arriving meanwhile. Then the
      restart is abandoned: admission is released, `pending_restart` stays
      set, and an explicit `apply_harness_update` returns `Invalid`.
-  4. Only then stop `app-server`, start it on the active version, update
+  4. Re-read `active.json`, as in step 1, since it may have changed while
+     Codex confirmed. When it now names the running version (a rollback),
+     nothing is stopped. When it names an entry that is missing, unusable or
+     not yet verified as ready, the restart is abandoned and Codex keeps
+     running. Then the exact release to launch is prepared: resolved,
+     verified against its digest and file list, leased and opened. If that
+     fails, the restart is abandoned and Codex keeps running.
+  5. Only then stop `app-server`, start the release prepared, update
      `running_version`, clear `pending_restart`, and release admission. If
      that start fails, no Codex runs; the next start (a rollback, a
      project, sign-in) starts the version then active. The restart is the
@@ -426,14 +442,14 @@ version only when no Codex work is running.
      version has become active (a rollback while it started), the restart
      then pending follows once Codex is idle.
 
-  Step 1 abandons the restart when `active.json` can no longer be read or
+  Steps 1 and 4 abandon the restart when `active.json` can no longer be read or
   its entry is not `Ready` at the version it names. An abandoned restart is
   not tried again, nor its entry checked again before a turn, until
   `active.json` names a different entry.
 - **Codex dies.** Its replacement is started under the same lock as a
   restart: a connection asked for meanwhile, including once the running
   Codex's connection has ended but before its replacement begins, waits for
-  it. Only the session that died is replaced; a newer one is never touched.
+  it, until that end has been handled (a replacement runs, or none will). Only the session that died is replaced; a newer one is never touched.
   If that start fails, the next connection starts Codex again; once it
   keeps dying, a connection fails rather than answering as if Codex ran,
   until a managed Codex's `active.json` names another entry (a
@@ -442,6 +458,9 @@ version only when no Codex work is running.
   it stopped.
 - **`apply_harness_update(Harness::Codex)`** with nothing pending after its
   re-read does nothing.
+- **A running Codex stays usable.** While a Codex runs, its controls (Stop,
+  approvals, answers, sends) use it whatever `active.json` now names; only a
+  new start needs the active version to be usable.
 - **Roll back** changes `active.json` under `.lock` whatever is running,
   since the running `app-server` keeps its lease on its own version; the
   move to the rolled-back version follows the steps above.
@@ -605,7 +624,8 @@ those two promotions and one rollback, which restores v1.
 crash after a rename), under `.lock`, it is compared with the staged release:
 - it is a real folder, not a link, its `.in-use` and executable are regular
   files reached through no link, its executable can be run by this process
-  (on Unix, its execute permission) and has the staged release's
+  (on Unix, its execute permission; on Windows, opening it for execution)
+  and has the staged release's
   derived executable digest, and,
   for Codex, every file its own `.verified.json` lists is present with the
   digest listed there and that list matches the staged one: it is reused,

@@ -109,3 +109,78 @@ async fn an_override_that_keeps_dying_stays_stopped() {
     assert!(tokio::time::timeout(Duration::from_millis(300), wires.recv()).await.is_err(), "no fifth Codex is started");
     engine.shutdown().await;
 }
+
+/// After 0.173.0's executable was probed, `active.json` names a byte-identical
+/// copy listed in its folder that cannot be run. The probe of those bytes
+/// says nothing of that copy: it is not ready, and nothing is asked of Codex.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_probed_copy_that_cannot_be_run_is_not_ready() {
+    use std::os::unix::fs::PermissionsExt;
+    let (engine, _wires, mut wire, _connector, project) = start_engine("entry-unrunnable", None).await;
+    let managed = project.parent().unwrap().join("managed-harnesses");
+    let exe = install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+    let version = managed.join("codex/0.173.0");
+    std::fs::copy(&exe, version.join("bin/other")).unwrap();
+    std::fs::set_permissions(version.join("bin/other"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    verified(&version, &["bin/other", "bin/tool"]);
+    let inner = engine.inner().clone();
+    assert!(matches!(inner.installs.inspect(Harness::Codex).await, InstallState::Ready { version, .. } if version == "0.173.0"));
+
+    make_active(&managed, Entry { version: "0.173.0".into(), executable: "bin/other".into(), sha256: sha(&exe) });
+    inner.notice_codex().await;
+    let state = codex_state(&engine.snapshot()).clone();
+    assert!(matches!(&state.install, InstallState::Failed { message } if message.contains("cannot be run")), "{state:?}");
+    assert!(!state.pending_restart);
+    engine.apply_harness_update(Harness::Codex).await.unwrap();
+    wire.quiet().await;
+    assert!(!wire.is_ended(), "the running Codex is not stopped");
+    engine.shutdown().await;
+}
+
+/// Codex's handshake fails on its replacement and on a retry. Another
+/// application then makes another executable of the same version active,
+/// which an update check reads: the failed start no longer holds, and the
+/// next connection starts Codex.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_check_finding_another_entry_at_the_same_version_lets_codex_start() {
+    use super::codex_lifecycle::{fail, started};
+    let (engine, mut wires, wire, connector, project) = start_engine("entry-same-version", None).await;
+    let managed = project.parent().unwrap().join("managed-harnesses");
+    let exe = install(&managed, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
+    let version = managed.join("codex/0.171.0");
+    std::fs::copy(&exe, version.join("bin/other")).unwrap();
+    verified(&version, &["bin/other", "bin/tool"]);
+    let inner = engine.inner().clone();
+    inner.notice_codex().await;
+
+    connector.hold("initialize");
+    wire.kill();
+    let (replacement, initialize) = started(&mut wires).await;
+    fail(&replacement, &initialize);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while inner.connected.ended().is_some() || inner.live_session().is_some() {
+        assert!(tokio::time::Instant::now() < deadline, "the failed replacement is forgotten");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let retry = tokio::spawn({
+        let inner = inner.clone();
+        async move { inner.connect().await }
+    });
+    let (retrying, initialize) = started(&mut wires).await;
+    fail(&retrying, &initialize);
+    assert!(retry.await.unwrap().is_err());
+
+    make_active(&managed, Entry { version: "0.171.0".into(), executable: "bin/other".into(), sha256: sha(&exe) });
+    let server = super::releases::Server::start().await;
+    inner.installs.use_channels(server.channels());
+    engine.check_harness_updates().await.unwrap();
+    let connecting = tokio::spawn({
+        let inner = inner.clone();
+        async move { inner.connect().await }
+    });
+    let (next, initialize) = started(&mut wires).await;
+    next.send(serde_json::json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.171.0 (fake)" } }));
+    tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
+    assert!(inner.live_session().is_some());
+    engine.shutdown().await;
+}

@@ -110,7 +110,7 @@ fn same_release(harness: Harness, target: &Path, prepared: &Prepared) -> bool {
     }
     let executable = target.join(executable);
     let regular = |path: &Path| folder::open_regular(path, false).is_ok();
-    if !folder::real_dir(target) || !regular(&target.join(".in-use")) || !regular(&executable) || !runnable(&executable) || Anchor::open(&executable, Some(&prepared.digest)).is_err() {
+    if !folder::real_dir(target) || !regular(&target.join(".in-use")) || !regular(&executable) || !folder::runnable(&executable) || Anchor::open(&executable, Some(&prepared.digest)).is_err() {
         return false;
     }
     if harness != Harness::Codex {
@@ -119,17 +119,6 @@ fn same_release(harness: Harness, target: &Path, prepared: &Prepared) -> bool {
     let (Ok(mut theirs), Some(ours)) = (folder::read_verified(target), &prepared.verified) else { return false };
     theirs.files.sort();
     theirs == *ours && folder::verify_files(target, &prepared.entry, &prepared.digest).is_ok()
-}
-
-/// Whether this process may run `executable` (on Unix, its execute permission).
-fn runnable(executable: &Path) -> bool {
-    #[cfg(unix)]
-    return rustix::fs::access(executable, rustix::fs::Access::EXEC_OK).is_ok();
-    #[cfg(not(unix))]
-    {
-        let _ = executable;
-        true
-    }
 }
 
 /// `previous`, checked and leased under `.lock`, ready for its probe.

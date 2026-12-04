@@ -194,6 +194,11 @@ impl Installs {
         self.found.lock().unwrap().get(&harness).filter(|(known, _)| known == entry).map(|(_, ready)| *ready)
     }
 
+    /// The `active.json` entry the last published check read, if any.
+    pub fn found_entry(&self, harness: Harness) -> Option<folder::Entry> {
+        self.found.lock().unwrap().get(&harness).map(|(entry, _)| entry.clone())
+    }
+
     /// Changes the harness's state unless the engine has shut down.
     pub(super) fn change(&self, harness: Harness, change: impl FnOnce(&mut HarnessState)) {
         let shut = self.shut.lock().unwrap();
@@ -325,9 +330,13 @@ impl Installs {
     }
 
     /// The resolved executable's version: probed through its anchor unless
-    /// these same bytes were probed before.
+    /// these same bytes were probed before. Bytes probed before say nothing
+    /// of this file's permissions: it must be one this process may run.
     async fn probe(&self, harness: Harness, resolved: Resolved, stop: watch::Receiver<bool>) -> (InstallState, Option<Launchable>) {
         let name = harness.name();
+        if !folder::runnable(&resolved.launch.path) {
+            return (InstallState::Failed { message: format!("{name} at {} cannot be run.", resolved.launch.path.display()) }, None);
+        }
         let sha256 = resolved.launch.anchor.sha256();
         let known = self.probed.lock().unwrap().get(&harness).filter(|(digest, _)| *digest == sha256).map(|(_, version)| version.clone());
         let version = match known {

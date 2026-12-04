@@ -25,6 +25,8 @@ mod codex_restart;
 #[cfg(unix)]
 mod codex_sessions;
 #[cfg(unix)]
+mod codex_targets;
+#[cfg(unix)]
 mod managed;
 #[cfg(unix)]
 mod managed_limits;

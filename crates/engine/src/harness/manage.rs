@@ -421,10 +421,11 @@ impl Installs {
             let (http, channels) = (&http, &channels);
             async move {
                 self.checked(harness).await;
-                let before = installed_version(&self.store().harness(harness).install).map(str::to_string);
+                let before = (installed_version(&self.store().harness(harness).install).map(str::to_string), self.found_entry(harness));
                 let install = if self.ops.busy(harness) { self.store().harness(harness).install } else { self.refresh(harness).await };
                 let Some(installed) = installed_version(&install).map(str::to_string) else { return };
-                if before.as_deref() != Some(installed.as_str()) {
+                // Another entry at the same version (another executable or digest) is a change too.
+                if before.0.as_deref() != Some(installed.as_str()) || before.1 != self.found_entry(harness) {
                     self.promoted(harness);
                 }
                 let Ok(release) = channel::latest(http, channels, harness).await else { return };
