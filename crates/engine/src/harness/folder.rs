@@ -157,9 +157,12 @@ pub(crate) fn open_regular(path: &Path, lease: bool) -> std::io::Result<File> {
     Ok(file)
 }
 
-/// Whether this process may run `executable`, a regular file. On Unix, its
-/// execute permission; on Windows, the file opened, never through a link,
-/// for reading and execution, which its access control list must allow.
+/// Whether this process may run `executable`, a regular file, followed
+/// through links as its launch follows them (a release reached through a
+/// link is refused before this, by [`open_regular`]). On Unix, its execute
+/// permission. On Windows, the file opened for reading, its attributes and
+/// execution, which its access control list must allow, and its final path
+/// naming an `.exe`, the only file the Windows launch runs.
 pub(crate) fn runnable(executable: &Path) -> bool {
     #[cfg(unix)]
     return rustix::fs::access(executable, rustix::fs::Access::EXEC_OK).is_ok() && std::fs::metadata(executable).is_ok_and(|m| m.is_file());
@@ -168,16 +171,52 @@ pub(crate) fn runnable(executable: &Path) -> bool {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_READ_DATA: u32 = 0x0001;
         const FILE_EXECUTE: u32 = 0x0020;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_READ_ATTRIBUTES: u32 = 0x0080;
         let mut options = std::fs::OpenOptions::new();
-        options.access_mode(FILE_READ_DATA | FILE_EXECUTE).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-        options.open(executable).and_then(|file| file.metadata()).is_ok_and(|m| m.is_file())
+        options.access_mode(FILE_READ_DATA | FILE_READ_ATTRIBUTES | FILE_EXECUTE);
+        let regular = options.open(executable).and_then(|file| file.metadata()).is_ok_and(|m| m.is_file());
+        regular && std::fs::canonicalize(executable).is_ok_and(|path| names_an_exe(&path))
     }
     #[cfg(not(any(unix, windows)))]
     {
         let _ = executable;
         true
     }
+}
+
+/// What `active.json` says: the entry it names, or that there is none, or
+/// that it cannot be read (not a regular file, not the expected form).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ActiveRead {
+    Entry(Entry),
+    Absent,
+    Unreadable,
+}
+
+impl ActiveRead {
+    pub fn entry(&self) -> Option<&Entry> {
+        match self {
+            ActiveRead::Entry(entry) => Some(entry),
+            _ => None,
+        }
+    }
+
+    /// `active.json` in `folder`, read as it is now.
+    pub(super) fn of(folder: &Path) -> ActiveRead {
+        match read_active(folder) {
+            Ok(Some(file)) => ActiveRead::Entry(file.active),
+            Ok(None) => ActiveRead::Absent,
+            Err(()) => ActiveRead::Unreadable,
+        }
+    }
+}
+
+/// `path` names an `.exe`, in any case: what the Windows launch requires of
+/// the final path it runs (`crates/embedded/src/probe.rs`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn names_an_exe(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe")
 }
 
 /// `dir` is a folder itself, not a link to one.

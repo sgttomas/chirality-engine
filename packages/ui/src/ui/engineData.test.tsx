@@ -155,3 +155,37 @@ describe("over the real engine's data", () => {
     expect(screen.getAllByRole("button", { name: /STUB\[one\] go/ }).filter((b) => b.classList.contains("nav-thread"))).toHaveLength(1);
   });
 });
+
+describe("a running Codex whose installation would not start again", () => {
+  /** The engine's data with Codex 0.171.0 running while its active installation fails, and no native harness installed. */
+  const failedInstall = (name: string) =>
+    new ReplayTransport(engineData(name), (s) => ({
+      ...s,
+      account: { state: "signedIn", email: "person@example.com", plan: null },
+      harnesses: s.harnesses.map((h) => (h.harness === "codex" ? { ...h, install: { state: "failed", message: "The installed Codex cannot be read." } } : h)),
+    }));
+
+  it("keeps the workspace, the turn's Stop and its approval, and lets the thread steer and send", async () => {
+    const engine = failedInstall("command_approved");
+    const mounted = await mount(engine.client);
+    const first = await act(async () => engine.play((e) => e.type === "thread"));
+    if (first?.type !== "thread") throw new Error("no thread");
+    await act(() => mounted.store.selectThread(first.thread.id));
+    await settle();
+    await playTo(engine, "pending");
+    await playTo(engine, "thread");
+
+    expect(screen.queryByRole("list", { name: "Harnesses" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Run this command?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox"), "Use the other folder");
+    expect(screen.getByRole("button", { name: "Steer" })).toBeEnabled();
+
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Allow" }));
+    await act(async () => void engine.play());
+    await settle();
+    expect(screen.getByText("Done.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  });
+});

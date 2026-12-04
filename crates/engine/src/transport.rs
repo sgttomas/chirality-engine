@@ -290,7 +290,7 @@ mod tests {
 
     #[cfg(unix)]
     fn anchored(path: &Path) -> Launchable {
-        Launchable { anchor: crate::embedded::probe::Anchor::open(path, None).unwrap(), path: path.into(), lease: None }
+        Launchable { anchor: crate::embedded::probe::Anchor::open(path, None).unwrap(), path: path.into(), lease: None, entry: None }
     }
 
     /// The subagent limits come before the application's settings, so a setting of its own

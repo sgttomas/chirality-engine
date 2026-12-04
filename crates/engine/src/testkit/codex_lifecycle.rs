@@ -153,7 +153,7 @@ async fn an_abandoned_active_version_is_not_tried_again_until_it_changes() {
     install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.172.0", None);
     let inner = engine.inner().clone();
     inner.notice_codex().await;
-    let entry = inner.installs.active_entry(Harness::Codex).await.unwrap();
+    let entry = inner.installs.active_entry(Harness::Codex).await.unwrap().entry().cloned().unwrap();
     assert_eq!(inner.installs.known(Harness::Codex, &entry), Some(false), "{:?}", codex_state(&engine.snapshot()));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while inner.restart_due.load(Ordering::SeqCst) {
@@ -173,7 +173,7 @@ async fn an_abandoned_active_version_is_not_tried_again_until_it_changes() {
 
     install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
     inner.notice_codex().await;
-    let changed = inner.installs.active_entry(Harness::Codex).await.unwrap();
+    let changed = inner.installs.active_entry(Harness::Codex).await.unwrap().entry().cloned().unwrap();
     assert_eq!(inner.installs.known(Harness::Codex, &changed), Some(true), "a changed entry is checked");
     assert!(codex_state(&engine.snapshot()).pending_restart);
     engine.shutdown().await;

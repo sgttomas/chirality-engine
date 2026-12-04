@@ -20,39 +20,39 @@ use crate::harness::install::{Installs, Launchable};
 use crate::transport::{ConnectFuture, Connector, Launch, PrepareFuture, ProcessConnector};
 use crate::*;
 
-type Wires = tokio::sync::mpsc::UnboundedReceiver<Wire>;
+pub(super) type Wires = tokio::sync::mpsc::UnboundedReceiver<Wire>;
 
 fn managed(project: &Path) -> PathBuf {
     project.parent().unwrap().join("managed-harnesses")
 }
 
-fn entry(version: &str, exe: &Path) -> Entry {
+pub(super) fn entry(version: &str, exe: &Path) -> Entry {
     Entry { version: version.into(), executable: "bin/tool".into(), sha256: sha(exe) }
 }
 
-fn make_active(managed: &Path, active: Entry, previous: Option<Entry>) {
+pub(super) fn make_active(managed: &Path, active: Entry, previous: Option<Entry>) {
     std::fs::write(managed.join("codex/active.json"), serde_json::to_vec(&ActiveFile { active, previous }).unwrap()).unwrap();
 }
 
 /// Apply's spawned restart, which the test lets go on by answering Codex.
-fn apply(engine: &Engine) -> tokio::task::JoinHandle<Result<()>> {
+pub(super) fn apply(engine: &Engine) -> tokio::task::JoinHandle<Result<()>> {
     let engine = engine.clone();
     tokio::spawn(async move { engine.apply_harness_update(Harness::Codex).await })
 }
 
 /// The confirmation's `thread/loaded/list`, held for the test to answer.
-async fn held_listing(wire: &mut Wire) -> Value {
+pub(super) async fn held_listing(wire: &mut Wire) -> Value {
     let listing = wire.next().await;
     assert_eq!(listing["method"], "thread/loaded/list", "{listing}");
     listing
 }
 
-fn answer_listing(wire: &Wire, listing: &Value) {
+pub(super) fn answer_listing(wire: &Wire, listing: &Value) {
     wire.send(json!({ "id": listing["id"], "result": { "data": [], "nextCursor": null } }));
 }
 
 /// The running 0.171.0 is still the live Codex, and no other was started.
-async fn kept(engine: &Engine, wire: &Wire, wires: &mut Wires) {
+pub(super) async fn kept(engine: &Engine, wire: &Wire, wires: &mut Wires) {
     assert!(!wire.is_ended(), "the running Codex is not stopped");
     assert!(tokio::time::timeout(Duration::from_millis(300), wires.recv()).await.is_err(), "no other Codex is started");
     assert!(engine.inner().live_session().is_some());
@@ -114,7 +114,7 @@ async fn a_rollback_to_the_running_version_while_codex_confirms_stops_nothing() 
 }
 
 /// A thread of a known project with a turn running on the scripted Codex.
-async fn working(engine: &Engine, wire: &mut Wire, folder: &Path) {
+pub(super) async fn working(engine: &Engine, wire: &mut Wire, folder: &Path) {
     let adding = tokio::spawn({
         let (engine, folder) = (engine.clone(), folder.to_path_buf());
         async move { engine.add_project(folder).await }
@@ -175,11 +175,11 @@ async fn stop_reaches_a_live_codex_whatever_is_active() {
 
 /// The scripted Codex, preparing each launch as the production connector
 /// does: through [`ProcessConnector::prepare`] on the engine's installs.
-struct Preparing {
-    fake: Arc<FakeCodex>,
+pub(super) struct Preparing {
+    pub fake: Arc<FakeCodex>,
     installs: Mutex<Option<Arc<Installs>>>,
     /// Connections made with a prepared release.
-    prepared: AtomicUsize,
+    pub prepared: AtomicUsize,
 }
 
 impl Connector for Preparing {
@@ -199,12 +199,17 @@ impl Connector for Preparing {
 }
 
 /// An engine on [`Preparing`], with 0.173.0 made active by another application.
-async fn preparing(name: &str) -> (Engine, Wires, Wire, Arc<Preparing>, PathBuf) {
+pub(super) async fn preparing(name: &str) -> (Engine, Wires, Wire, Arc<Preparing>, PathBuf) {
+    preparing_with(name, true).await
+}
+
+/// [`preparing`], on a host that installs (`allow_managed_installs`) or not.
+pub(super) async fn preparing_with(name: &str, installs: bool) -> (Engine, Wires, Wire, Arc<Preparing>, PathBuf) {
     let root = std::env::temp_dir().join(format!("chirality-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let config = EngineConfig {
-        harnesses: super::harness::harnesses(&root, None, None, None),
+        harnesses: HarnessesConfig { allow_managed_installs: installs, ..super::harness::harnesses(&root, None, None, None) },
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
@@ -221,21 +226,20 @@ async fn preparing(name: &str) -> (Engine, Wires, Wire, Arc<Preparing>, PathBuf)
     (engine, wires, wire, connector, managed)
 }
 
-/// 0.173.0 was verified, then a file is added to its folder while Codex
-/// confirms it is idle. Its launch is prepared before anything stops, and
-/// fails: 0.171.0 keeps running, and the damage is what the snapshot says.
+/// 0.173.0 was verified, then a file is added to its folder. Its launch is
+/// prepared before anything is asked of Codex or stopped, and fails: 0.171.0
+/// keeps running, and the damage is what the snapshot says.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_release_that_cannot_be_launched_never_stops_the_running_codex() {
     let (engine, mut wires, mut wire, connector, managed) = preparing("prepare-fails").await;
-    let applying = apply(&engine);
-    let listing = held_listing(&mut wire).await;
+    engine.inner().installs.refresh(Harness::Codex).await;
     assert!(matches!(&codex_state(&engine.snapshot()).install, InstallState::Ready { version, .. } if version == "0.173.0"));
     std::fs::write(managed.join("codex/0.173.0/bin/extra"), b"not in the list").unwrap();
 
-    answer_listing(&wire, &listing);
-    let applied = tokio::time::timeout(Duration::from_secs(10), applying).await.expect("apply ends").unwrap();
+    let applied = tokio::time::timeout(Duration::from_secs(10), apply(&engine)).await.expect("apply ends").unwrap();
     assert!(matches!(&applied, Err(EngineError::Invalid { message }) if message.contains("cannot be used")), "{applied:?}");
     assert!(matches!(codex_state(&engine.snapshot()).install, InstallState::Failed { .. }));
+    wire.quiet().await;
     kept(&engine, &wire, &mut wires).await;
     assert_eq!(connector.prepared.load(Ordering::SeqCst), 0);
     engine.shutdown().await;

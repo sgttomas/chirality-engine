@@ -16,6 +16,7 @@ use crate::embedded::probe::{Anchor, AnchorError, parse_sha256};
 use crate::store::Store;
 
 pub(crate) use super::folder::package_tools;
+pub(crate) use super::folder::ActiveRead;
 use super::folder::{self, ActiveFile, Unlocked, component, relative};
 
 /// Codex's minimum: the pin, at which its protocol types are generated.
@@ -28,6 +29,8 @@ pub(crate) struct Launchable {
     pub path: PathBuf,
     /// The shared lock on `<version>/.in-use`, held until the child is reaped.
     pub lease: Option<File>,
+    /// The `active.json` entry it was resolved from (`None` for an override).
+    pub entry: Option<folder::Entry>,
 }
 
 impl Launchable {
@@ -71,8 +74,8 @@ pub(crate) struct Installs {
     store: Arc<Store>,
     /// Each harness's executable as last probed: its digest and the version it reported.
     probed: Mutex<HashMap<Harness, ([u8; 32], String)>>,
-    /// The `active.json` entry each published check read, and whether it was ready.
-    found: Mutex<HashMap<Harness, (folder::Entry, bool)>>,
+    /// What each published check read of `active.json`, and whether the entry it read was ready.
+    found: Mutex<HashMap<Harness, (ActiveRead, bool)>>,
     /// Each harness's first check has finished.
     checked: [watch::Sender<bool>; 3],
     /// True once the engine shuts down: a check stops (its probe killed and
@@ -132,7 +135,13 @@ impl Installs {
 
     /// The engine installs, updates and rolls back this harness.
     pub fn managed(&self, harness: Harness) -> bool {
-        self.dir.is_some() && self.config.allow_managed_installs && self.config.get(harness).path_override.is_none() && target(harness).is_some()
+        self.config.allow_managed_installs && self.shared(harness)
+    }
+
+    /// The harness runs the version the shared folder's `active.json` names
+    /// (no `path_override`), whether or not this host installs.
+    pub fn shared(&self, harness: Harness) -> bool {
+        self.dir.is_some() && self.config.get(harness).path_override.is_none() && target(harness).is_some()
     }
 
     /// `<managed_dir>/<harness>`.
@@ -171,32 +180,41 @@ impl Installs {
         self.change(harness, |s| s.install = install);
     }
 
-    /// [`Installs::publish`]es a check's state, remembering with it the
-    /// `active.json` entry that check read (none for an override), and
-    /// whether it found that entry ready at the version it names.
-    pub fn publish_found(&self, harness: Harness, install: InstallState, found: Option<folder::Entry>) {
+    /// [`Installs::publish`]es a check's state, remembering with it what that
+    /// check read of `active.json` (nothing for an override), and whether it
+    /// found the entry it read ready at the version it names.
+    pub fn publish_found(&self, harness: Harness, install: InstallState, found: Option<ActiveRead>) {
         let mut known = self.found.lock().unwrap();
+        Self::remember(&mut known, harness, &install, found);
+        self.publish(harness, install);
+    }
+
+    fn remember(known: &mut HashMap<Harness, (ActiveRead, bool)>, harness: Harness, install: &InstallState, found: Option<ActiveRead>) {
         match found {
-            Some(entry) => {
-                let ready = matches!(&install, InstallState::Ready { version, .. } if *version == entry.version);
-                known.insert(harness, (entry, ready));
+            Some(read) => {
+                let ready = matches!((install, read.entry()), (InstallState::Ready { version, .. }, Some(entry)) if *version == entry.version);
+                known.insert(harness, (read, ready));
             }
             None => {
                 known.remove(&harness);
             }
         }
-        self.publish(harness, install);
     }
 
     /// Whether `entry` is ready at the version it names, when it is the entry
     /// the last published check read; `None` when it is not (or none was).
     pub fn known(&self, harness: Harness, entry: &folder::Entry) -> Option<bool> {
-        self.found.lock().unwrap().get(&harness).filter(|(known, _)| known == entry).map(|(_, ready)| *ready)
+        self.found.lock().unwrap().get(&harness).filter(|(known, _)| known.entry() == Some(entry)).map(|(_, ready)| *ready)
     }
 
     /// The `active.json` entry the last published check read, if any.
     pub fn found_entry(&self, harness: Harness) -> Option<folder::Entry> {
-        self.found.lock().unwrap().get(&harness).map(|(entry, _)| entry.clone())
+        self.found.lock().unwrap().get(&harness).and_then(|(read, _)| read.entry().cloned())
+    }
+
+    /// What the last published check read of `active.json`, if it read it.
+    pub fn found_read(&self, harness: Harness) -> Option<ActiveRead> {
+        self.found.lock().unwrap().get(&harness).map(|(read, _)| read.clone())
     }
 
     /// Changes the harness's state unless the engine has shut down.
@@ -239,14 +257,15 @@ impl Installs {
 
     /// Resolves the executable: the override, or the active version under
     /// `.lock` with its lease taken; opened with its digest. Sets `found` to
-    /// the `active.json` entry it read, whether that entry then resolves or
-    /// not. Hashes, so blocks; a wait for `.lock` ends when `stop` turns true.
-    fn resolve_found(&self, harness: Harness, stop: &watch::Receiver<bool>, found: &mut Option<folder::Entry>) -> std::result::Result<Resolved, InstallState> {
+    /// what it read of `active.json` (an entry, whether that entry then
+    /// resolves or not; none; or one that cannot be read). Hashes, so blocks;
+    /// a wait for `.lock` ends when `stop` turns true.
+    fn resolve_found(&self, harness: Harness, stop: &watch::Receiver<bool>, found: &mut Option<ActiveRead>) -> std::result::Result<Resolved, InstallState> {
         let name = harness.name();
         let failed = |message: String| InstallState::Failed { message };
         if let Some(path) = &self.config.get(harness).path_override {
             let anchor = Anchor::open(path, None).map_err(|e| failed(format!("{name} at {} cannot be used: {e}.", path.display())))?;
-            return Ok(Resolved { launch: Launchable { anchor, path: path.clone(), lease: None }, rollback: None });
+            return Ok(Resolved { launch: Launchable { anchor, path: path.clone(), lease: None, entry: None }, rollback: None });
         }
         if target(harness).is_none() {
             return Err(failed(format!("{name} is not supported on this platform.")));
@@ -255,16 +274,28 @@ impl Installs {
         let damaged = |what: &str| failed(format!("The installed {name} {what}."));
         let (file, version_dir, lease) = {
             let _lock = folder::lock(&folder, false, stop).map_err(|e| match e {
-                Unlocked::Missing => InstallState::NotInstalled,
+                Unlocked::Missing => {
+                    *found = Some(ActiveRead::Absent);
+                    InstallState::NotInstalled
+                }
                 Unlocked::Stopped => failed(format!("{name} could not be checked.")),
-                Unlocked::Unusable => damaged("cannot be read"),
+                Unlocked::Unusable => {
+                    *found = Some(ActiveRead::Unreadable);
+                    damaged("cannot be read")
+                }
             })?;
             let file: ActiveFile = match folder::read_active(&folder) {
-                Ok(None) => return Err(InstallState::NotInstalled),
-                Err(()) => return Err(damaged("cannot be read")),
+                Ok(None) => {
+                    *found = Some(ActiveRead::Absent);
+                    return Err(InstallState::NotInstalled);
+                }
+                Err(()) => {
+                    *found = Some(ActiveRead::Unreadable);
+                    return Err(damaged("cannot be read"));
+                }
                 Ok(Some(file)) => file,
             };
-            *found = Some(file.active.clone());
+            *found = Some(ActiveRead::Entry(file.active.clone()));
             let version_dir = folder.join(component(&file.active.version).ok_or_else(|| damaged("cannot be read"))?);
             let lease = folder::lease(&version_dir).ok_or_else(|| damaged("is incomplete"))?;
             (file, version_dir, lease)
@@ -275,22 +306,34 @@ impl Installs {
         if harness == Harness::Codex {
             folder::verify_files(&version_dir, &file.active, &digest).map_err(|e| damaged(&format!("cannot be used: {e}")))?;
         }
-        Ok(Resolved { launch: Launchable { anchor, path: executable, lease: Some(lease) }, rollback: file.previous.map(|p| p.version) })
+        let entry = Some(file.active);
+        Ok(Resolved { launch: Launchable { anchor, path: executable, lease: Some(lease), entry }, rollback: file.previous.map(|p| p.version) })
     }
 
-    /// The entry `active.json` names active now, read under `.lock` without
-    /// hashing or running anything; `None` when there is none or it cannot be read.
-    pub async fn active_entry(self: &Arc<Self>, harness: Harness) -> Option<folder::Entry> {
-        if !self.managed(harness) {
+    /// What the shared folder's `active.json` says now, read under `.lock`
+    /// without hashing or running anything; `None` for a harness that does
+    /// not run from the shared folder (an override), or once shut down.
+    pub async fn active_entry(self: &Arc<Self>, harness: Harness) -> Option<ActiveRead> {
+        if !self.shared(harness) {
             return None;
         }
         let (folder, stop) = (self.folder(harness)?, self.stop_signal());
-        tokio::task::spawn_blocking(move || {
-            let _lock = folder::lock(&folder, false, &stop).ok()?;
-            folder::read_active(&folder).ok()?.map(|file| file.active)
+        tokio::task::spawn_blocking(move || match folder::lock(&folder, false, &stop) {
+            Ok(_lock) => Some(ActiveRead::of(&folder)),
+            Err(Unlocked::Missing) => Some(ActiveRead::Absent),
+            Err(Unlocked::Unusable) => Some(ActiveRead::Unreadable),
+            Err(Unlocked::Stopped) => None,
         })
         .await
         .ok()?
+    }
+
+    /// What `active.json` says this moment, read without waiting for `.lock`
+    /// (it is only ever replaced whole, by a rename): for a decision that
+    /// must not wait on another application. `None` as for [`Installs::active_entry`].
+    pub fn active_now(&self, harness: Harness) -> Option<ActiveRead> {
+        let folder = self.folder(harness).filter(|_| self.shared(harness))?;
+        Some(if folder.is_dir() { ActiveRead::of(&folder) } else { ActiveRead::Absent })
     }
 
     /// The installation as it is now: resolved, its version probed through the
@@ -299,7 +342,7 @@ impl Installs {
     /// is ready; and the `active.json` entry it read (`None` for an override,
     /// or when none was read). Given up once the engine shuts down.
     /// Publishes nothing.
-    async fn check(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<Launchable>, Option<folder::Entry>) {
+    async fn check(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<Launchable>, Option<ActiveRead>) {
         let name = harness.name();
         let stop = self.stop_signal();
         let not_checked = || (InstallState::Failed { message: format!("{name} could not be checked.") }, None, None);
@@ -374,8 +417,8 @@ impl Installs {
         self.check(harness).await.0
     }
 
-    /// [`Installs::check`]'s state, with the `active.json` entry it read.
-    pub async fn inspect_found(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<folder::Entry>) {
+    /// [`Installs::check`]'s state, with what it read of `active.json`.
+    pub async fn inspect_found(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<ActiveRead>) {
         let (state, _, found) = self.check(harness).await;
         (state, found)
     }
@@ -388,15 +431,30 @@ impl Installs {
     }
 
     /// The executable to launch now, validated as [`Installs::check`] does; the
-    /// state found is published, so a launch refused is in the snapshot too.
+    /// state found is published, so a launch refused is in the snapshot too,
+    /// unless `active.json` has changed since it was read (a rollback, a
+    /// promotion): what is published then is the newer state, never this.
     pub async fn launch(self: &Arc<Self>, harness: Harness) -> std::result::Result<Launchable, String> {
         let (state, launch, found) = self.check(harness).await;
         let refused = unusable(harness, &state);
-        self.publish_found(harness, state, found);
+        self.publish_current(harness, state, found);
         match (launch, refused) {
             (Some(launch), None) => Ok(launch),
             (_, refused) => Err(refused.unwrap_or_else(|| format!("{} could not be checked.", harness.name()))),
         }
+    }
+
+    /// [`Installs::publish_found`], only while `active.json` still says what
+    /// the check read. A change to `active.json` is written before its own
+    /// check is published, and this reads it under the same lock as that
+    /// publication: a check that read an older `active.json` never follows it.
+    fn publish_current(&self, harness: Harness, install: InstallState, found: Option<ActiveRead>) {
+        let mut known = self.found.lock().unwrap();
+        if found.is_some() && self.active_now(harness) != found {
+            return;
+        }
+        Self::remember(&mut known, harness, &install, found);
+        self.publish(harness, install);
     }
 
     /// Removes versions other than the active and previous ones that no

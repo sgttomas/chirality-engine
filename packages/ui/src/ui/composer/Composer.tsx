@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { Attachment, Harness, ThreadSummary, TurnSettings, Workflow } from "../../engine/types";
-import { defaultHarness, harnessNames, harnessState, installProblem, readyHarnesses, rememberHarness, runtimeProblem, supports } from "../../state/harness";
+import { defaultHarness, harnessNames, harnessState, installProblem, isLive, readyHarnesses, rememberHarness, runtimeProblem, supports } from "../../state/harness";
 import { draftKey, emptyDraft, type Draft } from "../../state/drafts";
 import { isRunning, nameOf, pendingFor, shortPath } from "../../state/selectors";
 import { remember, remembered, resolveSettings } from "../../state/settings";
@@ -81,9 +81,11 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
 
   // An installation that cannot run says why, in place of its controls, and its settings are not asked for.
   // A native runtime's failed start keeps the controls, whose Retry asks again; Codex's says why.
+  // A thread on a Codex that runs keeps its controls whatever the installation says of a later start.
   const state = harnessState(snapshot, harness);
-  const unavailable = installProblem(state);
-  const checking = state?.install.state === "checking";
+  const live = !native && !!thread && isLive(state);
+  const unavailable = live ? null : installProblem(state);
+  const checking = !live && state?.install.state === "checking";
   const nativeOptions = useHarnessOptions(project, thread, harness, running || !!unavailable || checking);
   const steer = supports(snapshot, harness, "steer");
   const canAttach = supports(snapshot, harness, "attach");

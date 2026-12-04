@@ -215,7 +215,7 @@ impl Inner {
 
     /// A first check's result, published unless the engine has shut down:
     /// nothing a probe found is said after that. Under the same lock as shutdown.
-    fn probed(self: &Arc<Self>, harness: Harness, state: InstallState, found: Option<crate::harness::folder::Entry>) {
+    fn probed(self: &Arc<Self>, harness: Harness, state: InstallState, found: Option<crate::harness::folder::ActiveRead>) {
         {
             let _current = self.current.lock().unwrap();
             if self.shutting_down.load(Ordering::SeqCst) {

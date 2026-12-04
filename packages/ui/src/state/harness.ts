@@ -87,10 +87,16 @@ export function supports(snapshot: Snapshot, harness: Harness, action: HarnessAc
   return harnessState(snapshot, harness)?.capabilities.includes(action) ?? false;
 }
 
-/** The workspace can be used: a native harness is ready, or Codex is ready and the person is not signed out of it. */
+/** The harness runs now: its threads can be followed and controlled whatever its installation says of a later start. */
+export function isLive(state: HarnessState | undefined) {
+  return state?.runtime.state === "running";
+}
+
+/** The workspace can be used: a native harness is ready or running, or Codex is ready or running and the
+ * person is not signed out of it. */
 export function canWork(snapshot: Snapshot) {
-  const ready = readyHarnesses(snapshot);
-  if (ready.some((h) => h !== "codex")) return true;
+  const usable = snapshot.harnesses.filter((h) => h.install.state === "ready" || isLive(h)).map((h) => h.harness);
+  if (usable.some((h) => h !== "codex")) return true;
   const account = snapshot.account.state;
-  return ready.includes("codex") && account !== "signedOut" && account !== "signingIn";
+  return usable.includes("codex") && account !== "signedOut" && account !== "signingIn";
 }

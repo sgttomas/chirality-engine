@@ -170,7 +170,7 @@ pub struct EngineConfig {
 }
 pub struct HarnessesConfig {
     pub managed_dir: Option<PathBuf>, // `None`: the shared folder below
-    pub allow_managed_installs: bool, // `false`: install, update and roll back are refused
+    pub allow_managed_installs: bool, // `false`: install, update and roll back are refused; the shared active version still runs
     pub check_updates: bool,          // `false`: no update check leaves the machine
     pub codex: HarnessOverride,
     pub antigravity: HarnessOverride,
@@ -402,18 +402,30 @@ version only when no Codex work is running.
   `active.json` names a different one, and an entry not yet checked is
   checked before anything is stopped for it, whatever version an earlier
   entry's executable reported. A failed entry's executable is not probed
-  again until then. When `active.json` is gone or cannot be read after a
-  check had read an entry, the installation is checked again, so the
-  snapshot says `NotInstalled` or `Failed` and no restart stays pending.
+  again until then. When `active.json` is gone or cannot be read, and the
+  last check read something else of it (an entry, or the other of these
+  two), the installation is checked again, so the snapshot says
+  `NotInstalled` or `Failed` and no restart stays pending. A host with
+  `allow_managed_installs: false` and no `path_override` still reads the
+  shared folder's `active.json` and moves to the version another
+  application made active; only an override reads none.
 - **Restarting.** Automatic restart, `apply_harness_update(Harness::Codex)`
   and `rollback_harness(Harness::Codex)` all go through these steps:
-  1. Re-read `active.json`.
-  2. Hold admission: no new engine request of (1) is sent; one asked for
+  1. Re-read `active.json`; nothing more is done unless its entry is a
+     verified `Ready` version other than the running one.
+  2. Prepare the exact release to launch: resolved, verified against its
+     digest and file list, probed, leased and opened. Nothing is held while
+     this runs, so Send and Stop wait on none of it; work running already
+     is refused first, as in step 3. If preparing fails, the restart is
+     abandoned and Codex keeps running. A preparation that ends after
+     `active.json` has changed (a rollback, a promotion) publishes nothing,
+     so what it found never replaces the newer state.
+  3. Hold admission: no new engine request of (1) is sent; one asked for
      meanwhile waits. If (1), (2), (3) or (4) holds, release admission; the
      restart waits for the last of that work to end with `pending_restart`
      set, and an explicit `apply_harness_update` returns `Invalid` and stops
      nothing.
-  3. Confirm with Codex: handle every notification already received, then
+  4. Confirm with Codex: handle every notification already received, then
      `thread/read` each thread Codex has loaded in this `app-server`
      (subagents included) and require each to answer idle or not loaded.
      Anything else is no confirmation: a thread reported active or with no
@@ -422,13 +434,15 @@ version only when no Codex work is running.
      active, `turn/started` or subagent item arriving meanwhile. Then the
      restart is abandoned: admission is released, `pending_restart` stays
      set, and an explicit `apply_harness_update` returns `Invalid`.
-  4. Re-read `active.json`, as in step 1, since it may have changed while
-     Codex confirmed. When it now names the running version (a rollback),
-     nothing is stopped. When it names an entry that is missing, unusable or
-     not yet verified as ready, the restart is abandoned and Codex keeps
-     running. Then the exact release to launch is prepared: resolved,
-     verified against its digest and file list, leased and opened. If that
-     fails, the restart is abandoned and Codex keeps running.
+     Then, with nothing left that waits on another application, a hash or
+     a probe: every notification received is handled again, Codex must
+     still be quiet with no new work, and `active.json`, read without
+     waiting for `.lock`, must still name the release prepared. When it
+     names another entry, nothing is stopped and the move is decided again
+     from step 1 for that entry: none when it is the running version (a
+     rollback), the newer one when it is ready, and abandoned when it is
+     missing or unusable. After four such changes in a row the restart
+     waits for the next look.
   5. Only then stop `app-server`, start the release prepared, update
      `running_version`, clear `pending_restart`, and release admission. If
      that start fails, no Codex runs; the next start (a rollback, a
@@ -460,7 +474,10 @@ version only when no Codex work is running.
   re-read does nothing.
 - **A running Codex stays usable.** While a Codex runs, its controls (Stop,
   approvals, answers, sends) use it whatever `active.json` now names; only a
-  new start needs the active version to be usable.
+  new start needs the active version to be usable. The standard interface
+  keeps the workspace while a harness's `runtime` is `Running`, and a
+  thread on a running Codex keeps Send, Steer and Stop, whatever its
+  `install` says.
 - **Roll back** changes `active.json` under `.lock` whatever is running,
   since the running `app-server` keeps its lease on its own version; the
   move to the rolled-back version follows the steps above.
@@ -624,7 +641,9 @@ those two promotions and one rollback, which restores v1.
 crash after a rename), under `.lock`, it is compared with the staged release:
 - it is a real folder, not a link, its `.in-use` and executable are regular
   files reached through no link, its executable can be run by this process
-  (on Unix, its execute permission; on Windows, opening it for execution)
+  (on Unix, its execute permission; on Windows, opening it for reading,
+  its attributes and execution, and its final path naming an `.exe`, the
+  only file the Windows launch runs)
   and has the staged release's
   derived executable digest, and,
   for Codex, every file its own `.verified.json` lists is present with the

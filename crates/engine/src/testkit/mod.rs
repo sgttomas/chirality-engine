@@ -17,6 +17,8 @@ mod claude_scratch;
 #[cfg(unix)]
 mod codex_entries;
 #[cfg(unix)]
+mod codex_prepare;
+#[cfg(unix)]
 mod codex_lifecycle;
 #[cfg(unix)]
 mod codex_recovery;

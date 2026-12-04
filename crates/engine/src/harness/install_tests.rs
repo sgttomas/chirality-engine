@@ -41,6 +41,19 @@ fn versions_are_read_from_what_each_harness_prints() {
     assert!(older("garbage", CODEX_MINIMUM), "a version that cannot be compared is not enough");
 }
 
+/// Only a path whose name ends in `.exe`, in any case, is one the Windows
+/// launch runs: a byte-identical copy under another name is not runnable there.
+#[test]
+fn only_an_exe_is_launched_on_windows() {
+    use super::super::folder::names_an_exe;
+    for good in ["C:\\codex\\bin\\codex.exe", "codex.EXE", "x.Exe"] {
+        assert!(names_an_exe(Path::new(good)), "{good}");
+    }
+    for bad in ["bin/codex.backup", "bin/codex", "codex.exe.bak", "codex.cmd", ".exe", "codex.ex"] {
+        assert!(!names_an_exe(Path::new(bad)), "{bad}");
+    }
+}
+
 /// A version is three plain ASCII-decimal numbers: no sign, no leading zero,
 /// nothing empty. A folder named otherwise is never pruned.
 #[test]
