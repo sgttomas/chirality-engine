@@ -16,3 +16,8 @@ tauri = { version = "2", features = ["test"] }
 serde_json.workspace = true
 tauri-utils = "2"
 toml = "0.8"
+
+# Its own harness: the test binary is also the recorded Codex it launches.
+[[test]]
+name = "thin_path"
+harness = false

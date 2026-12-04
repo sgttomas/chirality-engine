@@ -60,18 +60,29 @@ Branch from `main` with a prefix naming the author (`claude/`, `codex/`,
 Pull requests are change records, not test gates. Before a PR merges, three
 things are required:
 
-1. **Required check (`harness` in `.github/workflows/checks.yml`):** Safety
-   scans run on every change — merge conflict markers, forbidden files and
-   secrets (credentials, API tokens, private keys, `.env` files, Codex homes,
-   session records, binaries), and the core-layering check (no file in
-   `crates/engine/src/` outside `lib.rs`, `assignment/`, or `testkit/` imports
-   or references `assignment`). On code changes, `harness` also runs
-   `cargo check --workspace --locked` and `packages/ui` `npm run typecheck`;
-   doc-only changes (root `*.md`, `LICENSE*`, and `docs/**/*.md`) run the
-   safety scans alone. No product test suite runs in `harness`. Every required
-   check names in one line what it holds: an acceptance criterion, an
-   Interface's `MustHold`, a boundary rule, or a fixed defect. A check that
-   names none is removed, with the owner's approval.
+1. **Required check (`harness` in `.github/workflows/checks.yml`):**
+   `.github/scripts/gate-route.mjs` gives each change one route. Every route
+   runs the safety scan (merge conflict markers; forbidden files and secrets:
+   credentials, API tokens, private keys, `.env` files, Codex homes, session
+   records, binaries; the core-layering check: no file in `crates/engine/src/`
+   outside `lib.rs`, `assignment/`, or `testkit/` imports or references
+   `assignment`), the boundary check, the router report and the warrant check.
+   Docs (root `*.md`, `LICENSE*`, `docs/**/*.md`, Markdown and YAML under
+   `execution/PKG-*/`) and `execution/PRODUCT_STRUCTURE.md` run nothing more.
+   Code only under `packages/ui` (outside the generated bindings, their
+   generator, the manifests and the files Rust tests read) adds the interface
+   install, typecheck, tests with changed-line coverage, the consumer check
+   and the thin path's `MOD-05` stage, and no Rust step. Any other change runs
+   all of these and clippy (failing on its changed lines), the fast Rust tests
+   of every crate the change reaches with changed-line coverage, bindings
+   zero-drift and the whole thin path (`thin-path.mjs --stage all`).
+   Diff-scoped mutation testing runs in `harness` on each push to `main`; run
+   `node .github/scripts/diff-mutants.mjs --base origin/main` before opening a
+   pull request that changes Rust product code. Every step names in one line
+   what it holds (`# Warrant:` above it): an acceptance criterion, an
+   Interface's `MustHold`, a boundary rule, or a fixed defect's check;
+   `warrant-check.mjs` fails a step without one. A check that names none is
+   removed, with the owner's approval.
 2. **Evidence by use:** The author exercises the engine or UI locally at the
    head commit and records that commit, the commands run, and safe-to-publish
    outputs in the PR. This repository is public; private evidence stays out of
@@ -121,7 +132,9 @@ These rules bind both merging and arming auto-merge:
   checks open `nightly` / main-failure issues and the latest runs on `main`
   (absence of an issue does not prove `main` passed). A failing `main` is
   repaired or reverted before anything else merges or is armed, and
-  already-armed PRs are disarmed. Only the repairing PR may merge.
+  already-armed PRs are disarmed (`disarm-on-main-failure.yml` does this as
+  soon as `checks.yml` or `nightly.yml` fails on `main`). Only the repairing
+  PR may merge.
 
 ## Post-merge, nightly, and release qualification
 

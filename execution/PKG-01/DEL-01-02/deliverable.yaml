@@ -17,5 +17,11 @@ code_paths:
   - AGENTS.md
   - Cargo.toml
   - Cargo.lock
+  - crates/embedded/Cargo.toml
+  - crates/embedded/tests/**
+  - crates/tauri/Cargo.toml
+  - crates/tauri/tests/**
   - packages/ui/package.json
   - packages/ui/package-lock.json
+  - packages/ui/src/thinPath.test.ts
+  - execution/PKG-01/DEL-01-02/**
