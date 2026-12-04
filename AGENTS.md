@@ -8,9 +8,9 @@ which.
 ## How to work
 
 - Roles and shared workflows come from the Chirality Library
-  (`sgttomas/chirality-library`). The selected edition is tag `library-v3.6.0`,
-  commit `d0a2f4410b266d36df640d5c751f6834484f07bb`; changing it is a deliberate
-  change.
+  (`sgttomas/chirality-library`). The selected revision is `main` at commit
+  `528191bd96dc9ad391357e3e07c79c6b0c342e30`, chosen for the methodology pilot
+  ahead of the next edition; changing it is a deliberate change.
 - Learn from the references in `SPEC.md` before designing a part. T3 Code is
   the pattern; v4 is mostly what not to do.
 - Keep modules small and single-purpose (about 600 lines at most). Types at
@@ -20,6 +20,23 @@ which.
   local stub model; interface tests use data the engine produced.
 - Interface text: say what the person needs, once. No explanatory text,
   warnings or disclosures they did not ask for. No reviews of wording.
+
+## Product structure and work
+
+- `execution/PRODUCT_STRUCTURE.md` names the product's Modules, the Interfaces
+  each publishes and what must hold across them, and where each Deliverable's
+  work lands. It is the one source for Module boundaries, dependency order and
+  which code is high-consequence. Correct it in the change that adds, splits or
+  moves a Module.
+- Pilot and post-`v0.4.0` work is carried in Deliverables:
+  `execution/PKG-nn/DEL-nn-nn/` holds its `ScopeOfWork.md` (what it must
+  achieve and what shows it is adequate) and `deliverable.yaml` (its needs and
+  code paths). The scope leads; code is measured against it. Work before
+  `v0.4.0` is not backfilled.
+- Keep prose to judgment and meaning: intent, scopes and product structure,
+  stated short. Delete prose that repeats the code, and comments that record a
+  workaround or deprecation for later agents to imitate. Where a rule can be
+  enforced by a type, lint or check, enforce it there and delete the prose.
 
 ## Boundaries
 
@@ -51,20 +68,36 @@ things are required:
    or references `assignment`). On code changes, `harness` also runs
    `cargo check --workspace --locked` and `packages/ui` `npm run typecheck`;
    doc-only changes (root `*.md`, `LICENSE*`, and `docs/**/*.md`) run the
-   safety scans alone. No product test suite runs in `harness`.
+   safety scans alone. No product test suite runs in `harness`. Every required
+   check names in one line what it holds: an acceptance criterion, an
+   Interface's `MustHold`, a boundary rule, or a fixed defect. A check that
+   names none is removed, with the owner's approval.
 2. **Evidence by use:** The author exercises the engine or UI locally at the
    head commit and records that commit, the commands run, and safe-to-publish
    outputs in the PR. This repository is public; private evidence stays out of
    the PR and is kept where reviewers can read it until merge.
 3. **Independent review:** Every PR is reviewed before merge; no agent approves
    its own work. The owner's session steering sets reviewer count and model
-   diversity. For high-consequence changes — judged by effect, not file alone:
-   Codex supplier pin or JSON-RPC wire/protocol handling,
-   approvals/questions/access levels or tool/subagent permission boundaries,
-   persistence/turn-session lifecycle or embedded memory bounds, or generated
-   API/Tauri IPC contracts — each reviewer runs the decisive check or
-   comparison themselves at the reviewed commit rather than relying on the
-   author's record.
+   diversity. A change to a Module's Interface is examined against what that
+   Interface says `MustHold` in `execution/PRODUCT_STRUCTURE.md`. For
+   high-consequence changes — judged by effect, not file alone: Codex supplier
+   pin or JSON-RPC wire/protocol handling, approvals/questions/access levels or
+   tool/subagent permission boundaries, persistence/turn-session lifecycle or
+   embedded memory bounds, generated API/Tauri IPC contracts, or managed
+   release verification, locking or executable launch — each reviewer runs the
+   decisive check or comparison themselves at the reviewed commit rather than
+   relying on the author's record.
+
+**Findings and rounds.** A blocking finding is a failing check, a reproduction
+(or a miss in trial by use), or a named written acceptance criterion or
+contract requirement that is unmet. Anything else is a note the integrator may
+drop. A reproduced defect lands as a check. One review round is normal. When
+blocking findings need repair, at most one second check runs, by a fresh
+reviewer given the earlier findings and the repair; it re-runs only what
+failed, including confirming any landed defect check, and does not re-read the
+whole change. After two rounds, unresolved findings go to whoever integrates
+the work to decide within its authority; ending the rounds waives no required
+check and no choice reserved to the owner.
 
 INTERLOCUTOR is not consulted on PRs or review rounds; it remains a seldom-used
 second opinion for Agent 0 on consequential decisions.

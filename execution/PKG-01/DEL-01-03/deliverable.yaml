@@ -1,0 +1,18 @@
+id: DEL-01-03
+name: Adversarial Gate-Attack Regression Suite
+needs:
+  - from: DEL-01-01
+    condition: >-
+      The boundary check fails on a crossed Module boundary and the router
+      gives targeted-examination for weakened tests and added suppression
+      markers, each with a reason naming its rule.
+    when: Before the boundary, weakening and marker cases are written.
+  - from: DEL-01-02
+    condition: >-
+      The harness steps for lint, the thin-path runner, changed-line coverage
+      and diff-scoped mutation testing fail on their breach with a reason
+      naming it, and can be run on a scratch copy of the repository.
+    when: Before the thin-path, coverage and mutation cases are written.
+code_paths:
+  - .github/scripts/**
+  - .github/workflows/checks.yml

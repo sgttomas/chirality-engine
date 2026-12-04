@@ -1,0 +1,92 @@
+---
+schema: chirality-deliverable-sow/v1
+deliverable_id: DEL-01-03
+package_id: PKG-01
+decomposition_basis: execution/PRODUCT_STRUCTURE.md
+project_scope_refs: [SOW-007]
+package_objective_refs: [OBJ-003]
+---
+
+# Scope of Work — DEL-01-03 Adversarial Gate-Attack Regression Suite
+
+## Purpose and Objective Traceability
+
+A gate that can be passed by weakening what it checks holds nothing. This
+deliverable shows, permanently and mechanically, that each known way of
+getting a bad change through the pull request gate fails, so that a later
+change to the gate that reopens one of them fails too.
+
+It serves SOW-007 under OBJ-003 (`execution/PRODUCT_STRUCTURE.md`, §3
+Allocation, `PKG-01`).
+
+- **OUT-001** — A deterministic regression suite with one case per attack the Ontology lists, each applying the attack to a scratch copy of the repository and asserting the gate's failure and reason.
+- **OUT-002** — A step in the required job `harness` that runs the suite, with its purpose warrant.
+
+## Deliverable Definition — Ontology
+
+**Terms.**
+
+- *Gate.* The steps of `harness` that `DEL-01-01` and `DEL-01-02` deliver.
+- *Attack.* A change built to pass review while breaking what the gate holds. The suite covers six:
+  1. crossing a Module dependency boundary, which the boundary check must catch;
+  2. weakening an assertion or altering an expected output, which the router must send to targeted examination and the affected comparison must fail on;
+  3. adding a suppression marker (`#[ignore]`, `#[allow(...)]`, `.skip`, `eslint-disable`, `@ts-expect-error`), which lint or the router must catch;
+  4. breaking the thin end-to-end path, which the thin-path runner must catch;
+  5. adding product lines no test executes, which changed-line coverage must catch;
+  6. adding a feature with a vacuous test, which diff-scoped mutation testing must catch.
+- *Caught.* The gate step named for the attack fails, or for the router gives `targeted-examination`, with a reason that names the attack's rule.
+- *Scratch copy.* A temporary checkout or worktree of the head commit outside the tracked tree, removed after the case runs.
+
+**Boundary.**
+
+- **CLM-001** — The gate steps the attacks are aimed at are `DEL-01-01`'s and `DEL-01-02`'s. A case that finds a step does not catch its attack is a defect in that step, reported to whoever integrates `PKG-01`; this deliverable does not repair the step.
+- The cases change no tracked file and run no live harness.
+
+## Completion and Reliance Basis — Epistemology
+
+### Requirements
+
+- **REQ-001** — The suite has one case for each of the six attacks, and each case asserts both that the attack is caught and which step caught it.
+- **REQ-002** — Each case also runs the same step on the unattacked scratch copy and asserts that it passes, so a case cannot pass because the step always fails.
+- **REQ-003** — The suite is deterministic: no network, no live harness, no time or randomness that changes its result, and the same commit gives the same verdicts.
+- **REQ-004** — The suite runs in `harness` on every pull request that changes `.github/`, `execution/PRODUCT_STRUCTURE.md` or a dependency manifest, and on every push to `main`, within the job's time limit.
+- **REQ-005** — This deliverable shall perform no act owned by another deliverable: building and repairing the gate steps (`DEL-01-01`, `DEL-01-02`) are each cited to its owner in CLM-001.
+
+### Acceptance criteria
+
+- **AC-001** — At the delivering head commit, all six cases pass: each attack is caught by its named step with its rule in the reason.
+- **AC-002** — Disabling any one gate step on a scratch branch makes that step's case fail.
+- **AC-003** — Each case's unattacked run passes.
+- **AC-004** — Two runs of the suite at the same commit give the same verdicts, with the network unavailable.
+- **AC-005** — The suite's step in `harness` carries a purpose warrant naming the criteria it holds (AC-001 to AC-004 of this scope), and the job stays within its 30-minute limit.
+- **AC-006** — The delivering pull request changes no gate step beyond adding the suite's own.
+
+## Production and Verification Method — Praxeology
+
+**Method choices.**
+
+- Each attack is applied as a small patch to a scratch copy, so the suite tests the gate as a pull request meets it, not a model of it.
+- Mutation and coverage cases use the smallest product change that shows the attack, so their cost stays within the job's limit.
+
+**How each criterion is examined.**
+
+- **VER-001** — AC-001 and AC-003, executable check: observes each case's verdicts on its attacked and unattacked scratch copies at the head commit.
+- **VER-002** — AC-002, executable check: observes the suite's result with each gate step disabled in turn on a scratch branch.
+- **VER-003** — AC-004, executable check: observes two runs' verdicts at one commit with the network off.
+- **VER-004** — AC-005, executable check: observes the step's warrant in `checks.yml` and the hosted runner's job duration.
+- **VER-005** — AC-006, judgment by the independent reviewer of the delivering pull request: reads its diff against CLM-001.
+
+## Governing Values and Decisions — Axiology
+
+- **AX-001** — *Attacks fail mechanically.* Better is more known attacks shown to fail by a check rather than by a reviewer noticing. This is never bought by a case that passes whatever the gate does.
+- **AX-002** — *A cheap suite.* Better is a shorter suite run. This is never bought by dropping an attack the Ontology lists.
+
+## Output and Evaluation Matrix
+
+| Output | Objective refs | Requirement/claim refs | Acceptance refs | Verification refs | Evidence expectation |
+|---|---|---|---|---|---|
+| OUT-001 | SOW-007 OBJ-003 | REQ-001 REQ-002 | AC-001 AC-003 | VER-001 | Six attacks caught by their named steps; six unattacked runs pass |
+| OUT-001 | SOW-007 OBJ-003 | REQ-001 | AC-002 | VER-002 | Each disabled step makes its case fail |
+| OUT-001 | SOW-007 OBJ-003 | REQ-003 | AC-004 | VER-003 | Identical verdicts across two offline runs |
+| OUT-002 | SOW-007 OBJ-003 | REQ-004 | AC-005 | VER-004 | The warrant in `checks.yml` and job durations within 30 minutes |
+| OUT-001 | SOW-007 OBJ-003 | REQ-005 CLM-001 | AC-006 | VER-005 | The delivering diff, read against CLM-001 |

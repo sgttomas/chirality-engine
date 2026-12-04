@@ -1,0 +1,12 @@
+id: DEL-01-01
+name: Native Module/Dependency Boundary Check & Mechanical PR Diff Router
+needs:
+  - from: doc:execution/PRODUCT_STRUCTURE.md
+    condition: >-
+      The Module table, outside table, recorded departures and Interface
+      Register follow the "Reading the tables" format, with every tracked file
+      under exactly one root or exclusion.
+    when: Before the check's parser is written; a later format change lands with the parser change.
+code_paths:
+  - .github/scripts/**
+  - execution/PRODUCT_STRUCTURE.md
