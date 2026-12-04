@@ -80,9 +80,6 @@ function inside(child, parent) {
 // kept build of this head began, so Cargo reuses what it built from them and
 // rebuilds what it built for another head; edited files keep the copy's time.
 export function makeCopy({ root, head, copy, target, edited }) {
-  fs.rmSync(copy, { recursive: true, force: true });
-  git(path.dirname(copy), ['clone', '--quiet', '--shared', '--no-checkout', root, copy]);
-  git(copy, ['checkout', '--quiet', '--detach', head]);
   const stampFile = path.join(target, STAMP);
   let stamp = null;
   try {
@@ -97,6 +94,9 @@ export function makeCopy({ root, head, copy, target, edited }) {
     fs.mkdirSync(target, { recursive: true });
     fs.writeFileSync(stampFile, `${JSON.stringify(stamp)}\n`);
   }
+  fs.rmSync(copy, { recursive: true, force: true });
+  git(path.dirname(copy), ['clone', '--quiet', '--shared', '--no-checkout', root, copy]);
+  git(copy, ['checkout', '--quiet', '--detach', head]);
   const since = new Date(stamp.since * 1000);
   const skip = new Set(edited);
   for (const file of git(copy, ['ls-files', '-z']).split('\0').filter(Boolean)) {

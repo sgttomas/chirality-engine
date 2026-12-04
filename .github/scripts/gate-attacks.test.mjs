@@ -4,12 +4,13 @@
 //   node --test .github/scripts/gate-attacks.test.mjs
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { CASES, applyEdits, editedFiles } from './gate-attack-cases.mjs';
 import { decide, fileTrigger, filesTrigger } from './gate-attack-trigger.mjs';
-import { renderText, selectCases, suiteEnv, verdicts } from './gate-attacks.mjs';
+import { makeCopy, renderText, selectCases, suiteEnv, verdicts } from './gate-attacks.mjs';
 import { REPO, cleanup, cloneRepo, commit, makeBaseRepo, write } from './gate-test-repo.mjs';
 
 after(cleanup);
@@ -126,6 +127,39 @@ describe('cases (REQ-001, REQ-002)', () => {
     assert.deepEqual(selectCases('2,5').map((c) => c.id), [2, 5]);
     assert.equal(selectCases(undefined).length, 6);
     assert.throws(() => selectCases('7'), /1 to 6/);
+  });
+});
+
+describe('scratch copy (REQ-003)', () => {
+  it("dates unedited files to the start of this head's kept build, and a new head's build after every earlier one", () => {
+    const repo = cloneRepo(makeBaseRepo());
+    const first = commit(repo, 'first');
+    const work = fs.mkdtempSync(path.join(path.dirname(repo), 'gate-attacks-work-'));
+    const copy = path.join(work, 'copy');
+    const target = path.join(work, 'target');
+    const mtime = (f) => fs.statSync(path.join(copy, f)).mtimeMs;
+    try {
+      makeCopy({ root: repo, head: first, copy, target, edited: ['crates/tauri/src/lib.rs'] });
+      const stamp = JSON.parse(fs.readFileSync(path.join(target, '.gate-attacks-head.json'), 'utf8'));
+      assert.equal(stamp.head, first);
+      assert.ok(stamp.since * 1000 < Date.now());
+      assert.equal(mtime('crates/engine/src/lib.rs'), stamp.since * 1000);
+      assert.ok(mtime('crates/tauri/src/lib.rs') > stamp.since * 1000);
+      assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: copy, encoding: 'utf8' }).trim(), first);
+
+      makeCopy({ root: repo, head: first, copy, target, edited: [] });
+      assert.equal(mtime('crates/tauri/src/lib.rs'), stamp.since * 1000, 'the same head keeps its stamp');
+
+      const builtBefore = Date.now();
+      const second = commit(repo, 'second');
+      makeCopy({ root: repo, head: second, copy, target, edited: [] });
+      const next = JSON.parse(fs.readFileSync(path.join(target, '.gate-attacks-head.json'), 'utf8'));
+      assert.equal(next.head, second);
+      assert.ok(next.since * 1000 > builtBefore, "a new head's files are newer than any build kept from the last");
+      assert.equal(mtime('crates/engine/src/lib.rs'), next.since * 1000);
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
   });
 });
 
