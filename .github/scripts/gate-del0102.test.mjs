@@ -16,7 +16,7 @@ import { classify, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } f
 import { cfgTestItems, changedProductLines, productKind } from './changed-lines.mjs';
 import { assess, parseLcov } from './changed-coverage.mjs';
 import { checkWarrants, jobSteps, parseWarrant } from './warrant-check.mjs';
-import { diagnostics, judge } from './clippy-changed.mjs';
+import { changedRustLines, diagnostics, judge } from './clippy-changed.mjs';
 import { rustArgs, rustVerdict } from './thin-path.mjs';
 import { META, restore, stamp } from './cache-mtimes.mjs';
 import { disarmAll, client } from './disarm-armed-prs.mjs';
@@ -381,12 +381,37 @@ describe('Round 1 defects', () => {
     assert.deepEqual(judge([...expanded, ...secondary, ...elsewhere], lines).failing.map((d) => d.message), ['in a macro', 'two spans']);
   });
 
+  test('defect: a warning whose changed line is only in a child diagnostic fails', () => {
+    // clippy::field_reassign_with_default: the primary span is the unchanged
+    // reassignment; the changed `Default::default()` line is in a child note.
+    const file = 'crates/engine/src/marker.rs';
+    const head = change({ [file]: '\npub(crate) fn defect_child() -> u32 {\n    let mut c = Choice::default();\n    c.n = 1;\n    c.n\n}\n' });
+    const changed = [...changedRustLines(repo, baseSha, head).lines.get(file)];
+    const init = changed.find((n) => read(repo, file).split('\n')[n - 1].includes('Choice::default()'));
+    const unchanged = 1;
+    assert.ok(!changed.includes(unchanged));
+    const text = JSON.stringify({ reason: 'compiler-message', message: { level: 'warning', message: 'field assignment outside of initializer', rendered: 'field_reassign_with_default', code: { code: 'clippy::field_reassign_with_default' }, spans: [span(file, unchanged, true)], children: [{ level: 'note', message: 'consider initializing the variable', spans: [span(file, init, true)], children: [] }] } });
+    const cargo = stubCargo({ out: `${text}\n` });
+    const r = runScript('clippy-changed.mjs', ['--base', baseSha, '--head', head, '--root', repo], REPO, cargo.env);
+    cargo.done();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /^warning: crates\/engine\/src\/marker\.rs:1: clippy::field_reassign_with_default field assignment outside of initializer$/m);
+    const deep = { level: 'warning', message: 'nested', spans: [span('crates/a.rs', 3, true)], children: [{ spans: [], children: [{ spans: [span('crates/a.rs', 9, false)] }] }] };
+    assert.equal(judge(diagnostics(JSON.stringify({ reason: 'compiler-message', message: deep })), new Map([['crates/a.rs', new Set([9])]])).ok, false);
+  });
+
   // AC-001: every step the job runs is found, however YAML writes it.
-  const warrants = (edit, outside) => {
+  // Every Deliverable's ScopeOfWork.md, so any warranted step resolves as in the repository.
+  const scopes = () => fs.readdirSync(path.join(REPO, 'execution'), { withFileTypes: true })
+    .filter((p) => p.isDirectory() && /^PKG-\d{2}$/.test(p.name))
+    .flatMap((p) => fs.readdirSync(path.join(REPO, 'execution', p.name)).filter((d) => /^DEL-\d{2}-\d{2}$/.test(d)).map((d) => `execution/${p.name}/${d}/ScopeOfWork.md`))
+    .filter((f) => fs.existsSync(path.join(REPO, f)));
+  const warrants = (edit, outside, setup) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warrants-'));
-    for (const f of ['.github/workflows/checks.yml', 'execution/PRODUCT_STRUCTURE.md', 'execution/PKG-01/DEL-01-01/ScopeOfWork.md', 'execution/PKG-01/DEL-01-02/ScopeOfWork.md']) write(dir, f, read(REPO, f));
+    for (const f of ['.github/workflows/checks.yml', 'execution/PRODUCT_STRUCTURE.md', ...scopes()]) write(dir, f, read(REPO, f));
     write(dir, '.github/workflows/checks.yml', edit(read(dir, '.github/workflows/checks.yml')));
     if (outside) write(path.dirname(dir), outside, 'outside\n');
+    if (setup) setup(dir);
     try {
       return checkWarrants({ root: dir });
     } finally {
@@ -418,6 +443,21 @@ describe('Round 1 defects', () => {
     const r = warrants((t) => t.replace('# Warrant: DEL-01-02 AC-001 —', `# Warrant: defect: ../${outside} —`), outside);
     assert.equal(r.ok, false);
     assert.ok(r.problems.some((p) => p.includes(`defect: ../${outside} is not a file of the repository`)), r.problems.join('\n'));
+  });
+
+  test('defect: a defect: warrant cannot name a symlink leading outside the repository', () => {
+    const outside = `warrant-outside-${process.pid}.txt`;
+    const links = (dir) => {
+      fs.symlinkSync(path.join(path.dirname(dir), outside), path.join(dir, 'escape.txt'));
+      fs.symlinkSync(path.join(dir, 'execution/PRODUCT_STRUCTURE.md'), path.join(dir, 'inside.md'));
+    };
+    const r = warrants((t) => t.replace('# Warrant: DEL-01-02 AC-001 —', '# Warrant: defect: escape.txt; defect: inside.md —'), outside, links);
+    assert.deepEqual(r.problems.filter((p) => p.includes('defect:')).map((p) => p.replace(/^.*: defect:/, 'defect:')), ['defect: escape.txt is not a file of the repository']);
+  });
+
+  test('a step warranted by DEL-01-03 resolves', () => {
+    const r = warrants((t) => t.replace('# Warrant: DEL-01-02 AC-001 —', '# Warrant: DEL-01-03 AC-001 AC-002 AC-003 AC-004 —'));
+    assert.deepEqual(r.problems, []);
   });
 });
 

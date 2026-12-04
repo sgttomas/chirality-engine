@@ -117,6 +117,26 @@ export function routerCases(baseRepo) {
     assertOrdinary(result);
   });
 
+  test('defect: a standalone test appended in a describe( whose callback opens on its own line is ordinary', () => {
+    const base = 'import { assert, describe, it } from "vitest";\ndescribe(\n  "rows",\n  () => {\n    it("first", () => assert.equal(1, 1));\n  },\n);\n';
+    const { result } = pair(
+      b(),
+      (d) => replaceOnce(d, TS_TEST, '    it("first", () => assert.equal(1, 1));\n', '    it("first", () => assert.equal(1, 1));\n    it("second", () => assert.equal(2, 2));\n'),
+      (d) => write(d, TS_TEST, base)
+    );
+    assertOrdinary(result);
+  });
+
+  test('defect: code appended inside an it( whose callback opens on its own line is still (a)', () => {
+    const base = 'import { assert, describe, it } from "vitest";\ndescribe("rows", () => {\n  it(\n    "first",\n    () => {\n      assert.equal(1, 1);\n    },\n  );\n});\n';
+    const { result } = pair(
+      b(),
+      (d) => replaceOnce(d, TS_TEST, '      assert.equal(1, 1);\n', '      assert.equal(1, 1);\n      assert.equal(2, 2);\n'),
+      (d) => write(d, TS_TEST, base)
+    );
+    assertReason(result, 'a', /router-case\.test\.ts: test code inserted into an existing test at head lines 7$/);
+  });
+
   test('AC-003 (a) edit under .github/', () => {
     const { result } = pair(b(), (d) => append(d, '.github/workflows/checks.yml', '# case\n'));
     assertReason(result, 'a', /^\.github\/workflows\/checks\.yml: edit under \.github\/$/);
