@@ -27,7 +27,7 @@ import type {
   WorkflowId,
 } from "../engine/types";
 import { subtreeOf } from "../state/selectors";
-import { harnessStates } from "./harnesses";
+import { FakeHarnessOps, harnessStates } from "./harnesses";
 import { files, libraryWorkflows, models, projectWorkflow, workflowText } from "./fixtures";
 import { scriptFor, type Run, type Script } from "./scripts";
 
@@ -77,6 +77,11 @@ export class FakeEngine implements EngineClient {
   private written = new Map<string, string>();
   private stopAt: string | null = null;
   private next = 0;
+  private harnessOps = new FakeHarnessOps(
+    () => this.snap.harnesses,
+    (state) => this.emit({ type: "harness", state }),
+    (ms) => this.wait(ms),
+  );
 
   constructor(public options: FakeOptions = {}) {
     this.snap = {
@@ -477,6 +482,27 @@ export class FakeEngine implements EngineClient {
   private projectOf(thread: ThreadId) {
     return this.snap.projects.find((p) => p.id === this.summary(thread).project)!;
   }
+  // Harnesses
+
+  checkHarnessUpdates() {
+    return this.harnessOps.check();
+  }
+  installHarness(harness: Harness) {
+    return this.harnessOps.install(harness, false);
+  }
+  updateHarness(harness: Harness) {
+    return this.harnessOps.install(harness, true);
+  }
+  cancelHarnessInstall(harness: Harness) {
+    return this.harnessOps.cancel(harness);
+  }
+  rollbackHarness(harness: Harness) {
+    return this.harnessOps.rollback(harness);
+  }
+  applyHarnessUpdate(harness: Harness) {
+    return this.harnessOps.apply(harness);
+  }
+
   private emitThread(thread: ThreadId) {
     const summary = this.summary(thread);
     this.views.get(thread)!.summary = summary;

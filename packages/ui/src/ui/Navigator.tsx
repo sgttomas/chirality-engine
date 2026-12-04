@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import type { Project, ProjectId, ThreadSummary } from "../engine/types";
 import { ago, markLabel, nameOf, rowMark, searchTree, strongestMark } from "../state/selectors";
 import { useStore, useStoreHandle } from "../state/store";
+import { HarnessesButton } from "./Harnesses";
 import { Icon } from "./Icon";
 import { SubagentGroup } from "./Subagents";
 import { applyTheme, storedTheme, type Theme } from "./theme";
@@ -49,6 +50,7 @@ export function Navigator({ brand = "Chirality" }: { brand?: ReactNode }) {
         <button className="quiet" onClick={addProject}>
           <Icon name="folderPlus" /> Add project
         </button>
+        <HarnessesButton />
         <AccountMenu />
       </div>
     </nav>

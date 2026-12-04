@@ -7,10 +7,13 @@ publish.workspace = true
 
 [dependencies]
 async-trait = "0.1"
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
 subtle = "2"
 chirality-engine-embedded = { path = "../embedded" }
 serde.workspace = true
@@ -22,10 +25,18 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 regex = "1"
-sha2 = "0.10"
 
 [target."cfg(unix)".dependencies]
 rustix = { version = "1", features = ["fs"] }
+
+# Release channels over HTTPS: rustls (ring) with the platform's verifier off Windows, SChannel on Windows.
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 unicode-normalization = "0.1"

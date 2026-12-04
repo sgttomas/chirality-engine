@@ -36,7 +36,7 @@ pub const EVENT: &str = "engine";
 pub const PREFIX: &str = "engine:";
 
 /// The engine's commands, each named [`PREFIX`] and its name here.
-pub const COMMANDS: [&str; 22] = [
+pub const COMMANDS: [&str; 28] = [
     "snapshot",
     "sign_in",
     "cancel_sign_in",
@@ -59,6 +59,12 @@ pub const COMMANDS: [&str; 22] = [
     "mark_read",
     "answer",
     "read_file",
+    "check_harness_updates",
+    "install_harness",
+    "update_harness",
+    "cancel_harness_install",
+    "rollback_harness",
+    "apply_harness_update",
 ];
 
 /// Sent on [`EVENT`] at most [`MARK_EVERY`] after events: the number of the

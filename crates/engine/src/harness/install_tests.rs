@@ -1,6 +1,9 @@
 use super::*;
 #[cfg(unix)]
+pub(crate) use super::super::folder::{ActiveFile, Entry, Verified, VerifiedFile};
+#[cfg(unix)]
 use crate::embedded::probe::hex;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -188,10 +191,10 @@ pub(crate) mod managed {
         let dir = Scratch::new();
         install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332", None);
         std::fs::create_dir_all(dir.0.join("claude-code/.lock")).unwrap();
-        let InstallState::Failed { message } = Installs::alone(&config(&dir.0)).resolve(Harness::ClaudeCode).err().unwrap() else { panic!("not failed") };
+        let InstallState::Failed { message } = Installs::alone(&config(&dir.0)).resolve(Harness::ClaudeCode, &watch::channel(false).1).err().unwrap() else { panic!("not failed") };
         assert!(message.contains("cannot be read"), "{message}");
         let none = HarnessesConfig { managed_dir: Some(dir.0.join("nothing-here")), ..HarnessesConfig::default() };
-        assert!(matches!(Installs::alone(&none).resolve(Harness::ClaudeCode), Err(InstallState::NotInstalled)));
+        assert!(matches!(Installs::alone(&none).resolve(Harness::ClaudeCode, &watch::channel(false).1), Err(InstallState::NotInstalled)));
     }
 
     /// A managed version's probe runs with its lease: the probe reports its
@@ -263,5 +266,51 @@ pub(crate) mod managed {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         in_use.try_lock().expect("free once the launch is gone");
+    }
+
+    /// A FIFO at `active.json` fails at once, as a damaged installation, and
+    /// never holds `.lock` waiting for a writer.
+    #[tokio::test]
+    async fn a_fifo_at_active_json_fails_at_once() {
+        let dir = Scratch::new();
+        let folder = dir.0.join("claude-code");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(folder.join("active.json")).status().unwrap().success());
+        let installs = Installs::alone(&config(&dir.0));
+        let started = std::time::Instant::now();
+        let state = tokio::time::timeout(std::time::Duration::from_secs(5), installs.inspect(Harness::ClaudeCode)).await.expect("not held by the FIFO");
+        assert!(matches!(&state, InstallState::Failed { message } if message.contains("cannot be read")), "{state:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        let lock = File::open(folder.join(".lock")).unwrap();
+        // A process another test is starting can hold a copy for the instant between its fork and exec.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while lock.try_lock().is_err() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        lock.try_lock().expect(".lock is free again");
+    }
+
+    /// Another process holding `.lock` cannot stall shutdown or the
+    /// runtime's end: the wait for it looks at the stop signal, and the
+    /// blocking resolver is joined.
+    #[test]
+    fn shutdown_and_the_runtime_end_promptly_while_another_holds_the_lock() {
+        let dir = Scratch::new();
+        install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332 (Claude Code)", None);
+        let held = File::open(dir.0.join("claude-code/.lock")).or_else(|_| File::create(dir.0.join("claude-code/.lock"))).unwrap();
+        held.lock().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let started = std::time::Instant::now();
+        runtime.block_on(async {
+            let root = dir.0.join("engine");
+            std::fs::create_dir_all(root.join("state")).unwrap();
+            let config = EngineConfig { harnesses: config(&dir.0), codex_home: Some(root.join("home")), state_dir: root.join("state"), workflow_roots: Vec::new(), codex_settings: Vec::new(), tools: None };
+            let engine = crate::Engine::new(config).unwrap();
+            assert_eq!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::Checking);
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            engine.shutdown().await;
+        });
+        drop(runtime);
+        assert!(started.elapsed() < std::time::Duration::from_secs(3), "took {:?}", started.elapsed());
     }
 }

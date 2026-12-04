@@ -56,6 +56,16 @@ export interface EngineClient {
   answer(request: RequestId, answer: Answer): Promise<void>;
   /** A file in the project, by absolute path or relative to it. */
   readFile(project: ProjectId, path: string): Promise<string>;
+
+  /** Reads each managed harness's release channel; `updateAvailable` shows a newer version. */
+  checkHarnessUpdates(): Promise<void>;
+  /** Install and update return once accepted; progress and the result arrive as harness events. */
+  installHarness(harness: Harness): Promise<void>;
+  updateHarness(harness: Harness): Promise<void>;
+  cancelHarnessInstall(harness: Harness): Promise<void>;
+  rollbackHarness(harness: Harness): Promise<void>;
+  /** Codex: restarts it on the installed version when nothing runs. */
+  applyHarnessUpdate(harness: Harness): Promise<void>;
 }
 
 /** The number of the last event the host sent (`chirality_engine_tauri::Mark`): past the last
@@ -105,5 +115,11 @@ export function createEngineClient(t: Transport): EngineClient {
     markRead: (thread) => t.invoke("mark_read", { thread }),
     answer: (request, answer) => t.invoke("answer", { request, answer }),
     readFile: (project, path) => t.invoke("read_file", { project, path }),
+    checkHarnessUpdates: () => t.invoke("check_harness_updates"),
+    installHarness: (harness) => t.invoke("install_harness", { harness }),
+    updateHarness: (harness) => t.invoke("update_harness", { harness }),
+    cancelHarnessInstall: (harness) => t.invoke("cancel_harness_install", { harness }),
+    rollbackHarness: (harness) => t.invoke("rollback_harness", { harness }),
+    applyHarnessUpdate: (harness) => t.invoke("apply_harness_update", { harness }),
   };
 }

@@ -14,6 +14,14 @@ mod antigravity;
 mod claude;
 mod claude_model;
 mod claude_scratch;
+#[cfg(unix)]
+mod codex_restart;
+#[cfg(unix)]
+mod managed;
+#[cfg(unix)]
+mod promotion;
+#[cfg(unix)]
+mod releases;
 mod gemini;
 mod assignment_paths;
 mod read_paths;

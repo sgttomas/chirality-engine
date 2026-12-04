@@ -23,6 +23,12 @@ export const engineCommands = [
   "mark_read",
   "answer",
   "read_file",
+  "check_harness_updates",
+  "install_harness",
+  "update_harness",
+  "cancel_harness_install",
+  "rollback_harness",
+  "apply_harness_update",
 ] as const;
 
 export type EngineCommand = (typeof engineCommands)[number];

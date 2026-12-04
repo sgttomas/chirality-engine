@@ -1,0 +1,332 @@
+//! The shared folder's files and locks (`docs/harnesses.md`, The shared
+//! folder): `active.json`, `.lock`, each version's `.in-use` lease and
+//! Codex's `.verified.json`, read-only versions, and pruning.
+
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use crate::embedded::probe::{Anchor, parse_sha256};
+
+/// `active.json`: the active version and the previous one, kept for rollback.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ActiveFile {
+    pub active: Entry,
+    pub previous: Option<Entry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Entry {
+    pub version: String,
+    /// Relative to the version folder.
+    pub executable: String,
+    /// The executable's own SHA-256, in hex.
+    pub sha256: String,
+}
+
+/// Codex's `.verified.json`: each file's relative path and SHA-256.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Verified {
+    pub files: Vec<VerifiedFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct VerifiedFile {
+    pub path: String,
+    pub sha256: String,
+}
+
+/// Why `.lock` was not taken.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Unlocked {
+    /// No harness folder.
+    Missing,
+    /// The folder or its lock cannot be used.
+    Unusable,
+    /// Shutdown began while waiting for it.
+    Stopped,
+}
+
+/// How often a wait for `.lock` looks again, and at the stop signal.
+const LOCK_POLL: Duration = Duration::from_millis(20);
+
+/// `.lock`, held exclusively while the file lives, taken without blocking
+/// the thread for good: another holder is waited for until `stop` turns true.
+/// `create` makes the harness folder first (an install).
+pub(crate) fn lock(folder: &Path, create: bool, stop: &watch::Receiver<bool>) -> Result<File, Unlocked> {
+    if create {
+        std::fs::create_dir_all(folder).map_err(|_| Unlocked::Unusable)?;
+    }
+    match std::fs::metadata(folder) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Unlocked::Missing),
+        Ok(meta) if meta.is_dir() => {}
+        _ => return Err(Unlocked::Unusable),
+    }
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(folder.join(".lock")).map_err(|_| Unlocked::Unusable)?;
+    loop {
+        if *stop.borrow() {
+            return Err(Unlocked::Stopped);
+        }
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(LOCK_POLL),
+            Err(std::fs::TryLockError::Error(_)) => return Err(Unlocked::Unusable),
+        }
+    }
+}
+
+/// `active.json`, `None` when there is none. Opened without blocking (a FIFO
+/// there would otherwise hold `.lock` for good) and read only when it is a
+/// regular file. `Err` when it cannot be read.
+pub(crate) fn read_active(folder: &Path) -> Result<Option<ActiveFile>, ()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    let mut file = match options.open(folder.join("active.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+        Ok(file) => file,
+    };
+    if !file.metadata().map_err(|_| ())?.is_file() {
+        return Err(());
+    }
+    let mut bytes = Vec::new();
+    file.by_ref().take(1 << 20).read_to_end(&mut bytes).map_err(|_| ())?;
+    let mut active: ActiveFile = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    let valid = |e: &Entry| component(&e.version).is_some() && relative(&e.executable).is_some() && parse_sha256(&e.sha256).is_some();
+    if !valid(&active.active) {
+        return Err(());
+    }
+    // `previous` is never the active version, nor anything unusable: none is kept then.
+    if active.previous.as_ref().is_some_and(|p| !valid(p) || p.version == active.active.version) {
+        active.previous = None;
+    }
+    Ok(Some(active))
+}
+
+/// Replaces `active.json`: written to a temporary file in the same folder, then renamed over it.
+pub(crate) fn write_active(folder: &Path, active: &ActiveFile) -> std::io::Result<()> {
+    let temp = folder.join(format!(".active-{}.json", uuid::Uuid::new_v4().simple()));
+    let written = (|| {
+        let mut file = File::create(&temp)?;
+        std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(active).map_err(std::io::Error::other)?)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, folder.join("active.json"))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+/// `<version>/.in-use`, locked shared: the version's lease.
+pub(crate) fn lease(version_dir: &Path) -> Option<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1 /* FILE_SHARE_READ */);
+    let file = options.open(version_dir.join(".in-use")).ok()?;
+    file.lock_shared().ok()?;
+    Some(file)
+}
+
+/// Codex's `.verified.json` in `version_dir`, `Err` with what is wrong.
+pub(crate) fn read_verified(version_dir: &Path) -> Result<Verified, String> {
+    match std::fs::read(version_dir.join(".verified.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("its file list is missing".into()),
+        Err(_) => Err("its file list cannot be read".into()),
+        Ok(bytes) => serde_json::from_slice::<Verified>(&bytes).map_err(|_| "its file list cannot be read".into()),
+    }
+}
+
+/// Codex's `.verified.json` is present and covers the executable (with the
+/// digest `active.json` gives) and every file in the helper folder put on
+/// Codex's `PATH`, and each file it lists has the digest listed there.
+pub(crate) fn verify_files(version_dir: &Path, active: &Entry, digest: &[u8; 32], executable: &Path) -> Result<(), String> {
+    let unreadable = || "its file list cannot be read".to_string();
+    let list = read_verified(version_dir)?;
+    let mut listed = BTreeSet::new();
+    let mut covers_executable = false;
+    for file in &list.files {
+        let path = relative(&file.path).ok_or("its file list names a path outside it")?;
+        let listed_digest = parse_sha256(&file.sha256).ok_or_else(unreadable)?;
+        covers_executable |= Some(path) == relative(&active.executable) && listed_digest == *digest;
+        Anchor::open(&version_dir.join(path), Some(&listed_digest)).map_err(|e| format!("{}: {e}", file.path))?;
+        listed.insert(path.to_path_buf());
+    }
+    if !covers_executable {
+        return Err("its file list does not cover its executable".into());
+    }
+    let Some(tools) = package_tools(executable) else { return Ok(()) };
+    let root = version_dir.canonicalize().map_err(|_| unreadable())?;
+    let mut found = Vec::new();
+    files_in(&tools, &mut found).map_err(|_| "its helper folder cannot be read".to_string())?;
+    for file in found {
+        match file.strip_prefix(&root) {
+            Ok(path) if listed.contains(path) => {}
+            Ok(path) => return Err(format!("{} is not in its file list", path.display())),
+            Err(_) => return Err("its helper folder is outside it".into()),
+        }
+    }
+    Ok(())
+}
+
+/// Every entry under `dir` that is not a folder, links included.
+pub(crate) fn files_in(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            files_in(&entry.path(), out)?;
+        } else {
+            out.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// `<package>/codex-path` for a binary at `<package>/bin/codex`, if present:
+/// the folder put first on Codex's `PATH` (it holds `rg`).
+pub(crate) fn package_tools(bin: &Path) -> Option<PathBuf> {
+    let package = bin.canonicalize().ok()?.parent()?.parent()?.to_path_buf();
+    let tools = package.join("codex-path");
+    tools.is_dir().then_some(tools)
+}
+
+/// One plain path component (a version), nothing that leaves the folder.
+pub(crate) fn component(text: &str) -> Option<&Path> {
+    let path = Path::new(text);
+    let mut parts = path.components();
+    (!text.starts_with('.') && matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None))).then_some(path)
+}
+
+/// A relative path of plain components.
+pub(crate) fn relative(text: &str) -> Option<&Path> {
+    let path = Path::new(text);
+    (!text.is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))).then_some(path)
+}
+
+/// Makes a release read-only: folders and executables `0555`, other files
+/// `0444` on Unix; the read-only attribute on Windows. Windows leaves
+/// `.in-use` writable, so pruning can delete it first.
+pub(crate) fn seal(root: &Path) -> std::io::Result<()> {
+    walk(root, &mut |path, dir| {
+        let mut perms = std::fs::symlink_metadata(path)?.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let executable = dir || perms.mode() & 0o100 != 0;
+            perms.set_mode(if executable { 0o555 } else { 0o444 });
+        }
+        #[cfg(not(unix))]
+        {
+            if dir || path.file_name().is_some_and(|n| n == ".in-use") {
+                return Ok(());
+            }
+            perms.set_readonly(true);
+        }
+        std::fs::set_permissions(path, perms)
+    })
+}
+
+/// Gives the owner write access again, before a version is removed.
+pub(crate) fn unseal(root: &Path) -> std::io::Result<()> {
+    walk(root, &mut |path, _| {
+        let mut perms = std::fs::symlink_metadata(path)?.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            perms.set_mode(perms.mode() | 0o700);
+        }
+        #[cfg(not(unix))]
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        std::fs::set_permissions(path, perms)
+    })
+}
+
+/// Visits `root` and everything under it, folders first (`true` for a folder); links are not followed.
+fn walk(root: &Path, visit: &mut dyn FnMut(&Path, bool) -> std::io::Result<()>) -> std::io::Result<()> {
+    let kind = std::fs::symlink_metadata(root)?.file_type();
+    if kind.is_dir() {
+        // Readable before it is listed (an unseal), and sealed after (a seal), so both orders work.
+        visit(root, true)?;
+        for entry in std::fs::read_dir(root)? {
+            walk(&entry?.path(), visit)?;
+        }
+        Ok(())
+    } else if kind.is_file() {
+        visit(root, false)
+    } else {
+        Ok(())
+    }
+}
+
+/// Removes a folder whatever its permissions.
+pub(crate) fn remove(dir: &Path) -> std::io::Result<()> {
+    let _ = unseal(dir);
+    std::fs::remove_dir_all(dir)
+}
+
+/// Removes `<version>/` unless a process holds its lease: on Unix, `.in-use`
+/// locked exclusively without waiting; on Windows, `.in-use` deleted first,
+/// which fails while any process has it open, before anything else in it
+/// changes. `false` when it is in use or cannot be removed.
+pub(crate) fn remove_version(dir: &Path) -> bool {
+    let in_use = dir.join(".in-use");
+    #[cfg(unix)]
+    let _held = match File::open(&in_use) {
+        Ok(file) => match file.try_lock() {
+            Ok(()) => Some(file),
+            Err(_) => return false,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return false,
+    };
+    #[cfg(not(unix))]
+    match std::fs::remove_file(&in_use) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    remove(dir).is_ok()
+}
+
+/// Removes each staging folder whose `.owner` can be locked without waiting
+/// (left by a crash), except `keep`. Under `.lock`.
+pub(crate) fn clean_staging(folder: &Path, keep: Option<&Path>) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let staging = entry.file_name().to_str().is_some_and(|n| n.starts_with(".staging-"));
+        if !staging || Some(path.as_path()) == keep || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let abandoned = match File::open(path.join(".owner")) {
+            Ok(owner) => owner.try_lock().is_ok(),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        if abandoned {
+            let _ = remove(&path);
+        }
+    }
+}
+
+/// Removes every version other than `keep` that no process leases, and
+/// abandoned staging folders; best effort. Under `.lock`.
+pub(crate) fn prune(folder: &Path, keep: &[&str]) {
+    clean_staging(folder, None);
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+        if component(&name).is_none() || keep.contains(&name.as_str()) || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        remove_version(&entry.path());
+    }
+}

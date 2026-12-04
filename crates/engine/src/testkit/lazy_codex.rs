@@ -199,6 +199,45 @@ async fn shutdown_ends_a_version_probe_and_publishes_nothing_after() {
     }
 }
 
+/// A call for Claude Code waiting on its first check when the engine shuts
+/// down: the probe is the only one that ever runs, and nothing is published
+/// as `Ready` or `Starting` once `shutdown` has returned.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_ends_a_call_waiting_on_a_first_check_without_another_probe() {
+    let root = Root::new("waiting-shutdown");
+    let project = root.with_project();
+    let (claude, calls) = (root.0.join("claude"), root.0.join("calls"));
+    script(&claude, &format!("echo \"$1\" >> '{}'\n/bin/sleep 1.1\necho '2.1.332 (Claude Code)'", calls.display()));
+    let engine = Engine::new(root.config(harnesses(&root.0, None, None, Some(claude)))).unwrap();
+    let probed = || std::fs::read_to_string(&calls).unwrap_or_default().lines().count();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while probed() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the first check started");
+    let waiting = tokio::spawn({
+        let (engine, project) = (engine.clone(), project.id.clone());
+        async move { engine.harness_options(&project, Harness::ClaudeCode, None, None).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!waiting.is_finished(), "it waits for the first check");
+    engine.shutdown().await;
+    let mut events = engine.subscribe();
+    assert!(waiting.await.unwrap().is_err(), "the waiting call ends");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(probed(), 1, "no second version probe");
+    while let Ok(event) = events.try_recv() {
+        if let Event::Harness { state } = event.event {
+            assert!(state.harness != Harness::ClaudeCode || !(matches!(state.install, InstallState::Ready { .. }) || state.runtime == HarnessRuntime::Starting), "{state:?}");
+        }
+    }
+    let state = &engine.snapshot().harnesses[Harness::ClaudeCode as usize];
+    assert!(!matches!(state.install, InstallState::Ready { .. }) && state.runtime != HarnessRuntime::Starting, "{state:?}");
+}
+
 /// The host's launch settings reach the native harness: the restricted Claude
 /// Code launch is refused without an application catalog, before anything runs.
 #[cfg(unix)]

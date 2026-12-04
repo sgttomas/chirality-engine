@@ -27,7 +27,8 @@ export { applyTheme, storedTheme, useTheme, type Theme } from "./ui/theme";
 
 // Projects, threads and the account
 export { AccountMenu, Navigator, ThreadList } from "./ui/Navigator";
-export { FirstUse, SignIn } from "./ui/FirstUse";
+export { FirstUse, HarnessList, SignIn } from "./ui/FirstUse";
+export { HarnessActions, Harnesses, HarnessesButton, needsAttention } from "./ui/Harnesses";
 
 // The conversation
 export { Conversation, ConversationHeader, ThreadHeading, Turns } from "./ui/Conversation";

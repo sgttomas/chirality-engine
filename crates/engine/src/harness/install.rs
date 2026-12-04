@@ -3,49 +3,23 @@
 //! (`docs/harnesses.md`, Managed harnesses). Every launch resolves it again,
 //! validates it, takes its lease and runs it through that same [`Anchor`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::api::*;
 use crate::embedded::probe::{Anchor, AnchorError, parse_sha256};
 use crate::store::Store;
 
+pub(crate) use super::folder::package_tools;
+use super::folder::{self, ActiveFile, Unlocked, component, relative};
+
 /// Codex's minimum: the pin, at which its protocol types are generated.
 pub(crate) const CODEX_MINIMUM: &str = "0.171.0";
-
-/// `active.json`: the active version and the previous one, kept for rollback.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct ActiveFile {
-    pub active: Entry,
-    pub previous: Option<Entry>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Entry {
-    pub version: String,
-    /// Relative to the version folder.
-    pub executable: String,
-    /// The executable's own SHA-256, in hex.
-    pub sha256: String,
-}
-
-/// Codex's `.verified.json`: each file's relative path and SHA-256.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Verified {
-    pub files: Vec<VerifiedFile>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct VerifiedFile {
-    pub path: String,
-    pub sha256: String,
-}
 
 /// An executable ready to launch: anchored, with its lease while managed.
 pub(crate) struct Launchable {
@@ -80,14 +54,36 @@ pub(crate) fn unusable(harness: Harness, install: &InstallState) -> Option<Strin
     }
 }
 
+/// The installed version of a usable or too-old installation.
+pub(crate) fn installed_version(install: &InstallState) -> Option<&str> {
+    match install {
+        InstallState::Ready { version, .. } | InstallState::Incompatible { version, .. } => Some(version),
+        _ => None,
+    }
+}
+
+/// Told the harness whose active version changed.
+pub(crate) type Promoted = Box<dyn Fn(Harness) + Send + Sync>;
+
 pub(crate) struct Installs {
-    config: HarnessesConfig,
+    pub(super) config: HarnessesConfig,
     dir: Option<PathBuf>,
     store: Arc<Store>,
     /// Each harness's executable as last probed: its digest and the version it reported.
     probed: Mutex<HashMap<Harness, ([u8; 32], String)>>,
     /// Each harness's first check has finished.
     checked: [watch::Sender<bool>; 3],
+    /// True once the engine shuts down: a check stops (its probe killed and
+    /// reaped), and nothing found is published. Published under the lock.
+    stop: watch::Sender<bool>,
+    shut: Mutex<bool>,
+    /// The newest version each channel offered at its last read.
+    pub(super) latest: Mutex<HashMap<Harness, String>>,
+    /// Installs and updates in flight.
+    pub(super) ops: super::manage::Ops,
+    pub(super) channels: Mutex<super::channel::Channels>,
+    /// Told when a harness's active version changed (a promotion or a rollback).
+    pub(crate) promoted: Mutex<Option<Promoted>>,
 }
 
 impl Installs {
@@ -96,7 +92,19 @@ impl Installs {
         #[cfg(test)]
         assert!(config.managed_dir.is_some(), "a test names a scratch managed folder, never the person's own");
         let dir = config.managed_dir.clone().or_else(default_dir);
-        Installs { config: config.clone(), dir, store, probed: Mutex::default(), checked: Harness::ALL.map(|_| watch::channel(false).0) }
+        Installs {
+            config: config.clone(),
+            dir,
+            store,
+            probed: Mutex::default(),
+            checked: Harness::ALL.map(|_| watch::channel(false).0),
+            stop: watch::channel(false).0,
+            shut: Mutex::new(false),
+            latest: Mutex::default(),
+            ops: Default::default(),
+            channels: Mutex::default(),
+            promoted: Mutex::new(None),
+        }
     }
 
     /// Installs publishing to `store`, every first check done.
@@ -129,6 +137,22 @@ impl Installs {
         Some(self.dir.as_ref()?.join(folder_name(harness)))
     }
 
+    /// The signal that turns true when the engine shuts down.
+    pub fn stop_signal(&self) -> watch::Receiver<bool> {
+        self.stop.subscribe()
+    }
+
+    pub fn is_shut(&self) -> bool {
+        *self.shut.lock().unwrap()
+    }
+
+    /// Stops every check and every install in flight; nothing is published after this returns.
+    pub fn shut(&self) {
+        let mut shut = self.shut.lock().unwrap();
+        *shut = true;
+        self.stop.send_replace(true);
+    }
+
     /// The harness's first check has finished.
     pub fn mark_checked(&self, harness: Harness) {
         self.checked[harness as usize].send_replace(true);
@@ -139,9 +163,17 @@ impl Installs {
         let _ = self.checked[harness as usize].subscribe().wait_for(|done| *done).await;
     }
 
-    /// Sets the harness's install state, saying so if it changed.
+    /// Sets the harness's install state, saying so if it changed; nothing once shut.
     pub fn publish(&self, harness: Harness, install: InstallState) {
-        self.store.change_harness(harness, |s| s.install = install);
+        self.change(harness, |s| s.install = install);
+    }
+
+    /// Changes the harness's state unless the engine has shut down.
+    pub(super) fn change(&self, harness: Harness, change: impl FnOnce(&mut HarnessState)) {
+        let shut = self.shut.lock().unwrap();
+        if !*shut {
+            self.store.change_harness(harness, change);
+        }
     }
 
     /// What can be known without hashing or running anything: an
@@ -169,8 +201,9 @@ impl Installs {
     }
 
     /// Resolves the executable: the override, or the active version under
-    /// `.lock` with its lease taken; opened with its digest. Hashes, so blocks.
-    pub fn resolve(&self, harness: Harness) -> std::result::Result<Resolved, InstallState> {
+    /// `.lock` with its lease taken; opened with its digest. Hashes, so
+    /// blocks; a wait for `.lock` ends when `stop` turns true.
+    pub fn resolve(&self, harness: Harness, stop: &watch::Receiver<bool>) -> std::result::Result<Resolved, InstallState> {
         let name = harness.name();
         let failed = |message: String| InstallState::Failed { message };
         if let Some(path) = &self.config.get(harness).path_override {
@@ -183,43 +216,65 @@ impl Installs {
         let folder = self.folder(harness).ok_or(InstallState::NotInstalled)?;
         let damaged = |what: &str| failed(format!("The installed {name} {what}."));
         let (file, version_dir, lease) = {
-            let _lock = lock(&folder).map_err(|e| e.unwrap_or_else(|| damaged("cannot be read")))?;
-            let file: ActiveFile = match std::fs::read(folder.join("active.json")) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(InstallState::NotInstalled),
-                Err(_) => return Err(damaged("cannot be read")),
-                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| damaged("cannot be read"))?,
+            let _lock = folder::lock(&folder, false, stop).map_err(|e| match e {
+                Unlocked::Missing => InstallState::NotInstalled,
+                Unlocked::Stopped => failed(format!("{name} could not be checked.")),
+                Unlocked::Unusable => damaged("cannot be read"),
+            })?;
+            let file: ActiveFile = match folder::read_active(&folder) {
+                Ok(None) => return Err(InstallState::NotInstalled),
+                Err(()) => return Err(damaged("cannot be read")),
+                Ok(Some(file)) => file,
             };
             let version_dir = folder.join(component(&file.active.version).ok_or_else(|| damaged("cannot be read"))?);
-            let lease = lease(&version_dir).ok_or_else(|| damaged("is incomplete"))?;
+            let lease = folder::lease(&version_dir).ok_or_else(|| damaged("is incomplete"))?;
             (file, version_dir, lease)
         };
         let executable = version_dir.join(relative(&file.active.executable).ok_or_else(|| damaged("cannot be read"))?);
         let digest = parse_sha256(&file.active.sha256).ok_or_else(|| damaged("cannot be read"))?;
         let anchor = Anchor::open(&executable, Some(&digest)).map_err(|e| damaged(&format!("cannot be used: {e}")))?;
         if harness == Harness::Codex {
-            verify_files(&version_dir, &file.active, &digest, &executable).map_err(|e| damaged(&format!("cannot be used: {e}")))?;
+            folder::verify_files(&version_dir, &file.active, &digest, &executable).map_err(|e| damaged(&format!("cannot be used: {e}")))?;
         }
         Ok(Resolved { launch: Launchable { anchor, path: executable, lease: Some(lease) }, rollback: file.previous.map(|p| p.version) })
+    }
+
+    /// The version `active.json` names now, read under `.lock` without
+    /// hashing or running anything; `None` when there is none or it cannot be read.
+    pub async fn active_version(self: &Arc<Self>, harness: Harness) -> Option<String> {
+        if !self.managed(harness) {
+            return None;
+        }
+        let (folder, stop) = (self.folder(harness)?, self.stop_signal());
+        tokio::task::spawn_blocking(move || {
+            let _lock = folder::lock(&folder, false, &stop).ok()?;
+            folder::read_active(&folder).ok()?.map(|file| file.active.version)
+        })
+        .await
+        .ok()?
     }
 
     /// The installation as it is now: resolved, its version probed through the
     /// anchor (the child holding a managed version's lease) unless these same
     /// bytes were probed before; with the anchor and lease to launch when it
-    /// is ready. Publishes nothing.
+    /// is ready. Given up once the engine shuts down. Publishes nothing.
     pub async fn check(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<Launchable>) {
-        self.check_until(harness, watch::channel(false).1).await
-    }
-
-    /// [`Installs::check`], given up once `stop` turns true: a version probe
-    /// running then is killed and reaped before this returns.
-    pub async fn check_until(self: &Arc<Self>, harness: Harness, stop: watch::Receiver<bool>) -> (InstallState, Option<Launchable>) {
         let name = harness.name();
+        let stop = self.stop_signal();
         let not_checked = || (InstallState::Failed { message: format!("{name} could not be checked.") }, None);
-        let installs = self.clone();
-        let resolving = tokio::task::spawn_blocking(move || installs.resolve(harness));
+        if *stop.borrow() {
+            return not_checked();
+        }
+        let (installs, resolving_stop) = (self.clone(), stop.clone());
+        let mut resolving = tokio::task::spawn_blocking(move || installs.resolve(harness, &resolving_stop));
         let resolved = tokio::select! {
-            resolved = resolving => resolved,
-            () = stopped(stop.clone()) => return not_checked(),
+            biased;
+            () = stopped(stop.clone()) => {
+                // The resolver sees the stop too, and ends promptly: it is joined, never left running.
+                let _ = resolving.await;
+                return not_checked();
+            }
+            resolved = &mut resolving => resolved,
         };
         let resolved = match resolved {
             Ok(Ok(resolved)) => resolved,
@@ -243,11 +298,18 @@ impl Installs {
                 version
             }
         };
-        let (path, update_available, rollback_version) = (resolved.launch.path.clone(), None, resolved.rollback);
+        let path = resolved.launch.path.clone();
+        let update_available = self.newer(harness, &version);
+        let rollback_version = resolved.rollback;
         match minimum(harness) {
             Some(minimum) if older(&version, minimum) => (InstallState::Incompatible { version, minimum: minimum.into(), path, update_available, rollback_version }, None),
             _ => (InstallState::Ready { version, path, update_available, rollback_version }, Some(resolved.launch)),
         }
+    }
+
+    /// The newest version the harness's channel offered, if newer than `version`.
+    pub(super) fn newer(&self, harness: Harness, version: &str) -> Option<String> {
+        self.latest.lock().unwrap().get(&harness).filter(|latest| older(version, latest)).cloned()
     }
 
     /// [`Installs::check`]'s state.
@@ -255,12 +317,7 @@ impl Installs {
         self.check(harness).await.0
     }
 
-    /// [`Installs::check_until`]'s state.
-    pub async fn inspect_until(self: &Arc<Self>, harness: Harness, stop: watch::Receiver<bool>) -> InstallState {
-        self.check_until(harness, stop).await.0
-    }
-
-    /// [`Installs::check`]'s state, published.
+    /// [`Installs::check`]'s state, published unless the engine has shut down.
     pub async fn refresh(self: &Arc<Self>, harness: Harness) -> InstallState {
         let state = self.inspect(harness).await;
         self.publish(harness, state.clone());
@@ -278,10 +335,26 @@ impl Installs {
             (_, refused) => Err(refused.unwrap_or_else(|| format!("{} could not be checked.", harness.name()))),
         }
     }
+
+    /// Removes versions other than the active and previous ones that no
+    /// process leases, and abandoned staging folders; best effort.
+    pub async fn prune(self: &Arc<Self>, harness: Harness) {
+        let (Some(folder), stop) = (self.folder(harness).filter(|_| self.managed(harness)), self.stop_signal()) else { return };
+        let _ = tokio::task::spawn_blocking(move || {
+            let Ok(_lock) = folder::lock(&folder, false, &stop) else { return };
+            let Ok(Some(file)) = folder::read_active(&folder) else {
+                folder::clean_staging(&folder, None);
+                return;
+            };
+            let previous = file.previous.as_ref().map(|p| p.version.as_str());
+            folder::prune(&folder, &[file.active.version.as_str(), previous.unwrap_or_default()]);
+        })
+        .await;
+    }
 }
 
 /// Completes once `stop` is true; never, if its sender is gone first.
-async fn stopped(mut stop: watch::Receiver<bool>) {
+pub(crate) async fn stopped(mut stop: watch::Receiver<bool>) {
     if stop.wait_for(|stop| *stop).await.is_err() {
         std::future::pending::<()>().await;
     }
@@ -293,106 +366,12 @@ pub(crate) fn minimum(harness: Harness) -> Option<&'static str> {
     (harness == Harness::Codex).then_some(CODEX_MINIMUM)
 }
 
-fn folder_name(harness: Harness) -> &'static str {
+pub(super) fn folder_name(harness: Harness) -> &'static str {
     match harness {
         Harness::Codex => "codex",
         Harness::Antigravity => "antigravity",
         Harness::ClaudeCode => "claude-code",
     }
-}
-
-/// `.lock`, held exclusively while it lives. No folder is `NotInstalled`;
-/// a folder whose lock cannot be taken is damaged (`None`: the caller's message).
-fn lock(folder: &Path) -> std::result::Result<File, Option<InstallState>> {
-    match std::fs::metadata(folder) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Some(InstallState::NotInstalled)),
-        Ok(meta) if meta.is_dir() => {}
-        _ => return Err(None),
-    }
-    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(folder.join(".lock")).map_err(|_| None)?;
-    file.lock().map_err(|_| None)?;
-    Ok(file)
-}
-
-/// `<version>/.in-use`, locked shared: the version's lease.
-fn lease(version_dir: &Path) -> Option<File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1 /* FILE_SHARE_READ */);
-    let file = options.open(version_dir.join(".in-use")).ok()?;
-    file.lock_shared().ok()?;
-    Some(file)
-}
-
-/// Codex's `.verified.json` is present and covers the executable (with the
-/// digest `active.json` gives) and every file in the helper folder put on
-/// Codex's `PATH`, and each file it lists has the digest listed there.
-fn verify_files(version_dir: &Path, active: &Entry, digest: &[u8; 32], executable: &Path) -> std::result::Result<(), String> {
-    let unreadable = || "its file list cannot be read".to_string();
-    let list = match std::fs::read(version_dir.join(".verified.json")) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("its file list is missing".into()),
-        Err(_) => return Err(unreadable()),
-        Ok(bytes) => serde_json::from_slice::<Verified>(&bytes).map_err(|_| unreadable())?,
-    };
-    let mut listed = BTreeSet::new();
-    let mut covers_executable = false;
-    for file in &list.files {
-        let path = relative(&file.path).ok_or("its file list names a path outside it")?;
-        let listed_digest = parse_sha256(&file.sha256).ok_or_else(unreadable)?;
-        covers_executable |= Some(path) == relative(&active.executable) && listed_digest == *digest;
-        Anchor::open(&version_dir.join(path), Some(&listed_digest)).map_err(|e| format!("{}: {e}", file.path))?;
-        listed.insert(path.to_path_buf());
-    }
-    if !covers_executable {
-        return Err("its file list does not cover its executable".into());
-    }
-    let Some(tools) = package_tools(executable) else { return Ok(()) };
-    let root = version_dir.canonicalize().map_err(|_| unreadable())?;
-    let mut found = Vec::new();
-    files_in(&tools, &mut found).map_err(|_| "its helper folder cannot be read".to_string())?;
-    for file in found {
-        match file.strip_prefix(&root) {
-            Ok(path) if listed.contains(path) => {}
-            Ok(path) => return Err(format!("{} is not in its file list", path.display())),
-            Err(_) => return Err("its helper folder is outside it".into()),
-        }
-    }
-    Ok(())
-}
-
-/// Every entry under `dir` that is not a folder, links included.
-fn files_in(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            files_in(&entry.path(), out)?;
-        } else {
-            out.push(entry.path());
-        }
-    }
-    Ok(())
-}
-
-/// `<package>/codex-path` for a binary at `<package>/bin/codex`, if present:
-/// the folder put first on Codex's `PATH` (it holds `rg`).
-pub(crate) fn package_tools(bin: &Path) -> Option<PathBuf> {
-    let package = bin.canonicalize().ok()?.parent()?.parent()?.to_path_buf();
-    let tools = package.join("codex-path");
-    tools.is_dir().then_some(tools)
-}
-
-/// One plain path component (a version), nothing that leaves the folder.
-fn component(text: &str) -> Option<&Path> {
-    let path = Path::new(text);
-    let mut parts = path.components();
-    matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None)).then_some(path)
-}
-
-/// A relative path of plain components.
-fn relative(text: &str) -> Option<&Path> {
-    let path = Path::new(text);
-    (!text.is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))).then_some(path)
 }
 
 /// The first `major.minor.patch` in a version probe's output (`codex-cli 0.171.0`, `2.1.332 (Claude Code)`).
@@ -415,7 +394,7 @@ pub(crate) fn parse_version(output: &str) -> Option<String> {
     None
 }
 
-fn numbers(version: &str) -> Option<(u64, u64, u64)> {
+pub(super) fn numbers(version: &str) -> Option<(u64, u64, u64)> {
     let mut parts = version.split('.').map(|p| p.parse::<u64>().ok());
     let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
     parts.next().is_none().then_some((major, minor, patch))

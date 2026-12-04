@@ -58,6 +58,9 @@ pub(crate) struct RpcClient {
     pending: Arc<Mutex<HashMap<i64, Reply>>>,
     tap: Option<Tap>,
     ended: crate::transport::Ended,
+    /// How many frames Codex sent of its own accord have been queued, and handled.
+    routed: Arc<std::sync::atomic::AtomicU64>,
+    handled: tokio::sync::watch::Sender<u64>,
 }
 
 impl RpcClient {
@@ -67,7 +70,8 @@ impl RpcClient {
     pub fn start(connection: Connection, tap: Option<Tap>, on_end: Option<Box<dyn FnOnce() + Send>>) -> (Arc<RpcClient>, mpsc::UnboundedReceiver<Incoming>, Box<dyn crate::transport::Stopper>) {
         let Connection { outgoing, mut incoming, stopper, ended } = connection;
         let pending: Arc<Mutex<HashMap<i64, Reply>>> = Arc::default();
-        let client = Arc::new(RpcClient { out: Mutex::new(Some(outgoing)), next_id: AtomicI64::new(1), pending: pending.clone(), tap: tap.clone(), ended: ended.clone() });
+        let routed: Arc<std::sync::atomic::AtomicU64> = Arc::default();
+        let client = Arc::new(RpcClient { out: Mutex::new(Some(outgoing)), next_id: AtomicI64::new(1), pending: pending.clone(), tap: tap.clone(), ended: ended.clone(), routed: routed.clone(), handled: tokio::sync::watch::channel(0).0 });
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             while let Some(line) = incoming.recv().await {
@@ -75,7 +79,7 @@ impl RpcClient {
                     tap(Direction::In, &line);
                 }
                 let Ok(frame) = serde_json::from_str::<Value>(&line) else { continue };
-                route(frame, &pending, &events_tx);
+                route(frame, &pending, &events_tx, &routed);
             }
             ended.mark();
             if let Some(on_end) = on_end {
@@ -119,6 +123,18 @@ impl RpcClient {
         self.send(json!({ "id": id, "error": { "code": code, "message": message } }))
     }
 
+    /// One frame Codex sent of its own accord has been handled.
+    pub fn mark_handled(&self) {
+        self.handled.send_modify(|n| *n += 1);
+    }
+
+    /// Returns once every frame Codex sent of its own accord before now (and so
+    /// before the answer to any request already answered) has been handled.
+    pub async fn drained(&self) {
+        let queued = self.routed.load(Ordering::SeqCst);
+        let _ = self.handled.subscribe().wait_for(|handled| *handled >= queued).await;
+    }
+
     /// Whether the connection's source has ended, even if lines it delivered before still wait.
     pub fn has_ended(&self) -> bool {
         self.ended.is_set()
@@ -150,15 +166,17 @@ impl Drop for Remove<'_> {
     }
 }
 
-fn route(mut frame: Value, pending: &Mutex<HashMap<i64, Reply>>, events: &mpsc::UnboundedSender<Incoming>) {
+fn route(mut frame: Value, pending: &Mutex<HashMap<i64, Reply>>, events: &mpsc::UnboundedSender<Incoming>, routed: &std::sync::atomic::AtomicU64) {
     let method = frame.get("method").and_then(Value::as_str).map(str::to_string);
     let id = frame.get("id").cloned().filter(|id| !id.is_null());
     let params = frame.get_mut("params").map(Value::take).unwrap_or(Value::Null);
     match (method, id) {
         (Some(method), Some(id)) => {
+            routed.fetch_add(1, Ordering::SeqCst);
             let _ = events.send(Incoming::Request { id, method, params });
         }
         (Some(method), None) => {
+            routed.fetch_add(1, Ordering::SeqCst);
             let _ = events.send(Incoming::Notification { method, params });
         }
         (None, Some(id)) => {

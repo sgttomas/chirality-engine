@@ -147,7 +147,9 @@ impl Inner {
     }
 
     /// `sent` is set once `turn/start` goes to Codex.
-    async fn send_admitted(&self, thread: &ThreadId, message: Message, settings: TurnSettings, from: Option<&Marker>, may_steer: bool, sent: &mut bool) -> Result<()> {
+    async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: TurnSettings, from: Option<&Marker>, may_steer: bool, sent: &mut bool) -> Result<()> {
+        // Counted as Codex work until Codex answers; waits while Codex moves to another version.
+        let _work = self.work.request().await;
         let session = self.session()?;
         let entry = self.known_thread(thread)?;
         if entry.subagent.is_some() {
@@ -169,6 +171,8 @@ impl Inner {
         }
 
         self.ensure_loaded(&session, thread).await?;
+        // Another application's promotion is noticed before a turn starts.
+        self.notice_codex().await;
         let (approval_policy, sandbox_policy) = mapping::access_policy(settings.access);
         let params = p::TurnStartParams {
             thread_id: thread.0.clone(),
@@ -219,6 +223,7 @@ impl Inner {
     }
 
     async fn interrupt_admitted(&self, thread: &ThreadId) -> Result<()> {
+        let _work = self.work.request().await;
         let session = self.session()?;
         let Some(turn) = self.known_thread(thread)?.active_turn else { return Ok(()) };
         let mut events = self.store.subscribe();
@@ -259,7 +264,10 @@ impl Inner {
         // engine has not taken in, the turn Codex named.
         if stop {
             match (self.store.thread(&pending.asked_by), pending.params["turnId"].as_str()) {
-                (None, Some(turn)) => session.call_value("turn/interrupt", json!({ "threadId": pending.asked_by.0, "turnId": turn })).await.map(|_| ())?,
+                (None, Some(turn)) => {
+                    let _work = self.work.request().await;
+                    session.call_value("turn/interrupt", json!({ "threadId": pending.asked_by.0, "turnId": turn })).await.map(|_| ())?
+                }
                 _ => self.interrupt(&pending.asked_by).await?,
             }
         }

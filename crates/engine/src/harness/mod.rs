@@ -1,12 +1,19 @@
 //! Routing and admission for independently installed, session-oriented harnesses.
 mod adapter;
 mod antigravity;
+pub(crate) mod channel;
 mod claude;
 mod completion;
+mod extract;
+pub(crate) mod folder;
+mod http;
 mod index;
 pub(crate) mod install;
+mod manage;
 mod output;
+mod promote;
 mod runtime;
+mod stage;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -54,7 +61,7 @@ struct Open {
     running: Option<runtime::Counted>,
 }
 
-struct Slot {
+pub(crate) struct Slot {
     closed: tokio::sync::watch::Sender<bool>,
     open: tokio::sync::Mutex<Option<Open>>,
 }
@@ -223,7 +230,16 @@ impl Harnesses {
             }
         }
         if entry.is_none() {
-            self.installs.checked(key.harness).await;
+            // A shutdown or project removal while the first check runs ends the wait, and nothing is checked again.
+            let mut closing = slot.closed.subscribe();
+            tokio::select! {
+                biased;
+                _ = closing.wait_for(|closed| *closed) => return Err(invalid("The session has closed.")),
+                () = self.installs.checked(key.harness) => {}
+            }
+            if *slot.closed.borrow() || self.installs.is_shut() {
+                return Err(invalid("The session has closed."));
+            }
             if key.harness != Harness::Codex && install::unusable(key.harness, &self.store.harness(key.harness).install).is_some() {
                 // Checked again, so an executable put right since is used.
                 let install = self.installs.refresh(key.harness).await;
@@ -469,21 +485,31 @@ impl Harnesses {
     }
 
     pub async fn close(&self, project: Option<&ProjectId>) {
-        let slots = {
-            let mut registry = self.registry.lock().unwrap();
-            registry.closed |= project.is_none();
-            let mut slots = Vec::new();
-            registry.slots.retain(|k, slot| {
-                if project.is_none_or(|id| id == &k.project) {
-                    slot.closed.send_replace(true);
-                    slots.push(slot.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-            slots
-        };
+        let slots = self.closing(project);
+        self.closed(slots, project).await;
+    }
+
+    /// Admission closed for the project's sessions (every session's, with
+    /// `None`): no new one opens, and a call still waiting ends. The sessions
+    /// are ended by [`Harnesses::closed`].
+    pub fn closing(&self, project: Option<&ProjectId>) -> Vec<Arc<Slot>> {
+        let mut registry = self.registry.lock().unwrap();
+        registry.closed |= project.is_none();
+        let mut slots = Vec::new();
+        registry.slots.retain(|k, slot| {
+            if project.is_none_or(|id| id == &k.project) {
+                slot.closed.send_replace(true);
+                slots.push(slot.clone());
+                false
+            } else {
+                true
+            }
+        });
+        slots
+    }
+
+    /// Ends the sessions [`Harnesses::closing`] took.
+    pub async fn closed(&self, slots: Vec<Arc<Slot>>, project: Option<&ProjectId>) {
         let mut closing = tokio::task::JoinSet::new();
         for slot in slots {
             closing.spawn(async move {

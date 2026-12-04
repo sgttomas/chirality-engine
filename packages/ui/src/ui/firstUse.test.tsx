@@ -23,14 +23,20 @@ function engineWith(harnesses: HarnessState[], options: { project?: boolean; acc
 const harnessList = () => within(screen.getByRole("list", { name: "Harnesses" }));
 
 describe("first use", () => {
-  it("shows each harness's state and nothing to press when none is installed", async () => {
-    await mount(engineWith(harnessStates([], { antigravity: { managed: false } })));
+  it("shows each harness's state and nothing to press when none is installed or managed", async () => {
+    const unmanaged = { managed: false };
+    await mount(engineWith(harnessStates([], { codex: unmanaged, antigravity: unmanaged, claudeCode: unmanaged })));
     expect(harnessList().getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "CodexNot installed",
       "AntigravityNot installed",
       "Claude CodeNot installed",
     ]);
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("offers Install only for a managed harness that is not installed", async () => {
+    await mount(engineWith(harnessStates([], { antigravity: { managed: false } })));
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Install Codex", "Install Claude Code"]);
   });
 
   it("enables Sign in as soon as Codex is installed, before it has started", async () => {

@@ -19,6 +19,7 @@ fn decode<T: DeserializeOwned>(params: Value) -> Option<T> {
 
 impl Inner {
     pub(crate) async fn on_notification(self: &Arc<Self>, method: &str, params: Value) {
+        self.work.note(method, &params);
         match method {
             "thread/started" => {
                 if let Some(note) = decode::<p::ThreadResponse>(params) {

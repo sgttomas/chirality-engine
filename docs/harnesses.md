@@ -1,8 +1,8 @@
 # Running a Library workflow with a harness
 
 Each harness is the person's managed install in the shared folder
-([Managed harnesses](#managed-harnesses-v040-designed)); installing one from
-the app is not built yet. For the checks below, a Rust host names the
+([Managed harnesses](#managed-harnesses-v040)), installed from first use or
+the harnesses view. For the checks below, a Rust host can instead name an
 installed executable with `HarnessOverride::path_override` in
 `EngineConfig::harnesses`. Use the same engine revision for the Cargo
 dependency and `@chirality/engine-ui`. The standard layout supplies the
@@ -144,7 +144,7 @@ The engine keeps the project, harness, native session ID and display settings
 needed for routing. The supplier keeps the conversation. Use the same supplier
 profile and the same app state directory after relaunch.
 
-## Managed harnesses (v0.4.0, designed)
+## Managed harnesses (v0.4.0)
 
 Designed with the owner (2026-12-03). `SPEC.md` gives the requirements;
 this is the design. A breaking change, with no deprecated forms kept.
@@ -152,9 +152,10 @@ this is the design. A breaking change, with no deprecated forms kept.
 Built: the configuration and constructors, the snapshot and `Event::Harness`,
 `path_override` probes, reading the active version (its `.lock`, its
 `.in-use` lease, its digest and Codex's `.verified.json`), every launch
-through the `Anchor` with its lease, the supported targets, and when Codex
-starts. Not yet built: the update check, install, update, cancel, roll back,
-apply and pruning, their Tauri commands, and Install in the interface.
+through the `Anchor` with its lease, the supported targets, when Codex
+starts, the update check, install, update, cancel, roll back, apply and
+pruning, their Tauri commands, and the interface's Install and harnesses
+view.
 
 ### What a host configures
 
@@ -307,8 +308,11 @@ Each is also a Tauri command (`engine:check_harness_updates`,
 progress and the result arrive as `Event::Harness`. Install, update, cancel
 and roll back are `Invalid` for a harness that is not `managed`.
 
-`check_harness_updates` returns once each channel is read. It is `Invalid`
-with `check_updates` off. A channel that cannot be read (offline, rate
+`check_harness_updates` reads each managed harness's `active.json` again
+(so another application's promotion shows), then the channel of each one
+installed, and returns once each is read. It is `Invalid` with
+`check_updates` off. A successful read clears that harness's last
+`operation: Failed`. A channel that cannot be read (offline, rate
 limited, a server error) leaves that harness's `install` as it was and sets
 no `update_available`; it never makes a `Ready` harness anything else.
 Nothing is checked or downloaded until one of these is called.
@@ -337,13 +341,18 @@ published once shutdown has begun.
   project is added, the person presses **Sign in**, or a Codex thread is
   started; each starts `connect()` first.
 
-`FirstUse` and the harnesses view in `packages/ui` show each harness's
+`FirstUse` and the harnesses view (`Harnesses`, opened from a quiet
+**Harnesses** button in the navigator, marked when an update is available
+or Codex has a restart pending) in `packages/ui` show each harness's
 state. A `managed` harness that is not installed shows Install. An install
 or update shows its progress and Cancel. Otherwise the harness shows its
 version, with Update when `updateAvailable` is set and Roll back when
-`rollbackVersion` is. **Sign in with ChatGPT** is enabled whenever Codex's
-`install` is `Ready`, whatever its runtime. First use works with none to
-three installed. Nothing else is shown.
+`rollbackVersion` is, and for Codex the running version with Apply while a
+restart is pending. A failed operation shows its message beside the working
+version. Opening the harnesses view calls `check_harness_updates`.
+**Sign in with ChatGPT** is enabled whenever Codex's `install` is `Ready`,
+whatever its runtime. First use works with none to three installed. Nothing
+else is shown.
 
 ### Updating Codex
 
@@ -361,9 +370,12 @@ version only when no Codex work is running.
      or `Waiting` (Codex's `thread/status/changed` is `active`), or has a
      `turn/started` without its `turn/completed`;
   3. a subagent item (`subAgentActivity`, `collabAgentToolCall`), including
-     a parent's wait, has started and not completed. This covers the
-     interval in which a subagent is being started and has not yet
-     announced its own status or turn.
+     a parent's wait, has started and not completed;
+  4. a subagent has been announced (by `thread/started`, or its parent's
+     spawn item) and has neither completed its first turn nor closed. This
+     covers the interval after the spawn item completes in which a subagent
+     has not yet announced its own status or turn (at the pin, its status
+     is `idle` first).
 - **Noticing a new version.** The engine re-reads `active.json` after its
   own install, update or rollback, on `check_harness_updates`, before it
   starts a Codex turn, and first in every restart below, `apply` included.
@@ -374,7 +386,7 @@ version only when no Codex work is running.
   and `rollback_harness(Harness::Codex)` all go through these steps:
   1. Re-read `active.json`.
   2. Hold admission: no new engine request of (1) is sent; one asked for
-     meanwhile waits. If (1), (2) or (3) holds, release admission; the
+     meanwhile waits. If (1), (2), (3) or (4) holds, release admission; the
      restart waits for the last of that work to end with `pending_restart`
      set, and an explicit `apply_harness_update` returns `Invalid` and stops
      nothing.
@@ -485,7 +497,8 @@ crash never leaves one held.
   shows that a prune skips the version until the child exits.
 
 **Pruning** removes versions other than `active` and `previous`. It runs
-under `.lock` after a promotion and when the engine starts. It takes
+under `.lock` after a promotion and when the engine starts (after each
+harness's first check). It takes
 `<version>/.in-use` exclusively without waiting; a version still leased by
 any process is skipped and tried again next time. Pruning is best effort: an
 error (a file still open on Windows, say) leaves that version for later and
@@ -515,8 +528,9 @@ stays on disk until that application's process has exited.
    open the executable with
    `Anchor::open(staged_executable, Some(&derived_executable_digest))`
    (`docs/embedding.md`, step 3), so nothing in it runs until it matches,
-   and probe its version through that `Anchor`. Below the minimum fails the
-   update; `install` is unchanged.
+   and probe its version through that `Anchor`, with the staged `.in-use`
+   leased. A version other than the channel's, or below the minimum, fails
+   the update; `install` is unchanged.
 5. Under `.lock`, re-read `active.json` and move the release into
    `<version>/` (see below). If the re-read `active` is already this
    version, `previous` is kept unchanged, never replaced by `active`:
@@ -546,7 +560,8 @@ is either reused by the next update to it, after it is compared with the
 staged release as above, or pruned.
 
 **Cancel** stops at any step before 5, removes the staging folder, and sets
-`operation` to `None`.
+`operation` to `None`. Shutdown cancels an install in flight the same way.
+Progress is published at most every 200 ms.
 
 **Roll back**, under `.lock`, re-reads `active.json` and checks `previous`:
 its executable exists, is a regular file, has the recorded `sha256`, for
@@ -568,6 +583,9 @@ keeps the binary it started with, and Codex follows
 ### Release channels
 
 Observed 2026-12-03. Only unmodified official releases are installed.
+Channels and downloads are read over HTTPS only, redirects included: rustls
+(ring) with the platform's certificate verifier on macOS and Linux, SChannel
+on Windows. Tests point the channels at a loopback server.
 
 | Harness | Channel | Asset | Verified by |
 | --- | --- | --- | --- |
@@ -586,23 +604,29 @@ Observed 2026-12-03. Only unmodified official releases are installed.
   Windows targets), and made executable on Unix. A version may also publish
   `manifest.zst.json`, whose platforms name a compressed `claude.zst`; the
   engine may use it and falls back to the uncompressed binary. The manifest
-  carries `manifestSignatureEnforcement`; whether the engine checks a
-  signature is settled when this is built. The engine runs the managed
-  binary with `DISABLE_AUTOUPDATER=1`. Sign-in stays in Claude Code's own
-  flow.
+  carries `manifestSignatureEnforcement`; the engine does not check a
+  manifest signature: it reads the manifest over HTTPS from the official
+  bucket and checks the binary against the manifest's SHA-256. It uses the
+  uncompressed binary. The engine runs the managed binary with
+  `DISABLE_AUTOUPDATER=1`. Sign-in stays in Claude Code's own flow.
 - **Antigravity**'s asset format follows its `url`: a `.tar.gz` on macOS and
   Linux, whose `antigravity` executable is installed as `agy`; a direct
   `.exe` on Windows, installed as `agy.exe`. Any other format fails the
   install. `1.5.23` on 2026-12-03. `agy` documents background self-updates
-  during ordinary runs. Before managed Antigravity installs ship, the build
-  verifies how a managed version is kept unchanged (a setting, an
-  environment variable, or a read-only version folder), so rollback holds.
+  during ordinary runs. Checked at `1.5.22` (2026-12-03, a scratch `HOME`,
+  no network): `agy --help`, `agy acp --help` and `agy update --help` name
+  no setting, flag or environment variable that turns them off, so the
+  engine passes none. A managed version is kept unchanged by its read-only
+  folder (`0555` folders and executables): an update `agy` attempts can
+  neither write the managed `agy`, nor put a file beside it, nor replace or
+  remove it, which a test shows, so rollback holds.
 
 **Extraction** writes only regular files and directories inside the staging
-folder. It refuses an entry with `..`, an absolute path, a symlink or hard
-link that leads outside the staging folder, or any other kind of entry
-(device, FIFO). A refused entry fails the install and removes the staging
-folder.
+folder. It refuses an entry with `..` that leaves it, an absolute path, a
+symlink or hard link that leads outside the staging folder, or any other
+kind of entry (device, FIFO). A link to a file unpacked before it, inside
+the folder, is written as a copy of that file; any other link is refused. A
+refused entry fails the install and removes the staging folder.
 
 ### Reference versions
 

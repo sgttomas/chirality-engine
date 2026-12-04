@@ -1,0 +1,117 @@
+import { useEffect, useState } from "react";
+
+import type { HarnessState } from "../engine/types";
+import { harnessNames, installText } from "../state/harness";
+import { useStore, useStoreHandle } from "../state/store";
+import "./styles/harnesses.css";
+
+/** Each harness with its version, Install, Update, Roll back, Apply, progress with Cancel, and
+ * what failed. Opening it reads each harness's channel for updates. */
+export function Harnesses() {
+  const store = useStoreHandle();
+  const harnesses = useStore((s) => s.model!.snapshot.harnesses);
+  useEffect(() => {
+    // Turned off by the application, or offline: nothing to show.
+    store.engine.checkHarnessUpdates().catch(() => {});
+  }, [store]);
+  return (
+    <ul className="harnesses" aria-label="Harnesses">
+      {harnesses.map((h) => (
+        <li key={h.harness} className={h.install.state === "ready" ? "ready" : ""}>
+          <span className="harness-name">{harnessNames[h.harness]}</span>
+          <span className="faint">{installText(h)}</span>
+          <HarnessActions state={h} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A harness needs the person: an update is available, or Codex runs another version than the one installed. */
+export function needsAttention(harnesses: HarnessState[]) {
+  return harnesses.some((h) => (h.managed && "updateAvailable" in h.install && h.install.updateAvailable) || h.pendingRestart);
+}
+
+/** What can be done with one harness now. `installOnly`: Install and its progress, as first use offers. */
+export function HarnessActions({ state, installOnly = false }: { state: HarnessState; installOnly?: boolean }) {
+  const store = useStoreHandle();
+  const { harness, install, operation } = state;
+  const name = harnessNames[harness];
+  const act = (call: () => Promise<void>) => () => void store.attempt(call);
+  const engine = store.engine;
+  if (operation && operation.state !== "failed") {
+    return (
+      <div className="harness-actions">
+        <span className="harness-progress" role="status">
+          {operation.state === "updating" ? `Updating to ${operation.toVersion}` : "Installing"} {progress(operation.bytes, operation.total)}
+        </span>
+        <button className="quiet" aria-label={`Cancel ${name}`} onClick={act(() => engine.cancelHarnessInstall(harness))}>
+          Cancel
+        </button>
+      </div>
+    );
+  }
+  const installed = install.state === "ready" || install.state === "incompatible" ? install : null;
+  const buttons = [];
+  if (state.managed && !installed && install.state !== "checking") {
+    buttons.push(
+      <button key="install" className="primary" aria-label={`Install ${name}`} onClick={act(() => engine.installHarness(harness))}>
+        Install
+      </button>,
+    );
+  }
+  if (!installOnly && state.managed && installed?.updateAvailable) {
+    buttons.push(
+      <button key="update" aria-label={`Update ${name}`} onClick={act(() => engine.updateHarness(harness))}>
+        Update to {installed.updateAvailable}
+      </button>,
+    );
+  }
+  if (!installOnly && state.managed && installed?.rollbackVersion) {
+    buttons.push(
+      <button key="rollback" className="quiet" aria-label={`Roll back ${name}`} onClick={act(() => engine.rollbackHarness(harness))}>
+        Roll back to {installed.rollbackVersion}
+      </button>,
+    );
+  }
+  if (!installOnly && state.pendingRestart) {
+    buttons.push(<span key="running" className="faint">Running {state.runningVersion}</span>);
+    buttons.push(
+      <button key="apply" aria-label={`Apply ${name} update`} onClick={act(() => engine.applyHarnessUpdate(harness))}>
+        Apply
+      </button>,
+    );
+  }
+  if (buttons.length === 0 && operation?.state !== "failed") return null;
+  return (
+    <div className="harness-actions">
+      {buttons}
+      {operation?.state === "failed" && <p className="harness-error">{operation.message}</p>}
+    </div>
+  );
+}
+
+/** How much of a download has arrived. */
+function progress(bytes: number, total: number | null) {
+  if (total) return `${Math.min(100, Math.floor((bytes / total) * 100))}%`;
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/** The navigator's quiet way to the harnesses: marked when one needs the person. */
+export function HarnessesButton() {
+  const attention = useStore((s) => needsAttention(s.model!.snapshot.harnesses));
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="nav-harnesses">
+      <button className="quiet nav-harnesses-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Harnesses
+        {attention && <span className="mark mark--finished" aria-label="Update available" />}
+      </button>
+      {open && (
+        <div className="menu nav-harnesses-menu" role="dialog" aria-label="Manage harnesses" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+          <Harnesses />
+        </div>
+      )}
+    </div>
+  );
+}

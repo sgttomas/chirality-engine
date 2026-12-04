@@ -32,6 +32,12 @@ pub(crate) fn handle<R: Runtime>(invoke: Invoke<R>) -> bool {
         mark_read,
         answer,
         read_file,
+        check_harness_updates,
+        install_harness,
+        update_harness,
+        cancel_harness_install,
+        rollback_harness,
+        apply_harness_update,
     ];
     handler(invoke)
 }
@@ -128,3 +134,27 @@ async fn read_file(s: S<'_>, project: ProjectId, path: PathBuf) -> Result<String
     started(&s).await?.read_file(&project, path).await
 }
 
+#[tauri::command(rename = "engine:check_harness_updates")]
+async fn check_harness_updates(s: S<'_>) -> Result<()> {
+    started(&s).await?.check_harness_updates().await
+}
+#[tauri::command(rename = "engine:install_harness")]
+async fn install_harness(s: S<'_>, harness: Harness) -> Result<()> {
+    started(&s).await?.install_harness(harness).await
+}
+#[tauri::command(rename = "engine:update_harness")]
+async fn update_harness(s: S<'_>, harness: Harness) -> Result<()> {
+    started(&s).await?.update_harness(harness).await
+}
+#[tauri::command(rename = "engine:cancel_harness_install")]
+async fn cancel_harness_install(s: S<'_>, harness: Harness) -> Result<()> {
+    started(&s).await?.cancel_harness_install(harness).await
+}
+#[tauri::command(rename = "engine:rollback_harness")]
+async fn rollback_harness(s: S<'_>, harness: Harness) -> Result<()> {
+    started(&s).await?.rollback_harness(harness).await
+}
+#[tauri::command(rename = "engine:apply_harness_update")]
+async fn apply_harness_update(s: S<'_>, harness: Harness) -> Result<()> {
+    started(&s).await?.apply_harness_update(harness).await
+}
