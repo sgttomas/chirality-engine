@@ -25,13 +25,18 @@ export function changedRustLines(root, base, head) {
   return { pair, lines };
 }
 
-// Every span of a diagnostic, each macro expansion's call site included.
+// Every span of a diagnostic and of its child notes and suggestions (a lint
+// may put the changed line only there), each macro expansion's call site included.
 function spansOf(m) {
   const out = [];
   const add = (span) => {
     for (let s = span; s; s = s.expansion?.span) out.push({ file: s.file_name, from: s.line_start, to: s.line_end });
   };
-  for (const span of m.spans ?? []) add(span);
+  const visit = (d) => {
+    for (const span of d.spans ?? []) add(span);
+    for (const c of d.children ?? []) visit(c);
+  };
+  visit(m);
   return out;
 }
 
@@ -49,7 +54,8 @@ export function diagnostics(stdout) {
     if (msg.reason !== 'compiler-message' || !['warning', 'error'].includes(msg.message?.level)) continue;
     const m = msg.message;
     const spans = m.spans ?? [];
-    if (spans.length === 0 && m.level === 'warning') continue;
+    const all = spansOf(m);
+    if (all.length === 0 && m.level === 'warning') continue;
     const primary = spans.find((s) => s.is_primary) ?? spans[0] ?? null;
     const key = m.rendered ?? m.message;
     if (!seen.has(key)) {
@@ -60,7 +66,7 @@ export function diagnostics(stdout) {
         file: primary?.file_name ?? null,
         from: primary?.line_start ?? 0,
         to: primary?.line_end ?? 0,
-        spans: spansOf(m),
+        spans: all,
       });
     }
   }

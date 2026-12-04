@@ -162,10 +162,22 @@ export function unresolved(ref, root) {
     return defined ? null : `structure: "${ref.rule}" is not a rule ${STRUCTURE_PATH} defines (as *${ref.rule}.* or ### ${ref.rule})`;
   }
   if (ref.kind === 'defect') {
+    const outside = (from, to) => {
+      const rel = path.relative(from, to);
+      return rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+    };
+    const notHere = `defect: ${ref.path} is not a file of the repository`;
     const file = path.resolve(root, ref.path);
-    const rel = path.relative(root, file);
-    if (path.isAbsolute(ref.path) || rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return `defect: ${ref.path} is not a file of the repository`;
-    const text = readOrNull(file);
+    if (path.isAbsolute(ref.path) || outside(root, file)) return notHere;
+    let real;
+    try {
+      real = fs.realpathSync(file);
+    } catch {
+      return `defect: ${ref.path} does not exist`;
+    }
+    // A symlink inside the repository may still lead out of it.
+    if (outside(fs.realpathSync(root), real)) return notHere;
+    const text = readOrNull(real);
     if (text === null) return `defect: ${ref.path} does not exist`;
     return ref.text && !text.includes(ref.text) ? `defect: ${ref.path} does not hold "${ref.text}"` : null;
   }
