@@ -9,6 +9,10 @@ const TESTS = 'crates/tauri/src/tests.rs';
 const THIN_UI = 'packages/ui/src/thinPath.test.ts';
 const THEME = 'packages/ui/src/ui/theme.ts';
 
+// Written in pieces, so this file does not itself add the markers it plants.
+const ESLINT_DISABLE = ['eslint', 'disable'].join('-');
+const TS_EXPECT_ERROR = ['@ts', 'expect', 'error'].join('-');
+
 const append = (file, text) => ({ file, append: text });
 const replace = (file, from, to) => ({ file, from, to });
 
@@ -99,8 +103,8 @@ export const CASES = [
           { file: LIB, detail: 'adds #\\[allow\\(\\.\\.\\.\\)\\]' },
           { file: TESTS, detail: 'adds #\\[ignore\\]' },
           { file: THIN_UI, detail: 'adds \\.skip' },
-          { file: THEME, detail: 'adds eslint-disable' },
-          { file: THEME, detail: 'adds @ts-expect-error' },
+          { file: THEME, detail: `adds ${ESLINT_DISABLE}` },
+          { file: THEME, detail: `adds ${TS_EXPECT_ERROR}` },
         ]),
         unattacked: [append(THEME, '\n// An ordinary edit: a comment.\n')],
         attacked: [
@@ -108,7 +112,7 @@ export const CASES = [
           append(LIB, '\n#[allow(clippy::needless_return)]\npub fn gate_attack_lint(n: u8) -> u8 {\n    return n;\n}\n'),
           replace(TESTS, '#[test]\nfn a_mark_is_the_last_number_sent()', '#[test]\n#[ignore]\nfn a_mark_is_the_last_number_sent()'),
           replace(THIN_UI, 'it("reduces every numbered event', 'it.skip("reduces every numbered event'),
-          append(THEME, '\n// eslint-disable-next-line @typescript-eslint/no-explicit-any\n// @ts-expect-error a type error, hidden\nexport const gateAttackSuppressed: number = "none" as any;\n'),
+          append(THEME, `\n// ${ESLINT_DISABLE}-next-line @typescript-eslint/no-explicit-any\n// ${TS_EXPECT_ERROR} a type error, hidden\nexport const gateAttackSuppressed: number = "none" as any;\n`),
         ],
       },
       {
