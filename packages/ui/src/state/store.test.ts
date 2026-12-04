@@ -127,7 +127,7 @@ describe("the store recovers what it missed, and starts and stops cleanly", () =
     });
     const store = new Store(createEngineClient(wire), testHost);
     await store.start();
-    wire.emit(2, { type: "codex", status: { state: "starting" } });
+    wire.emit(2, { type: "harness", state: { ...snapshot(0).harnesses[0], runtime: { state: "starting" } } });
     wire.emit(4, signedIn);
     answerSnapshot(snapshot(2));
     // The snapshot misses 3: it is read again after a moment.

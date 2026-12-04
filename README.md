@@ -71,28 +71,28 @@ own, so they need no permission unless the app has its own ACL manifest
 }
 ```
 
-To offer Antigravity and Claude Code, register `plugin_with_harnesses` in place of
-`plugin`. The closure returns the existing Codex configuration together with
-the additional executable paths. Desktop applications can pass an absolute
-path for a CLI installed outside the GUI process’s `PATH`.
+No application bundles or names a harness. Codex, Antigravity and Claude Code
+are each used from the person's managed install in the shared Chirality folder
+(`EngineConfig::harnesses`, [Managed harnesses](docs/harnesses.md#managed-harnesses-v040-designed));
+the snapshot gives each one's state. Tests and specialized hosts can name an
+executable instead, in Rust only:
 
 ```rust
-use chirality_engine_tauri::{chirality_engine::HarnessConfig, plugin_with_harnesses};
+use chirality_engine_tauri::chirality_engine::{HarnessOverride, HarnessesConfig};
 
-let harnesses = HarnessConfig {
-    antigravity: Some(agy_path),
-    claude_code: Some(claude_path),
+let harnesses = HarnessesConfig {
+    claude_code: HarnessOverride { path_override: Some(claude_path) },
+    ..HarnessesConfig::default()
 };
-let plugin = plugin_with_harnesses(move |app| Ok((engine_config(app)?, harnesses)));
 ```
 
 For live sign-in and acceptance steps, see [Running a Library workflow](docs/harnesses.md).
-A Rust host outside Tauri uses `Engine::new_with_harnesses(config, harnesses)`
-and starts the Codex connection with `connect()`. The original `plugin` and
-`EngineConfig` continue to work for Codex applications.
+A Rust host outside Tauri uses `Engine::new(config)`.
 
-The engine starts with the app, and the window can show before Codex has
-started; quitting ends Codex, started or still starting.
+The engine starts with the app and never waits for Codex: Codex starts in the
+background when it is installed and projects exist, otherwise when a project
+is added, the person signs in or a Codex thread is started; quitting ends
+Codex, started or still starting.
 
 The interface ships as TypeScript and CSS for the app's Vite build; it brings
 `@tauri-apps/api` and the three plugins' packages itself, and needs `react` and

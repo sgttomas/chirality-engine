@@ -3,16 +3,18 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 
 use super::invalid;
+use crate::embedded::probe::{Pipe, SpawnSpec};
+use crate::harness::install::Launchable;
 use crate::{EngineError, ClaudeToolPolicy, Result};
 
 #[derive(Deserialize)]
@@ -105,22 +107,26 @@ pub(super) struct Connection {
 }
 
 impl Connection {
-    pub fn start(bin: &Path, cwd: &Path, id: &str, resume: bool, app_tools: bool, policy: ClaudeToolPolicy) -> Result<Self> {
-        let mut command = Command::new(bin);
+    pub fn start(launch: Launchable, cwd: &Path, id: &str, resume: bool, app_tools: bool, policy: ClaudeToolPolicy) -> Result<Self> {
+        let mut args: Vec<&OsStr> = Vec::new();
+        let mut env: Vec<(&OsStr, Option<&OsStr>)> = Vec::new();
         if app_tools {
             // The MCP endpoint and its authorization header arrive in initialize on stdin.
-            command.arg("--await-initialize");
+            args.push(OsStr::new("--await-initialize"));
         }
         if policy == ClaudeToolPolicy::ApplicationCatalog {
             if !app_tools {
                 return Err(invalid("Claude Code needs an application tool catalog for restricted mode."));
             }
-            command
-                .args(["--restricted", "--tools", "", "--strict-mcp-config"])
-                .env("ENABLE_TOOL_SEARCH", "false");
+            args.extend(["--restricted", "--tools", "", "--strict-mcp-config"].map(OsStr::new));
+            env.push((OsStr::new("ENABLE_TOOL_SEARCH"), Some(OsStr::new("false"))));
         }
-        let mut child = command
-            .args([
+        if launch.managed() {
+            // A managed version changes only when the person updates it.
+            env.push((OsStr::new("DISABLE_AUTOUPDATER"), Some(OsStr::new("1"))));
+        }
+        args.extend(
+            [
                 "-p",
                 "--input-format",
                 "stream-json",
@@ -135,14 +141,13 @@ impl Connection {
                 "manual",
                 if resume { "--resume" } else { "--session-id" },
                 id,
-            ])
-            .current_dir(cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| invalid(format!("Cannot start {}: {e}", bin.display())))?;
+            ]
+            .map(OsStr::new),
+        );
+        let spec = SpawnSpec { args: &args, env: &env, current_dir: Some(cwd), stdin: Pipe::Piped, stdout: Pipe::Piped, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
+        let mut child = launch.anchor.spawn(&spec).map_err(|e| invalid(format!("Cannot start {}: {e}", launch.path.display())))?;
+        // The lease is held until the child is reaped.
+        let lease = launch.lease;
         let writer = Writer(Arc::new(AsyncMutex::new(child.stdin.take())));
         let stdout = child.stdout.take().expect("piped stdout");
         let state = Arc::new(Mutex::new(Dispatch::default()));
@@ -154,6 +159,7 @@ impl Connection {
                 _ = child.wait()=>{},
                 _ = stopping.changed()=>{let _=child.start_kill(); let _=child.wait().await;}
             }
+            drop(lease);
             finished.send_replace(true);
         });
         Ok(Self {
@@ -163,6 +169,14 @@ impl Connection {
             writer,
         })
     }
+    /// Resolves once the child has been reaped.
+    pub fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        let mut reaped = self.reaped.clone();
+        Box::pin(async move {
+            let _ = reaped.wait_for(|done| *done).await;
+        })
+    }
+
     pub fn alive(&self) -> bool {
         self.state.lock().unwrap().ended.is_none() && !*self.reaped.borrow() && !*self.stop.borrow()
     }

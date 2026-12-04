@@ -3,10 +3,79 @@
     "account": {
       "state": "signedOut"
     },
-    "codex": {
-      "state": "ready",
-      "version": "0.171.0"
-    },
+    "harnesses": [
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume",
+          "steer",
+          "attach",
+          "mention",
+          "fork",
+          "revert",
+          "rename",
+          "archive"
+        ],
+        "harness": "codex",
+        "install": {
+          "path": "codex",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "0.171.0"
+        },
+        "managed": true,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": "0.171.0",
+        "runtime": {
+          "state": "running"
+        }
+      },
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume"
+        ],
+        "harness": "antigravity",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      },
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume"
+        ],
+        "harness": "claudeCode",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      }
+    ],
     "models": [
       {
         "defaultEffort": "low",
@@ -233,10 +302,79 @@
     "account": {
       "state": "signedOut"
     },
-    "codex": {
-      "state": "ready",
-      "version": "0.171.0"
-    },
+    "harnesses": [
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume",
+          "steer",
+          "attach",
+          "mention",
+          "fork",
+          "revert",
+          "rename",
+          "archive"
+        ],
+        "harness": "codex",
+        "install": {
+          "path": "codex",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "0.171.0"
+        },
+        "managed": true,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": "0.171.0",
+        "runtime": {
+          "state": "running"
+        }
+      },
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume"
+        ],
+        "harness": "antigravity",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      },
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume"
+        ],
+        "harness": "claudeCode",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      }
+    ],
     "models": [
       {
         "defaultEffort": "low",

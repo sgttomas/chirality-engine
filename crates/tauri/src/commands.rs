@@ -1,4 +1,4 @@
-//! One command per engine method, each named `engine:<method>` and waiting for the engine's start.
+//! One command per engine method, each named `engine:<method>`.
 
 use std::path::PathBuf;
 

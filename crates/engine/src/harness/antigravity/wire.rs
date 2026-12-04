@@ -1,7 +1,7 @@
 //! ACP's newline-delimited JSON-RPC. Responses and preceding updates share one
 //! queue, so a fast prompt response cannot overtake its final text or replay.
+use std::ffi::OsStr;
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,11 +9,13 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, Command};
+use tokio::process::ChildStdin;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
 
 use super::invalid;
 use crate::api::{EngineError, Result};
+use crate::embedded::probe::{Pipe, SpawnSpec};
+use crate::harness::install::Launchable;
 
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 pub(super) const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -74,20 +76,15 @@ pub(super) struct Connection {
 }
 
 impl Connection {
-    pub fn start(bin: &Path, cwd: &Path, agent: Option<&str>) -> Result<Self> {
-        let mut command = Command::new(bin);
-        command.arg("acp");
+    pub fn start(launch: Launchable, cwd: &Path, agent: Option<&str>) -> Result<Self> {
+        let mut args = vec![OsStr::new("acp")];
         if let Some(name) = agent {
-            command.arg("--agent").arg(name);
+            args.extend([OsStr::new("--agent"), OsStr::new(name)]);
         }
-        let mut child = command
-            .current_dir(cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| invalid(format!("Cannot start {}: {e}", bin.display())))?;
+        let spec = SpawnSpec { args: &args, current_dir: Some(cwd), stdin: Pipe::Piped, stdout: Pipe::Piped, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
+        let mut child = launch.anchor.spawn(&spec).map_err(|e| invalid(format!("Cannot start {}: {e}", launch.path.display())))?;
+        // The lease is held until the child is reaped.
+        let lease = launch.lease;
         let stdout = child.stdout.take().expect("piped stdout");
         let writer = Writer(Arc::new(AsyncMutex::new(child.stdin.take())));
         let state = Arc::new(Mutex::new(Dispatch::default()));
@@ -103,6 +100,7 @@ impl Connection {
                     let _ = child.wait().await;
                 }
             }
+            drop(lease);
             finished.send_replace(true);
         });
         Ok(Self {
@@ -167,6 +165,14 @@ impl Connection {
         tokio::time::timeout(SETUP_TIMEOUT, self.call(method, params, || {}, update))
             .await
             .map_err(|_| invalid(format!("Antigravity did not answer {method}")))?
+    }
+
+    /// Resolves once the child has been reaped.
+    pub fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        let mut reaped = self.reaped.clone();
+        Box::pin(async move {
+            let _ = reaped.wait_for(|done| *done).await;
+        })
     }
 
     pub fn alive(&self) -> bool {

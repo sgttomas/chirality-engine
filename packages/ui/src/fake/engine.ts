@@ -5,6 +5,7 @@ import type {
   Answer,
   EngineError,
   Event,
+  Harness,
   Item,
   ItemBody,
   ItemId,
@@ -26,6 +27,7 @@ import type {
   WorkflowId,
 } from "../engine/types";
 import { subtreeOf } from "../state/selectors";
+import { harnessStates } from "./harnesses";
 import { files, libraryWorkflows, models, projectWorkflow, workflowText } from "./fixtures";
 import { scriptFor, type Run, type Script } from "./scripts";
 
@@ -37,6 +39,8 @@ export interface FakeOptions {
   instant?: boolean;
   /** Multiplies every delay. */
   pace?: number;
+  /** The harnesses installed and ready; Codex alone by default. */
+  harnesses?: Harness[];
   /** Answers requests as they come, while seeding. */
   autoAnswer?: (request: Request) => Answer | null;
 }
@@ -76,7 +80,7 @@ export class FakeEngine implements EngineClient {
 
   constructor(public options: FakeOptions = {}) {
     this.snap = {
-      codex: { state: "ready", version: "0.171.0" },
+      harnesses: harnessStates(options.harnesses ?? ["codex"], { codex: { runtime: { state: "running" }, runningVersion: "0.171.0" } }),
       account: { state: "signedOut" },
       models,
       projects: [],

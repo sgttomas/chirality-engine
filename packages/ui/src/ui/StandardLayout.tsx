@@ -4,6 +4,7 @@ import { markLabel, markOf, nameOf } from "../state/selectors";
 import { useStore, useStoreHandle } from "../state/store";
 import { Conversation } from "./Conversation";
 import { ItemView, type ItemViewer } from "./conversation/itemView";
+import { canWork } from "../state/harness";
 import { FirstUse } from "./FirstUse";
 import { Navigator } from "./Navigator";
 import { FeaturedWorkflows } from "./composer/WorkflowPicker";
@@ -38,7 +39,7 @@ export function StandardLayout({ brand = "Chirality", panelTabs = standardTabs, 
   useWindowTitle(brand);
 
   if (!snapshot) return <div className="app-loading" />;
-  const firstUse = snapshot.projects.length === 0 || (!snapshot.harnesses?.length && snapshot.account.state !== "signedIn");
+  const firstUse = snapshot.projects.length === 0 || !canWork(snapshot);
 
   return (
     <PanelContext.Provider value={control}>

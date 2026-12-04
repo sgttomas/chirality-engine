@@ -335,7 +335,7 @@ async fn shutdown_returns_once_codex_is_reaped() {
     connector.reap_after(std::time::Duration::from_millis(600));
     let root = std::env::temp_dir().join(format!("chirality-reaping-{}", std::process::id()));
     let config = EngineConfig {
-        codex_bin: "codex".into(),
+        harnesses: super::harness::harnesses(&root, None, None, None),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
@@ -374,7 +374,7 @@ async fn every_shutdown_returns_once_codex_is_reaped() {
 
 fn config(root: &Path) -> EngineConfig {
     EngineConfig {
-        codex_bin: "codex".into(),
+        harnesses: super::harness::harnesses(root, None, None, None),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
@@ -390,7 +390,7 @@ async fn shutdown_ends_a_codex_still_starting() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.hold("initialize");
     let root = std::env::temp_dir().join(format!("chirality-hung-start-{}", std::process::id()));
-    let engine = Engine { inner: crate::session::Inner::new(config(&root), Default::default(), Default::default(), connector, None, std::sync::Arc::new(crate::assignment::Assignments::default())).unwrap() };
+    let engine = Engine { inner: Engine::made_with(config(&root), connector, None).unwrap().inner.clone() };
     let starting = tokio::spawn({
         let engine = engine.clone();
         async move { engine.connect().await }
@@ -403,7 +403,7 @@ async fn shutdown_ends_a_codex_still_starting() {
     assert!(asked.elapsed() < std::time::Duration::from_secs(3));
     assert!(starting.await.unwrap().is_err(), "the start fails");
     assert!(engine.connect().await.is_err(), "and stays failed");
-    assert_eq!(engine.snapshot().codex, CodexStatus::Failed { message: "the engine has shut down".into() }, "the snapshot says so");
+    assert_eq!(super::harness::codex_state(&engine.snapshot()).runtime, HarnessRuntime::Failed { message: "the engine has shut down".into() }, "the snapshot says so");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -414,7 +414,7 @@ async fn a_start_shut_down_while_it_reads_is_not_started() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.hold("account/read");
     let root = std::env::temp_dir().join(format!("chirality-shut-reading-{}", std::process::id()));
-    let engine = Engine { inner: crate::session::Inner::new(config(&root), Default::default(), Default::default(), connector, None, std::sync::Arc::new(crate::assignment::Assignments::default())).unwrap() };
+    let engine = Engine { inner: Engine::made_with(config(&root), connector, None).unwrap().inner.clone() };
     let starting = tokio::spawn({
         let engine = engine.clone();
         async move { engine.connect().await }
@@ -425,22 +425,22 @@ async fn a_start_shut_down_while_it_reads_is_not_started() {
     assert!(wire.is_ended());
     assert!(starting.await.unwrap().is_err(), "the start fails");
     assert!(engine.connect().await.is_err(), "and stays failed");
-    assert_eq!(engine.snapshot().codex, CodexStatus::Failed { message: "the engine has shut down".into() }, "the snapshot says so");
+    assert_eq!(super::harness::codex_state(&engine.snapshot()).runtime, HarnessRuntime::Failed { message: "the engine has shut down".into() }, "the snapshot says so");
     let _ = std::fs::remove_dir_all(root);
 }
 
 /// `Engine::start` given up on while Codex starts: the engine nobody holds
 /// is shut down, and its Codex with it.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_start_given_up_on_shuts_its_engine_down() {
-    use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
     let root = std::env::temp_dir().join(format!("chirality-start-given-up-{}", std::process::id()));
     std::fs::create_dir_all(root.join("home")).unwrap();
     let (pid_file, proceed, bootstrapped) = (root.join("pid"), root.join("proceed"), root.join("bootstrapped"));
     let bin = root.join("supplier");
     let script = format!(
-        r#"#!/bin/sh
+        r#"test "$1" != --version || {{ echo 'codex-cli 0.171.0'; exit 0; }}
 test ! -f '{pid}' || exit 0
 echo $$ > '{pid}'
 IFS= read -r init || exit 0
@@ -458,9 +458,8 @@ while IFS= read -r more; do :; done
         proceed = proceed.display(),
         bootstrapped = bootstrapped.display()
     );
-    std::fs::write(&bin, script).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let starting = tokio::spawn(Engine::start(EngineConfig { codex_bin: bin, ..config(&root) }));
+    super::script_exe::script_exe(&bin, &script);
+    let starting = tokio::spawn(Engine::start(EngineConfig { harnesses: super::harness::harnesses(&root, Some(bin), None, None), ..config(&root) }));
     let appears = |path: std::path::PathBuf| async move {
         tokio::time::timeout(Duration::from_secs(3), async {
             while !path.is_file() {

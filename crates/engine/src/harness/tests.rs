@@ -71,6 +71,14 @@ impl NativeSession for Delayed {
     }
 }
 
+fn installs(root: &std::path::Path) -> Arc<Installs> {
+    overridden(root, None, None)
+}
+
+fn overridden(root: &std::path::Path, antigravity: Option<std::path::PathBuf>, claude_code: Option<std::path::PathBuf>) -> Arc<Installs> {
+    Installs::alone(&crate::testkit::harness::harnesses(root, None, antigravity, claude_code))
+}
+
 fn message() -> Message {
     Message {
         text: "visible".into(),
@@ -86,7 +94,7 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     let project = crate::projects::project_for(&root.0).unwrap();
     let store = Arc::new(Store::new());
     store.set_projects(vec![project.clone()]);
-    let hub = Arc::new(Harnesses::new(Default::default(), Default::default(), None, store.clone(), &root.0).unwrap());
+    let hub = Arc::new(Harnesses::new(installs(&root.0), Default::default(), None, store.clone(), &root.0).unwrap());
     let session = Arc::new(Delayed::default());
     let key = hub.key(&project.id, Harness::Antigravity, None).unwrap();
     let slot = hub.slot(&key).unwrap();
@@ -98,6 +106,7 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
             ready: tokio::sync::watch::channel(false).0,
         })),
         worker: None,
+        running: None,
     });
     let mut events = store.subscribe();
     let id = hub
@@ -163,7 +172,7 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     hub.close(None).await;
 
     let reopened = Arc::new(Store::new());
-    let new_hub = Harnesses::new(Default::default(), Default::default(), None, reopened.clone(), &root.0).unwrap();
+    let new_hub = Harnesses::new(installs(&root.0), Default::default(), None, reopened.clone(), &root.0).unwrap();
     new_hub.list(&project.id);
     assert_eq!(reopened.snapshot().threads[0].id, id);
     assert_eq!(
@@ -280,10 +289,7 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
     let store = Arc::new(Store::new());
     store.set_projects(vec![project.clone()]);
     let hub = Harnesses::new(
-        HarnessConfig {
-            antigravity: Some(dir.0.join("no-agy")),
-            claude_code: Some(dir.0.join("no-claude")),
-        },
+        overridden(&dir.0, Some(dir.0.join("no-agy")), Some(dir.0.join("no-claude"))),
         Default::default(),
         None,
         store.clone(),
@@ -303,6 +309,7 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
                 ready: tokio::sync::watch::channel(false).0,
             })),
             worker: None,
+            running: None,
         });
         let id = hub
             .send(project.id.clone(), harness, None, message(), Default::default(), "visible".into())
@@ -319,10 +326,7 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
     let store = Arc::new(Store::new());
     store.set_projects(vec![project.clone()]);
     let hub = Harnesses::new(
-        HarnessConfig {
-            antigravity: None,
-            claude_code: Some(dir.0.join("no-claude")),
-        },
+        overridden(&dir.0, None, Some(dir.0.join("no-claude"))),
         Default::default(),
         None,
         store.clone(),
@@ -330,14 +334,14 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
     )
     .unwrap();
     hub.list(&project.id);
-    assert_eq!(store.snapshot().harnesses, Some(vec![Harness::ClaudeCode]));
+    assert_eq!(store.snapshot().harnesses.iter().map(|s| s.harness).collect::<Vec<_>>(), Harness::ALL);
     for (id, harness) in ids.iter().zip([Harness::Antigravity, Harness::ClaudeCode]) {
         assert_eq!(store.native_summary(id).unwrap().harness, Some(harness));
         assert!(store.thread(id).is_none());
     }
     assert!(hub.options(&project.id, Harness::ClaudeCode, Some(&ids[0]), None).await.is_err());
-    assert!(hub.read(&ids[0]).await.unwrap_err().to_string().contains("Antigravity is not configured"));
-    assert!(hub.read(&ids[1]).await.is_err(), "the configured executable is missing");
+    assert!(hub.read(&ids[0]).await.unwrap_err().to_string().contains("Antigravity is not installed"));
+    assert!(hub.read(&ids[1]).await.unwrap_err().to_string().contains("no-claude cannot be used"), "the named executable is missing");
     assert_eq!(store.snapshot().threads.len(), 2);
 }
 
@@ -424,11 +428,11 @@ async fn restricted_native_launch_requires_a_host_catalog() {
     let project = crate::projects::project_for(&root.0).unwrap();
     let store = Arc::new(Store::new());
     store.set_projects(vec![project.clone()]);
+    store.change_harness(Harness::ClaudeCode, |s| {
+        s.install = InstallState::Ready { version: "2.1.332".into(), path: root.0.join("unexpected-executable"), update_available: None, rollback_version: None }
+    });
     let hub = Harnesses::new(
-        HarnessConfig {
-            claude_code: Some(root.0.join("unexpected-executable")),
-            antigravity: None,
-        },
+        overridden(&root.0, None, Some(root.0.join("unexpected-executable"))),
         NativeHarnessOptions {
             claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog,
             ..Default::default()
@@ -483,7 +487,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
             std::future::pending::<ToolOutput>()
         }),
     });
-    let hub = Arc::new(Harnesses::new(Default::default(), Default::default(), Some(app.clone()), store.clone(), &root.0).unwrap());
+    let hub = Arc::new(Harnesses::new(installs(&root.0), Default::default(), Some(app.clone()), store.clone(), &root.0).unwrap());
     let bridge = Bridge::start(app, project.id.clone()).await.unwrap();
     let endpoint = bridge.endpoint().clone();
     let key = hub.key(&project.id, Harness::ClaudeCode, None).unwrap();
@@ -497,6 +501,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
             ready: tokio::sync::watch::channel(false).0,
         })),
         worker: None,
+        running: None,
     });
     assert!(
         call(&endpoint, 1).await.get("error").is_some(),

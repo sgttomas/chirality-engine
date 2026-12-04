@@ -1,63 +1,79 @@
 import type { ReactNode } from "react";
 
+import { harnessNames, harnessState, installText, isReady, readyHarnesses } from "../state/harness";
 import { useStore, useStoreHandle } from "../state/store";
 import "./styles/first-use.css";
 
-/** Sign in, add a project folder, start. */
+/** Each harness's state; with one ready, sign in with ChatGPT when Codex is ready, add a project folder, start. */
 export function FirstUse({ brand = "Chirality" }: { brand?: ReactNode }) {
   const store = useStoreHandle();
-  const account = useStore((s) => s.model!.snapshot.account);
-  const codex = useStore((s) => s.model!.snapshot.codex);
-  const multiple = useStore((s) => !!s.model!.snapshot.harnesses?.length);
-  const signedIn = account.state === "signedIn";
+  const snapshot = useStore((s) => s.model!.snapshot);
+  const ready = readyHarnesses(snapshot);
+  const codexReady = ready.includes("codex");
+  const nativeReady = ready.some((h) => h !== "codex");
+  const signedIn = snapshot.account.state === "signedIn";
+  const canAdd = nativeReady || signedIn;
+  const codexRuntime = harnessState(snapshot, "codex")?.runtime;
 
   const addProject = () => void store.addProjectFolder();
+  const steps: { title: string; state: "done" | "current" | ""; body?: ReactNode }[] = [];
+  if (codexReady) steps.push({ title: "Sign in with ChatGPT", state: signedIn ? "done" : canAdd ? "" : "current", body: <SignIn /> });
+  steps.push({
+    title: "Add a project folder",
+    state: canAdd ? "current" : "",
+    body: canAdd && (
+      <div className="first-use-actions">
+        <button className="primary" onClick={addProject}>Choose folder</button>
+      </div>
+    ),
+  });
+  steps.push({ title: "Start", state: "" });
 
   return (
     <main className="first-use">
       <div className="first-use-card">
         <h1 className="brand">{brand}</h1>
-        {multiple ? (
-          <button className="primary" onClick={addProject}>Add a project folder</button>
-        ) : (
+        <HarnessList />
+        {ready.length > 0 && (
           <ol className="first-use-steps">
-            <li className={signedIn ? "done" : "current"}>
-              <span className="first-use-n">1</span>
-              <div>
-                <div className="first-use-title">Sign in with ChatGPT</div>
-                <SignIn />
-              </div>
-            </li>
-            <li className={signedIn ? "current" : ""}>
-              <span className="first-use-n">2</span>
-              <div>
-                <div className="first-use-title">Add a project folder</div>
-                {signedIn && (
-                  <div className="first-use-actions">
-                    <button className="primary" onClick={addProject}>
-                      Choose folder
-                    </button>
-                  </div>
-                )}
-              </div>
-            </li>
-            <li>
-              <span className="first-use-n">3</span>
-              <div className="first-use-title">Start</div>
-            </li>
+            {steps.map((step, i) => (
+              <li key={step.title} className={step.state}>
+                <span className="first-use-n">{i + 1}</span>
+                <div>
+                  <div className="first-use-title">{step.title}</div>
+                  {step.body}
+                </div>
+              </li>
+            ))}
           </ol>
         )}
-        {!multiple && codex.state === "failed" && <p className="first-use-error">{codex.message}</p>}
+        {codexReady && codexRuntime?.state === "failed" && <p className="first-use-error">{codexRuntime.message}</p>}
       </div>
     </main>
   );
 }
 
-/** Sign in with ChatGPT through Codex: the button, the page to finish it on, or who is signed in. */
+/** Each harness with its version, or why it has none. */
+export function HarnessList() {
+  const harnesses = useStore((s) => s.model!.snapshot.harnesses);
+  return (
+    <ul className="first-use-harnesses" aria-label="Harnesses">
+      {harnesses.map((h) => (
+        <li key={h.harness} className={h.install.state === "ready" ? "ready" : ""}>
+          <span className="first-use-harness">{harnessNames[h.harness]}</span>
+          <span className="faint">{installText(h)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Sign in with ChatGPT through Codex: the button, the page to finish it on, or who is signed in.
+ * Enabled once Codex is installed, before it has started. */
 export function SignIn() {
   const store = useStoreHandle();
   const account = useStore((s) => s.model!.snapshot.account);
-  const codex = useStore((s) => s.model!.snapshot.codex);
+  const installed = useStore((s) => isReady(s.model!.snapshot, "codex"));
   if (account.state === "signedIn") return <div className="faint">{account.email ?? "Signed in"}</div>;
   if (account.state === "signingIn")
     return (
@@ -72,7 +88,7 @@ export function SignIn() {
     );
   return (
     <div className="first-use-actions">
-      <button className="primary" disabled={codex.state !== "ready"} onClick={() => store.attempt(() => store.engine.signIn())}>
+      <button className="primary" disabled={!installed} onClick={() => store.attempt(() => store.engine.signIn())}>
         Sign in
       </button>
     </div>

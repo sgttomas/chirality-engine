@@ -59,9 +59,7 @@ impl Pending {
 struct State {
     native: HashMap<ThreadId, ThreadSummary>,
     native_requests: HashMap<RequestId, PendingRequest>,
-    harnesses: Vec<Harness>,
-    capabilities: std::collections::BTreeMap<Harness, Vec<HarnessAction>>,
-    codex: CodexStatus,
+    harnesses: Vec<HarnessState>,
     account: Account,
     models: Vec<Model>,
     projects: Vec<Project>,
@@ -88,13 +86,24 @@ pub(crate) fn is_idle(entry: &ThreadEntry) -> bool {
     entry.starting.is_none() && entry.active_turn.is_none()
 }
 
+/// A harness before the engine has looked: not installed, idle, with the actions its threads offer.
+fn initial(harness: Harness) -> HarnessState {
+    use HarnessAction::*;
+    let capabilities = match harness {
+        Harness::Codex => vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive],
+        Harness::Antigravity | Harness::ClaudeCode => vec![Send, Stop, Approve, Question, Resume],
+    };
+    HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities }
+}
+
 pub(crate) fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 impl Store {
     pub fn new() -> Store {
-        Store { state: Mutex::default(), events: broadcast::channel(4096).0 }
+        let state = State { harnesses: Harness::ALL.into_iter().map(initial).collect(), ..State::default() };
+        Store { state: Mutex::new(state), events: broadcast::channel(4096).0 }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Numbered> {
@@ -124,9 +133,7 @@ impl Store {
         threads.extend(state.native.values().cloned());
         threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
         Snapshot {
-            harnesses: (!state.harnesses.is_empty()).then(|| state.harnesses.clone()),
-            harness_capabilities: (!state.capabilities.is_empty()).then(|| state.capabilities.clone()),
-            codex: state.codex.clone(),
+            harnesses: state.harnesses.clone(),
             account: state.account.clone(),
             models: state.models.clone(),
             projects: state.projects.clone(),
@@ -136,10 +143,25 @@ impl Store {
         }
     }
 
-    pub fn set_harnesses(&self, harnesses: Vec<Harness>, capabilities: std::collections::BTreeMap<Harness, Vec<HarnessAction>>) {
+    pub fn harness(&self, harness: Harness) -> HarnessState {
+        self.state.lock().unwrap().harnesses[harness as usize].clone()
+    }
+
+    /// Changes one harness's state, and says so if it changed. Codex's restart
+    /// is pending while the version installed differs from the one running.
+    pub fn change_harness(&self, harness: Harness, change: impl FnOnce(&mut HarnessState)) {
         let mut state = self.state.lock().unwrap();
-        state.harnesses = harnesses;
-        state.capabilities = capabilities;
+        let entry = &mut state.harnesses[harness as usize];
+        let before = entry.clone();
+        change(entry);
+        entry.pending_restart = match (&entry.running_version, &entry.install) {
+            (Some(running), InstallState::Ready { version, .. } | InstallState::Incompatible { version, .. }) => running != version,
+            _ => false,
+        };
+        if *entry != before {
+            let event = Event::Harness { state: entry.clone() };
+            self.send(&mut state, event);
+        }
     }
 
     /// Native sessions are kept out of the Codex thread and request tables. A Codex tool or
@@ -182,18 +204,6 @@ impl Store {
         let mut state = self.state.lock().unwrap();
         if state.native_requests.remove(request).is_some() {
             self.send(&mut state, Event::Resolved { request: request.clone() });
-        }
-    }
-
-    pub fn codex(&self) -> CodexStatus {
-        self.state.lock().unwrap().codex.clone()
-    }
-
-    pub fn set_codex(&self, status: CodexStatus) {
-        let mut state = self.state.lock().unwrap();
-        if state.codex != status {
-            state.codex = status.clone();
-            { let event = Event::Codex { status }; self.send(&mut state, event); }
         }
     }
 
@@ -413,12 +423,13 @@ mod tests {
         let store = Store::new();
         let mut events = store.subscribe();
         assert_eq!(store.snapshot().seq, 0);
-        store.set_codex(CodexStatus::Ready { version: "0.171.0".into() });
+        store.change_harness(Harness::Codex, |s| s.runtime = HarnessRuntime::Running);
         store.set_account(Account::SignedOut);
         store.emit(Event::ThreadRemoved { thread: ThreadId("t".into()) });
         let seqs: Vec<u64> = std::iter::from_fn(|| events.try_recv().ok()).map(|n| n.seq).collect();
         assert_eq!(seqs, [1, 2, 3]);
         assert_eq!(store.snapshot().seq, 3);
+        store.change_harness(Harness::Codex, |s| s.runtime = HarnessRuntime::Running);
         // No change, no event, no number.
         store.set_account(Account::SignedOut);
         assert_eq!(store.snapshot().seq, 3);

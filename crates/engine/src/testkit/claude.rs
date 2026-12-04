@@ -42,6 +42,8 @@ async fn live_claude_workflow() {
         assert!(library().is_none());
         let read = std::fs::read_to_string(root.join("engine.json"))
             .unwrap()
+            .replace(binary.canonicalize().unwrap().to_str().unwrap(), "/work/claude")
+            .replace(binary.to_str().unwrap(), "/work/claude")
             .replace(root.to_str().unwrap(), "/scratch/claude");
         let destination = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ui/src/testing/engine-data/claudeCode.json");
         std::fs::write(destination, read + "\n").unwrap();
@@ -51,21 +53,14 @@ async fn live_claude_workflow() {
 
 fn engine(root: &Path, binary: &Path) -> Engine {
     let config = EngineConfig {
-        codex_bin: root.join("missing-codex"),
+        harnesses: super::harness::harnesses(root, Some(root.join("missing-codex")), Some(root.join("missing-agy")), Some(binary.into())),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: vec![root.join("library")],
         codex_settings: vec![],
         tools: None,
     };
-    Engine::new_with_harnesses(
-        config,
-        HarnessConfig {
-            antigravity: Some(root.join("missing-agy")),
-            claude_code: Some(binary.into()),
-        },
-    )
-    .unwrap()
+    Engine::new(config).unwrap()
 }
 
 fn message(text: &str, workflow: Option<WorkflowId>) -> Message {
@@ -134,7 +129,7 @@ async fn isolated_workflow() {
     let binary = binary.as_path();
     let first = engine(root, binary);
     let _ = first.connect().await;
-    assert!(matches!(first.snapshot().codex, CodexStatus::Failed { .. }));
+    assert!(matches!(super::harness::codex_state(&first.snapshot()).install, InstallState::Failed { .. }));
     let project = first.add_project(root.join("project")).await.unwrap();
     let harness = Harness::ClaudeCode;
     assert!(first.harness_options(&project.id, Harness::Antigravity, None, None).await.is_err());

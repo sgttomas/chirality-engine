@@ -359,6 +359,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "subtle",
  "thiserror 2.0.21",
  "tokio",
@@ -371,10 +372,14 @@ dependencies = [
 name = "chirality-engine-embedded"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "pin-project-lite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

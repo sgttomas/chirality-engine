@@ -1,18 +1,15 @@
-# Running a Library workflow with a user-installed harness
+# Running a Library workflow with a harness
 
-Built today: the host names each executable, as below. Designed for v0.4.0:
-the engine installs and updates each harness itself
-([Managed harnesses](#managed-harnesses-v040-designed)), which replaces the
-host-named paths.
+Each harness is the person's managed install in the shared folder
+([Managed harnesses](#managed-harnesses-v040-designed)); installing one from
+the app is not built yet. For the checks below, a Rust host names the
+installed executable with `HarnessOverride::path_override` in
+`EngineConfig::harnesses`. Use the same engine revision for the Cargo
+dependency and `@chirality/engine-ui`. The standard layout supplies the
+harness picker when more than one is ready. Apps that copied
+`permissions/engine.toml` into a custom ACL must refresh that copy.
 
-In the desktop app, the executable paths belong to the host's Rust
-configuration. Register `chirality_engine_tauri::plugin_with_harnesses` with
-the existing engine configuration and a `HarnessConfig`. Use the same engine
-revision for the Cargo dependency and `@chirality/engine-ui`. The standard
-layout supplies the harness picker. Apps that copied `permissions/engine.toml`
-into a custom ACL must refresh that copy.
-
-For Antigravity, set `HarnessConfig::antigravity` to the installed CLI.
+For Antigravity, set `HarnessesConfig::antigravity` to the installed CLI.
 For the owner's live check, run the following in a terminal as the desktop user,
 using the same executable and profile as the app.
 
@@ -24,7 +21,7 @@ Google supplies the models and settings available to this account. Chirality
 starts the executable with `acp` and uses its stdio connection.
 [Google’s ACP guide](https://antigravity.google/docs/cli/acp/) · [Antigravity terms](https://antigravity.google/terms/)
 
-For Claude Code, set `HarnessConfig::claude_code` to the installed `claude`
+For Claude Code, set `HarnessesConfig::claude_code` to the installed `claude`
 executable. The person can run the official sign-in in a terminal, or use one
 of Claude Code’s other built-in authentication methods.
 
@@ -44,8 +41,8 @@ optional harness fields.
 ## Application tools
 
 Set `EngineConfig::tools` to the application's `AppTools`. The ordinary
-`plugin_with_harnesses` and `Engine::new_with_harnesses` constructors offer
-that catalog to Claude Code and Antigravity alongside their native tools.
+`plugin` and `Engine::new` constructors offer that catalog to Claude Code and
+Antigravity alongside their native tools.
 The official CLIs manage approvals. On opening or resuming a native session,
 the engine supplies a fresh loopback MCP endpoint via stdio. Antigravity
 1.5.22 can retain registration details in its private session database. Close
@@ -53,7 +50,7 @@ revokes the endpoint; the old header grants no authority to a reopened session.
 
 A host can request Claude Code's restricted tool launch with
 `plugin_with_native_options(config, options)` or
-`Engine::new_with_native_options(config, harnesses, options)`. Set
+`Engine::new_with_native_options(config, options)`. Set
 `options.claude_code_tool_policy` to `ClaudeToolPolicy::ApplicationCatalog`.
 That policy requires an application catalog. The adapter waits for Claude to
 confirm the server's dynamic registration and tool names. Administrative
@@ -139,9 +136,9 @@ command automatically.
    the earlier turn.
 6. Open a Codex conversation created before adopting the new revision. Send a
    follow-up and check its old turns and new reply. To check isolation, point
-   the unused harness at a missing executable and relaunch. Selecting that
-   harness should surface its local error and a working harness should still
-   complete a turn.
+   the unused harness at a missing executable and relaunch. That harness
+   shows why it cannot be used, is not offered for a new thread, and a working
+   harness still completes a turn.
 
 The engine keeps the project, harness, native session ID and display settings
 needed for routing. The supplier keeps the conversation. Use the same supplier
@@ -149,9 +146,15 @@ profile and the same app state directory after relaunch.
 
 ## Managed harnesses (v0.4.0, designed)
 
-Designed with the owner (2026-12-03); not yet built. `SPEC.md` gives the
-requirements; this is the design. A breaking change, with no deprecated forms
-kept.
+Designed with the owner (2026-12-03). `SPEC.md` gives the requirements;
+this is the design. A breaking change, with no deprecated forms kept.
+
+Built: the configuration and constructors, the snapshot and `Event::Harness`,
+`path_override` probes, reading the active version (its `.lock`, its
+`.in-use` lease, its digest and Codex's `.verified.json`), every launch
+through the `Anchor` with its lease, the supported targets, and when Codex
+starts. Not yet built: the update check, install, update, cancel, roll back,
+apply and pruning, their Tauri commands, and Install in the interface.
 
 ### What a host configures
 
@@ -196,7 +199,12 @@ removed, as their only difference, the separate `HarnessConfig`, is now in
 
 A harness with a `path_override` is not managed. The engine probes it at
 start and when it is launched, and refuses to install, update or roll it
-back. A probe that fails (missing, not a regular file, unreadable, or no
+back. Each launch opens the executable once and launches that same anchor:
+when its digest differs from the one last probed, its version is probed again
+on that anchor, and the minimum enforced, before anything runs. A launch that
+finds a harness unusable publishes its `install` as it found it. A call that
+would open an Antigravity or Claude Code session the snapshot shows unusable
+checks it again first, so an executable put right is used without a restart. A probe that fails (missing, not a regular file, unreadable, or no
 version) is `InstallState::Failed`; a version below the minimum is
 `Incompatible`. Tests set it from `CHIRALITY_TEST_CODEX`,
 `CHIRALITY_TEST_AGY` and `CHIRALITY_TEST_CLAUDE`.
@@ -230,6 +238,7 @@ pub struct HarnessState {
 }
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum InstallState {
+    Checking,     // being checked as the engine starts; a call for it waits
     NotInstalled,
     Ready { version: String, path: PathBuf, update_available: Option<String>, rollback_version: Option<String> },
     Incompatible { version: String, minimum: String, path: PathBuf,
@@ -273,9 +282,10 @@ pub enum HarnessRuntime {
 
   A session that fails to start reports its error on that thread and on the
   call that opened it. It does not mark the harness `Failed` while another
-  session is running.
+  session is running. A session whose process ends on its own is no longer
+  counted, so the runtime follows the processes without another call.
 
-Codex's status (`CodexStatus`) moves into its `HarnessState`.
+Codex's status (`CodexStatus`, removed) is its `HarnessState`.
 
 ### What a host or the interface calls
 
@@ -306,12 +316,20 @@ Nothing is checked or downloaded until one of these is called.
 ### When Codex starts
 
 In `crates/engine` and `crates/tauri` both, making the engine never waits
-for Codex.
+for Codex, or for any harness's probe. `Engine::new` must be called within a
+Tokio runtime (`Invalid` otherwise); the Tauri plugin makes it in the app's.
+What needs nothing run (an unsupported target, no `active.json`, a missing
+`path_override`) is in the first snapshot. Each other harness is `Checking`
+until its hash and version probe, in a task of its own, finishes and is
+published as `Event::Harness`; a call for that harness waits for that check
+only. `shutdown` stops each check still running: its version probe is
+killed and reaped before `shutdown` returns, and nothing a check found is
+published once shutdown has begun.
 - **Codex is `NotInstalled`, `Incompatible` or `Failed`:** Codex is never
   started. Projects, Antigravity and Claude Code threads (from the routing
   index) and the snapshot are usable at once.
 - **Codex is `Ready` and projects exist:** the engine starts `connect()` in
-  the background as soon as it is made. Everything else is usable at once.
+  the background as soon as its check finishes. Everything else is usable at once.
   Codex's runtime shows `Starting`. When it is running, each project's
   Codex threads are listed (`thread/list`) and the account is read, as after
   a restart today.
@@ -426,7 +444,12 @@ shares it, so one install serves them all.
 relative to the version folder, and `sha256` is the executable's own digest,
 derived from the verified download (see Install and update), not the
 channel's digest of the download. `active.json` is written to a temporary file
-in the same folder and renamed over the old one.
+in the same folder and renamed over the old one. Codex's `.verified.json` is
+`{ "files": [{ "path": "codex-path/rg", "sha256": "…" }] }`, each `path`
+relative to the version folder. It is required: a managed Codex is `Ready`,
+and launched, only when the list covers its executable (with the digest
+`active.json` gives) and every file in the `codex-path` folder put on its
+`PATH`, and each listed file has its listed digest.
 
 **Locks.** All are OS advisory file locks (`flock` on Unix, `LockFileEx` on
 Windows), released by the OS when the last process holding them ends, so a
@@ -442,12 +465,14 @@ crash never leaves one held.
   resolves the version to launch, under `.lock`, and holds it from opening
   the `Anchor` until the child it launched has exited and been reaped. The
   engine holds one for Codex's `app-server` and one for each native session.
-  The child holds it too: `Anchor::spawn` (`SpawnSpec::lease`) passes the
-  child an inheritable
-  copy of the locked `.in-use` descriptor: without `CLOEXEC` on Unix, where
-  a `flock` lock belongs to the open file and stays held while any copy of
-  the descriptor is open; an inheritable handle, opened with
-  `FILE_SHARE_READ` only, on Windows. If the application crashes, the OS
+  The child holds it too, the version probe's included:
+  `Anchor::spawn` (`SpawnSpec::lease`) gives the child its own copy of the
+  locked `.in-use` descriptor: without `CLOEXEC` in that child on Unix,
+  where a `flock` lock belongs to the open file and stays held while any
+  copy of the descriptor is open; on Windows (the handle opened with
+  `FILE_SHARE_READ` only) the child is created suspended, the handle is
+  duplicated into it alone, and the child is resumed only then, so it runs
+  nothing without the lease. If the application crashes, the OS
   keeps the lease until the child has exited too. The child's stdin ends
   with its parent, so the supplier process exits promptly, and pruning
   waits for it. On Windows, pruning deletes `.in-use` before anything else

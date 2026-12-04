@@ -36,6 +36,7 @@ use std::sync::Arc;
 
 use tokio::sync::broadcast;
 
+use harness::install::Installs;
 use session::Inner;
 use transport::{Launch, ProcessConnector};
 
@@ -74,26 +75,30 @@ impl Engine {
         Ok(self)
     }
 
-    /// The engine with its projects, before Codex has started: it can be
-    /// shut down from here on, which ends a Codex still starting.
+    /// The engine with its projects. It must be made within a Tokio runtime
+    /// (`Invalid` otherwise), where it checks each harness's installation in
+    /// the background: the snapshot shows `Checking` until each check ends,
+    /// and a call for a harness waits for that harness's check only. Codex is
+    /// never waited for: when it is installed and projects exist, it starts in
+    /// the background; with no project yet, it starts when one is added, the
+    /// person signs in, or a Codex thread is started.
     pub fn new(config: EngineConfig) -> Result<Engine> {
-        Self::new_with_harnesses(config, HarnessConfig::default())
+        Self::new_with_native_options(config, NativeHarnessOptions::default())
     }
 
-    /// Makes the engine with additional user-installed harnesses. These start on demand,
-    /// independently of Codex; call `connect` to start the Codex connection.
-    pub fn new_with_harnesses(config: EngineConfig, harnesses: HarnessConfig) -> Result<Engine> {
-        Self::new_with_native_options(config, harnesses, NativeHarnessOptions::default())
-    }
-
-    /// Makes an engine with host-selected launch settings for its native harnesses.
-    pub fn new_with_native_options(config: EngineConfig, harnesses: HarnessConfig, options: NativeHarnessOptions) -> Result<Engine> {
+    /// [`Engine::new`], with host-selected launch settings for its native harnesses.
+    pub fn new_with_native_options(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine> {
+        in_runtime()?;
         let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
         if let Some(tools) = &config.tools {
             tools::validate(tools, hooks.namespace())?;
         }
-        let launch = Launch { bin: config.codex_bin.clone(), home: config.codex_home.clone(), settings: transport::settings(&config), env: None, cwd: None };
-        Ok(Engine { inner: Inner::new(config, harnesses, options, Arc::new(ProcessConnector { launch }), None, hooks)? })
+        let installs = Arc::new(Installs::new(&config.harnesses, Arc::new(store::Store::new())));
+        let launch = Launch { home: config.codex_home.clone(), settings: transport::settings(&config), env: None, cwd: None };
+        let connector = Arc::new(ProcessConnector { launch, installs: installs.clone() });
+        let engine = Engine { inner: Inner::new(config, options, installs, connector, None, hooks)? };
+        engine.inner.check_harnesses(None);
+        Ok(engine)
     }
 
     /// Starts Codex and reads the account, models and threads, once: every
@@ -104,8 +109,28 @@ impl Engine {
 
     #[cfg(test)]
     pub(crate) async fn start_with(config: EngineConfig, connector: Arc<dyn transport::Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
+        Self::made_with(config, connector, tap)?.connected().await
+    }
+
+    /// An engine over the given Codex connection, its Codex installation taken as ready at the pin.
+    #[cfg(test)]
+    pub(crate) fn made_with(config: EngineConfig, connector: Arc<dyn transport::Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
+        in_runtime()?;
         let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
-        Engine { inner: Inner::new(config, HarnessConfig::default(), NativeHarnessOptions::default(), connector, tap, hooks)? }.connected().await
+        let installs = Arc::new(Installs::new(&config.harnesses, Arc::new(store::Store::new())));
+        let codex = InstallState::Ready { version: harness::install::CODEX_MINIMUM.into(), path: "codex".into(), update_available: None, rollback_version: None };
+        let engine = Engine { inner: Inner::new(config, NativeHarnessOptions::default(), installs, connector, tap, hooks)? };
+        engine.inner.check_harnesses(Some(codex));
+        Ok(engine)
+    }
+
+    /// Waits for every harness's first check.
+    #[cfg(test)]
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) async fn checked(&self) {
+        for harness in Harness::ALL {
+            self.inner.installs.checked(harness).await;
+        }
     }
 
     #[cfg(test)]
@@ -129,13 +154,10 @@ impl Engine {
         self.inner.store.subscribe()
     }
 
-    // In a multi-harness app the interface is usable before Codex finishes
-    // starting. A call addressed to Codex still waits for its own connection.
+    /// A call addressed to Codex starts it first (or waits for its start);
+    /// with Codex not installed, too old or unusable, it fails at once.
     async fn codex_ready(&self) -> Result<()> {
-        if self.inner.harnesses.configured() {
-            self.connect().await?;
-        }
-        Ok(())
+        self.connect().await
     }
 
     // Account
@@ -283,6 +305,14 @@ impl Engine {
     /// A text file inside the project folder, for a preview; a path outside it is refused.
     pub async fn read_file(&self, project: &ProjectId, path: PathBuf) -> Result<String> {
         self.inner.read_file(project, path)
+    }
+}
+
+/// The engine checks harnesses and starts Codex in tasks of its own.
+fn in_runtime() -> Result<()> {
+    match tokio::runtime::Handle::try_current() {
+        Ok(_) => Ok(()),
+        Err(_) => Err(EngineError::Invalid { message: "The engine must be made within a Tokio runtime.".into() }),
     }
 }
 

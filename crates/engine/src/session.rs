@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::api::*;
+use crate::harness::install::Installs;
 use crate::hooks::EngineHooks;
 use crate::protocol as p;
 use crate::rpc::{Incoming, RpcClient, RpcError, Tap};
@@ -121,6 +122,7 @@ pub(crate) fn engine_error(error: RpcError) -> EngineError {
 pub(crate) struct Inner {
     pub store: Arc<Store>,
     pub harnesses: crate::harness::Harnesses,
+    pub installs: Arc<Installs>,
     pub config: EngineConfig,
     connector: Arc<dyn Connector>,
     tap: Option<Tap>,
@@ -133,6 +135,10 @@ pub(crate) struct Inner {
     shutting_down: AtomicBool,
     /// Connection attempts under way, which shutdown waits for.
     attempts: tokio::sync::watch::Sender<usize>,
+    /// The first checks of the harnesses' installations, which shutdown stops and waits for.
+    probes: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// True once shutdown has begun: a version probe running then is killed and reaped.
+    stop: tokio::sync::watch::Sender<bool>,
     /// The ChatGPT sign-in under way, to cancel it.
     pub login: Mutex<Option<String>>,
     /// The application's tool calls being answered.
@@ -143,13 +149,14 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
-    /// The engine with its projects, before Codex: [`Inner::connect`] starts it.
-    pub fn new(config: EngineConfig, harness_config: HarnessConfig, native_options: NativeHarnessOptions, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Result<Arc<Inner>> {
+    /// The engine with its projects, before any harness is checked:
+    /// [`Inner::check_harnesses`] checks them, and starts Codex when it is due.
+    pub fn new(config: EngineConfig, native_options: NativeHarnessOptions, installs: Arc<Installs>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Result<Arc<Inner>> {
         let projects = crate::projects::load(&config.state_dir)?;
-        let store = Arc::new(Store::new());
-        let harnesses = crate::harness::Harnesses::new(harness_config, native_options, config.tools.clone().map(Arc::new), store.clone(), &config.state_dir)?;
+        let store = installs.store().clone();
+        let harnesses = crate::harness::Harnesses::new(installs.clone(), native_options, config.tools.clone().map(Arc::new), store.clone(), &config.state_dir)?;
         let inner = Arc::new(Inner {
-            store, harnesses,
+            store, harnesses, installs,
             config,
             connector,
             tap,
@@ -160,6 +167,8 @@ impl Inner {
             generation: AtomicU64::new(0),
             shutting_down: AtomicBool::new(false),
             attempts: tokio::sync::watch::channel(0).0,
+            probes: Mutex::default(),
+            stop: tokio::sync::watch::channel(false).0,
             login: Mutex::new(None),
             tool_calls: Default::default(),
             admission: Default::default(),
@@ -170,9 +179,72 @@ impl Inner {
         Ok(inner)
     }
 
+    /// Checks each harness's installation without waiting: what needs nothing
+    /// run is published at once, the rest is `Checking` until its probe, in a
+    /// task of its own, finishes. A call for a harness waits for its own check
+    /// only. Codex starts as its check finishes `Ready` with projects. `codex`
+    /// is Codex's installation when the caller gives its connection (tests).
+    pub fn check_harnesses(self: &Arc<Self>, codex: Option<InstallState>) {
+        for harness in Harness::ALL {
+            let given = if harness == Harness::Codex { codex.clone() } else { None };
+            let known = given.or_else(|| self.installs.quick(harness));
+            let managed = self.installs.managed(harness);
+            self.store.change_harness(harness, |s| {
+                s.managed = managed;
+                s.install = known.clone().unwrap_or(InstallState::Checking);
+            });
+            if known.is_some() {
+                self.checked(harness);
+                continue;
+            }
+            let (inner, installs, stop) = (Arc::downgrade(self), self.installs.clone(), self.stop.subscribe());
+            let probe = tokio::spawn(async move {
+                let state = installs.inspect_until(harness, stop).await;
+                match inner.upgrade() {
+                    Some(inner) => inner.probed(harness, state),
+                    None => {
+                        installs.publish(harness, state);
+                        installs.mark_checked(harness);
+                    }
+                }
+            });
+            self.probes.lock().unwrap().push(probe);
+        }
+    }
+
+    /// A first check's result, published unless the engine has shut down:
+    /// nothing a probe found is said after that. Under the same lock as shutdown.
+    fn probed(self: &Arc<Self>, harness: Harness, state: InstallState) {
+        {
+            let _current = self.current.lock().unwrap();
+            if self.shutting_down.load(Ordering::SeqCst) {
+                self.installs.mark_checked(harness);
+                return;
+            }
+            self.installs.publish(harness, state);
+        }
+        self.checked(harness);
+    }
+
+    /// The harness's first check has finished; Codex starts if it is due.
+    fn checked(self: &Arc<Self>, harness: Harness) {
+        self.installs.mark_checked(harness);
+        if harness == Harness::Codex && self.starts_codex_at_once() {
+            let inner = self.clone();
+            tokio::spawn(async move { inner.connect().await });
+        }
+    }
+
     /// Starts Codex and reads the account, models and each project's threads,
     /// once: every caller waits for the same start.
     pub async fn connect(self: &Arc<Self>) -> Result<()> {
+        self.installs.checked(Harness::Codex).await;
+        if self.is_shut_down() {
+            return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
+        }
+        if let Some(message) = self.codex_unusable() {
+            return Err(EngineError::CodexUnavailable { message });
+        }
         let inner = self.clone();
         let started = self.connected.run(|| async move {
             let incoming = inner.open().await?;
@@ -193,16 +265,28 @@ impl Inner {
 
     pub fn session(&self) -> Result<Arc<Session>> {
         self.current.lock().unwrap().clone().ok_or_else(|| EngineError::CodexUnavailable {
-            message: match self.store.codex() {
-                CodexStatus::Failed { message } => message,
+            message: match (self.codex_unusable(), self.store.harness(Harness::Codex).runtime) {
+                (Some(message), _) | (None, HarnessRuntime::Failed { message }) => message,
                 _ => "Codex is starting".into(),
             },
         })
     }
 
+    /// Why Codex cannot be started: it is being checked, not installed, too old, or unusable.
+    pub fn codex_unusable(&self) -> Option<String> {
+        crate::harness::install::unusable(Harness::Codex, &self.store.harness(Harness::Codex).install)
+    }
+
+    /// Codex's installation is ready and a project exists: Codex starts without being asked.
+    pub fn starts_codex_at_once(&self) -> bool {
+        self.codex_unusable().is_none() && !self.store.projects().is_empty()
+    }
+
     /// Stops Codex, once; every caller waits for the same shutdown. It ends
     /// the running Codex and one still starting (each has two seconds, then is
-    /// killed), and returns once no connection attempt is under way, no
+    /// killed), stops each harness's first check (killing and reaping a
+    /// version probe still running; nothing a check found is published after
+    /// this begins), and returns once no connection attempt is under way, no
     /// application tool call of any session is still running, and each Codex
     /// has been reaped (waiting at most [`REAP_TIMEOUT`] for that). Under the
     /// same lock as a session's publication and an attempt's start.
@@ -215,7 +299,10 @@ impl Inner {
         let reaped = {
             let mut current = self.current.lock().unwrap();
             self.shutting_down.store(true, Ordering::SeqCst);
-            self.store.set_codex(CodexStatus::Failed { message: SHUT_DOWN.into() });
+            self.store.change_harness(Harness::Codex, |s| {
+                s.runtime = HarnessRuntime::Failed { message: SHUT_DOWN.into() };
+                s.running_version = None;
+            });
             let mut reaped = Vec::new();
             if let Some(session) = current.take() {
                 session.client.close();
@@ -228,8 +315,19 @@ impl Inner {
             }
             self.tool_calls.close();
             self.hooks.codex_stopped();
+            self.stop.send_replace(true);
             reaped
         };
+        let probes = std::mem::take(&mut *self.probes.lock().unwrap());
+        for probe in probes {
+            let abort = probe.abort_handle();
+            if tokio::time::timeout(REAP_TIMEOUT, probe).await.is_err() {
+                abort.abort();
+            }
+        }
+        for harness in Harness::ALL {
+            self.installs.mark_checked(harness);
+        }
         self.harnesses.close(None).await;
         let _ = self.attempts.subscribe().wait_for(|n| *n == 0).await;
         self.tool_calls.idle().await;
@@ -252,11 +350,17 @@ impl Inner {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
-    /// Sets Codex's status unless the engine has shut down, whose status is the last.
-    fn set_status(&self, status: CodexStatus) {
+    /// Sets Codex's runtime unless the engine has shut down, whose runtime is
+    /// the last. Only a running Codex has a running version.
+    fn set_status(&self, runtime: HarnessRuntime) {
         let _current = self.current.lock().unwrap();
         if !self.shutting_down.load(Ordering::SeqCst) {
-            self.store.set_codex(status);
+            self.store.change_harness(Harness::Codex, |s| {
+                if runtime != HarnessRuntime::Running {
+                    s.running_version = None;
+                }
+                s.runtime = runtime;
+            });
         }
     }
 
@@ -270,9 +374,9 @@ impl Inner {
 
     async fn open(&self) -> Result<mpsc::UnboundedReceiver<Incoming>> {
         let _attempt = self.begin_attempt()?;
-        self.set_status(CodexStatus::Starting);
+        self.set_status(HarnessRuntime::Starting);
         let failed = |message: String| {
-            self.set_status(CodexStatus::Failed { message: message.clone() });
+            self.set_status(HarnessRuntime::Failed { message: message.clone() });
             EngineError::CodexUnavailable { message }
         };
         let connection = self.connector.connect().await.map_err(failed)?;
@@ -324,7 +428,11 @@ impl Inner {
             } else {
                 *current = Some(Arc::new(Session { client, generation, stopper, loaded: Mutex::default(), unkept: Mutex::default() }));
                 self.tool_calls.open(generation);
-                self.store.set_codex(CodexStatus::Ready { version: version(&response.user_agent) });
+                let running = version(&response.user_agent);
+                self.store.change_harness(Harness::Codex, |s| {
+                    s.runtime = HarnessRuntime::Running;
+                    s.running_version = Some(running);
+                });
                 None
             }
         };
@@ -354,7 +462,7 @@ impl Inner {
             deaths.retain(|at| at.elapsed() < DEATH_WINDOW);
             deaths.push(Instant::now());
             if deaths.len() > MAX_DEATHS {
-                self.set_status(CodexStatus::Failed { message: "Codex keeps stopping".into() });
+                self.set_status(HarnessRuntime::Failed { message: "Codex keeps stopping".into() });
                 return;
             }
             match self.open().await {

@@ -26,6 +26,8 @@ const notRecorded = { kind: "invalid", message: "not in the recording" };
 export class ReplayTransport implements Transport {
   private listeners = new Set<(event: Numbered) => void>();
   private at = 0;
+  /** Events emitted that the recording does not hold. */
+  private emitted = 0;
   readonly answers: { request: string; answer: Answer }[] = [];
   /** Commands the recording has no answer for, by name. */
   readonly calls: EngineCommand[] = [];
@@ -47,11 +49,17 @@ export class ReplayTransport implements Transport {
   play(stop: (event: Event) => boolean = () => false) {
     while (this.at < this.data.events.length) {
       const event = this.data.events[this.at++];
-      const numbered = { seq: this.data.before.seq + this.at, event: structuredClone(event) };
+      const numbered = { seq: this.data.before.seq + this.at + this.emitted, event: structuredClone(event) };
       for (const listener of this.listeners) listener(numbered);
       if (stop(event)) return event;
     }
     return undefined;
+  }
+  /** Emits an event the recording does not hold, numbered next. */
+  emit(event: Event) {
+    this.emitted++;
+    const numbered = { seq: this.data.before.seq + this.at + this.emitted, event: structuredClone(event) };
+    for (const listener of this.listeners) listener(numbered);
   }
   get done() {
     return this.at >= this.data.events.length;

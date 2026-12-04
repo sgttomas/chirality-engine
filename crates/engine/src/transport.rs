@@ -5,13 +5,17 @@
 //! Codex. The production connector runs `codex app-server`; tests use a replay
 //! connector that plays a recorded transcript through the same interface.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
+
+use crate::api::Harness;
+use crate::embedded::probe::{Pipe, SpawnSpec};
+use crate::harness::install::{Installs, Launchable, package_tools};
 use tokio::sync::{mpsc, oneshot};
 
 /// One live connection: lines out, lines in. `incoming` ends when Codex ends.
@@ -83,10 +87,9 @@ pub(crate) trait Connector: Send + Sync {
     fn connect(&self) -> ConnectFuture;
 }
 
-/// How the engine launches `codex app-server`.
+/// How the engine launches `codex app-server`; the executable is resolved at each launch.
 #[derive(Clone, Debug)]
 pub(crate) struct Launch {
-    pub bin: PathBuf,
     pub home: Option<PathBuf>,
     /// `-c key=value` settings, in order.
     pub settings: Vec<String>,
@@ -110,59 +113,60 @@ impl Launch {
     }
 
     /// `PATH` with the package's `codex-path` folder (which holds `rg`) first.
-    fn path_var(&self, inherited: Option<&str>) -> Option<String> {
-        let tools = package_tools(&self.bin)?;
+    fn path_var(bin: &Path, inherited: Option<&str>) -> Option<String> {
+        let tools = package_tools(bin)?;
         let rest = inherited.unwrap_or("/usr/bin:/bin:/usr/sbin:/sbin");
         Some(format!("{}:{rest}", tools.display()))
     }
 }
 
-/// `<package>/codex-path` for a binary at `<package>/bin/codex`, if present.
-fn package_tools(bin: &Path) -> Option<PathBuf> {
-    let package = bin.canonicalize().ok()?.parent()?.parent()?.to_path_buf();
-    let tools = package.join("codex-path");
-    tools.is_dir().then_some(tools)
-}
-
 pub(crate) struct ProcessConnector {
     pub launch: Launch,
+    pub installs: Arc<Installs>,
 }
 
 impl Connector for ProcessConnector {
     fn connect(&self) -> ConnectFuture {
-        let launch = self.launch.clone();
-        Box::pin(async move { spawn(&launch) })
+        let (launch, installs) = (self.launch.clone(), self.installs.clone());
+        Box::pin(async move {
+            // Resolved and validated again at each start: the version active now, its lease taken,
+            // opened with its digest; that same anchor and lease are launched.
+            let exe = installs.launch(Harness::Codex).await?;
+            spawn(&launch, exe)
+        })
     }
 }
 
-fn spawn(launch: &Launch) -> Result<Connection, String> {
-    let mut command = Command::new(&launch.bin);
-    command.args(launch.args());
-    match &launch.env {
-        Some(env) => {
-            command.env_clear();
-            for (key, value) in env {
-                command.env(key, value);
-            }
-            let path = env.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str());
-            if let Some(path) = launch.path_var(path) {
-                command.env("PATH", path);
-            }
+fn spawn(launch: &Launch, exe: Launchable) -> Result<Connection, String> {
+    let args: Vec<OsString> = launch.args().into_iter().map(OsString::from).collect();
+    let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+    let mut env: Vec<(OsString, Option<OsString>)> = Vec::new();
+    let inherited = match &launch.env {
+        Some(vars) => {
+            env.extend(vars.iter().map(|(k, v)| (OsString::from(k), Some(OsString::from(v)))));
+            vars.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone())
         }
-        None => {
-            if let Some(path) = launch.path_var(std::env::var("PATH").ok().as_deref()) {
-                command.env("PATH", path);
-            }
-        }
+        None => std::env::var("PATH").ok(),
+    };
+    if let Some(path) = Launch::path_var(&exe.path, inherited.as_deref()) {
+        env.push(("PATH".into(), Some(path.into())));
     }
     if let Some(home) = &launch.home {
-        command.env("CODEX_HOME", home);
+        env.push(("CODEX_HOME".into(), Some(home.clone().into_os_string())));
     }
-    if let Some(cwd) = &launch.cwd {
-        command.current_dir(cwd);
-    }
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    let mut child = command.spawn().map_err(|e| format!("cannot start {}: {e}", launch.bin.display()))?;
+    let env: Vec<(&OsStr, Option<&OsStr>)> = env.iter().map(|(k, v)| (k.as_os_str(), v.as_deref())).collect();
+    let spec = SpawnSpec {
+        args: &args,
+        env: &env,
+        env_clear: launch.env.is_some(),
+        current_dir: launch.cwd.as_deref(),
+        stdin: Pipe::Piped,
+        stdout: Pipe::Piped,
+        stderr: Pipe::Piped,
+        lease: exe.lease.as_ref(),
+    };
+    let mut child = exe.anchor.spawn(&spec).map_err(|e| format!("cannot start {}: {e}", exe.path.display()))?;
+    let lease = exe.lease;
     let stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
@@ -207,6 +211,8 @@ fn spawn(launch: &Launch) -> Result<Connection, String> {
     let (reaped_tx, reaped) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         supervise(child, stop_rx).await;
+        // The version's lease is held until Codex is reaped.
+        drop(lease);
         let _ = reaped_tx.send(true);
     });
     let stopper = ProcessStopper { stop: Arc::new(std::sync::Mutex::new(Some(stop_tx))), reaped };
@@ -256,13 +262,27 @@ impl Stopper for ProcessStopper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::testkit::script_exe::script_exe;
+    #[cfg(unix)]
+    use std::process::Stdio;
+
+    #[cfg(unix)]
+    fn launch() -> Launch {
+        Launch { home: None, settings: Vec::new(), env: Some(vec![("PATH".into(), "/usr/bin:/bin".into())]), cwd: None }
+    }
+
+    #[cfg(unix)]
+    fn anchored(path: &Path) -> Launchable {
+        Launchable { anchor: crate::embedded::probe::Anchor::open(path, None).unwrap(), path: path.into(), lease: None }
+    }
 
     /// The subagent limits come before the application's settings, so a setting of its own
     /// wins; the subagent tools come last.
     #[test]
     fn the_application_can_set_its_own_subagent_limits() {
         let config = crate::api::EngineConfig {
-            codex_bin: "codex".into(),
+            harnesses: Default::default(),
             codex_home: None,
             state_dir: "state".into(),
             workflow_roots: Vec::new(),
@@ -278,15 +298,13 @@ mod tests {
 
     /// A process that writes many lines and ends: the end is marked while the
     /// lines are still waiting to be read, so nothing read after can be acted on.
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_end_is_marked_before_the_lines_still_buffered_are_read() {
         let dir = std::env::temp_dir().join(format!("chirality-transport-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("lines.sh");
-        std::fs::write(&script, "#!/bin/sh\ni=0\nwhile [ $i -lt 512 ]; do echo \"{\\\"n\\\":$i}\"; i=$((i+1)); done\n").unwrap();
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let launch = Launch { bin: script, home: None, settings: Vec::new(), env: Some(vec![("PATH".into(), "/usr/bin:/bin".into())]), cwd: None };
-        let Connection { mut incoming, ended, .. } = spawn(&launch).unwrap();
+        let script = script_exe(&dir.join("lines"), "i=0\nwhile [ $i -lt 512 ]; do echo \"{\\\"n\\\":$i}\"; i=$((i+1)); done");
+        let Connection { mut incoming, ended, .. } = spawn(&launch(), anchored(&script)).unwrap();
         for _ in 0..500 {
             if ended.is_set() {
                 break;
@@ -304,15 +322,14 @@ mod tests {
 
     /// A process that takes a moment to end after it is asked to: reaped is
     /// only once it has, not when the request is made.
+    #[cfg(unix)]
     #[tokio::test]
     async fn reaped_is_once_the_process_has_ended() {
         let dir = std::env::temp_dir().join(format!("chirality-reaped-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (script, pid_file) = (dir.join("slow.sh"), dir.join("pid"));
-        std::fs::write(&script, format!("#!/bin/sh\necho $$ > {}\nexec sleep 1\n", pid_file.display())).unwrap();
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let launch = Launch { bin: script, home: None, settings: Vec::new(), env: Some(vec![("PATH".into(), "/usr/bin:/bin".into())]), cwd: None };
-        let connection = spawn(&launch).unwrap();
+        let pid_file = dir.join("pid");
+        let script = script_exe(&dir.join("slow"), &format!("echo $$ > {}\nexec sleep 1", pid_file.display()));
+        let connection = spawn(&launch(), anchored(&script)).unwrap();
         let mut pid = String::new();
         for _ in 0..200 {
             pid = std::fs::read_to_string(&pid_file).unwrap_or_default().trim().to_string();

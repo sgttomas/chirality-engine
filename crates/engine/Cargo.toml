@@ -22,6 +22,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 regex = "1"
+sha2 = "0.10"
 
 [target."cfg(unix)".dependencies]
 rustix = { version = "1", features = ["fs"] }

@@ -27,6 +27,24 @@ pub fn codex_present() -> bool {
 }
 
 /// Where runs against the pinned Codex keep their folders:
+/// A test's harnesses: the executables named, and a scratch managed folder
+/// under `root` (never the person's own).
+pub fn harnesses(root: &Path, codex: Option<PathBuf>, antigravity: Option<PathBuf>, claude_code: Option<PathBuf>) -> HarnessesConfig {
+    let path = |path_override| HarnessOverride { path_override };
+    HarnessesConfig {
+        managed_dir: Some(root.join("managed-harnesses")),
+        codex: path(codex),
+        antigravity: path(antigravity),
+        claude_code: path(claude_code),
+        ..HarnessesConfig::default()
+    }
+}
+
+/// Codex's state in a snapshot.
+pub fn codex_state(snapshot: &Snapshot) -> &HarnessState {
+    &snapshot.harnesses[Harness::Codex as usize]
+}
+
 /// `CHIRALITY_TEST_SCRATCH`, or a folder in the system's temporary directory.
 pub fn scratch() -> PathBuf {
     std::env::var_os("CHIRALITY_TEST_SCRATCH").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("chirality-engine-tests"))
@@ -61,9 +79,11 @@ impl Run {
         self.root.join("project")
     }
 
-    fn config(&self, tools: Option<&Arc<TestTools>>) -> EngineConfig {
+    /// `codex` names the executable a live run launches; a replay names none, so
+    /// what it produces is the same with `CHIRALITY_TEST_CODEX` set or not.
+    fn config(&self, tools: Option<&Arc<TestTools>>, codex: Option<PathBuf>) -> EngineConfig {
         EngineConfig {
-            codex_bin: codex().unwrap_or_else(|| PathBuf::from("codex")),
+            harnesses: harnesses(&self.root, codex, None, None),
             codex_home: Some(self.root.join("home")),
             state_dir: self.root.join("state"),
             workflow_roots: library().into_iter().collect(),
@@ -155,15 +175,16 @@ impl Ctx {
         let run = Run::new(&scratch(), name);
         let stub = Stub::start().await;
         let tools = apptools::for_scenario(name);
-        let mut config = run.config(tools.as_ref());
+        let mut config = run.config(tools.as_ref(), codex());
         if app_tools.is_some() {
             config.tools = app_tools;
         }
         let mut settings = vec!["analytics.enabled=false".to_string(), "model_provider=\"openai\"".to_string(), format!("openai_base_url=\"{}\"", stub.base_url())];
         settings.extend(crate::transport::settings(&config));
-        let launch = Launch { bin: config.codex_bin.clone(), home: config.codex_home.clone(), settings, env: Some(run.environment()), cwd: Some(run.project()) };
+        let launch = Launch { home: config.codex_home.clone(), settings, env: Some(run.environment()), cwd: Some(run.project()) };
         let recorder = record.then(Recorder::new);
-        let mut connector: Arc<dyn crate::transport::Connector> = Arc::new(ProcessConnector { launch });
+        let installs = crate::harness::install::Installs::alone(&config.harnesses);
+        let mut connector: Arc<dyn crate::transport::Connector> = Arc::new(ProcessConnector { launch, installs });
         let mut tap = None;
         if let Some(recorder) = &recorder {
             connector = recorder.connector(connector);
@@ -181,7 +202,7 @@ impl Ctx {
         let places = run.places(0);
         let replay = Replay::new(transcript::read(name), places.clone());
         let tools = apptools::for_scenario(name);
-        let engine = match Engine::start_with(run.config(tools.as_ref()), replay.clone(), None).await {
+        let engine = match Engine::start_with(run.config(tools.as_ref(), None), replay.clone(), None).await {
             Ok(engine) => engine,
             Err(e) => panic!("the engine did not start: {e}; {:?}", replay.failure()),
         };

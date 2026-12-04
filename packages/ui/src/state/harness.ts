@@ -1,4 +1,4 @@
-import type { Harness, HarnessAction, Snapshot } from "../engine/types";
+import type { Harness, HarnessAction, HarnessState, Snapshot } from "../engine/types";
 
 export const harnessNames: Record<Harness, string> = {
   codex: "Codex",
@@ -8,17 +8,71 @@ export const harnessNames: Record<Harness, string> = {
 
 const key = "chirality.harness";
 
+export function harnessState(snapshot: Snapshot, harness: Harness): HarnessState | undefined {
+  return snapshot.harnesses.find((h) => h.harness === harness);
+}
+
+/** The harness has a usable installation. */
+export function isReady(snapshot: Snapshot, harness: Harness) {
+  return harnessState(snapshot, harness)?.install.state === "ready";
+}
+
+/** The harnesses a new thread can use, in the engine's order. */
+export function readyHarnesses(snapshot: Snapshot): Harness[] {
+  return snapshot.harnesses.filter((h) => h.install.state === "ready").map((h) => h.harness);
+}
+
+/** Why a harness's installation cannot run, or null when it is ready or still being checked. */
+export function installProblem(state: HarnessState | undefined): string | null {
+  if (!state) return null;
+  const name = harnessNames[state.harness];
+  switch (state.install.state) {
+    case "notInstalled":
+      return `${name} is not installed.`;
+    case "incompatible":
+      return `${name} ${state.install.version} needs ${state.install.minimum} or later.`;
+    case "failed":
+      return state.install.message;
+    case "checking":
+    case "ready":
+      return null;
+  }
+}
+
+/** A ready installation's runtime failure, which a retry can clear; else null. */
+export function runtimeProblem(state: HarnessState | undefined): string | null {
+  return state?.install.state === "ready" && state.runtime.state === "failed" ? state.runtime.message : null;
+}
+
+/** A harness's installation in a few words: its version, or why it has none. */
+export function installText(state: HarnessState): string {
+  switch (state.install.state) {
+    case "ready":
+      return state.install.version;
+    case "checking":
+      return "Checking…";
+    case "notInstalled":
+      return "Not installed";
+    case "incompatible":
+      return `${state.install.version}, needs ${state.install.minimum} or later`;
+    case "failed":
+      return state.install.message;
+  }
+}
+
+/** The remembered harness when it is ready; else Codex when ready and not signed out; else the first ready. */
 export function defaultHarness(snapshot: Snapshot): Harness {
-  const configured = snapshot.harnesses ?? [];
+  const ready = readyHarnesses(snapshot);
   try {
     const saved = localStorage.getItem(key);
-    if (saved === "codex") return saved;
-    const match = configured.find((h) => h === saved);
+    const match = ready.find((h) => h === saved);
     if (match) return match;
   } catch {
     // Storage may be disabled in an embedded webview.
   }
-  return snapshot.account.state === "signedOut" || snapshot.codex.state === "failed" ? (configured[0] ?? "codex") : "codex";
+  const natives = ready.filter((h) => h !== "codex");
+  if (ready.includes("codex") && (snapshot.account.state !== "signedOut" || natives.length === 0)) return "codex";
+  return natives[0] ?? "codex";
 }
 
 export function rememberHarness(harness: Harness) {
@@ -29,7 +83,14 @@ export function rememberHarness(harness: Harness) {
   }
 }
 
-/** An absent capabilities table belongs to the original Codex-only API. */
 export function supports(snapshot: Snapshot, harness: Harness, action: HarnessAction) {
-  return snapshot.harnessCapabilities?.[harness]?.includes(action) ?? (harness === "codex");
+  return harnessState(snapshot, harness)?.capabilities.includes(action) ?? false;
+}
+
+/** The workspace can be used: a native harness is ready, or Codex is ready and the person is not signed out of it. */
+export function canWork(snapshot: Snapshot) {
+  const ready = readyHarnesses(snapshot);
+  if (ready.some((h) => h !== "codex")) return true;
+  const account = snapshot.account.state;
+  return ready.includes("codex") && account !== "signedOut" && account !== "signingIn";
 }

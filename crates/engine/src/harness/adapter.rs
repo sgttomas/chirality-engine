@@ -5,6 +5,10 @@ use crate::api::*;
 #[async_trait::async_trait]
 pub(super) trait NativeSession: Send + Sync {
     fn alive(&self) -> bool;
+    /// Resolves once the session's process has ended and been reaped.
+    fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(std::future::pending())
+    }
     fn id(&self) -> &str;
     fn options(&self) -> Vec<HarnessOption>;
     fn take_history(&self) -> Vec<Turn>;

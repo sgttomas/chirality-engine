@@ -14,6 +14,7 @@ use tokio::task::JoinSet;
 
 use super::{NativeSession, TurnOutput};
 use crate::api::*;
+use crate::harness::install::Launchable;
 use crate::mcp::Endpoint;
 use options::OptionSpec;
 use projection::{Catalog, Projection};
@@ -33,7 +34,7 @@ struct Session {
 }
 
 pub(super) async fn open(
-    bin: &Path,
+    launch: Launchable,
     project: &Project,
     resume: Option<&str>,
     endpoint: Option<&Endpoint>,
@@ -42,7 +43,7 @@ pub(super) async fn open(
     if let Some(name) = agent {
         check_agent_definition(&project.path, name)?;
     }
-    let conn = Connection::start(bin, &project.path, agent)?;
+    let conn = Connection::start(launch, &project.path, agent)?;
     let initialized = conn
         .setup(
             "initialize",
@@ -149,6 +150,9 @@ impl NativeSession for Session {
     }
     fn alive(&self) -> bool {
         self.conn.alive()
+    }
+    fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        self.conn.exited()
     }
     fn options(&self) -> Vec<HarnessOption> {
         self.options.lock().unwrap().iter().map(|o| o.view.clone()).collect()

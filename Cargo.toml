@@ -13,3 +13,7 @@ serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 ts-rs = { version = "11", features = ["serde-compat", "no-serde-warnings"] }
+
+# The executable probe hashes each harness (Codex is about 300 MB) at start and at each launch.
+[profile.dev.package.sha2]
+opt-level = 3

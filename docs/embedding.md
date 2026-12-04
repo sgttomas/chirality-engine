@@ -4,7 +4,8 @@ Part of the engine's design (`SPEC.md`). Designed 2026-11-22 for SWBPIPE,
 revised after five rounds of review. Step 1 (the core) and step 2 (calls,
 `calls.rs`) are built, and everything up to step 3 describes the built
 engine. Step 3 (the shared containment and terminal-cause interface, at the
-end) is designed for v0.4.0 and not built.
+end) is designed for v0.4.0; of it, the shared probe and launch anchor is
+built.
 
 SWBPIPE runs one Codex per session, with one ephemeral thread, no built-in
 capability, and remote control off; any built-in activity ends the session.
@@ -481,7 +482,8 @@ no credential and left nothing running.
 
 ## Step 3 — Shared containment & terminal-cause interface
 
-Designed with the owner (2026-12-03) for v0.4.0; not built. A breaking
+Designed with the owner (2026-12-03) for v0.4.0; the probe and anchor are
+built (`chirality_engine::embedded::probe`), the rest is not. A breaking
 change to the types above, with no deprecated forms kept. It moves into the
 engine what each contained host would otherwise rebuild, and adds no copy of
 supplier text. The classification, policy and cause types below
@@ -509,20 +511,22 @@ pub struct SpawnSpec<'a> {
     pub env_clear: bool,
     pub current_dir: Option<&'a Path>,
     pub stdin: Pipe, pub stdout: Pipe, pub stderr: Pipe,
-    pub lease: Option<&'a File>, // inherited by the child (the managed `.in-use` lease, `docs/harnesses.md`)
+    pub lease: Option<&'a File>, // held by the child alone (the managed `.in-use` lease, `docs/harnesses.md`)
 }
 pub enum Pipe { Piped, Null, Inherit }
 impl Anchor {
     pub fn open(path: &Path, expected_sha256: Option<&[u8; 32]>) -> Result<Anchor, AnchorError>;
     pub fn sha256(&self) -> [u8; 32];
     pub async fn version(&self, args: &[&OsStr]) -> Result<String, AnchorError>;
+    /// `version`, the child holding `lease` (as `SpawnSpec::lease`); stopped when `stop` completes.
+    pub async fn version_with(&self, args: &[&OsStr], lease: Option<&File>, stop: impl Future<Output = ()>) -> Result<String, AnchorError>;
     pub fn spawn(&self, spec: &SpawnSpec) -> Result<tokio::process::Child, AnchorError>;
 }
 /// `Anchor::open`, then `Anchor::version`.
 pub async fn probe(path: &Path, expected_sha256: Option<&[u8; 32]>, version_args: &[&OsStr]) -> Result<Probe, AnchorError>;
 pub enum AnchorError {
     NotRegularFile, Unreadable, DigestMismatch, Changed,
-    VersionFailed, VersionTimedOut, Unsupported, Spawn(std::io::ErrorKind),
+    VersionFailed, VersionTimedOut, VersionStopped, Unsupported, Spawn(std::io::ErrorKind),
 }
 ```
 
@@ -538,7 +542,11 @@ pub enum AnchorError {
   input, at most 4 KiB of output read (256 bytes kept), and a 10-second
   limit, after which the child is killed and reaped (`VersionTimedOut`). A
   non-zero exit or no output is `VersionFailed`. So the probe and the launch
-  execute the same bytes by the same mechanism.
+  execute the same bytes by the same mechanism. `version_with` also gives
+  the child a lease (a managed version's `.in-use`), and takes a `stop`:
+  when it completes first, the child is killed and reaped before the call
+  returns `VersionStopped`. A probe dropped while its child runs kills the
+  child and reaps it in the background.
 - **`spawn` is the only way to launch.** It never hands out a `Command`, so
   nothing launched can outlive the file it checked. The `Anchor` holds the
   open file from `open` until `spawn` (and each `version`) has created its
@@ -551,27 +559,42 @@ pub enum AnchorError {
     `spawn` re-checks `fstat` on the held descriptor and launches through
     Darwin's volume file system, `/.vol/<dev>/<ino>`, as SWBPIPE does:
     the kernel resolves the inode the anchor holds, not a name, so renaming
-    or replacing the original path or a directory on it changes nothing. If
+    or replacing a directory on the path, or pointing a symlink on it
+    elsewhere, changes nothing. Renaming or unlinking the file itself changes
+    its ctime, so the launch is `Changed` and nothing runs. If
     `/.vol` cannot resolve that inode (a volume without volfs support), the
     result is `Unsupported` and nothing is launched.
   - **Linux:** `open` uses `O_RDONLY`; `fstat` and the digest come from
     that descriptor. `spawn` re-checks `fstat` and executes the held
     descriptor through `/proc/self/fd/<fd>`, so no path is resolved at
-    `execve`. If `/proc` is unavailable, the result is `Unsupported`; a file
-    the kernel cannot execute from a descriptor (a `#!` script) fails as
-    `Spawn`.
+    `execve`. If `/proc` is unavailable, the result is `Unsupported`. A file
+    the kernel cannot execute from a descriptor, a `#!` script (its first two
+    bytes, read with the digest), is `Unsupported` before any process is
+    created.
   - **Windows:** `open` uses `CreateFileW` with `FILE_SHARE_READ` only (no
     `FILE_SHARE_WRITE`, no `FILE_SHARE_DELETE`), checks that the handle is a
     regular file, hashes through it, and resolves its final path with
-    `GetFinalPathNameByHandleW`, so a symlink or reparse point on the way is
-    resolved once, at `open`. The handle stays open through every `version`
+    `GetFinalPathNameByHandleW` in the volume GUID namespace
+    (`VOLUME_NAME_GUID`), so a symlink or reparse point on the way is
+    resolved once, at `open`, and a drive letter mapped again later changes
+    nothing. The handle stays open through every `version`
     and `spawn`, which call `CreateProcessW` on that final path. While the
     handle is held, the OS refuses any other open for writing, renaming or
     deleting, so the file at that path is the one hashed. If the handle
     cannot be taken with that sharing, or the final path cannot be
     resolved, `open` fails (`Unreadable` or `Unsupported`); if the process
     cannot be created while the handle is held, `spawn` fails as `Spawn`
-    and never retries without it.
+    and never retries without it. The final path must name an `.exe` (in
+    any case); anything else is `Unsupported` before any process is
+    created, since process creation would complete a name without one, or
+    run a `.bat` or `.cmd` through `cmd.exe`. No handle is made
+    inheritable. With a lease, the child is created suspended
+    (`CREATE_SUSPENDED`), a copy of the lease handle is placed in it alone
+    (`DuplicateHandle`, not inheritable), and only then are its threads
+    resumed (`ResumeThread`): it runs no instruction without its lease, and
+    a process another thread creates meanwhile takes none. A child that
+    cannot be given its lease or resumed is terminated and waited for,
+    having run nothing (`Spawn`).
 
   When the platform's guarantee cannot be established, the call returns an
   `AnchorError` and launches nothing; it never falls back to a weaker

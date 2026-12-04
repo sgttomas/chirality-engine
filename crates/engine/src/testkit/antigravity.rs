@@ -70,6 +70,10 @@ async fn run_isolated(case: &str) {
         .unwrap()
         .unwrap();
     assert!(status.success());
+    let exported = run.root.join("engine.json");
+    if exported.is_file() {
+        std::fs::copy(&exported, Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ui/src/testing/engine-data/antigravity.json")).unwrap();
+    }
     std::fs::remove_dir_all(run.root).unwrap();
 }
 
@@ -79,18 +83,14 @@ fn engine(root: &Path) -> Engine {
 
 fn engine_with(root: &Path, tools: Option<AppTools>, options: NativeHarnessOptions) -> Engine {
     let config = EngineConfig {
-        codex_bin: root.join("unavailable-codex"),
+        harnesses: super::harness::harnesses(root, Some(root.join("unavailable-codex")), std::env::var_os("CHIRALITY_TEST_AGY").map(Into::into), None),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: vec![root.join("library")],
         codex_settings: vec![],
         tools,
     };
-    let harnesses = HarnessConfig {
-        antigravity: Some(std::env::var_os("CHIRALITY_TEST_AGY").unwrap().into()),
-        ..Default::default()
-    };
-    Engine::new_with_native_options(config, harnesses, options).unwrap()
+    Engine::new_with_native_options(config, options).unwrap()
 }
 
 fn message(text: &str, workflow: Option<WorkflowId>) -> Message {
@@ -162,7 +162,7 @@ async fn isolated_workflow() {
     }
     let app = engine(&root);
     let _ = app.connect().await;
-    assert!(matches!(app.snapshot().codex, CodexStatus::Failed { .. }));
+    assert!(matches!(super::harness::codex_state(&app.snapshot()).install, InstallState::Failed { .. }));
     let project = app.add_project(root.join("project")).await.unwrap();
     let workflows = app.workflows(&project.id).await.unwrap();
     let doc = app
@@ -335,15 +335,14 @@ async fn isolated_workflow() {
         assert!(library().is_none());
         let data = json!({"before":before,"events":events,"after":after,"reads":[{"afterEvents":events.len(),"view":read}],
             "workflows":workflows,"instructions":{(doc.workflow.id.0):doc.body},"options":options,"configuredOptions":configured});
+        // The executable's own path and the scratch root are the run's, not the fixture's.
+        let agy = std::env::var("CHIRALITY_TEST_AGY").unwrap();
         let text = serde_json::to_string_pretty(&data)
             .unwrap()
+            .replace(&agy, "/work/agy")
             .replace(&root.display().to_string(), "/work/run");
-        std::fs::write(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../packages/ui/src/testing/engine-data/antigravity.json"),
-            text + "\n",
-        )
-        .unwrap();
+        // Kept in the scratch root: the parent, outside the sandbox, copies it to the interface package.
+        std::fs::write(root.join("engine.json"), text + "\n").unwrap();
     }
     let levels = |menu: &[HarnessOption]| menu.iter().find(|o| o.id == "thought_level").unwrap().choices.clone();
     let original_levels = levels(&options);

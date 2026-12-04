@@ -4,7 +4,9 @@ mod antigravity;
 mod claude;
 mod completion;
 mod index;
+pub(crate) mod install;
 mod output;
+mod runtime;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -17,6 +19,7 @@ use crate::mcp::{Bridge, Endpoint};
 use crate::store::{Store, now};
 use adapter::NativeSession;
 use index::{Index, Record};
+use install::Installs;
 use output::{Live, Replies, TurnOutput};
 
 fn invalid(message: impl std::fmt::Display) -> EngineError {
@@ -47,6 +50,8 @@ struct Open {
     session: Arc<dyn NativeSession>,
     live: Arc<Mutex<Live>>,
     worker: Option<JoinHandle<()>>,
+    /// Counts the session in its harness's runtime until its process ends or it is dropped.
+    running: Option<runtime::Counted>,
 }
 
 struct Slot {
@@ -101,7 +106,8 @@ struct Registry {
 pub(crate) struct Harnesses {
     native_options: NativeHarnessOptions,
     app_tools: Option<Arc<AppTools>>,
-    config: HarnessConfig,
+    installs: Arc<Installs>,
+    runtimes: Arc<runtime::Runtimes>,
     store: Arc<Store>,
     index: Arc<Index>,
     registry: Mutex<Registry>,
@@ -110,46 +116,22 @@ pub(crate) struct Harnesses {
 
 impl Harnesses {
     pub fn new(
-        config: HarnessConfig,
+        installs: Arc<Installs>,
         native_options: NativeHarnessOptions,
         app_tools: Option<Arc<AppTools>>,
         store: Arc<Store>,
         state_dir: &Path,
     ) -> Result<Self> {
-        let mut harnesses = Vec::new();
-        let mut capabilities = BTreeMap::new();
-        use HarnessAction::*;
-        for (harness, binary) in [
-            (Harness::Antigravity, &config.antigravity),
-            (Harness::ClaudeCode, &config.claude_code),
-        ] {
-            if binary.is_some() {
-                harnesses.push(harness);
-                capabilities.insert(harness, vec![Send, Stop, Approve, Question, Resume]);
-            }
-        }
-        if !harnesses.is_empty() {
-            capabilities.insert(
-                Harness::Codex,
-                vec![
-                    Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive,
-                ],
-            );
-        }
-        store.set_harnesses(harnesses, capabilities);
         Ok(Self {
             native_options,
             app_tools,
-            config,
+            installs,
+            runtimes: runtime::Runtimes::new(store.clone()),
             index: Arc::new(Index::new(state_dir)?),
             store,
             registry: Mutex::default(),
             replies: Default::default(),
         })
-    }
-
-    pub fn configured(&self) -> bool {
-        !self.config.is_empty()
     }
 
     pub fn list(&self, project: &ProjectId) {
@@ -205,35 +187,18 @@ impl Harnesses {
         native: Option<&str>,
         endpoint: Option<&Endpoint>,
     ) -> Result<Arc<dyn NativeSession>> {
+        if harness == Harness::Codex {
+            return Err(invalid("Use the Codex thread settings."));
+        }
+        let policy = self.native_options.claude_code_tool_policy;
+        if harness == Harness::ClaudeCode && policy == ClaudeToolPolicy::ApplicationCatalog && endpoint.is_none() {
+            return Err(invalid("The restricted Claude Code launch requires application tools."));
+        }
+        // Resolved and validated again for each session: a new session runs the version active now.
+        let launch = self.installs.launch(harness).await.map_err(|message| invalid(sentence(message)))?;
         match harness {
-            Harness::Antigravity => {
-                let bin = self
-                    .config
-                    .antigravity
-                    .as_deref()
-                    .ok_or_else(|| invalid("Antigravity is not configured."))?;
-                antigravity::open(
-                    bin,
-                    project,
-                    native,
-                    endpoint,
-                    self.native_options.antigravity_agent.as_deref(),
-                )
-                .await
-            }
-            Harness::ClaudeCode => {
-                let bin = self
-                    .config
-                    .claude_code
-                    .as_deref()
-                    .ok_or_else(|| invalid("Claude Code is not configured."))?;
-                let policy = self.native_options.claude_code_tool_policy;
-                if policy == ClaudeToolPolicy::ApplicationCatalog && endpoint.is_none() {
-                    return Err(invalid("The restricted Claude Code launch requires application tools."));
-                }
-                claude::open(bin, project, native, endpoint, policy).await
-            }
-            Harness::Codex => Err(invalid("Use the Codex thread settings.")),
+            Harness::Antigravity => antigravity::open(launch, project, native, endpoint, self.native_options.antigravity_agent.as_deref()).await,
+            _ => claude::open(launch, project, native, endpoint, policy).await,
         }
     }
 
@@ -258,66 +223,93 @@ impl Harnesses {
             }
         }
         if entry.is_none() {
-            let record = key.thread.as_ref().map(|id| self.record(id)).transpose()?;
-            let native = record.as_ref().map(|r| r.native.as_str());
-            let project = self.project(&key.project)?;
-            let tools = match &self.app_tools {
-                Some(app) => Some(slot.during(Bridge::start(app.clone(), project.id.clone())).await?),
-                None => None,
-            };
-            let connected = slot
-                .during(self.connect(key.harness, &project, native, tools.as_ref().map(Bridge::endpoint)))
-                .await;
-            let session = match connected {
-                Ok(session) => session,
+            self.installs.checked(key.harness).await;
+            if key.harness != Harness::Codex && install::unusable(key.harness, &self.store.harness(key.harness).install).is_some() {
+                // Checked again, so an executable put right since is used.
+                let install = self.installs.refresh(key.harness).await;
+                if let Some(message) = install::unusable(key.harness, &install) {
+                    return Err(invalid(sentence(message)));
+                }
+            }
+            let starting = self.runtimes.starting(key.harness);
+            match self.open(slot, key).await {
+                Ok(mut open) => {
+                    // Counted until its process ends, even with no call to notice.
+                    open.running = Some(runtime::Counted::until(starting.opened(), open.session.exited()));
+                    *entry = Some(open);
+                }
                 Err(error) => {
-                    if let Some(tools) = tools {
-                        tools.close().await;
+                    if !*slot.closed.borrow() {
+                        starting.failed(error.to_string());
                     }
                     return Err(error);
                 }
-            };
-            let open = Open {
-                tools,
-                live: Arc::new(Mutex::new(Live {
-                    turns: session.take_history(),
-                    ready: tokio::sync::watch::channel(false).0,
-                })),
-                session,
-                worker: None,
-            };
-            if *slot.closed.borrow() || native.is_some_and(|id| id != open.session.id()) {
-                open.close().await;
-                return Err(invalid("The requested session could not be opened."));
             }
-            if let Some(saved) = record {
-                // Select in the runtime's menu order. Changing a model can introduce an
-                // effort selector or choices its initial model did not offer.
-                let mut options = open.session.options();
-                let mut remaining = saved.settings.values;
-                loop {
-                    let choice = options.iter().find_map(|option| {
-                        let value = remaining.get(&option.id)?;
-                        (option.current != *value && option.choices.iter().any(|c| &c.id == value))
-                            .then(|| (option.id.clone(), value.clone()))
-                    });
-                    let Some((id, value)) = choice else { break };
-                    remaining.remove(&id);
-                    let settings = HarnessSettings {
-                        values: BTreeMap::from([(id, value)]),
-                    };
-                    options = match slot.during(open.session.configure(settings)).await {
-                        Ok(options) => options,
-                        Err(error) => {
-                            open.close().await;
-                            return Err(error);
-                        }
-                    };
-                }
-            }
-            *entry = Some(open);
         }
         Ok(entry)
+    }
+
+    /// A new session for the key, its saved settings applied.
+    async fn open(&self, slot: &Slot, key: &Key) -> Result<Open> {
+        let record = key.thread.as_ref().map(|id| self.record(id)).transpose()?;
+        let native = record.as_ref().map(|r| r.native.as_str());
+        let project = self.project(&key.project)?;
+        let tools = match &self.app_tools {
+            Some(app) => Some(slot.during(Bridge::start(app.clone(), project.id.clone())).await?),
+            None => None,
+        };
+        let connected = slot
+            .during(self.connect(key.harness, &project, native, tools.as_ref().map(Bridge::endpoint)))
+            .await;
+        let session = match connected {
+            Ok(session) => session,
+            Err(error) => {
+                if let Some(tools) = tools {
+                    tools.close().await;
+                }
+                return Err(error);
+            }
+        };
+        let open = Open {
+            tools,
+            live: Arc::new(Mutex::new(Live {
+                turns: session.take_history(),
+                ready: tokio::sync::watch::channel(false).0,
+            })),
+            session,
+            worker: None,
+            running: None,
+        };
+        if *slot.closed.borrow() || native.is_some_and(|id| id != open.session.id()) {
+            open.close().await;
+            return Err(invalid("The requested session could not be opened."));
+        }
+        if let Some(saved) = record {
+            // Select in the runtime's menu order. Changing a model can introduce an
+            // effort selector or choices its initial model did not offer.
+            let mut options = open.session.options();
+            let mut remaining = saved.settings.values;
+            loop {
+                let choice = options.iter().find_map(|option| {
+                    let value = remaining.get(&option.id)?;
+                    (option.current != *value && option.choices.iter().any(|c| &c.id == value))
+                        .then(|| (option.id.clone(), value.clone()))
+                });
+                let Some((id, value)) = choice else { break };
+                remaining.remove(&id);
+                let settings = HarnessSettings {
+                    values: BTreeMap::from([(id, value)]),
+                };
+                options = match slot.during(open.session.configure(settings)).await {
+                    Ok(options) => options,
+                    Err(error) => {
+                        open.close().await;
+                        return Err(error);
+                    }
+                };
+            }
+        }
+        Ok(open)
     }
 
     pub async fn options(
@@ -558,6 +550,11 @@ pub(super) fn user_message(input: &str) -> ItemBody {
         threads: vec![],
         from: None,
     }
+}
+
+/// A message ending as a sentence.
+fn sentence(message: String) -> String {
+    if message.ends_with('.') { message } else { format!("{message}.") }
 }
 
 fn current_settings(options: &[HarnessOption]) -> HarnessSettings {

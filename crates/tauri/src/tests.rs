@@ -1,7 +1,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chirality_engine::EngineConfig;
+use chirality_engine::{EngineConfig, HarnessOverride, HarnessesConfig};
+#[path = "../../engine/src/testkit/script_exe.rs"]
+mod script_exe;
+use script_exe::script_exe;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
 /// The interface's client names exactly these commands.
@@ -29,9 +32,27 @@ fn a_mark_is_the_last_number_sent() {
     assert_eq!(serde_json::to_value(super::Mark { last: 7 }).unwrap(), serde_json::json!({ "last": 7 }));
 }
 
-/// Processes running `codex` that this test process has started and not yet reaped.
-fn codex_children(codex: &std::path::Path) -> String {
-    let out = std::process::Command::new("pgrep").args(["-f", "-P", &std::process::id().to_string(), &codex.display().to_string()]).output().unwrap();
+/// The tests that start a Codex, one at a time, so each counts only its own.
+static ONE_CODEX: Mutex<()> = Mutex::new(());
+
+/// Codex named by the test, in a scratch managed folder.
+fn harnesses(root: &std::path::Path, codex: std::path::PathBuf) -> HarnessesConfig {
+    HarnessesConfig { managed_dir: Some(root.join("managed-harnesses")), codex: HarnessOverride { path_override: Some(codex) }, ..HarnessesConfig::default() }
+}
+
+/// A project the person added earlier, so Codex starts as the app starts.
+fn with_a_project(root: &std::path::Path) {
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    std::fs::create_dir_all(root.join("state")).unwrap();
+    let project = serde_json::json!({ "projects": [{ "id": "p", "name": "project", "path": root.join("project") }] });
+    std::fs::write(root.join("state/projects.json"), project.to_string()).unwrap();
+}
+
+/// Codex `app-server` processes this test process has started and not yet
+/// reaped (launched through its anchor, so not by the path it was named by).
+fn codex_children() -> String {
+    // Called by one test at a time: see `ONE_CODEX`.
+    let out = std::process::Command::new("pgrep").args(["-f", "-P", &std::process::id().to_string(), "app-server"]).output().unwrap();
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
@@ -41,14 +62,16 @@ fn codex_children(codex: &std::path::Path) -> String {
 /// `CHIRALITY_TEST_CODEX` the real Codex starts; without it the start fails.
 #[test]
 fn quitting_holds_the_exit_until_the_engine_has_shut_down() {
+    let _one = ONE_CODEX.lock().unwrap_or_else(|e| e.into_inner());
     let codex = std::env::var_os("CHIRALITY_TEST_CODEX").map(std::path::PathBuf::from).filter(|p| p.is_file());
-    let real = codex.clone();
+    let real = codex.is_some();
     let root = std::env::temp_dir().join(format!("chirality-exit-hook-{}", std::process::id()));
     for dir in ["home", "state"] {
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
+    with_a_project(&root);
     let config = EngineConfig {
-        codex_bin: codex.unwrap_or_else(|| root.join("no-codex")),
+        harnesses: harnesses(&root, codex.unwrap_or_else(|| root.join("no-codex"))),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
@@ -61,12 +84,12 @@ fn quitting_holds_the_exit_until_the_engine_has_shut_down() {
     let app = mock_builder().plugin(plugin).invoke_handler(crate::commands(|_| false)).build(mock_context(noop_assets())).unwrap();
 
     let mut ours = String::new();
-    if let Some(real) = &real {
+    if real {
         // Codex has been spawned; the engine's start is still under way.
         let spawned = Instant::now() + Duration::from_secs(10);
         while ours.is_empty() && Instant::now() < spawned {
             std::thread::sleep(Duration::from_millis(5));
-            ours = codex_children(real);
+            ours = codex_children();
         }
         assert_ne!(ours, "", "the engine starts Codex when the app starts");
     }
@@ -92,15 +115,15 @@ fn quitting_holds_the_exit_until_the_engine_has_shut_down() {
 /// seconds), well before the exit's own limit, and the app exits with the code asked for.
 #[test]
 fn quitting_ends_a_codex_that_never_finishes_starting() {
-    use std::os::unix::fs::PermissionsExt;
+    let _one = ONE_CODEX.lock().unwrap_or_else(|e| e.into_inner());
     let root = std::env::temp_dir().join(format!("chirality-exit-hung-{}", std::process::id()));
     std::fs::create_dir_all(root.join("home")).unwrap();
     let bin = root.join("hung-codex");
     let pid_file = root.join("pid");
-    std::fs::write(&bin, format!("#!/bin/sh\necho $$ > '{}'\nexec /bin/sleep 90\n", pid_file.display())).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script_exe(&bin, &format!("test \"$1\" != --version || {{ echo 'codex-cli 0.171.0'; exit 0; }}\necho $$ > '{}'\nexec /bin/sleep 90", pid_file.display()));
+    with_a_project(&root);
     let config = EngineConfig {
-        codex_bin: bin,
+        harnesses: harnesses(&root, bin),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),

@@ -5,6 +5,7 @@
 mod budget;
 mod calls;
 mod consumer;
+pub mod probe;
 mod types;
 mod wire;
 
