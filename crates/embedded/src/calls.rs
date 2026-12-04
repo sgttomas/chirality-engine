@@ -202,8 +202,11 @@ pub(super) fn request(cx: &mut Cx, id: &RawValue, method: &RawValue, params: Opt
         // 4. Any other request.
         Err(reason) => return refuse(cx, id, method, params, &fields, reason),
     };
-    // A drained call is classified, never dispatched.
+    // A drained call is classified, never dispatched: still pending, so the
+    // limit and retirement apply as they would have, but never issued.
     if cx.classify_only {
+        let generation = cx.st.calls_issued;
+        cx.st.record.as_mut().ok_or(Fault::OverBudget)?.pend(index, generation);
         return Ok(());
     }
     let call_id = call_id.unwrap_or_default();

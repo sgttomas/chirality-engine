@@ -64,10 +64,11 @@ impl Drop for Wait<'_> {
 }
 
 /// A method's slot: free, holding its RPC id until the reply, or holding the
-/// reply until its future takes it.
+/// reply until its future takes it. A reply being handled has taken the id
+/// (`None`), so no second reply matches it.
 pub(crate) enum Slot {
     Free,
-    Waiting { id: i64, waker: Option<Waker>, abandoned: bool },
+    Waiting { id: Option<i64>, waker: Option<Waker>, abandoned: bool },
     Ready { reply: Reply, _charge: Option<Charge> },
 }
 
@@ -81,11 +82,19 @@ pub(crate) enum Reply {
 
 impl Slot {
     pub(crate) fn waiting(id: i64) -> Slot {
-        Slot::Waiting { id, waker: None, abandoned: false }
+        Slot::Waiting { id: Some(id), waker: None, abandoned: false }
     }
 
     pub(crate) fn waits_for(&self, rpc: i64) -> bool {
-        matches!(self, Slot::Waiting { id, .. } if *id == rpc)
+        matches!(self, Slot::Waiting { id: Some(id), .. } if *id == rpc)
+    }
+
+    /// Its reply matched: the id is taken, the waker kept for `fill` or the
+    /// close step.
+    pub(crate) fn take_id(&mut self) {
+        if let Slot::Waiting { id, .. } = self {
+            *id = None;
+        }
     }
 
     /// The reply arrived: held for its caller, or discarded when the caller

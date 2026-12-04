@@ -185,25 +185,37 @@ impl Shared {
         };
         // `capacity()` is the free slots, 0 on a full channel; `len()` the queued.
         let set = from_codex.len().min(from_codex.max_capacity());
-        {
-            let drained = pin!(tokio::task::coop::unconstrained(poll_fn(|cx| {
-                for _ in 0..set {
-                    let Poll::Ready(Some(frame)) = from_codex.poll_recv(cx) else {
-                        break;
-                    };
-                    if let Err(cause) = self.handle(out, st, frame, true) {
-                        raise(latched, cause);
-                    }
-                    if latched.is_some_and(TerminationCause::ends_drain) {
+        self.drain_ready(out, st, latched, set, |cx| from_codex.poll_recv(cx));
+        // Freed with any frame left once the close step drops the guards.
+        st.from_codex = Some(from_codex);
+    }
+
+    /// The drain's loop: at most `set` polls of `next`, stopping at the first
+    /// frame not ready, or at a frame whose own cause nothing from Codex
+    /// outranks (even when an earlier cause of equal rank stays latched).
+    pub(crate) fn drain_ready(
+        &self,
+        out: &mut Output,
+        st: &mut State,
+        latched: &mut Option<TerminationCause>,
+        set: usize,
+        mut next: impl FnMut(&mut Context<'_>) -> Poll<Option<String>>,
+    ) {
+        let drained = pin!(tokio::task::coop::unconstrained(poll_fn(|cx| {
+            for _ in 0..set {
+                let Poll::Ready(Some(frame)) = next(cx) else {
+                    break;
+                };
+                if let Err(cause) = self.handle(out, st, frame, true) {
+                    raise(latched, cause);
+                    if cause.ends_drain() {
                         break;
                     }
                 }
-                Poll::Ready(())
-            })));
-            // Always ready: the closure never returns `Pending`.
-            let _ready = drained.poll(&mut Context::from_waker(Waker::noop()));
-        }
-        // Freed with any frame left once the close step drops the guards.
-        st.from_codex = Some(from_codex);
+            }
+            Poll::Ready(())
+        })));
+        // Always ready: the closure never returns `Pending`.
+        let _ready = drained.poll(&mut Context::from_waker(Waker::noop()));
     }
 }

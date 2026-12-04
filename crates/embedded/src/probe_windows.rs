@@ -7,7 +7,9 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
-use windows_sys::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_NO_MORE_FILES, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, FILE_SHARE_READ, GetFinalPathNameByHandleW, VOLUME_NAME_GUID};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
 use windows_sys::Win32::System::JobObjects::{
@@ -62,9 +64,14 @@ pub fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
 /// with it the lease, down with it. A copy of the lease handle is then placed
 /// in the child alone, its threads are resumed, and only then is the job's
 /// kill-on-close cleared before the job handle is closed: the running child
-/// keeps its lease until it exits. A child that cannot be placed in the job,
-/// given its lease or resumed, or whose job cannot be cleared, is ended and
-/// waited for, having run nothing (`Spawn`).
+/// keeps its lease until it exits.
+///
+/// A failure before the resume (the job, the lease's copy, or a thread not
+/// resumed) ends the child before any of its code runs. Clearing kill-on-close
+/// comes after the resume, so a failure there ends a child that may already
+/// have begun to run. Either way the child is terminated, its job closed with
+/// kill-on-close still set, and waited for up to `END_WAIT_MS` (`Spawn`); one
+/// not seen to end in that time is terminated again as its handle drops.
 pub fn spawn(mut command: Command, lease: Option<&File>) -> Result<Child, AnchorError> {
     let Some(lease) = lease else {
         return command.spawn().map_err(|e| AnchorError::Spawn(e.kind()));
@@ -157,7 +164,10 @@ fn hand_over(child: &Child, lease: &File) -> Result<(), std::io::ErrorKind> {
     if ok == 0 { Err(last_error()) } else { Ok(()) }
 }
 
-/// Resumes each thread of the child, found by its process id.
+/// Resumes each thread of the child, found by its process id, until it runs:
+/// `ResumeThread` returns the count before it, so a thread is running only
+/// once that count is 0 or 1. A snapshot that ends on anything but its last
+/// entry fails.
 fn resume(child: &Child) -> Result<(), std::io::ErrorKind> {
     let pid = child.id().ok_or(std::io::ErrorKind::Other)?;
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
@@ -168,21 +178,26 @@ fn resume(child: &Child) -> Result<(), std::io::ErrorKind> {
     entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
     let (mut resumed, mut failed) = (0usize, None);
     let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+    if !more {
+        failed = enumeration_failed();
+    }
     while more {
         if entry.th32OwnerProcessID == pid {
             let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
             if thread.is_null() {
                 failed = Some(last_error());
             } else {
-                if unsafe { ResumeThread(thread) } == u32::MAX {
-                    failed = Some(last_error());
-                } else {
-                    resumed += 1;
+                match resume_thread(thread) {
+                    Ok(()) => resumed += 1,
+                    Err(kind) => failed = Some(kind),
                 }
                 unsafe { CloseHandle(thread) };
             }
         }
         more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+        if !more && failed.is_none() {
+            failed = enumeration_failed();
+        }
     }
     unsafe { CloseHandle(snapshot) };
     match failed {
@@ -190,4 +205,21 @@ fn resume(child: &Child) -> Result<(), std::io::ErrorKind> {
         None if resumed == 0 => Err(std::io::ErrorKind::NotFound),
         None => Ok(()),
     }
+}
+
+/// Resumes one thread until its suspend count reaches 0.
+fn resume_thread(thread: HANDLE) -> Result<(), std::io::ErrorKind> {
+    loop {
+        match unsafe { ResumeThread(thread) } {
+            u32::MAX => return Err(last_error()),
+            0 | 1 => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
+/// The snapshot's walk ended: on its last entry, or on an error.
+fn enumeration_failed() -> Option<std::io::ErrorKind> {
+    let code = unsafe { GetLastError() };
+    if code == ERROR_NO_MORE_FILES { None } else { Some(std::io::Error::from_raw_os_error(code as i32).kind()) }
 }

@@ -608,7 +608,9 @@ pub enum AnchorError {
     anonymous job (`CreateJobObjectW`) whose limit is
     `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Then a copy of the lease handle is
     placed in it alone (`DuplicateHandle`, not inheritable), and only then
-    are its threads resumed (`ResumeThread`): it runs no instruction without
+    are its threads resumed (`ResumeThread`, repeated for each thread until
+    its previous suspend count is 0 or 1; a thread snapshot that ends on any
+    error but `ERROR_NO_MORE_FILES` fails): it runs no instruction without
     its lease, and a process another thread creates meanwhile takes none.
     Once it is resumed, the limit is cleared (`LimitFlags = 0`) and the job
     handle closed, so the running child keeps `.in-use` until it exits. If
@@ -616,9 +618,12 @@ pub enum AnchorError {
     `ResumeThread` included, Windows closes the job handle and ends the
     suspended child, which releases the lease; nothing is left suspended
     holding it. (Before the assignment the child holds no lease.) A child
-    that cannot be assigned, given its lease, resumed, or have the limit
-    cleared is terminated, its job closed with the limit still set, and
-    waited for, having run nothing (`Spawn`).
+    that cannot be assigned, given its lease, or resumed is ended before any
+    of its code runs. Clearing the limit comes after `ResumeThread`, so a
+    child whose limit cannot be cleared may already have begun to run. Either
+    way it is terminated (`TerminateProcess`), its job closed with the limit
+    still set, and waited for up to 5 seconds (`Spawn`); one not seen to end
+    in that time is terminated again as its handle drops.
 
   When the platform's guarantee cannot be established, the call returns an
   `AnchorError` and launches nothing; it never falls back to a weaker
@@ -849,14 +854,17 @@ up must not be hidden by the end of its output.
 - **Classify only.** Each frame is charged one at a time, at its class, under
   `FRAME_HAND`, decoded within the decoding row, and classified as above,
   then freed before the next. Requests are recorded, so a repeat still
-  faults. No `Call` is dispatched, no event published, nothing written, no
-  slot filled.
+  faults, and an admitted call counts as pending, so `pending_calls` and
+  retirement apply as they would have. A reply takes its slot's RPC id, so
+  a second reply to it faults. No `Call` is dispatched, no event published,
+  nothing written, no slot filled.
 - **The highest cause.** The drain keeps the highest-ranked cause it finds,
   the first one of equal rank, and goes through every ready frame in its
   set. It
   may stop at the first `Boundary`, which nothing from Codex outranks. A
-  frame over `FRAME_HAND` or the budget latches `Protocol(OverBudget)`,
-  which outranks the `TransportEnd`, and ends the drain.
+  frame over `FRAME_HAND` or the budget raises `Protocol(OverBudget)`,
+  which outranks the `TransportEnd`, and ends the drain at that frame, even
+  when an earlier cause of equal rank stays latched.
 - **`finished()`** still resolves only once the consumer task has ended and
   every charge outside the fixed row is released; each drained frame's
   charge is released before `close_step` returns.
@@ -875,25 +883,30 @@ bytes for SWBPIPE's limits):
 - The drain charges each frame as the consumer does, one at a time, and
   releases it before the next.
 
-The counting-allocator test adds:
+The counting-allocator test (`tests/memory/step3.rs`) adds:
 - deeply nested `turn.items` (depth 127 and 128, inside and around items),
   in normal processing and in the drain;
 - `turn.items` with a plan followed by a command, `items: null`, a
   non-array `items`, an omitted `items`, a non-object entry, and escaped or over-long types and tool names;
-- the drain with buffered frames at each transport end, including an output
-  failure in a caller task while a boundary frame is queued, and the
-  consumer handling a boundary frame while a caller's write fails (either
-  order latches `Boundary`);
-- the drain stopping on a head slot a concurrent sender has reserved and
-  not yet published (`Poll::Pending`), with `close_step` and `finished()`
-  returning while that sender is held, and the frames before it classified;
+- the drain on a caller's output failure (`OutputClosed`) with a boundary
+  frame queued behind harmless ones, and as Codex's input ends
+  (`InputEnded`);
 - each strict-policy close, with nothing written for a refused request;
 - `close_with_cause` before and after `close()`.
 
-The unit tests add a full 256-slot channel drained past Tokio's budget of
-128 (a boundary frame at the 256th place is still classified), the drain on
-every caller path and on the consumer's own output fault, and a boundary
-frame racing a caller's output fault on two threads.
+The unit tests (`src/drain_tests.rs`) add the drain at `OutputFull` on the
+consumer's own write; on every caller path; a full 256-slot channel drained
+past Tokio's budget of 128 (a boundary frame at the 256th place is still
+classified); a head slot a concurrent sender has reserved and not yet
+published (`Poll::Pending`), with `close_step` and `finished()` returning
+while that sender is held and the frames before it classified, and the same
+stop driven deterministically through a source that reports frames queued
+but returns `Pending` on its third poll; a boundary frame racing a caller's
+output fault on two threads (either order latches `Boundary`); a second reply
+to one RPC id, after an `interrupt` or a failed `initialized`, faulting; a
+burst of calls over `pending_calls` refused as it would be outside the drain;
+and an over-budget frame ending the drain while an earlier strict cause of
+equal rank stays latched.
 
 **What stays with the application.** The domain tool catalog, what its
 arguments mean, authorization and outcomes; OS sandboxing (Seatbelt);

@@ -1,12 +1,13 @@
 //! The drain at the end of the pipe: frames Codex sent before its output
 //! ended still count, on every path, never waiting on a sender.
 
+use std::task::Poll;
 use std::time::Duration;
 
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
-use super::budget::FIXED;
+use super::budget::{FIXED, FRAME_HAND};
 use super::tests::*;
 use super::*;
 
@@ -230,4 +231,108 @@ async fn a_boundary_frame_wins_over_a_concurrent_output_fault() {
         finishes(&engine).await;
         drop(host);
     }
+}
+
+fn warning() -> String {
+    note("warning", json!({"message": "w"}))
+}
+
+fn catalog_call(id: u32) -> String {
+    json!({"id": id, "method": "item/tool/call", "params": {
+        "threadId": THREAD, "turnId": TURN, "callId": format!("call_{id}"), "namespace": "swbpipe", "tool": "swbpipe_solve", "arguments": {},
+    }})
+    .to_string()
+}
+
+/// A reply takes its slot's RPC id: a second one in the drain faults.
+#[tokio::test]
+async fn a_second_reply_to_one_id_faults_in_the_drain() {
+    // Two replies to one outstanding `interrupt`, drained by `answer`'s output fault.
+    let (engine, mut events, mut host) = opened().await;
+    running(&engine, &mut host, TURN).await;
+    host.send(catalog_call(0)).await;
+    let Some(EmbeddedEvent::Call { call, .. }) = events.recv().await else { panic!("a call") };
+    let mut interrupt = std::pin::pin!(engine.interrupt());
+    assert!(poll_once(interrupt.as_mut()).await.is_pending());
+    let sent = host.next().await;
+    assert_eq!(sent["method"], "turn/interrupt");
+    let host = deaf(host);
+    let reply = json!({"id": sent["id"], "result": {}}).to_string();
+    queue(&host, [reply.clone(), reply]);
+    assert_eq!(engine.answer(&call, true, "ok"), Err(EmbeddedError::Closed { cause: INVALID }));
+    assert_eq!(interrupt.await, Err(EmbeddedError::Closed { cause: INVALID }), "the caller is woken");
+    assert_eq!(closed_with(&mut events).await, INVALID);
+    finishes(&engine).await;
+
+    // `initialized` not written, then a second `initialize` reply.
+    let (engine, mut events, mut host) = host_with(8, |_| {});
+    let mut connect = std::pin::pin!(engine.connect());
+    assert!(poll_once(connect.as_mut()).await.is_pending());
+    let sent = host.next().await;
+    assert_eq!(sent["method"], "initialize");
+    let host = deaf(host);
+    let reply = json!({"id": sent["id"], "result": {}}).to_string();
+    queue(&host, [reply.clone(), reply]);
+    assert_eq!(connect.await, Err(EmbeddedError::Closed { cause: INVALID }));
+    assert_eq!(closed_with(&mut events).await, INVALID);
+    finishes(&engine).await;
+}
+
+/// A drained call counts as pending, so a burst over `pending_calls` is
+/// refused, closing a strict engine, as outside the drain.
+#[tokio::test]
+async fn a_drained_burst_over_pending_calls_is_refused() {
+    let (engine, mut events, mut host) = opened_with(|c| {
+        strict()(c);
+        c.limits.pending_calls = 1;
+    })
+    .await;
+    running(&engine, &mut host, TURN).await;
+    let host = deaf(host);
+    queue(&host, [catalog_call(0), catalog_call(1)]);
+    let refused = TerminationCause::StrictPolicy(PolicyViolation::Refused(RefusalReason::PendingLimit));
+    assert_eq!(engine.interrupt().await, Err(EmbeddedError::Closed { cause: refused }));
+    assert_eq!(engine.shared.lock_state().calls_issued, 0, "no call was issued");
+    assert_eq!(closed_with(&mut events).await, refused);
+    finishes(&engine).await;
+}
+
+/// An over-budget frame ends the drain though an earlier strict cause of
+/// equal rank stays latched: the boundary frame behind it is never read.
+#[tokio::test]
+async fn an_over_budget_frame_ends_the_drain_keeping_the_first_cause() {
+    let (engine, mut events, host) = opened_with(strict()).await;
+    let host = deaf(host);
+    let mut over = String::with_capacity(FRAME_HAND as usize + 1);
+    over.push_str("{}");
+    queue(&host, [warning(), over, remote_connected()]);
+    let warned = TerminationCause::StrictPolicy(PolicyViolation::Warning);
+    assert_eq!(engine.send_text("hi").await, Err(EmbeddedError::Closed { cause: warned }));
+    assert_eq!(closed_with(&mut events).await, warned);
+    finishes(&engine).await;
+}
+
+/// A source reporting five frames queued whose third poll is `Pending` (a
+/// slot still being published): the drain classifies the two before it and
+/// stops there, polling no further and reading nothing behind it.
+#[tokio::test]
+async fn the_drain_stops_at_pending_deterministically() {
+    let (engine, _events, _host) = opened_with(strict()).await;
+    let mut source: std::collections::VecDeque<Poll<Option<String>>> =
+        [Poll::Ready(Some(harmless(0))), Poll::Ready(Some(warning())), Poll::Pending, Poll::Ready(Some(remote_connected())), Poll::Ready(Some(harmless(1)))]
+            .into();
+    let mut polls = 0;
+    let mut latched = Some(OUTPUT_CLOSED);
+    {
+        let (mut out, mut st) = engine.shared.lock();
+        engine.shared.drain_ready(&mut out, &mut st, &mut latched, 5, |_| {
+            polls += 1;
+            source.pop_front().unwrap()
+        });
+    }
+    assert_eq!(polls, 3, "stopped at Pending");
+    assert_eq!(source.len(), 2, "nothing behind Pending read");
+    assert_eq!(latched, Some(TerminationCause::StrictPolicy(PolicyViolation::Warning)), "the ready prefix classified");
+    assert!(engine.terminal_cause().is_none(), "nothing closed");
+    assert_eq!(engine.shared.lock_state().calls_issued, 0);
 }

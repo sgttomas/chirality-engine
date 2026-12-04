@@ -13,6 +13,8 @@ use super::{INITIALIZE, THREAD_START, TURN_START, Unsent};
 
 pub(super) fn respond(cx: &mut Cx, id: i64, reply: Result<&RawValue, CodexError>) -> Result<(), TerminationCause> {
     let slot = cx.st.slots.iter().position(|s| s.waits_for(id)).ok_or(Fault::InvalidFrame)?;
+    // Taken first: a second reply with this id faults, in the drain too.
+    cx.st.slots[slot].take_id();
     let (reply, charge) = match reply {
         Err(error) => {
             if slot == TURN_START {
@@ -40,8 +42,12 @@ pub(super) fn respond(cx: &mut Cx, id: i64, reply: Result<&RawValue, CodexError>
         }
         Ok(_) => (Reply::Interrupted, None),
     };
-    // Drained frames fill no slot: the close step fails every caller.
-    if !cx.classify_only {
+    // Drained frames fill no slot: the close step fails every caller. The
+    // reply is freed before its charge is released.
+    if cx.classify_only {
+        drop(reply);
+        drop(charge);
+    } else {
         cx.st.slots[slot].fill(reply, charge);
     }
     Ok(())
