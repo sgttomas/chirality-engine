@@ -180,9 +180,10 @@ async fn the_drain_reads_a_full_channel_past_tokios_budget() {
     finishes(&engine).await;
 }
 
-/// A sender holding a reserved, unpublished slot: the drain reads only what
-/// is ready, then stops at `Pending`, having classified the frames before
-/// it; neither the close step nor `finished()` waits for that sender.
+/// A sender holding a `reserve_owned()` permit: the close step and
+/// `finished()` return without waiting for it, with the frames queued before
+/// the close classified. The stop at a `Pending` head slot itself is
+/// `the_drain_stops_at_pending_deterministically`.
 #[tokio::test]
 async fn the_drain_stops_at_a_reserved_slot_without_waiting() {
     for frames in [vec![harmless(0), remote_connected()], vec![]] {
@@ -312,9 +313,9 @@ async fn an_over_budget_frame_ends_the_drain_keeping_the_first_cause() {
     finishes(&engine).await;
 }
 
-/// A source reporting five frames queued whose third poll is `Pending` (a
-/// slot still being published): the drain classifies the two before it and
-/// stops there, polling no further and reading nothing behind it.
+/// A source given a limit of 5 whose third poll is `Pending` (a head slot
+/// still being published): the drain classifies the ready two before it and
+/// stops there, never reading the boundary frame queued behind it.
 #[tokio::test]
 async fn the_drain_stops_at_pending_deterministically() {
     let (engine, _events, _host) = opened_with(strict()).await;

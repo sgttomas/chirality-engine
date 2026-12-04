@@ -8,7 +8,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_NO_MORE_FILES, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_NO_MORE_FILES, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, FILE_SHARE_READ, GetFinalPathNameByHandleW, VOLUME_NAME_GUID};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
@@ -66,12 +66,14 @@ pub fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
 /// kill-on-close cleared before the job handle is closed: the running child
 /// keeps its lease until it exits.
 ///
-/// A failure before the resume (the job, the lease's copy, or a thread not
-/// resumed) ends the child before any of its code runs. Clearing kill-on-close
-/// comes after the resume, so a failure there ends a child that may already
-/// have begun to run. Either way the child is terminated, its job closed with
-/// kill-on-close still set, and waited for up to `END_WAIT_MS` (`Spawn`); one
-/// not seen to end in that time is terminated again as its handle drops.
+/// A failure before the first thread is resumed (the job, the lease's copy,
+/// or listing the threads) ends the child before any of its code runs. Once
+/// one thread is resumed, a failure (resuming a later thread, or clearing
+/// kill-on-close) ends a child that may already have begun to run. Either way
+/// `start_kill` is called and its job closed with kill-on-close still set,
+/// then it is waited for up to `END_WAIT_MS` (`Spawn`); if that wait times
+/// out, its end has been requested both ways but neither its exit nor the
+/// lease's release is confirmed on return.
 pub fn spawn(mut command: Command, lease: Option<&File>) -> Result<Child, AnchorError> {
     let Some(lease) = lease else {
         return command.spawn().map_err(|e| AnchorError::Spawn(e.kind()));
@@ -87,22 +89,24 @@ pub fn spawn(mut command: Command, lease: Option<&File>) -> Result<Child, Anchor
             Ok(child)
         }
         Err(kind) => {
-            if !end(&mut child, job) {
-                // Not seen to end: its handle's `kill_on_drop` ends it again as it drops.
-                drop(child);
-            }
+            end(&mut child, job);
             Err(AnchorError::Spawn(kind))
         }
     }
 }
 
-/// Ends a child that failed its handoff: terminated, its job closed with
-/// kill-on-close still set (which ends it too, once assigned), and waited
-/// for, unless neither could end it. Whether it was seen to end.
-fn end(child: &mut Child, job: Job) -> bool {
+/// Ends a child that failed its handoff: `start_kill` called, its job closed
+/// with kill-on-close still set (which ends it too, once assigned), and waited
+/// for up to `END_WAIT_MS` unless neither could end it. A wait that times out
+/// leaves its exit unconfirmed.
+fn end(child: &mut Child, job: Job) {
     let terminated = child.start_kill().is_ok();
     let closed = job.close().is_ok();
-    (terminated || closed) && child.raw_handle().is_some_and(|process| unsafe { WaitForSingleObject(process as HANDLE, END_WAIT_MS) } == WAIT_OBJECT_0)
+    if (terminated || closed)
+        && let Some(process) = child.raw_handle()
+    {
+        unsafe { WaitForSingleObject(process as HANDLE, END_WAIT_MS) };
+    }
 }
 
 fn last_error() -> std::io::ErrorKind {
@@ -166,45 +170,45 @@ fn hand_over(child: &Child, lease: &File) -> Result<(), std::io::ErrorKind> {
 
 /// Resumes each thread of the child, found by its process id, until it runs:
 /// `ResumeThread` returns the count before it, so a thread is running only
-/// once that count is 0 or 1. A snapshot that ends on anything but its last
-/// entry fails.
+/// once that count is 0 or 1. Every thread is listed, and the snapshot closed,
+/// before the first is resumed, so a walk that ends on anything but its last
+/// entry, or finds no thread, fails with none of the child's code run.
 fn resume(child: &Child) -> Result<(), std::io::ErrorKind> {
-    let pid = child.id().ok_or(std::io::ErrorKind::Other)?;
+    let threads = threads_of(child.id().ok_or(std::io::ErrorKind::Other)?)?;
+    if threads.is_empty() {
+        return Err(std::io::ErrorKind::NotFound);
+    }
+    for id in threads {
+        let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, id) };
+        if thread.is_null() {
+            return Err(last_error());
+        }
+        let resumed = resume_thread(thread);
+        unsafe { CloseHandle(thread) };
+        resumed?;
+    }
+    Ok(())
+}
+
+/// The ids of every thread of process `pid`, from one complete snapshot walk.
+fn threads_of(pid: u32) -> Result<Vec<u32>, std::io::ErrorKind> {
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
         return Err(last_error());
     }
     let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
-    let (mut resumed, mut failed) = (0usize, None);
+    let mut threads = Vec::new();
     let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
-    if !more {
-        failed = enumeration_failed();
-    }
     while more {
         if entry.th32OwnerProcessID == pid {
-            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
-            if thread.is_null() {
-                failed = Some(last_error());
-            } else {
-                match resume_thread(thread) {
-                    Ok(()) => resumed += 1,
-                    Err(kind) => failed = Some(kind),
-                }
-                unsafe { CloseHandle(thread) };
-            }
+            threads.push(entry.th32ThreadID);
         }
         more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
-        if !more && failed.is_none() {
-            failed = enumeration_failed();
-        }
     }
+    let ended = walk_ended();
     unsafe { CloseHandle(snapshot) };
-    match failed {
-        Some(kind) => Err(kind),
-        None if resumed == 0 => Err(std::io::ErrorKind::NotFound),
-        None => Ok(()),
-    }
+    ended.map(|()| threads)
 }
 
 /// Resumes one thread until its suspend count reaches 0.
@@ -218,8 +222,8 @@ fn resume_thread(thread: HANDLE) -> Result<(), std::io::ErrorKind> {
     }
 }
 
-/// The snapshot's walk ended: on its last entry, or on an error.
-fn enumeration_failed() -> Option<std::io::ErrorKind> {
+/// The snapshot's walk ended on its last entry, not on an error.
+fn walk_ended() -> Result<(), std::io::ErrorKind> {
     let code = unsafe { GetLastError() };
-    if code == ERROR_NO_MORE_FILES { None } else { Some(std::io::Error::from_raw_os_error(code as i32).kind()) }
+    if code == ERROR_NO_MORE_FILES { Ok(()) } else { Err(std::io::Error::from_raw_os_error(code as i32).kind()) }
 }

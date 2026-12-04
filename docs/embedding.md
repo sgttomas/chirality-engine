@@ -609,8 +609,10 @@ pub enum AnchorError {
     `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Then a copy of the lease handle is
     placed in it alone (`DuplicateHandle`, not inheritable), and only then
     are its threads resumed (`ResumeThread`, repeated for each thread until
-    its previous suspend count is 0 or 1; a thread snapshot that ends on any
-    error but `ERROR_NO_MORE_FILES` fails): it runs no instruction without
+    its previous suspend count is 0 or 1). Every thread is listed from one
+    snapshot, and the snapshot closed, before the first is resumed; a walk
+    that ends on any error but `ERROR_NO_MORE_FILES`, or finds no thread,
+    fails with nothing resumed. It runs no instruction without
     its lease, and a process another thread creates meanwhile takes none.
     Once it is resumed, the limit is cleared (`LimitFlags = 0`) and the job
     handle closed, so the running child keeps `.in-use` until it exits. If
@@ -618,12 +620,14 @@ pub enum AnchorError {
     `ResumeThread` included, Windows closes the job handle and ends the
     suspended child, which releases the lease; nothing is left suspended
     holding it. (Before the assignment the child holds no lease.) A child
-    that cannot be assigned, given its lease, or resumed is ended before any
-    of its code runs. Clearing the limit comes after `ResumeThread`, so a
-    child whose limit cannot be cleared may already have begun to run. Either
-    way it is terminated (`TerminateProcess`), its job closed with the limit
-    still set, and waited for up to 5 seconds (`Spawn`); one not seen to end
-    in that time is terminated again as its handle drops.
+    that cannot be assigned, given its lease, or have its threads listed is
+    ended before any of its code runs. Once its first thread is resumed, a
+    child that fails after (a later thread not opened or resumed, or its
+    limit not cleared) may already have begun to run. Either way it is
+    terminated (`start_kill`, which calls `TerminateProcess`), its job closed
+    with the limit still set, and waited for up to 5 seconds (`Spawn`). If
+    that wait times out, its end has been requested both ways, but neither
+    its exit nor the lease's release is confirmed when the call returns.
 
   When the platform's guarantee cannot be established, the call returns an
   `AnchorError` and launches nothing; it never falls back to a weaker
@@ -897,11 +901,11 @@ The counting-allocator test (`tests/memory/step3.rs`) adds:
 The unit tests (`src/drain_tests.rs`) add the drain at `OutputFull` on the
 consumer's own write; on every caller path; a full 256-slot channel drained
 past Tokio's budget of 128 (a boundary frame at the 256th place is still
-classified); a head slot a concurrent sender has reserved and not yet
-published (`Poll::Pending`), with `close_step` and `finished()` returning
-while that sender is held and the frames before it classified, and the same
-stop driven deterministically through a source that reports frames queued
-but returns `Pending` on its third poll; a boundary frame racing a caller's
+classified); the stop at a head slot not yet published (`Poll::Pending`),
+driven deterministically through a source given a limit of 5 whose third
+poll is `Pending`, so the ready prefix is classified and the boundary frame
+queued behind it is never read; `close_step` and `finished()` returning
+while a concurrent sender holds a `reserve_owned()` permit; a boundary frame racing a caller's
 output fault on two threads (either order latches `Boundary`); a second reply
 to one RPC id, after an `interrupt` or a failed `initialized`, faulting; a
 burst of calls over `pending_calls` refused as it would be outside the drain;
