@@ -15,9 +15,13 @@ mod claude;
 mod claude_model;
 mod claude_scratch;
 #[cfg(unix)]
+mod codex_recovery;
+#[cfg(unix)]
 mod codex_restart;
 #[cfg(unix)]
 mod managed;
+#[cfg(unix)]
+mod managed_limits;
 #[cfg(unix)]
 mod managed_recovery;
 #[cfg(unix)]

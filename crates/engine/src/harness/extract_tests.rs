@@ -70,10 +70,10 @@ fn refused_name(name: &str) -> bool {
 
 #[test]
 fn names_are_plain_segments_valid_everywhere() {
-    for name in ["C:foo", "C:\\foo", "c:/foo", "foo:bar", "a/foo:stream", "CON", "nul.txt", "COM1", "lpt9.log", "aux", "..", "../x", "a/../../x", "a/../b", "/etc/passwd", "a//b", "a\\b", "trail.", "trail ", "tab\there", "bad?", "a/<b>", ".owner", ".verified.json", ".in-use/x", ".download"] {
+    for name in ["C:foo", "C:\\foo", "c:/foo", "foo:bar", "a/foo:stream", "CON", "nul.txt", "COM1", "lpt9.log", "aux", "..", "../x", "a/../../x", "a/../b", "/etc/passwd", "a//b", "a\\b", "trail.", "trail ", "tab\there", "bad?", "a/<b>", ".owner", ".verified.json", ".in-use/x", ".download", ".VERIFIED.JSON", ".In-Use", ".Owner/x", "COM\u{b9}", "lpt\u{b2}.txt", "COM\u{b3}", "Lpt\u{b9}", "lpt0"] {
         assert!(refused_name(name), "{name} is refused");
     }
-    for name in ["./bin/codex", "bin/codex.exe", "COM10", "console", "codex-resources/voice/a b.wav", ".hidden", "bin/.in-use"] {
+    for name in ["./bin/codex", "bin/codex.exe", "COM10", "COM\u{2074}", "console", "codex-resources/voice/a b.wav", ".hidden", "bin/.in-use"] {
         assert!(!refused_name(name), "{name} is unpacked");
     }
 }

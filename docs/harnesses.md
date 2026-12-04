@@ -272,7 +272,8 @@ pub enum HarnessRuntime {
   supplier's page.
 - **`HarnessRuntime` for Codex** is the one `app-server` process.
   `running_version` is the version it was started on, and
-  `pending_restart` is set while that differs from the active version (see
+  `pending_restart` is set while that differs from the active version and
+  the active version is `Ready` (see
   [Updating Codex](#updating-codex)).
 - **`HarnessRuntime` for Antigravity and Claude Code**, which run one process
   per open thread:
@@ -387,8 +388,9 @@ version only when no Codex work is running.
   own install, update or rollback, on `check_harness_updates`, before it
   starts a Codex turn, and first in every restart below, `apply` included.
   Another application's promotion is noticed then, even when no turn or
-  check ran in between. A difference from `running_version` sets
-  `pending_restart`.
+  check ran in between. A `Ready` version that differs from
+  `running_version` sets `pending_restart`; an incompatible or failed one
+  does not.
 - **Restarting.** Automatic restart, `apply_harness_update(Harness::Codex)`
   and `rollback_harness(Harness::Codex)` all go through these steps:
   1. Re-read `active.json`.
@@ -409,10 +411,14 @@ version only when no Codex work is running.
   4. Only then stop `app-server`, start it on the active version, update
      `running_version`, clear `pending_restart`, and release admission. If
      that start fails, no Codex runs; the next start (a rollback, a
-     project, sign-in) starts the version then active.
+     project, sign-in) starts the version then active. The restart is the
+     engine's own task: a caller that stops waiting for `apply` does not
+     stop it, and a connection asked for while it replaces Codex waits for it.
+     A start that failed is made again once the active version changes.
 
   Step 1 abandons the restart when `active.json` can no longer be read or
-  names a version that is not `Ready`.
+  names a version that is not `Ready`. An abandoned restart is not tried
+  again until `active.json` changes.
 - **`apply_harness_update(Harness::Codex)`** with nothing pending after its
   re-read does nothing.
 - **Roll back** changes `active.json` under `.lock` whatever is running,
@@ -480,9 +486,13 @@ with `/` between its parts, sorted by path. It is required: a managed Codex
 is `Ready`, and launched, reused or rolled back to, only when the list
 covers its executable (with the digest `active.json` gives), each listed
 file is a regular file with its listed digest, and the version folder holds
-nothing else: no other file and no link. `active.json` and
-`.verified.json` are opened without blocking, read only when they are
-regular files, and no more than 1 MiB.
+nothing else: no other file and no link. The version folder must be a
+real folder, and `active.json`, `.verified.json` and `.in-use` regular
+files: none is followed through a link, and each is opened without
+blocking, so a FIFO is refused at once. `active.json` is read up to 1 MiB
+and `.verified.json` up to 4 MiB; staging refuses a release whose list
+would be larger, and reads the list back as a launch would before
+promoting it.
 
 **Locks.** All are OS advisory file locks (`flock` on Unix, `LockFileEx` on
 Windows), released by the OS when the last process holding them ends, so a
@@ -518,8 +528,8 @@ crash never leaves one held.
   shows that a prune skips the version until the child exits.
 
 **Pruning** removes versions other than `active` and `previous`: folders
-whose name is a release version (`0.171.0`); anything else in the harness
-folder is left alone. It runs under `.lock` after a promotion and when the
+whose name is a release version (`0.171.0`: three ASCII-decimal numbers,
+no sign, no leading zero); anything else in the harness folder is left alone. It runs under `.lock` after a promotion and when the
 engine starts (after each harness's first check, and for a harness folder
 that has no `active.json`, which a crashed first install leaves, every
 version no process leases). It takes
@@ -653,9 +663,10 @@ folder's `release/`. Each name is checked one `/`-separated part at a time,
 by the same rules on every platform: no `..`, absolute path or empty part;
 no `\`, `:` (a drive or a Windows stream), control character or other
 character Windows refuses; no part ending in `.` or a space; no Windows
-device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, any
-case, any extension); and no name the engine writes itself (`.owner`,
-`.download`, `.verified.json`, `.in-use`) at the top. Each destination is
+device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`,
+`COM¹`–`COM³`, `LPT¹`–`LPT³`, any case, any extension); and no name the
+engine writes itself (`.owner`, `.download`, `.verified.json`, `.in-use`),
+in any case, at the top. Each destination is
 built from those parts under the folder, through no link. A symlink or hard
 link to a file unpacked before it, inside the folder, is written as a copy
 of that file; any other link, and any other kind of entry (device, FIFO), is

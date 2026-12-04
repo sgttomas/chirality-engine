@@ -15,6 +15,10 @@ use super::folder::{self, Entry, Unlocked, Verified, VerifiedFile, remove, seal}
 use crate::api::Harness;
 use crate::embedded::probe::hex;
 
+const UNPACKED: &str = "The download could not be unpacked.";
+/// A release whose file list is larger than every reader accepts.
+const TOO_MANY: &str = "The download holds more files than a release can list.";
+
 /// `<harness>/.staging-<random>/`, private to the user, with its `.owner` locked.
 pub(crate) struct Staging {
     pub dir: PathBuf,
@@ -75,7 +79,7 @@ pub(crate) struct Prepared {
 /// `.verified.json` written listing every file, the empty `.in-use` made, and
 /// all of it read-only but `release/` itself. Stops once `halted` is true.
 pub(crate) fn prepare(harness: Harness, staging: &Staging, release: &Release, halted: &dyn Fn() -> bool) -> Result<Prepared, Unpack> {
-    let failed = |_| Unpack::Failed("The download could not be unpacked.".to_string());
+    let failed = |_| Unpack::Failed(UNPACKED.to_string());
     let (download, dir) = (staging.download(), staging.release());
     std::fs::create_dir(&dir).map_err(failed)?;
     match &release.package {
@@ -113,7 +117,15 @@ pub(crate) fn prepare(harness: Harness, staging: &Staging, release: &Release, ha
         }
         files.sort();
         let list = Verified { files };
-        std::fs::write(dir.join(".verified.json"), serde_json::to_vec_pretty(&list).map_err(|_| Unpack::Failed("The download could not be unpacked.".into()))?).map_err(failed)?;
+        let bytes = serde_json::to_vec_pretty(&list).map_err(|_| Unpack::Failed(UNPACKED.into()))?;
+        if bytes.len() as u64 > folder::MAX_VERIFIED_BYTES {
+            return Err(Unpack::Failed(TOO_MANY.into()));
+        }
+        std::fs::write(dir.join(".verified.json"), bytes).map_err(failed)?;
+        // Read back as every launch reads it: a list it would refuse is refused here, before promotion.
+        if folder::read_verified(&dir).ok().as_ref() != Some(&list) {
+            return Err(Unpack::Failed(UNPACKED.into()));
+        }
         Some(list)
     } else {
         None

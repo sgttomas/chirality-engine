@@ -398,8 +398,13 @@ pub(crate) fn parse_version(output: &str) -> Option<String> {
     None
 }
 
+/// `major.minor.patch`, each ASCII digits only with no leading zero (`0` itself is one).
 pub(super) fn numbers(version: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = version.split('.').map(|p| p.parse::<u64>().ok());
+    let number = |p: &str| {
+        let plain = !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (p == "0" || !p.starts_with('0'));
+        plain.then(|| p.parse::<u64>().ok()).flatten()
+    };
+    let mut parts = version.split('.').map(number);
     let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
     parts.next().is_none().then_some((major, minor, patch))
 }

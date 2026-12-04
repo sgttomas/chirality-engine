@@ -58,7 +58,7 @@ export class FakeHarnessOps {
     const state = Object.assign(this.state(harness), patch);
     if (state.harness === "codex") {
       const install = state.install;
-      state.pendingRestart = state.runningVersion !== null && "version" in install && install.version !== state.runningVersion;
+      state.pendingRestart = state.runningVersion !== null && install.state === "ready" && install.version !== state.runningVersion;
     }
     this.publish(structuredClone(state));
   }

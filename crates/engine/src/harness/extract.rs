@@ -123,7 +123,8 @@ pub(crate) fn unpack(archive: &Path, root: &Path, limits: Limits, halted: &dyn F
             }
             return Err(refused().into());
         }
-        if RESERVED.contains(&segments[0].as_str()) {
+        // Case-folding file systems take `.VERIFIED.JSON` for `.verified.json`.
+        if RESERVED.iter().any(|r| segments[0].eq_ignore_ascii_case(r)) {
             return Err(refused().into());
         }
         let limit = limits.bytes - bytes;
@@ -224,8 +225,8 @@ fn resolve(target: &[u8], from: &[String]) -> Result<Vec<String>, String> {
 /// not empty, `.` or `..`; no separator (`/`, `\`), drive or stream marker
 /// (`:`), control character or other character Windows refuses
 /// (`<>"|?*`); not ending in `.` or a space; not a Windows device name
-/// (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, in any case,
-/// with any extension).
+/// (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9` and the
+/// superscript `COM¹`–`COM³`, `LPT¹`–`LPT³`, in any case, with any extension).
 fn segment(part: &[u8]) -> Result<String, String> {
     let text = std::str::from_utf8(part).map_err(|_| refused())?;
     let bad_char = |c: char| (c as u32) < 0x20 || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*');
@@ -233,8 +234,9 @@ fn segment(part: &[u8]) -> Result<String, String> {
         return Err(refused());
     }
     let stem = text.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let numbered = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
     let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+        || numbered.is_some_and(|n| matches!(n, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"));
     if device {
         return Err(refused());
     }

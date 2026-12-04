@@ -53,6 +53,13 @@ pub(crate) enum Unlocked {
     Stopped,
 }
 
+/// The most `.verified.json` may hold: what staging writes and what every
+/// later read accepts. A release whose list would be larger is refused while
+/// it is staged.
+pub(crate) const MAX_VERIFIED_BYTES: u64 = 4 << 20;
+/// The most `active.json` may hold.
+const MAX_ACTIVE_BYTES: u64 = 1 << 20;
+
 /// How often a wait for `.lock` looks again, and at the stop signal.
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
@@ -90,7 +97,7 @@ pub(crate) fn lock_unless(folder: &Path, create: bool, halted: &dyn Fn() -> bool
 /// there would otherwise hold `.lock` for good) and read only when it is a
 /// regular file. `Err` when it cannot be read.
 pub(crate) fn read_active(folder: &Path) -> Result<Option<ActiveFile>, ()> {
-    let Some(bytes) = read_small(&folder.join("active.json"))? else { return Ok(None) };
+    let Some(bytes) = read_small(&folder.join("active.json"), MAX_ACTIVE_BYTES)? else { return Ok(None) };
     let mut active: ActiveFile = serde_json::from_slice(&bytes).map_err(|_| ())?;
     let valid = |e: &Entry| component(&e.version).is_some() && relative(&e.executable).is_some() && parse_sha256(&e.sha256).is_some();
     if !valid(&active.active) {
@@ -103,25 +110,56 @@ pub(crate) fn read_active(folder: &Path) -> Result<Option<ActiveFile>, ()> {
     Ok(Some(active))
 }
 
-/// A small control file's bytes, `None` when there is none. Opened without
-/// blocking (a FIFO there would otherwise hold `.lock` for good), read only
-/// when it is a regular file, and no more than 1 MiB. `Err` when it cannot be read.
-fn read_small(path: &Path) -> Result<Option<Vec<u8>>, ()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, rustix::fs::OFlags::NONBLOCK.bits() as i32);
-    let mut file = match options.open(path) {
+/// A small control file's bytes, `None` when there is none. Opened as
+/// [`open_regular`] does, and `Err` when it cannot be read or holds more than `limit`.
+fn read_small(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, ()> {
+    let mut file = match open_regular(path, false) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(()),
         Ok(file) => file,
     };
-    if !file.metadata().map_err(|_| ())?.is_file() {
+    let mut bytes = Vec::new();
+    file.by_ref().take(limit + 1).read_to_end(&mut bytes).map_err(|_| ())?;
+    if bytes.len() as u64 > limit {
         return Err(());
     }
-    let mut bytes = Vec::new();
-    file.by_ref().take(1 << 20).read_to_end(&mut bytes).map_err(|_| ())?;
     Ok(Some(bytes))
+}
+
+/// Opens a control file (`active.json`, `.verified.json`, `.in-use`) for
+/// reading only when it is a regular file itself: never through a link, and
+/// without blocking on a FIFO or device (which would otherwise hold `.lock`
+/// for good). `lease` keeps others from deleting it on Windows while it is open.
+pub(crate) fn open_regular(path: &Path, lease: bool) -> std::io::Result<File> {
+    let not_regular = || std::io::Error::other("not a regular file");
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, (rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOFOLLOW).bits() as i32);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+            return Err(not_regular());
+        }
+        // The link itself is opened, never what it points to.
+        options.custom_flags(0x0020_0000 /* FILE_FLAG_OPEN_REPARSE_POINT */);
+        if lease {
+            options.share_mode(1 /* FILE_SHARE_READ */);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = lease;
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+    Ok(file)
+}
+
+/// `dir` is a folder itself, not a link to one.
+pub(crate) fn real_dir(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
 }
 
 /// Replaces `active.json`: written to a temporary file in the same folder, then renamed over it.
@@ -139,20 +177,24 @@ pub(crate) fn write_active(folder: &Path, active: &ActiveFile) -> std::io::Resul
     written
 }
 
-/// `<version>/.in-use`, locked shared: the version's lease.
+/// `<version>/.in-use`, locked shared: the version's lease. `None` unless the
+/// version is a real folder and `.in-use` a regular file in it.
 pub(crate) fn lease(version_dir: &Path) -> Option<File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1 /* FILE_SHARE_READ */);
-    let file = options.open(version_dir.join(".in-use")).ok()?;
+    if !real_dir(version_dir) {
+        return None;
+    }
+    let file = open_regular(&version_dir.join(".in-use"), true).ok()?;
     file.lock_shared().ok()?;
     Some(file)
 }
 
-/// Codex's `.verified.json` in `version_dir`, read as [`read_small`] does; `Err` with what is wrong.
+/// Codex's `.verified.json` in `version_dir` (a real folder), read as
+/// [`read_small`] does, at most [`MAX_VERIFIED_BYTES`]; `Err` with what is wrong.
 pub(crate) fn read_verified(version_dir: &Path) -> Result<Verified, String> {
-    match read_small(&version_dir.join(".verified.json")) {
+    if !real_dir(version_dir) {
+        return Err("it is not a folder".into());
+    }
+    match read_small(&version_dir.join(".verified.json"), MAX_VERIFIED_BYTES) {
         Ok(None) => Err("its file list is missing".into()),
         Err(()) => Err("its file list cannot be read".into()),
         Ok(Some(bytes)) => serde_json::from_slice::<Verified>(&bytes).map_err(|_| "its file list cannot be read".into()),
@@ -188,21 +230,24 @@ pub(crate) fn verify_files(version_dir: &Path, active: &Entry, digest: &[u8; 32]
 
 /// Every file in a release but `.verified.json` and `.in-use` at its top, by
 /// its `/`-separated path inside it, folders followed; `Err` naming the first
-/// that is not a regular file (a link) or a name that is not UTF-8.
+/// that is not a regular file (a link), `.verified.json` or `.in-use`
+/// included, or a name that is not UTF-8, or when the release itself is not a real folder.
 pub(crate) fn release_files(release: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    if !real_dir(release) {
+        return Err("it is not a folder".into());
+    }
     let mut found = Vec::new();
     files_in(release, &mut found).map_err(|_| "it cannot be read".to_string())?;
     let mut files = Vec::new();
     for path in found {
         let inside = path.strip_prefix(release).map_err(|_| "it cannot be read".to_string())?;
         let name = inside.iter().map(|part| part.to_str()).collect::<Option<Vec<_>>>().ok_or("it holds a name that is not UTF-8")?.join("/");
-        if name == ".verified.json" || name == ".in-use" {
-            continue;
-        }
         if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
             return Err(format!("{name} is not a regular file"));
         }
-        files.push((name, path));
+        if name != ".verified.json" && name != ".in-use" {
+            files.push((name, path));
+        }
     }
     Ok(files)
 }
@@ -309,8 +354,11 @@ pub(crate) fn remove(dir: &Path) -> std::io::Result<()> {
 /// changes. `false` when it is in use or cannot be removed.
 pub(crate) fn remove_version(dir: &Path) -> bool {
     let in_use = dir.join(".in-use");
+    if !real_dir(dir) {
+        return false;
+    }
     #[cfg(unix)]
-    let _held = match File::open(&in_use) {
+    let _held = match open_regular(&in_use, false) {
         Ok(file) => match file.try_lock() {
             Ok(()) => Some(file),
             Err(_) => return false,

@@ -14,7 +14,7 @@ use crate::*;
 
 /// The engine on the scripted Codex at the pin, with Codex 0.173.0 made
 /// active in its managed folder by another application.
-async fn promoted(name: &str) -> (Engine, tokio::sync::mpsc::UnboundedReceiver<Wire>, Wire, std::sync::Arc<super::fake::FakeCodex>) {
+pub(super) async fn promoted(name: &str) -> (Engine, tokio::sync::mpsc::UnboundedReceiver<Wire>, Wire, std::sync::Arc<super::fake::FakeCodex>) {
     let (engine, wires, wire, connector, project) = start_engine(name, None).await;
     install(&project.parent().unwrap().join("managed-harnesses"), Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
     // The next Codex's handshake is the test's to answer.
@@ -23,7 +23,7 @@ async fn promoted(name: &str) -> (Engine, tokio::sync::mpsc::UnboundedReceiver<W
 }
 
 /// The next Codex started, answering its handshake as `version`.
-async fn restarted(wires: &mut tokio::sync::mpsc::UnboundedReceiver<Wire>, version: &str) -> Wire {
+pub(super) async fn restarted(wires: &mut tokio::sync::mpsc::UnboundedReceiver<Wire>, version: &str) -> Wire {
     let mut wire = tokio::time::timeout(Duration::from_secs(10), wires.recv()).await.expect("Codex is started again").unwrap();
     let initialize = wire.next().await;
     assert_eq!(initialize["method"], "initialize");
@@ -31,7 +31,7 @@ async fn restarted(wires: &mut tokio::sync::mpsc::UnboundedReceiver<Wire>, versi
     wire
 }
 
-async fn running(engine: &Engine, version: &str) {
+pub(super) async fn running(engine: &Engine, version: &str) {
     let mut events = engine.subscribe();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while codex_state(&engine.snapshot()).running_version.as_deref() != Some(version) {
@@ -40,11 +40,11 @@ async fn running(engine: &Engine, version: &str) {
     }
 }
 
-fn busy(result: Result<()>) {
+pub(super) fn busy(result: Result<()>) {
     assert!(matches!(&result, Err(EngineError::Invalid { message }) if message.contains("working")), "{result:?}");
 }
 
-fn turn(method: &str, thread: &str, turn: &str) -> serde_json::Value {
+pub(super) fn turn(method: &str, thread: &str, turn: &str) -> serde_json::Value {
     json!({ "method": method, "params": { "threadId": thread, "turn": { "id": turn, "items": [], "status": if method == "turn/started" { "inProgress" } else { "completed" }, "error": null } } })
 }
 

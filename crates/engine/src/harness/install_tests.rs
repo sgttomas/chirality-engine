@@ -41,6 +41,70 @@ fn versions_are_read_from_what_each_harness_prints() {
     assert!(older("garbage", CODEX_MINIMUM), "a version that cannot be compared is not enough");
 }
 
+/// A version is three plain ASCII-decimal numbers: no sign, no leading zero,
+/// nothing empty. A folder named otherwise is never pruned.
+#[test]
+fn only_plain_decimal_versions_are_versions_and_pruned() {
+    for bad in ["1.+2.3", "+1.0.0", "-1.0.0", "1.02.3", "01.2.3", "1..3", "1.2", "1.2.3.4", "1.2.3 ", "\u{0661}.2.3"] {
+        assert_eq!(numbers(bad), None, "{bad}");
+    }
+    assert_eq!(numbers("0.171.0"), Some((0, 171, 0)));
+    assert_eq!(numbers("10.0.20"), Some((10, 0, 20)));
+    let dir = Scratch::new();
+    for name in ["1.+2.3", "+1.0.0", "1.02.3", "0.170.0"] {
+        std::fs::create_dir(dir.0.join(name)).unwrap();
+    }
+    super::super::folder::prune(&dir.0, &[]);
+    for kept in ["1.+2.3", "+1.0.0", "1.02.3"] {
+        assert!(dir.0.join(kept).is_dir(), "{kept} is not a version and is left alone");
+    }
+    assert!(!dir.0.join("0.170.0").exists(), "an unleased version is pruned");
+}
+
+/// A version folder and its control files must be real: a linked folder, a
+/// linked `.verified.json` or `.in-use`, or a FIFO `.in-use` is refused at
+/// once, never followed and never waited on.
+#[cfg(unix)]
+#[test]
+fn a_release_is_a_real_folder_with_regular_control_files() {
+    use super::super::folder::{lease, read_verified, release_files, remove_version};
+    let dir = Scratch::new();
+    let release = |name: &str| {
+        let version = dir.0.join(name);
+        std::fs::create_dir_all(version.join("bin")).unwrap();
+        std::fs::write(version.join("bin/codex"), name).unwrap();
+        version
+    };
+    let real = release("0.171.0");
+    std::fs::write(real.join(".in-use"), b"").unwrap();
+    managed::verified(&real, &["bin/codex"]);
+    assert!(read_verified(&real).is_ok() && lease(&real).is_some());
+    assert_eq!(release_files(&real).unwrap().len(), 1);
+
+    let linked = dir.0.join("0.172.0");
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+    assert!(read_verified(&linked).is_err() && lease(&linked).is_none() && release_files(&linked).is_err(), "a linked version folder");
+
+    let list = release("0.173.0");
+    std::fs::write(list.join(".in-use"), b"").unwrap();
+    std::os::unix::fs::symlink(real.join(".verified.json"), list.join(".verified.json")).unwrap();
+    assert!(read_verified(&list).is_err(), "a linked .verified.json");
+    assert!(release_files(&list).unwrap_err().contains(".verified.json"));
+
+    let leased = release("0.174.0");
+    std::os::unix::fs::symlink(real.join(".in-use"), leased.join(".in-use")).unwrap();
+    assert!(lease(&leased).is_none(), "a linked .in-use");
+    assert!(release_files(&leased).unwrap_err().contains(".in-use"));
+
+    let fifo = release("0.175.0");
+    assert!(std::process::Command::new("mkfifo").arg(fifo.join(".in-use")).status().unwrap().success());
+    let started = std::time::Instant::now();
+    assert!(lease(&fifo).is_none(), "a FIFO .in-use");
+    assert!(release_files(&fifo).unwrap_err().contains(".in-use"));
+    assert!(!remove_version(&fifo), "not pruned through it");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "nothing waited on the FIFO");
+}
+
 #[test]
 fn this_platform_is_a_supported_target_and_the_shared_folder_is_the_users() {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

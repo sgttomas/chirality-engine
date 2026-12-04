@@ -61,7 +61,7 @@ pub(crate) struct RpcClient {
     /// How many frames Codex sent of its own accord have been queued; and how
     /// many have been handled, with whether they no longer will be (closed).
     routed: Arc<std::sync::atomic::AtomicU64>,
-    handled: tokio::sync::watch::Sender<Handled>,
+    handled: Arc<tokio::sync::watch::Sender<Handled>>,
 }
 
 /// Frames handled, and whether the rest will never be.
@@ -79,7 +79,8 @@ impl RpcClient {
         let Connection { outgoing, mut incoming, stopper, ended } = connection;
         let pending: Arc<Mutex<HashMap<i64, Reply>>> = Arc::default();
         let routed: Arc<std::sync::atomic::AtomicU64> = Arc::default();
-        let client = Arc::new(RpcClient { out: Mutex::new(Some(outgoing)), next_id: AtomicI64::new(1), pending: pending.clone(), tap: tap.clone(), ended: ended.clone(), routed: routed.clone(), handled: tokio::sync::watch::channel(Handled::default()).0 });
+        let handled = Arc::new(tokio::sync::watch::channel(Handled::default()).0);
+        let client = Arc::new(RpcClient { out: Mutex::new(Some(outgoing)), next_id: AtomicI64::new(1), pending: pending.clone(), tap: tap.clone(), ended: ended.clone(), routed: routed.clone(), handled: handled.clone() });
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             while let Some(line) = incoming.recv().await {
@@ -90,6 +91,8 @@ impl RpcClient {
                 route(frame, &pending, &events_tx, &routed);
             }
             ended.mark();
+            // The connection ended: what it delivered may still be handled, but a wait for it is not left hanging.
+            handled.send_modify(|h| h.closed = true);
             if let Some(on_end) = on_end {
                 on_end();
             }
@@ -299,5 +302,27 @@ mod tests {
         assert!(client.drained().await);
         client.stop_handling();
         assert!(client.drained().await, "everything queued was handled before it stopped");
+    }
+
+    /// The connection's end alone (no close, no shutdown) ends a wait for a
+    /// frame still queued, even with nobody left to handle it.
+    #[tokio::test]
+    async fn drained_ends_when_the_connection_ends() {
+        let (client, events, _out, inbound) = pair();
+        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
+        while client.routed.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        drop(events);
+        let waiting = tokio::spawn({
+            let client = client.clone();
+            async move { client.drained().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "a frame is queued and not handled");
+        drop(inbound);
+        let drained = tokio::time::timeout(std::time::Duration::from_millis(500), waiting).await.expect("ends with the connection").unwrap();
+        assert!(!drained);
+        assert!(client.has_ended());
     }
 }

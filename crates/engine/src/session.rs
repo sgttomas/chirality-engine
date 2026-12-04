@@ -99,7 +99,7 @@ pub(crate) struct Inner {
     current: Mutex<Option<Arc<Session>>>,
     /// The Codex being started, before it answers `initialize`: shutdown ends it.
     opening: Mutex<Option<Arc<dyn Stopper>>>,
-    connected: Once<Result<()>>,
+    pub(crate) connected: Once<Result<()>>,
     shut: Once<()>,
     generation: AtomicU64,
     shutting_down: AtomicBool,
@@ -158,6 +158,7 @@ impl Inner {
         *inner.installs.promoted.lock().unwrap() = Some(Box::new(move |harness| {
             if let Some(inner) = weak.upgrade().filter(|_| harness == Harness::Codex) {
                 // A Codex installed now starts as at the engine's start; a running one moves once idle.
+                inner.revive_connection();
                 inner.checked(Harness::Codex);
                 tokio::spawn(async move { inner.notice_codex().await });
             }
@@ -237,6 +238,7 @@ impl Inner {
         if self.is_shut_down() {
             return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
         }
+        self.before_connect().await;
         if let Some(message) = self.codex_unusable() {
             return Err(EngineError::CodexUnavailable { message });
         }
@@ -256,12 +258,6 @@ impl Inner {
             Ok(())
         });
         started.await.unwrap_or_else(|| Err(EngineError::CodexUnavailable { message: "the engine's start ended".into() }))
-    }
-
-    /// Codex is no longer running after a move to another version failed to
-    /// start the replacement: the next [`Inner::connect`] starts it again.
-    pub(crate) fn forget_connection(&self) {
-        self.connected.reset();
     }
 
     pub fn session(&self) -> Result<Arc<Session>> {

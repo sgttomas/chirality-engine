@@ -46,25 +46,67 @@ impl Inner {
         let install = self.store.harness(Harness::Codex).install;
         if installed_version(&install) != Some(active.as_str()) {
             self.installs.refresh(Harness::Codex).await;
+            self.revive_connection();
         }
         if self.store.harness(Harness::Codex).pending_restart {
             self.restart_when_idle();
         }
     }
 
+    /// Before a connection is made: a restart that has stopped Codex is
+    /// waited for until its replacement runs or has failed; and while no Codex
+    /// runs after a start that ended, `active.json` is read again, so a
+    /// version another application made active meanwhile is the one started.
+    pub(crate) async fn before_connect(self: &Arc<Self>) {
+        if self.session().is_ok() {
+            return;
+        }
+        drop(self.restarting.lock().await);
+        if self.session().is_err() && self.connected.ended().is_some() {
+            let active = self.installs.active_version(Harness::Codex).await;
+            if active.as_deref() != installed_version(&self.store.harness(Harness::Codex).install) {
+                self.installs.refresh(Harness::Codex).await;
+                self.revive_connection();
+            }
+        }
+    }
+
+    /// Codex's active version changed: a start that failed, or one whose
+    /// Codex has since stopped for good (its runtime `Failed`, nothing
+    /// restarting it), no longer holds, and the next connection starts the
+    /// version active then. A start under way and a running Codex are left alone.
+    pub(crate) fn revive_connection(&self) {
+        if self.is_shut_down() {
+            return;
+        }
+        let gone = self.session().is_err() && matches!(self.store.harness(Harness::Codex).runtime, HarnessRuntime::Failed { .. });
+        self.connected.reset_if(|started| started.is_err() || gone);
+    }
+
+    /// No Codex runs after a move to another version stopped it and its
+    /// replacement did not start: the next [`Inner::connect`] starts it again.
+    pub(crate) fn forget_connection(&self) {
+        self.connected.reset();
+    }
+
     /// `apply_harness_update(Codex)`: restarts Codex on the active version
     /// now, or is `Invalid` while Codex works, stopping nothing (the restart
-    /// then follows once the work ends).
+    /// then follows once the work ends). The restart is the engine's own
+    /// task: a caller that stops waiting does not stop it halfway, and callers
+    /// at once take turns on it, the later finding nothing left pending.
     pub(crate) async fn apply_codex(self: &Arc<Self>) -> Result<()> {
-        match self.restart_codex().await {
-            Ok(()) => Ok(()),
-            Err(Refused::Busy) => {
+        let inner = self.clone();
+        let restarted = tokio::spawn(async move { inner.restart_codex().await }).await;
+        match restarted {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(Refused::Busy)) => {
                 if self.store.harness(Harness::Codex).pending_restart {
                     self.restart_when_idle();
                 }
                 Err(EngineError::Invalid { message: BUSY.into() })
             }
-            Err(Refused::Abandoned(error)) => Err(error),
+            Ok(Err(Refused::Abandoned(error))) => Err(error),
+            Err(_) => Err(EngineError::CodexUnavailable { message: "Codex could not be restarted".into() }),
         }
     }
 
@@ -76,14 +118,22 @@ impl Inner {
         let inner = self.clone();
         tokio::spawn(async move {
             let (mut changed, stop) = (inner.work.subscribe(), inner.installs.stop_signal());
+            let mut abandoned = false;
             loop {
                 if inner.is_shut_down() || !inner.store.harness(Harness::Codex).pending_restart {
                     break;
                 }
                 // Seen before the work is looked at, so a change from here on wakes the wait below.
                 changed.borrow_and_update();
-                if inner.work.quiet(&inner.store) && !matches!(inner.restart_codex().await, Err(Refused::Busy)) {
-                    break;
+                if inner.work.quiet(&inner.store) {
+                    match inner.restart_codex().await {
+                        Err(Refused::Busy) => {}
+                        Err(Refused::Abandoned(_)) => {
+                            abandoned = true;
+                            break;
+                        }
+                        Ok(()) => break,
+                    }
                 }
                 tokio::select! {
                     () = stopped(stop.clone()) => break,
@@ -91,8 +141,10 @@ impl Inner {
                 }
             }
             inner.restart_due.store(false, Ordering::SeqCst);
-            // A restart that became pending as this one ended is not missed.
-            if !inner.is_shut_down() && inner.store.harness(Harness::Codex).pending_restart && inner.session().is_ok() {
+            // A restart that became pending as this one ended is not missed. One
+            // abandoned waits for `active.json` to change (a promotion, a
+            // rollback, an update check, a turn's re-read) before it is tried again.
+            if !abandoned && !inner.is_shut_down() && inner.store.harness(Harness::Codex).pending_restart && inner.session().is_ok() {
                 inner.restart_when_idle();
             }
         });
@@ -129,20 +181,18 @@ impl Inner {
         if !self.retire(&session) {
             return Err(Refused::Abandoned(EngineError::CodexUnavailable { message: "Codex stopped".into() }));
         }
+        // Until its replacement runs, no start is held for a Codex that is gone,
+        // however this ends (a failed start, or this task's end).
+        let mut forget = Forget(Some(self));
         session.client.close();
         session.stopper.stop();
         let _ = tokio::time::timeout(REAP, session.stopper.reaped()).await;
         self.store.resolve(|p| p.generation == session.generation);
         self.tool_calls.close_session(session.generation);
         self.work.reset();
-        let incoming = match self.open().await {
-            Ok(incoming) => incoming,
-            Err(error) => {
-                // No Codex runs now: the next connection starts one, on whatever is active then.
-                self.forget_connection();
-                return Err(Refused::Abandoned(error));
-            }
-        };
+        // No Codex runs if this fails: the next connection starts one, on whatever is active then.
+        let incoming = self.open().await.map_err(Refused::Abandoned)?;
+        forget.0 = None;
         tokio::spawn(self.clone().run(incoming));
         drop(hold);
         // Its threads are listed again, as after any restart.
@@ -183,6 +233,17 @@ impl Inner {
             biased;
             () = stopped(self.installs.stop_signal()) => false,
             confirmed = tokio::time::timeout(CONFIRM, confirm) => confirmed.unwrap_or(false),
+        }
+    }
+}
+
+/// Forgets Codex's start when dropped, unless taken.
+struct Forget<'a>(Option<&'a Inner>);
+
+impl Drop for Forget<'_> {
+    fn drop(&mut self) {
+        if let Some(inner) = self.0 {
+            inner.forget_connection();
         }
     }
 }

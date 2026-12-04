@@ -55,8 +55,16 @@ pub(crate) struct Registered {
 impl Registered {
     /// Frees the harness for the next install.
     fn end(&mut self) {
+        self.finish(|| {});
+    }
+
+    /// Publishes the install's end (`publish`) and frees the harness, both
+    /// under the lock every registration takes: no next install is admitted
+    /// before the end is published, and once it is, the harness is free.
+    fn finish(&mut self, publish: impl FnOnce()) {
         if let Some(id) = self.id.take() {
             let mut ops = self.installs.ops.ops.lock().unwrap();
+            publish();
             if ops.get(&self.harness).is_some_and(|op| op.id == id) {
                 ops.remove(&self.harness);
             }
@@ -167,10 +175,11 @@ impl Installs {
         accept.await.unwrap_or_else(|_| Err(invalid("The install could not be started.")))
     }
 
+    /// The install's work. The harness stays taken until its result is
+    /// published, the new version's refresh included; [`Registered::finish`]
+    /// publishes it and frees the harness together.
     async fn run(self: &Arc<Self>, harness: Harness, updating: Option<String>, registered: &mut Registered, cancelled: watch::Receiver<bool>, accepted: oneshot::Sender<Result<()>>) {
         let halt = || halted(cancelled.clone(), self.stop_signal());
-        // The harness is free for the next install before its result is published.
-        let mut end = || registered.end();
         let read = async {
             let http = Http::new()?;
             let channels = self.channels.lock().unwrap().clone();
@@ -180,15 +189,14 @@ impl Installs {
         let (http, release) = tokio::select! {
             biased;
             () = halt() => {
-                end();
+                registered.end();
                 let _ = accepted.send(Err(invalid("The install was cancelled.")));
                 return;
             }
             read = read => match read {
                 Ok(read) => read,
                 Err(message) => {
-                    end();
-                    self.operation(harness, Some(HarnessOperation::Failed { message: message.clone() }));
+                    registered.finish(|| self.operation(harness, Some(HarnessOperation::Failed { message: message.clone() })));
                     let _ = accepted.send(Err(invalid(message)));
                     return;
                 }
@@ -198,7 +206,7 @@ impl Installs {
         if let Some(installed) = &updating
             && !older(installed, &release.version)
         {
-            end();
+            registered.end();
             let _ = accepted.send(Err(invalid(format!("{} {installed} is up to date.", harness.name()))));
             return;
         }
@@ -216,16 +224,15 @@ impl Installs {
         progress(0, release.size);
         let _ = accepted.send(Ok(()));
         let result = self.stage_and_promote(harness, &http, &release, &cancelled, Box::new(progress)).await;
-        end();
         match result {
             Ok(()) => {
                 // The new version is shown before the operation ends.
                 self.refresh(harness).await;
-                self.operation(harness, None);
+                registered.finish(|| self.operation(harness, None));
                 self.promoted(harness);
             }
-            Err(Stopped::Halted) => self.operation(harness, None),
-            Err(Stopped::Failed(message)) => self.operation(harness, Some(HarnessOperation::Failed { message })),
+            Err(Stopped::Halted) => registered.finish(|| self.operation(harness, None)),
+            Err(Stopped::Failed(message)) => registered.finish(|| self.operation(harness, Some(HarnessOperation::Failed { message }))),
         }
     }
 
