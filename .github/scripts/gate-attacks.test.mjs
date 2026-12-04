@@ -189,7 +189,7 @@ describe('trigger (REQ-004)', () => {
   for (const f of ['.github/workflows/checks.yml', '.github/scripts/thin-path.mjs', 'execution/PRODUCT_STRUCTURE.md', 'Cargo.toml', 'Cargo.lock', 'crates/engine/Cargo.toml', 'crates/tauri/Cargo.toml', 'packages/ui/package.json', 'packages/ui/package-lock.json']) {
     it(`runs on ${f}`, () => assert.ok(fileTrigger(f)));
   }
-  for (const f of ['README.md', 'SPEC.md', 'docs/harnesses.md', 'execution/PKG-01/DEL-01-03/ScopeOfWork.md', 'packages/ui/src/ui/theme.ts', 'crates/engine/src/marker.rs', 'crates/tauri/src/lib.rs', 'packages/ui/src/engine/commands.ts']) {
+  for (const f of ['README.md', 'docs/PRD.md', 'docs/harnesses.md', 'execution/PKG-01/DEL-01-03/ScopeOfWork.md', 'packages/ui/src/ui/theme.ts', 'crates/engine/src/marker.rs', 'crates/tauri/src/lib.rs', 'packages/ui/src/engine/commands.ts']) {
     it(`skips ${f}`, () => assert.equal(fileTrigger(f), null));
   }
 

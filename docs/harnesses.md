@@ -146,7 +146,7 @@ profile and the same app state directory after relaunch.
 
 ## Managed harnesses (v0.4.0)
 
-Designed with the owner (2026-12-03). `SPEC.md` gives the requirements;
+Designed with the owner (2026-12-03). [PRD.md](PRD.md) gives the requirements;
 this is the design. A breaking change, with no deprecated forms kept.
 
 Built: the configuration and constructors, the snapshot and `Event::Harness`,
@@ -775,7 +775,7 @@ staging folder.
 
 | Harness | Reference | Minimum |
 | --- | --- | --- |
-| Codex | `0.171.0`, the pin in `SPEC.md`; protocol types generated here | `0.171.0` |
+| Codex | `0.171.0` (`rust-v0.171.0`; macOS package `codex-package-aarch64-apple-darwin.tar.gz`, sha256 `58c88032ec446e72922d911d8f03773102da20c16a6059cf21f6744bce57f210`), the pin; protocol types generated here | `0.171.0` |
 | Antigravity | Exercised at `1.5.22`; recorded at qualification | Recorded at qualification |
 | Claude Code | Recorded at qualification | Recorded at qualification |
 

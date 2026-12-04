@@ -1,6 +1,6 @@
 # Embedding under containment
 
-Part of the engine's design (`SPEC.md`). Designed 2026-11-22 for SWBPIPE,
+Part of the engine's design ([PRD.md](PRD.md)). Designed 2026-11-22 for SWBPIPE,
 revised after five rounds of review. Step 1 (the core), step 2 (calls,
 `calls.rs`) and step 3 (the shared containment and terminal-cause interface,
 at the end, for v0.4.0) are built. The types below are step 3's; where step 3

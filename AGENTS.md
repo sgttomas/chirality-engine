@@ -1,17 +1,17 @@
 # Working in chirality-engine
 
-Read `SPEC.md` first. It says what the engine and the parts applications build
-on are for, what they must do, and what they must not become. When the spec and
-the code disagree, either the code is wrong or the spec needs changing: say
-which.
+Read `docs/PRD.md` first. It says what the engine and the parts applications
+build on are for, what they must do, and what they must not become. When the
+PRD and the code disagree, either the code is wrong or the PRD needs changing:
+say which.
 
 ## How to work
 
 - Roles and shared workflows come from the Chirality Library
   (`sgttomas/chirality-library`). The selected revision is `main` at commit
-  `528191bd96dc9ad391357e3e07c79c6b0c342e30`, chosen for the methodology pilot
+  `b5304652a084a574d69338180e8d8aaefe6e823c`, chosen for the methodology pilot
   ahead of the next edition; changing it is a deliberate change.
-- Learn from the references in `SPEC.md` before designing a part. T3 Code is
+- Learn from the references in `docs/PRD.md` before designing a part. T3 Code is
   the pattern; v4 is mostly what not to do.
 - Keep modules small and single-purpose (about 600 lines at most). Types at
   every boundary; nothing crosses between engine and interface as hand-built
