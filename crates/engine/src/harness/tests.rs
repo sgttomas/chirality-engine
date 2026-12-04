@@ -341,7 +341,7 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
     }
     assert!(hub.options(&project.id, Harness::ClaudeCode, Some(&ids[0]), None).await.is_err());
     assert!(hub.read(&ids[0]).await.unwrap_err().to_string().contains("Antigravity is not installed"));
-    assert!(hub.read(&ids[1]).await.unwrap_err().to_string().contains("Claude Code is not installed"), "the named executable is missing");
+    assert!(hub.read(&ids[1]).await.unwrap_err().to_string().contains("no-claude cannot be used"), "the named executable is missing");
     assert_eq!(store.snapshot().threads.len(), 2);
 }
 

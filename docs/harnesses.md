@@ -202,7 +202,9 @@ start and when it is launched, and refuses to install, update or roll it
 back. Each launch opens the executable once and launches that same anchor:
 when its digest differs from the one last probed, its version is probed again
 on that anchor, and the minimum enforced, before anything runs. A launch that
-finds a harness unusable publishes its `install` as it found it. A probe that fails (missing, not a regular file, unreadable, or no
+finds a harness unusable publishes its `install` as it found it. A call that
+would open an Antigravity or Claude Code session the snapshot shows unusable
+checks it again first, so an executable put right is used without a restart. A probe that fails (missing, not a regular file, unreadable, or no
 version) is `InstallState::Failed`; a version below the minimum is
 `Incompatible`. Tests set it from `CHIRALITY_TEST_CODEX`,
 `CHIRALITY_TEST_AGY` and `CHIRALITY_TEST_CLAUDE`.

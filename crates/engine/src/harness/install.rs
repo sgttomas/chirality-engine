@@ -237,6 +237,13 @@ impl Installs {
         self.check(harness).await.0
     }
 
+    /// [`Installs::check`]'s state, published.
+    pub async fn refresh(self: &Arc<Self>, harness: Harness) -> InstallState {
+        let state = self.inspect(harness).await;
+        self.publish(harness, state.clone());
+        state
+    }
+
     /// The executable to launch now, validated as [`Installs::check`] does; the
     /// state found is published, so a launch refused is in the snapshot too.
     pub async fn launch(self: &Arc<Self>, harness: Harness) -> std::result::Result<Launchable, String> {

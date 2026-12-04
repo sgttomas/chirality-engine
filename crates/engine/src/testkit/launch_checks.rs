@@ -163,3 +163,19 @@ async fn a_native_harness_that_cannot_be_used_says_why() {
     assert_eq!(error, EngineError::Invalid { message: "Claude Code is not installed.".into() });
     engine.shutdown().await;
 }
+
+/// A native harness refused at startup is used once its executable is put
+/// right, without restarting the engine.
+#[tokio::test]
+async fn a_native_harness_put_right_after_startup_is_used() {
+    let root = Root::new("native-fixed");
+    let project = root.with_project();
+    let agy = root.0.join("agy");
+    let engine = Engine::new(root.config(harnesses(&root.0, None, Some(agy.clone()), None))).unwrap();
+    assert!(matches!(install(&engine, Harness::Antigravity), InstallState::Failed { .. }));
+    script(&agy, "test \"$1\" = --version && { echo 1.5.22; exit 0; }\nexit 1");
+    let error = engine.harness_options(&project.id, Harness::Antigravity, None, None).await.unwrap_err();
+    assert!(!error.to_string().contains("cannot be used"), "checked again: {error}");
+    assert!(matches!(install(&engine, Harness::Antigravity), InstallState::Ready { .. }));
+    engine.shutdown().await;
+}

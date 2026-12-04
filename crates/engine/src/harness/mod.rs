@@ -224,10 +224,12 @@ impl Harnesses {
         }
         if entry.is_none() {
             self.installs.checked(key.harness).await;
-            if let Some(message) = install::unusable(key.harness, &self.store.harness(key.harness).install)
-                && key.harness != Harness::Codex
-            {
-                return Err(invalid(sentence(message)));
+            if key.harness != Harness::Codex && install::unusable(key.harness, &self.store.harness(key.harness).install).is_some() {
+                // Checked again, so an executable put right since is used.
+                let install = self.installs.refresh(key.harness).await;
+                if let Some(message) = install::unusable(key.harness, &install) {
+                    return Err(invalid(sentence(message)));
+                }
             }
             let starting = self.runtimes.starting(key.harness);
             match self.open(slot, key).await {
