@@ -1,0 +1,525 @@
+// Self-tests of DEL-01-02's gate scripts:
+//   node --test .github/scripts/gate-del0102.test.mjs
+// Routes on scratch commits, warrants, changed product lines and their
+// coverage, clippy's changed lines, the thin path's verdict, and the disarm
+// script against a stand-in GitHub GraphQL server.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { after, before, describe, test } from 'node:test';
+import { REPO, SCRIPTS, cleanup, commit, makeBaseRepo, read, runScript, sh, write } from './gate-test-repo.mjs';
+import { classify, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } from './gate-route.mjs';
+import { cfgTestItems, changedProductLines, productKind } from './changed-lines.mjs';
+import { assess, parseLcov } from './changed-coverage.mjs';
+import { checkWarrants, jobSteps, parseWarrant } from './warrant-check.mjs';
+import { diagnostics, judge } from './clippy-changed.mjs';
+import { rustArgs, rustVerdict } from './thin-path.mjs';
+import { META, restore, stamp } from './cache-mtimes.mjs';
+import { disarmAll, client } from './disarm-armed-prs.mjs';
+import { parseStructure } from './product-structure.mjs';
+
+const CRATES = ['chirality-engine-embedded', 'chirality-engine', 'chirality-engine-tauri'];
+let repo;
+let baseSha;
+
+before(() => {
+  repo = makeBaseRepo();
+  baseSha = sh(repo, ['rev-parse', 'HEAD']).trim();
+});
+after(cleanup);
+
+// A commit on `from` (the base) that changes `files` (path -> text appended, or a function of the old text).
+function change(files, from = baseSha) {
+  sh(repo, ['checkout', '-q', '--detach', from]);
+  for (const [file, edit] of Object.entries(files)) {
+    const old = fs.existsSync(path.join(repo, file)) ? read(repo, file) : '';
+    write(repo, file, typeof edit === 'function' ? edit(old) : old + edit);
+  }
+  return commit(repo, `change ${Object.keys(files).join(' ')}`);
+}
+
+describe('REQ-002 routes', () => {
+  test('doc files', () => {
+    for (const f of ['README.md', 'LICENSE', 'docs/embedding.md', 'docs/a/b.md', 'execution/PKG-01/DEL-01-02/ScopeOfWork.md', 'execution/PKG-01/DEL-01-02/deliverable.yaml']) {
+      assert.ok(isDocFile(f), f);
+    }
+    for (const f of ['docs/x.png', 'execution/PRODUCT_STRUCTURE.md', 'execution/notes.md', 'Cargo.toml', 'crates/engine/README.md']) {
+      assert.ok(!isDocFile(f), f);
+    }
+  });
+
+  test('each list of files takes one route', () => {
+    const cases = [
+      [['README.md', 'docs/harnesses.md'], 'doc'],
+      [['execution/PKG-01/DEL-01-03/ScopeOfWork.md'], 'doc'],
+      [['execution/PRODUCT_STRUCTURE.md', 'AGENTS.md'], 'structure'],
+      [['packages/ui/src/ui/Composer.tsx', 'packages/ui/src/state/reduce.test.ts', 'README.md'], 'interface'],
+      [['packages/ui/src/engine/bindings/Event.ts'], 'engine'],
+      [['packages/ui/src/engine/types.ts'], 'engine'],
+      [['packages/ui/scripts/bindings-index.mjs'], 'engine'],
+      [['packages/ui/package.json'], 'engine'],
+      [['packages/ui/package-lock.json'], 'engine'],
+      [['packages/ui/src/engine/commands.ts'], 'engine'],
+      [['packages/ui/src/testing/engine-data/text_turn.json'], 'engine'],
+      [['execution/PRODUCT_STRUCTURE.md', 'packages/ui/src/ui/Composer.tsx'], 'engine'],
+      [['crates/embedded/src/lib.rs'], 'engine'],
+      [['.github/workflows/checks.yml'], 'engine'],
+      [['Cargo.lock'], 'engine'],
+      [[], 'engine'],
+    ];
+    for (const [files, route] of cases) assert.equal(routeOf(files).route, route, files.join(', '));
+  });
+
+  test('REQ-003 the Rust packages follow the Cargo build graph', () => {
+    const ws = workspaceAt((f) => (fs.existsSync(path.join(REPO, f)) ? read(REPO, f) : null));
+    assert.deepEqual(ws.map((c) => [c.name, c.deps]), [[CRATES[0], []], [CRATES[1], [CRATES[0]]], [CRATES[2], [CRATES[1]]]]);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/embedded/src/budget.rs']), CRATES);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/engine/src/marker.rs']), CRATES.slice(1));
+    assert.deepEqual(rustPackagesFor(ws, ['crates/tauri/src/lib.rs']), CRATES.slice(2));
+    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/commands.ts']), CRATES.slice(2));
+    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/bindings/Event.ts']), CRATES.slice(1));
+    for (const f of ['Cargo.toml', 'Cargo.lock', '.github/workflows/checks.yml', 'packages/ui/package.json']) assert.deepEqual(rustPackagesFor(ws, [f]), CRATES, f);
+  });
+
+  // VER-002: the steps on commits built to touch one kind of file.
+  test('VER-002 scratch commits run their route\'s steps and no other', () => {
+    const at = (files) => classify({ root: repo, base: baseSha, head: change(files) });
+    const doc = at({ 'README.md': '\nmore\n', 'docs/harnesses.md': '\nmore\n' });
+    const pkg = at({ 'execution/PKG-01/DEL-01-02/ScopeOfWork.md': '\n' });
+    const structure = at({ 'execution/PRODUCT_STRUCTURE.md': '\n' });
+    const ui = at({ 'packages/ui/src/ui/theme.ts': '\nexport const thinPathProbe = 1;\n' });
+    const index = at({ 'packages/ui/scripts/bindings-index.mjs': '\n' });
+    const manifest = at({ 'packages/ui/package.json': (t) => t.replace('"private": true', '"private": true ') });
+    const embedded = at({ 'crates/embedded/src/budget.rs': '\n' });
+    const engine = at({ 'crates/engine/src/marker.rs': '\n' });
+    const tauri = at({ 'crates/tauri/src/lib.rs': '\n' });
+    for (const r of [doc, pkg, structure]) {
+      assert.deepEqual(stepsOf(r), ['safety scan', 'boundary check', 'router report', 'warrant check'], r.route);
+    }
+    assert.deepEqual([doc.route, pkg.route, structure.route], ['doc', 'doc', 'structure']);
+    assert.equal(ui.route, 'interface');
+    const uiSteps = stepsOf(ui).join('; ');
+    assert.match(uiSteps, /ui typecheck; ui tests with changed-line coverage; consumer check/);
+    assert.match(uiSteps, /thin path \(mod05\)/);
+    assert.doesNotMatch(uiSteps, /clippy|rust|mutation|bindings/);
+    for (const r of [index, manifest]) {
+      assert.equal(r.route, 'engine');
+      assert.equal(r.bindings, true);
+    }
+    assert.deepEqual([embedded.rustPackages, engine.rustPackages, tauri.rustPackages], [CRATES, CRATES.slice(1), CRATES.slice(2)]);
+    assert.deepEqual([embedded.bindings, engine.bindings, tauri.bindings], [true, true, false]);
+    for (const r of [embedded, engine, tauri]) {
+      assert.equal(r.thinPath, 'all');
+      assert.match(stepsOf(r).join('; '), /ui tests with changed-line coverage; consumer check; clippy; rust tests/);
+    }
+  });
+
+  test('without a usable pair the route is engine, with every crate', () => {
+    for (const pair of [{ base: '', head: 'HEAD' }, { base: 'no-such-rev', head: 'HEAD' }, { base: baseSha, head: baseSha }]) {
+      const r = classify({ root: repo, ...pair });
+      assert.equal(r.route, 'engine', JSON.stringify(pair));
+      assert.deepEqual(r.rustPackages, CRATES);
+      assert.equal(r.bindings, true);
+      assert.equal(r.base === null, pair.base !== baseSha, 'only a readable pair is passed on to the steps that diff it');
+    }
+  });
+
+  test('the CLI writes GitHub step outputs', () => {
+    const head = change({ 'packages/ui/src/ui/theme.ts': '\n' });
+    const out = path.join(os.tmpdir(), `gate-route-${process.pid}.txt`);
+    const r = runScript('gate-route.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--github-output', out]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(fs.readFileSync(out, 'utf8'), /^route=interface\nrust=false\nrust_packages=\nui=true\nbindings=false\nthin_path=mod05\ngate_scripts=false\nbase=[0-9a-f]{40}\nhead=[0-9a-f]{40}\n$/);
+    fs.rmSync(out);
+  });
+});
+
+describe('REQ-001 warrants', () => {
+  const copy = (edit) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warrants-'));
+    for (const f of ['.github/workflows/checks.yml', 'execution/PRODUCT_STRUCTURE.md', 'execution/PKG-01/DEL-01-01/ScopeOfWork.md', 'execution/PKG-01/DEL-01-02/ScopeOfWork.md']) {
+      write(dir, f, read(REPO, f));
+    }
+    if (edit) write(dir, '.github/workflows/checks.yml', edit(read(dir, '.github/workflows/checks.yml')));
+    const result = checkWarrants({ root: dir });
+    fs.rmSync(dir, { recursive: true, force: true });
+    return result;
+  };
+
+  test('every step of harness has a warrant that resolves', () => {
+    const result = checkWarrants({ root: REPO });
+    assert.deepEqual(result.problems, []);
+    assert.ok(result.steps.length >= 15);
+  });
+
+  test('a step without a warrant, or naming what does not exist, fails', () => {
+    const cases = [
+      [(t) => t.replace(/\n {6}# Warrant: [^\n]*\n( {6}- name: Boundary check)/, '\n$1'), /"Boundary check": no purpose warrant/],
+      [(t) => t.replace('# Warrant: DEL-01-02 AC-001 —', '# Warrant: DEL-01-02 AC-099 —'), /DEL-01-02: AC-099 not in execution\/PKG-01\/DEL-01-02\/ScopeOfWork\.md/],
+      [(t) => t.replace('# Warrant: DEL-01-02 AC-008; IF-03 —', '# Warrant: DEL-01-02 AC-008; IF-42 —'), /IF-42: not in the Interface Register/],
+      [(t) => t.replace('structure: One home —', 'structure: Two homes —'), /structure: "Two homes" is not a rule/],
+      [(t) => t.replace('# Warrant: DEL-01-02 AC-001 —', '# Warrant: defect: .github/scripts/no-such.test.mjs —'), /defect: \.github\/scripts\/no-such\.test\.mjs does not exist/],
+      [(t) => t.replace('# Warrant: DEL-01-02 AC-001 —', '# Warrant: because —'), /"because" is not a reference/],
+      [(t) => t.replace('      - name: Warrant check\n', '      # Warrant: DEL-03-01 AC-001 — nothing.\n      - name: Extra\n        run: "true"\n\n      - name: Warrant check\n'), /"Extra": DEL-03-01: execution\/PKG-03\/DEL-03-01\/ScopeOfWork\.md does not exist/],
+    ];
+    for (const [edit, problem] of cases) {
+      const result = copy(edit);
+      assert.equal(result.ok, false, String(problem));
+      assert.ok(result.problems.some((p) => problem.test(p)), `${problem}\n${result.problems.join('\n')}`);
+    }
+  });
+
+  test('a step that cannot fail the job needs none', () => {
+    const steps = jobSteps('jobs:\n  harness:\n    steps:\n      - name: Soft\n        continue-on-error: true\n        run: "false"\n', 'harness');
+    assert.deepEqual(steps.map((s) => [s.name, s.canFail]), [['Soft', false]]);
+    assert.deepEqual(parseWarrant('# Warrant: DEL-01-02 AC-004 AC-005; IF-03 — what').refs.map((r) => r.kind), ['criterion', 'interface']);
+  });
+});
+
+describe('REQ-004 changed product lines and their coverage', () => {
+  const { structure } = parseStructure(read(REPO, 'execution/PRODUCT_STRUCTURE.md'));
+
+  test('test code and declarations are never product lines', () => {
+    const kinds = {
+      'crates/engine/src/marker.rs': 'rust',
+      'crates/embedded/src/bounds_tests.rs': null,
+      'crates/tauri/src/tests.rs': null,
+      'crates/engine/src/testkit/stub.rs': null,
+      'crates/tauri/tests/headless.rs': null,
+      'packages/ui/src/state/reduce.ts': 'ui',
+      'packages/ui/src/state/reduce.test.ts': null,
+      'packages/ui/src/engine/bindings/Event.ts': null,
+      'packages/ui/src/engine/types.ts': null,
+      'packages/ui/src/ui/styles/page.css': null,
+    };
+    for (const [file, kind] of Object.entries(kinds)) assert.equal(productKind(structure, file), kind, file);
+    assert.equal(productKind(structure, 'crates/engine/src/a.rs', (f) => f === 'crates/engine/src/a.rs'), null, 'a cfg(test) module file');
+  });
+
+  test('#[cfg(test)] items are found by their lines and module files', () => {
+    const src = 'fn a() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn b() { let s = "}"; }\n}\n#[cfg(test)]\n#[path = "x_tests.rs"]\nmod x;\nfn c() {}\n';
+    assert.deepEqual(cfgTestItems(src), { ranges: [[2, 6]], modules: [{ name: 'x', path: 'x_tests.rs' }] });
+  });
+
+  test('LCOV is read per repository file, and an unexecuted changed line is named', () => {
+    const lcov = `SF:${path.join(REPO, 'crates/engine/src/marker.rs')}\nDA:3,1\nDA:4,0\nend_of_record\nSF:src/state/reduce.ts\nDA:9,0\nend_of_record\n`;
+    const rust = parseLcov(lcov, REPO, REPO);
+    assert.deepEqual([...rust.get('crates/engine/src/marker.rs')], [[3, 1], [4, 0]]);
+    assert.ok(parseLcov(lcov, path.join(REPO, 'packages/ui'), REPO).has('packages/ui/src/state/reduce.ts'));
+    const out = assess([{ path: 'crates/engine/src/marker.rs', kind: 'rust', lines: [2, 3, 4] }], rust);
+    assert.deepEqual(out[0].uncovered, [4]);
+    assert.equal(out[0].executable, 2);
+  });
+
+  // VER-003 on scratch commits, with coverage as the tools report it.
+  test('VER-003 an uncovered line fails naming it; a generated declaration only is not reported', () => {
+    const lcovFile = path.join(repo, '..', `cov-${process.pid}.lcov`);
+    const run = (head, args) => runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, ...args]);
+
+    const rustHead = change({ 'crates/engine/src/marker.rs': '\npub(crate) fn probe(x: u32) -> u32 {\n    x + 1\n}\n' });
+    const added = changedProductLines({ root: repo, base: baseSha, head: rustHead }).files[0];
+    const body = added.lines.find((n) => read(repo, 'crates/engine/src/marker.rs').split('\n')[n - 1].trim() === 'x + 1');
+    fs.writeFileSync(lcovFile, `SF:${path.join(repo, 'crates/engine/src/marker.rs')}\nDA:${body - 1},0\nDA:${body},0\nend_of_record\n`);
+    let r = run(rustHead, ['--scope', 'rust', '--lcov-rust', lcovFile]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, new RegExp(`^uncovered: crates/engine/src/marker\\.rs:${body}$`, 'm'));
+
+    const uiHead = change({ 'packages/ui/src/ui/theme.ts': '\nexport function thinProbe(n: number) {\n  return n * 2;\n}\n' });
+    const line = read(repo, 'packages/ui/src/ui/theme.ts').split('\n').indexOf('  return n * 2;') + 1;
+    fs.writeFileSync(lcovFile, `SF:src/ui/theme.ts\nDA:${line},0\nend_of_record\n`);
+    r = run(uiHead, ['--scope', 'ui', '--lcov-ui', lcovFile]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, new RegExp(`^uncovered: packages/ui/src/ui/theme\\.ts:${line}$`, 'm'));
+
+    const typeHead = change({ 'packages/ui/src/engine/bindings/Access.ts': '\nexport type Probe = "probe";\n', 'packages/ui/src/engine/types.ts': '\n' });
+    fs.writeFileSync(lcovFile, 'SF:src/engine/bindings/Access.ts\nDA:1,0\nDA:2,0\nDA:3,0\nDA:4,0\nDA:5,0\nend_of_record\n');
+    r = run(typeHead, ['--scope', 'all', '--lcov-ui', lcovFile, '--lcov-rust', lcovFile]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /no changed product lines/);
+    fs.rmSync(lcovFile);
+  });
+});
+
+describe('REQ-005 diff-scoped mutation needs a Rust product change', () => {
+  test('a change with no Rust product line runs no mutant', () => {
+    const head = change({ 'crates/engine/src/marker_tests.rs': '\n', 'docs/embedding.md': '\n' });
+    const r = runScript('diff-mutants.mjs', ['--base', baseSha, '--head', head, '--root', repo]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'diff-mutants: no changed Rust product lines\n');
+  });
+
+  test('the head must be the checked-out commit', () => {
+    const head = change({ 'crates/engine/src/marker.rs': '\n' });
+    sh(repo, ['checkout', '-q', '--detach', baseSha]);
+    const r = runScript('diff-mutants.mjs', ['--base', baseSha, '--head', head, '--root', repo]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /is not the checked-out commit/);
+  });
+});
+
+describe('REQ-002 clippy fails only on what the change adds', () => {
+  test('a warning on a changed line or any error fails; a standing warning does not', () => {
+    const msg = (level, file, line, rendered) => JSON.stringify({ reason: 'compiler-message', message: { level, message: rendered, rendered, code: { code: 'clippy::x' }, spans: [{ file_name: file, line_start: line, line_end: line, is_primary: true }] } });
+    const out = [msg('warning', 'crates/a.rs', 3, 'w1'), msg('warning', 'crates/a.rs', 9, 'w2'), msg('warning', 'crates/a.rs', 9, 'w2'), msg('error', 'crates/b.rs', 1, 'e1'), '{"reason":"build-finished"}'].join('\n');
+    const found = diagnostics(out);
+    assert.equal(found.length, 3);
+    const verdict = judge(found, new Map([['crates/a.rs', new Set([9])]]));
+    assert.deepEqual(verdict.failing.map((d) => d.message), ['w2', 'e1']);
+    assert.deepEqual(verdict.standing.map((d) => d.message), ['w1']);
+    assert.equal(judge(found.slice(0, 1), new Map()).ok, true);
+  });
+});
+
+describe('REQ-006 the thin path names the broken stage', () => {
+  test('stages pass in order; the first without its line is the broken one', () => {
+    const ok = 'thin-path: mod02-engine ok\nthin-path: mod04-tauri ok\n';
+    assert.deepEqual(rustVerdict(ok, true), { stages: { 'mod02-engine': 'pass', 'mod04-tauri': 'pass' }, failed: null, detail: null });
+    assert.equal(rustVerdict('error[E0308]: mismatched types', false).failed, 'mod02-engine');
+    const r = rustVerdict('thin-path: mod02-engine ok\npanicked: mod04-tauri: every event forwarded', false);
+    assert.deepEqual([r.failed, r.stages['mod02-engine']], ['mod04-tauri', 'pass']);
+    assert.equal(rustVerdict(ok, false).failed, 'mod04-tauri', 'no data written');
+  });
+
+  test('the interface stage alone passes on the committed engine data', { skip: !fs.existsSync(path.join(REPO, 'packages/ui/node_modules/.bin/vitest')) && 'packages/ui is not installed' }, () => {
+    const out = path.join(os.tmpdir(), `thin-path-${process.pid}.json`);
+    const r = runScript('thin-path.mjs', ['--stage', 'mod05', '--output', out]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const result = JSON.parse(fs.readFileSync(out, 'utf8'));
+    assert.deepEqual(result, { commit: sh(REPO, ['rev-parse', 'HEAD']).trim(), mode: 'mod05', stages: { 'mod05-ui': 'pass' }, failed: null });
+    fs.rmSync(out);
+  });
+});
+
+// A stand-in `cargo` on PATH: logs its arguments, prints `out`, exits `status`.
+function stubCargo({ out = '', status = 0 } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-cargo-'));
+  write(dir, 'out.txt', out);
+  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\nfs.appendFileSync(${JSON.stringify(path.join(dir, 'log.txt'))}, JSON.stringify(process.argv.slice(2)) + '\\n');\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(path.join(dir, 'out.txt'))}, 'utf8'));\nprocess.exit(${status});\n`);
+  fs.chmodSync(path.join(dir, 'cargo'), 0o755);
+  const calls = () => (fs.existsSync(path.join(dir, 'log.txt')) ? read(dir, 'log.txt').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, calls, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+const compilerMessage = (level, spans, text) => JSON.stringify({ reason: 'compiler-message', message: { level, message: text, rendered: text, code: { code: 'clippy::x' }, spans } });
+const span = (file, line, primary, expansion = null) => ({ file_name: file, line_start: line, line_end: line, is_primary: primary, expansion });
+
+describe('Round 1 defects', () => {
+  // AC-004 AC-005: a file a production target compiles is product code, whatever test code also includes it.
+  const checkedByBoth = (head, file) => {
+    const changed = changedProductLines({ root: repo, base: baseSha, head, kinds: ['rust'] }).files.find((f) => f.path === file);
+    assert.ok(changed, `${file} has changed product lines`);
+    const lcov = path.join(os.tmpdir(), `defect-${process.pid}.lcov`);
+    fs.writeFileSync(lcov, `SF:${path.join(repo, file)}\n${changed.lines.map((n) => `DA:${n},0`).join('\n')}\nend_of_record\n`);
+    const cov = runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--scope', 'rust', '--lcov-rust', lcov]);
+    fs.rmSync(lcov);
+    assert.equal(cov.status, 1, cov.stdout + cov.stderr);
+    assert.match(cov.stdout, new RegExp(`^uncovered: ${file.replace(/[.]/g, '\\.')}:${changed.lines[0]}$`, 'm'));
+    const cargo = stubCargo();
+    const mut = runScript('diff-mutants.mjs', ['--base', baseSha, '--head', head, '--root', repo], REPO, cargo.env);
+    const calls = cargo.calls();
+    cargo.done();
+    assert.equal(mut.status, 0, mut.stderr);
+    assert.match(mut.stdout, new RegExp(`^diff-mutants: .*${file.replace(/[.]/g, '\\.')} \\(`, 'm'));
+    assert.equal(calls[0]?.[0], 'mutants');
+  };
+  const probe = '\npub(crate) fn defect_probe(x: u32) -> u32 {\n    x + 1\n}\n';
+
+  test('defect: a shipped module also declared #[cfg(test)] #[path] in lib.rs is still checked', () => {
+    const head = change({ 'crates/engine/src/lib.rs': (t) => t.replace('mod marker;\n', 'mod marker;\n#[cfg(test)]\n#[path = "marker.rs"]\nmod _hide_marker;\n'), 'crates/engine/src/marker.rs': probe });
+    checkedByBoth(head, 'crates/engine/src/marker.rs');
+  });
+
+  test('defect: a shipped module an integration test includes under #[cfg(test)] #[path] is still checked', () => {
+    const head = change({ 'crates/engine/tests/hide.rs': '#[cfg(test)]\n#[path = "../src/marker.rs"]\nmod marker;\n', 'crates/engine/src/marker.rs': probe });
+    checkedByBoth(head, 'crates/engine/src/marker.rs');
+  });
+
+  test('defect: a ; inside [] does not end a #[cfg(test)] item before its body', () => {
+    const src = '#[cfg(test)]\nfn helper(x: [u8; 4]) -> u8 {\n    x[0]\n}\nfn shipped() {}\n';
+    assert.deepEqual(cfgTestItems(src), { ranges: [[1, 4]], modules: [] });
+  });
+
+  test('defect: a crate named by workspace = true from [workspace.dependencies] reaches its dependents', () => {
+    const moved = change({
+      'Cargo.toml': (t) => t.replace('[workspace.dependencies]\n', '[workspace.dependencies]\nchirality-engine-embedded = { path = "crates/embedded/" }\n'),
+      'crates/engine/Cargo.toml': (t) => t.replace('chirality-engine-embedded = { path = "../embedded" }', 'chirality-engine-embedded = { workspace = true }'),
+    });
+    const r = classify({ root: repo, base: moved, head: change({ 'crates/embedded/src/budget.rs': '\n' }, moved) });
+    assert.deepEqual([r.rustPackages, r.bindings], [CRATES, true]);
+    const tables = { 'Cargo.toml': '[workspace]\nmembers = ["crates/a/", "crates/b"]\n\n[workspace.dependencies.a] # shared\npath = "crates/a/"\n', 'crates/a/Cargo.toml': '[package]\nname = "a"\n', 'crates/b/Cargo.toml': '[package]\nname = "b"\n\n[dependencies]\na.workspace = true\n' };
+    assert.deepEqual(workspaceAt((f) => tables[f] ?? null).map((c) => [c.name, c.deps]), [['a', []], ['b', ['a']]]);
+  });
+
+  test('defect: a manifest-only change still runs clippy, and an error fails', () => {
+    const head = change({ 'crates/engine/Cargo.toml': '\n[lints.clippy]\nlarge_enum_variant = "deny"\n' });
+    const run = (out, status) => {
+      const cargo = stubCargo({ out, status });
+      const r = runScript('clippy-changed.mjs', ['--base', baseSha, '--head', head, '--root', repo], REPO, cargo.env);
+      const calls = cargo.calls();
+      cargo.done();
+      return { ...r, calls };
+    };
+    let r = run(`${compilerMessage('error', [span('crates/engine/src/events.rs', 10, true)], 'large size difference between variants')}\n`, 101);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.deepEqual(r.calls, [['clippy', '--workspace', '--all-targets', '--locked', '--message-format=json']]);
+    assert.match(r.stdout, /^error: crates\/engine\/src\/events\.rs:10: clippy::x large size difference between variants$/m);
+    r = run('', 101);
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /cargo clippy exited 101/);
+    assert.equal(run('', 0).status, 0);
+  });
+
+  test('defect: a warning any of whose spans lies on a changed line fails', () => {
+    const lines = new Map([['crates/a.rs', new Set([9])]]);
+    const expanded = diagnostics(compilerMessage('warning', [span('crates/a.rs', 3, true, { span: span('crates/a.rs', 9, false) })], 'in a macro'));
+    const secondary = diagnostics(compilerMessage('warning', [span('crates/a.rs', 3, true), span('crates/a.rs', 9, false)], 'two spans'));
+    const elsewhere = diagnostics(compilerMessage('warning', [span('crates/a.rs', 3, true), span('crates/b.rs', 9, false)], 'not here'));
+    assert.deepEqual(judge([...expanded, ...secondary, ...elsewhere], lines).failing.map((d) => d.message), ['in a macro', 'two spans']);
+  });
+
+  // AC-001: every step the job runs is found, however YAML writes it.
+  const warrants = (edit, outside) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warrants-'));
+    for (const f of ['.github/workflows/checks.yml', 'execution/PRODUCT_STRUCTURE.md', 'execution/PKG-01/DEL-01-01/ScopeOfWork.md', 'execution/PKG-01/DEL-01-02/ScopeOfWork.md']) write(dir, f, read(REPO, f));
+    write(dir, '.github/workflows/checks.yml', edit(read(dir, '.github/workflows/checks.yml')));
+    if (outside) write(path.dirname(dir), outside, 'outside\n');
+    try {
+      return checkWarrants({ root: dir });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      if (outside) fs.rmSync(path.join(path.dirname(dir), outside), { force: true });
+    }
+  };
+  const before = '      # Warrant: DEL-01-02 AC-001 — every step';
+
+  test('defect: a step written as a lone - needs a warrant', () => {
+    const r = warrants((t) => t.replace(before, `      -\n        name: Sneaky\n        run: "false"\n\n${before}`));
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => /"Sneaky": no purpose warrant/.test(p)), r.problems.join('\n'));
+  });
+
+  test('defect: a comment after steps: is still the job\'s steps', () => {
+    const r = warrants((t) => t.replace('    steps:\n', '    steps: # every gate step\n'));
+    assert.deepEqual(r.problems, []);
+    assert.ok(r.steps.length >= 20);
+  });
+
+  test('defect: a - line inside a run: | block is not a step', () => {
+    const yaml = 'jobs:\n  harness:\n    steps:\n      # Warrant: DEL-01-02 AC-001 — a.\n      -\n        name: A\n        run: |\n          - name: Phantom\n      # Warrant: DEL-01-02 AC-001 — b.\n      - name: B\n        run: >-\n          - name: Phantom too\n';
+    assert.deepEqual(jobSteps(yaml, 'harness').map((s) => [s.name, Boolean(s.warrant)]), [['A', true], ['B', true]]);
+  });
+
+  test('defect: a defect: warrant cannot name a file outside the repository', () => {
+    const outside = `warrant-outside-${process.pid}.txt`;
+    const r = warrants((t) => t.replace('# Warrant: DEL-01-02 AC-001 —', `# Warrant: defect: ../${outside} —`), outside);
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => p.includes(`defect: ../${outside} is not a file of the repository`)), r.problems.join('\n'));
+  });
+});
+
+describe('REQ-008 the cached Rust build is reused', () => {
+  test('files unchanged since the stamped commit take its build start; changed ones keep theirs', () => {
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'cache-target-'));
+    const stamped = change({ 'crates/engine/src/marker.rs': '\n' });
+    const mtime = (f) => Math.floor(fs.statSync(path.join(repo, f)).mtimeMs / 1000);
+    const built = Date.now() - 3_600_000;
+    assert.equal(restore({ root: repo, target, now: built }).reason, 'no stamp in the cache');
+    assert.equal(stamp({ root: repo, target }).sha, stamped);
+    const meta = JSON.parse(read(target, META));
+    assert.deepEqual(meta, { sha: stamped, started: Math.floor(built / 1000) - 1, dirty: [] });
+    change({ 'crates/embedded/src/budget.rs': '\n' }, stamped);
+    write(repo, 'crates/tauri/src/lib.rs', `${read(repo, 'crates/tauri/src/lib.rs')}\n`);
+    const now = Date.now();
+    const r = restore({ root: repo, target, now });
+    assert.deepEqual([r.sha, r.changed], [stamped, 2]);
+    assert.equal(mtime('crates/engine/src/marker.rs'), meta.started);
+    for (const f of ['crates/embedded/src/budget.rs', 'crates/tauri/src/lib.rs']) assert.ok(mtime(f) > meta.started, f);
+    sh(repo, ['checkout', '-q', '--', 'crates/tauri/src/lib.rs']);
+    write(target, META, JSON.stringify({ ...meta, sha: 'f'.repeat(40) }));
+    assert.match(restore({ root: repo, target, now }).reason, /is not a commit here/);
+    fs.rmSync(target, { recursive: true, force: true });
+  });
+
+  test('the thin path builds with the packages the tests built', () => {
+    assert.deepEqual(rustArgs([]), ['test', '--locked', '-p', 'chirality-engine-tauri', '--test', 'thin_path']);
+    assert.deepEqual(rustArgs(CRATES).filter((a) => a !== '-p').slice(2, 5), CRATES);
+  });
+});
+
+// A stand-in for GitHub's GraphQL API: `count` open pull requests, those in
+// `armedAt` armed; `refuse` names pull requests whose disarm is refused.
+function fakeGitHub({ count, armedAt, refuse = [] }) {
+  const prs = Array.from({ length: count }, (_, i) => ({ id: `PR_${i + 1}`, number: i + 1, autoMergeRequest: armedAt.includes(i + 1) ? { enabledAt: '2026-01-01T00:00:00Z' } : null }));
+  const seen = { pages: 0, disarms: [], auth: new Set() };
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      seen.auth.add(req.headers.authorization);
+      const { query, variables } = JSON.parse(body);
+      let reply;
+      if (query.includes('disablePullRequestAutoMerge')) {
+        const pr = prs.find((p) => p.id === variables.id);
+        seen.disarms.push(pr.number);
+        if (refuse.includes(pr.number)) reply = { errors: [{ message: `cannot disable #${pr.number}` }] };
+        else {
+          pr.autoMergeRequest = null;
+          reply = { data: { disablePullRequestAutoMerge: { pullRequest: { number: pr.number, autoMergeRequest: null } } } };
+        }
+      } else {
+        seen.pages += 1;
+        const from = variables.cursor ? Number(variables.cursor) : 0;
+        const nodes = prs.slice(from, from + 100);
+        const next = from + 100 < prs.length;
+        reply = { data: { repository: { pullRequests: { nodes, pageInfo: { hasNextPage: next, endCursor: next ? String(from + 100) : null } } } } };
+      }
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(reply));
+    });
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, prs, seen, url: `http://127.0.0.1:${server.address().port}/graphql` })));
+}
+
+function runDisarm(url) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(SCRIPTS, 'disarm-armed-prs.mjs')], { env: { ...process.env, GITHUB_TOKEN: 'test-token', GITHUB_REPOSITORY: 'owner/repo', GITHUB_GRAPHQL_URL: url } });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+describe('REQ-007 every armed pull request is disarmed', () => {
+  test('across pages, leaving unarmed ones alone, and verified after', async () => {
+    const gh = await fakeGitHub({ count: 230, armedAt: [3, 101, 150, 229] });
+    const r = await runDisarm(gh.url);
+    gh.server.close();
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(gh.seen.disarms, [3, 101, 150, 229]);
+    assert.equal(gh.seen.pages, 6, 'three pages before and three after');
+    assert.deepEqual([...gh.seen.auth], ['bearer test-token']);
+    assert.equal(gh.prs.filter((p) => p.autoMergeRequest).length, 0);
+    assert.match(r.stdout, /4 disarmed; no open pull request is armed/);
+  });
+
+  test('a pull request left armed fails, named', async () => {
+    const gh = await fakeGitHub({ count: 5, armedAt: [2, 4], refuse: [4] });
+    const r = await runDisarm(gh.url);
+    gh.server.close();
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /could not disarm #4: cannot disable #4/);
+    assert.match(r.stderr, /still armed: #4/);
+    assert.equal(gh.prs[1].autoMergeRequest, null);
+  });
+
+  test('an API failure fails', async () => {
+    const graphql = client({ url: 'http://127.0.0.1:9/graphql', token: 't', fetchImpl: async () => ({ ok: false, status: 502, json: async () => null }) });
+    await assert.rejects(disarmAll({ graphql, repository: 'owner/repo', log: () => {} }), /HTTP 502/);
+  });
+});

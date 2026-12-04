@@ -21,105 +21,232 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: '0'
     steps:
+      # Warrant: DEL-01-02 AC-002 AC-003 — the commit pair every route is chosen from and checked against.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Classify change
-        id: classify
-        shell: bash
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-
-          set_route() {
-            echo "route=$1" >> "$GITHUB_OUTPUT"
-            echo "Route: $1 ($2)"
-            exit 0
-          }
-
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            if [ -z "$PR_BASE_SHA" ] || [ -z "$PR_HEAD_SHA" ]; then
-              set_route code "PR SHAs unavailable"
-            fi
-            if ! git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${PR_HEAD_SHA}^{commit}" 2>/dev/null; then
-              set_route code "PR commits unavailable"
-            fi
-            DIFF_RANGE="${PR_BASE_SHA}...${PR_HEAD_SHA}"
-          elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            if [ -z "$PUSH_BEFORE_SHA" ] || [ "$PUSH_BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
-              set_route code "no prior push commit"
-            fi
-            if ! git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
-              set_route code "push commits unavailable"
-            fi
-            DIFF_RANGE="${PUSH_BEFORE_SHA}..${GITHUB_SHA}"
-          else
-            set_route code "event ${GITHUB_EVENT_NAME} runs code checks"
-          fi
-
-          CHANGED_FILES="$(git -c core.quotePath=false diff --no-renames --name-only "$DIFF_RANGE")"
-          if [ -z "$CHANGED_FILES" ]; then
-            set_route code "no changed files detected"
-          fi
-
-          while IFS= read -r file; do
-            [ -z "$file" ] && continue
-            case "$file" in
-              docs/*.md) ;;
-              */*) set_route code "non-doc file: $file" ;;
-              *.md|LICENSE*) ;;
-              *) set_route code "non-doc file: $file" ;;
-            esac
-          done <<< "$CHANGED_FILES"
-
-          set_route doc "all changed files are non-build-input docs"
-
-      - name: Setup Node (doc route)
-        if: steps.classify.outputs.route != 'code'
+      # Warrant: DEL-01-02 AC-002 — the Node every route's checks run on.
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      - name: Setup Node (code route)
-        if: steps.classify.outputs.route == 'code'
+      # Warrant: DEL-01-02 AC-002 AC-003 — one route per change, and the Rust packages its build graph reaches.
+      - name: Route
+        id: route
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          BASE=""
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then BASE="$PR_BASE"; fi
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then BASE="$PUSH_BEFORE"; fi
+          node .github/scripts/gate-route.mjs --base "$BASE" --head HEAD --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Warrant: IF-05; structure: Recorded departures; DEL-01-02 AC-002 — no conflict marker, secret or forbidden file, and the core names MOD-03 only in lib.rs.
+      - name: Safety scan
+        run: node .github/scripts/safety-scan.mjs
+
+      # Warrant: DEL-01-01 AC-001; structure: One home — every tracked file has one home and dependencies run in the recorded order.
+      - name: Boundary check
+        run: node .github/scripts/boundary-check.mjs
+
+      # Warrant: DEL-01-01 AC-003 AC-004; DEL-01-02 AC-002 — the router's verdict and reasons for this pair; it routes review and fails only when it cannot read the pair.
+      - name: Router report
+        if: steps.route.outputs.base != ''
+        shell: bash
+        run: node .github/scripts/pr-router.mjs --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Warrant: DEL-01-02 AC-001 — every step of harness names an item that exists.
+      - name: Warrant check
+        run: node .github/scripts/warrant-check.mjs
+
+      # Warrant: DEL-01-02 AC-007 — the gate scripts' own tests, the disarm script against a stand-in GitHub among them, when the gate changes.
+      - name: Gate script tests
+        if: steps.route.outputs.gate_scripts == 'true'
+        run: node --test .github/scripts/gate-del0102.test.mjs
+
+      # Warrant: DEL-01-02 AC-009 — the npm cache that keeps the interface install fast.
+      - name: Setup npm cache
+        if: steps.route.outputs.ui == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: packages/ui/package-lock.json
 
-      - name: Safety scan
-        run: node .github/scripts/safety-scan.mjs
+      # Warrant: DEL-01-02 AC-003 — the interface's pinned development install.
+      - name: UI install
+        if: steps.route.outputs.ui == 'true'
+        working-directory: packages/ui
+        run: npm ci --no-audit --no-fund
 
-      - name: Cache Cargo
-        if: steps.classify.outputs.route == 'code'
-        uses: actions/cache@v4
+      # Warrant: DEL-01-02 AC-003 AC-004 — the interface typechecks, generated declarations included.
+      - name: UI typecheck
+        if: steps.route.outputs.ui == 'true'
+        working-directory: packages/ui
+        run: npm run typecheck
+
+      # Warrant: DEL-01-02 AC-003 — the interface tests, with v8 coverage for the changed-line check.
+      - name: UI tests
+        if: steps.route.outputs.ui == 'true'
+        working-directory: packages/ui
+        run: npm test -- --coverage.enabled=true --coverage.provider=v8 --coverage.reporter=lcov --coverage.reportsDirectory="$RUNNER_TEMP/ui-coverage" '--coverage.include=src/**'
+
+      # Warrant: DEL-01-02 AC-004 — every changed executable interface line is executed by a test.
+      - name: UI changed-line coverage
+        if: steps.route.outputs.ui == 'true' && steps.route.outputs.base != ''
+        run: node .github/scripts/changed-coverage.mjs --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" --scope ui --lcov-ui "$RUNNER_TEMP/ui-coverage/lcov.info"
+
+      # Warrant: IF-08; DEL-01-02 AC-003 — the package packs and builds in a clean consumer and holds no tests.
+      - name: Consumer check
+        if: steps.route.outputs.ui == 'true'
+        working-directory: packages/ui
+        run: npm run consumer
+
+      # Warrant: DEL-01-02 AC-009 — the Rust build cached from main, which keeps the job fast.
+      - name: Restore Cargo cache
+        id: cargo-cache
+        if: steps.route.outputs.rust == 'true'
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-cargo-check-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-cargo-check-
+            ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-
+            ${{ runner.os }}-cargo-gate-
 
-      - name: Rust check
-        if: steps.classify.outputs.route == 'code'
-        run: cargo check --workspace --locked
+      # Warrant: DEL-01-02 AC-009 — files unchanged since the cached build keep its time, so Cargo rebuilds only what changed; before any build.
+      - name: Restore source times
+        if: steps.route.outputs.rust == 'true'
+        run: node .github/scripts/cache-mtimes.mjs restore
 
-      - name: UI install and typecheck
-        if: steps.classify.outputs.route == 'code'
-        working-directory: packages/ui
+      # Warrant: DEL-01-02 AC-004 — cargo-llvm-cov 0.9.3 and LLVM's tools, pinned, for Rust coverage.
+      - name: Install coverage tools
+        if: steps.route.outputs.rust == 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.3
+
+      # Warrant: DEL-01-02 AC-002 — clippy over every target: any error, and any warning on a changed line, fails.
+      - name: Clippy
+        if: steps.route.outputs.rust == 'true'
+        shell: bash
         run: |
-          npm ci
-          npm run typecheck
+          rustup component add clippy
+          if [ -n "${{ steps.route.outputs.base }}" ]; then
+            node .github/scripts/clippy-changed.mjs --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}"
+          else
+            cargo clippy --workspace --all-targets --locked
+          fi
+
+      # Warrant: DEL-01-02 AC-003 — the fast Rust tests (unit, contract, property, statechart) of every crate the change reaches, instrumented once for coverage.
+      - name: Rust tests
+        if: steps.route.outputs.rust == 'true'
+        shell: bash
+        env:
+          PACKAGES: ${{ steps.route.outputs.rust_packages }}
+        run: |
+          set -euo pipefail
+          rustup component add llvm-tools-preview
+          # Instrumented from here on in this job: the bindings and thin path reuse this build.
+          cargo llvm-cov show-env --sh 2>/dev/null | sed -n -e "s/^export //" -e "s/^\([A-Za-z_]*\)='\(.*\)'$/\1=\2/" -e "/^[A-Za-z_]*=/p" >> "$GITHUB_ENV"
+          eval "$(cargo llvm-cov show-env --sh 2>/dev/null)"
+          cargo llvm-cov clean --profraw-only
+          args=()
+          for p in $PACKAGES; do args+=(-p "$p"); done
+          # Unit, integration and harness-less tests; the one doc-test is ignored, and nightly runs doc-tests.
+          cargo test --locked --tests "${args[@]}"
+
+      # Warrant: DEL-01-02 AC-008; IF-03 — the bindings and their barrel equal a fresh `npm run bindings`.
+      - name: Bindings zero-drift
+        if: steps.route.outputs.bindings == 'true'
+        working-directory: packages/ui
+        shell: bash
+        env:
+          PACKAGES: ${{ steps.route.outputs.rust_packages }}
+        run: |
+          set -euo pipefail
+          # `npm run bindings`, with the tests' package selection so their build is reused.
+          node -e 'const s = require("./package.json").scripts.bindings; const want = "rm -rf src/engine/bindings && TS_RS_EXPORT_DIR=\"$PWD/src/engine/bindings\" cargo test -p chirality-engine export_bindings && node scripts/bindings-index.mjs"; if (s !== want) { console.error(`npm run bindings is now: ${s}`); process.exit(1); }'
+          args=()
+          for p in $PACKAGES; do args+=(-p "$p"); done
+          rm -rf src/engine/bindings
+          TS_RS_EXPORT_DIR="$PWD/src/engine/bindings" cargo test --locked --tests "${args[@]}" export_bindings
+          node scripts/bindings-index.mjs
+          drift="$(git status --porcelain --untracked-files=all -- src/engine/bindings src/engine/types.ts)"
+          if [ -n "$drift" ]; then
+            echo "The bindings differ from a fresh npm run bindings:"
+            echo "$drift"
+            git diff --stat -- src/engine/bindings src/engine/types.ts
+            exit 1
+          fi
+
+      # Warrant: DEL-01-02 AC-006 — one recorded turn through MOD-02, MOD-04 and MOD-05 (MOD-05 alone on the interface route), its result naming the commit.
+      - name: Thin path
+        if: steps.route.outputs.thin_path != 'none'
+        shell: bash
+        run: node .github/scripts/thin-path.mjs --stage "${{ steps.route.outputs.thin_path }}" --rust-packages "${{ steps.route.outputs.rust_packages }}" --output "$RUNNER_TEMP/thin-path.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Warrant: DEL-01-02 AC-004 — every changed executable Rust product line is executed by a test.
+      - name: Rust changed-line coverage
+        if: steps.route.outputs.rust == 'true' && steps.route.outputs.base != ''
+        shell: bash
+        run: |
+          cargo llvm-cov report --lcov --output-path "$RUNNER_TEMP/rust.lcov"
+          node .github/scripts/changed-coverage.mjs --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" --scope rust --lcov-rust "$RUNNER_TEMP/rust.lcov"
+
+      # Warrant: DEL-01-02 AC-005 — cargo-mutants 27.1.0, pinned, for mutation on main after merge.
+      - name: Install cargo-mutants
+        if: github.event_name == 'push' && steps.route.outputs.rust == 'true' && steps.route.outputs.base != ''
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+
+      # Warrant: DEL-01-02 AC-005 — no mutant of a changed Rust product line survives every test; on main after merge, as measured too slow for a pull request.
+      - name: Diff-scoped mutation
+        if: github.event_name == 'push' && steps.route.outputs.rust == 'true' && steps.route.outputs.base != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Mutants build uninstrumented, in their own target directory, outside the cached target/.
+          for v in $(env | sed -n 's/^\([A-Za-z_]*LLVM_COV[A-Za-z_]*\)=.*/\1/p'); do unset "$v"; done
+          unset RUSTC_WRAPPER LLVM_PROFILE_FILE
+          CARGO_TARGET_DIR="$RUNNER_TEMP/mutants-target" node .github/scripts/diff-mutants.mjs \
+            --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" --skip-baseline --timeout 300 --jobs 2
+
+      # Warrant: DEL-01-02 AC-009 — the commit and build start the saved cache was built from, without coverage data.
+      - name: Stamp Cargo cache
+        if: steps.route.outputs.rust == 'true' && (github.event_name == 'push' || steps.cargo-cache.outputs.cache-matched-key == '')
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo llvm-cov clean --profraw-only
+          node .github/scripts/cache-mtimes.mjs stamp
+
+      # Warrant: DEL-01-02 AC-009 — main's Rust build, saved for the next pull request (and a pull request's, when nothing was cached).
+      - name: Save Cargo cache
+        if: steps.route.outputs.rust == 'true' && (github.event_name == 'push' || steps.cargo-cache.outputs.cache-matched-key == '')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
 
   report-main-failure:
     name: report-main-failure
