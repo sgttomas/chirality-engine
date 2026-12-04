@@ -3,6 +3,8 @@
 
 import path from 'node:path';
 import { STRUCTURE_PATH, homesOf, interfacePaths, tokenMatches } from './product-structure.mjs';
+import { lexJs } from './js-imports.mjs';
+import { stripRustCommentsAndStrings } from './rust-paths.mjs';
 
 const TEST_PATH = [
   /(?:^|\/)tests?\//,
@@ -27,18 +29,25 @@ const JS = /\.[cm]?[jt]sx?$/;
 const RUST_ASSERTION = /(?:\b(?:debug_|prop_)?assert(?:_\w+)?!|#\s*\[\s*should_panic\b)/;
 const JS_ASSERTION = /(?:\bexpect(?:TypeOf)?\s*\(|\bassert(?:\.\w+)?\s*\(|^\s*\.(?:not\.|resolves\.|rejects\.)*to[A-Z]\w*\s*\()/;
 
-const SUPPRESSIONS = [
-  { name: '#[ignore]', re: /#\s*\[\s*ignore\b/ },
-  { name: '#![allow(...)]', re: /#\s*!\s*\[\s*(?:allow|expect)\s*\(/ },
-  { name: '#[allow(...)]', re: /#\s*\[\s*(?:allow|expect)\s*\(|#\s*!?\s*\[\s*cfg_attr\s*\(.*\b(?:allow|expect)\s*\(/ },
-  { name: '.skip', re: /\.skip\b/, js: true },
-  { name: '.only', re: /\.only\b/, js: true },
-  { name: '.todo', re: /\.todo\b/, js: true },
+// Suppression markers written in comments, read from each added line.
+const COMMENT_MARKERS = [
   { name: 'eslint-disable', re: /eslint-disable/ },
   { name: '@ts-ignore', re: /@ts-ignore\b/ },
   { name: '@ts-expect-error', re: /@ts-expect-error\b/ },
   { name: '@ts-nocheck', re: /@ts-nocheck\b/ },
 ];
+// Rust attributes, read across line breaks in code without comments or strings.
+const RUST_MARKERS = [
+  { name: '#[ignore]', re: /#\s*\[\s*ignore\b/g },
+  { name: '#[cfg_attr(..., ignore)]', re: /#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\bignore\b/g },
+  { name: '#![allow(...)]', re: /#\s*!\s*\[\s*(?:allow|expect)\s*\(/g },
+  { name: '#[allow(...)]', re: /#\s*\[\s*(?:allow|expect)\s*\(|#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\b(?:allow|expect)\s*\(/g },
+];
+// A test runner's skip, focus or todo, read across line breaks in code.
+const JS_MARKER = /(?<![A-Za-z0-9_$])(?:it|test|describe|suite|bench|context|specify)(?:\s*\.\s*[A-Za-z_$][\w$]*)*?\s*\.\s*(skip|only|todo)\b/g;
+// Brackets opened on these lines hold new tests, not an existing one.
+const CONTAINER = { rust: /^\s*(?:(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+|impl\b)/, js: /(?<![A-Za-z0-9_$.])(?:describe|suite|context)\s*[.(]/ };
+const IMPORT_LINE = /^\s*(?:import\b|export\s*\{|(?:pub(?:\([^)]*\))?\s+)?use\s)/;
 
 const STANDING_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'SPEC.md']);
 const STANDING_DIR = 'docs/';
@@ -80,8 +89,55 @@ function unpaired(lines, others) {
   });
 }
 
-// (a) a test, fixture or gate weakened or deleted.
-export function triggerA(change) {
+// Code of `text` with comments and strings blanked and lines kept, or null.
+function codeOf(file, text) {
+  if (typeof text !== 'string') return null;
+  if (RUST.test(file)) return stripRustCommentsAndStrings(text);
+  if (JS.test(file)) return lexJs(text).code;
+  return null;
+}
+
+// For each line (1-based), the brackets open at its start: `{ line }` of each opener.
+function openAt(code) {
+  const at = [null, []];
+  const stack = [];
+  let line = 1;
+  for (const c of code) {
+    if (c === '\n') {
+      line += 1;
+      at[line] = stack.slice();
+    } else if (c === '(' || c === '[' || c === '{') {
+      stack.push(line);
+    } else if (c === ')' || c === ']' || c === '}') {
+      stack.pop();
+    }
+  }
+  return at;
+}
+
+function lazy(get) {
+  let done = false;
+  let value;
+  return () => {
+    if (!done) [done, value] = [true, typeof get === 'function' ? get() : null];
+    return value;
+  };
+}
+
+// Changed lines inside a bracket opened on an unchanged line of `text`
+// whose opening line passes `opener`.
+function inside(file, text, changed, opener) {
+  const code = codeOf(file, text);
+  if (code === null || changed.length === 0) return [];
+  const at = openAt(code);
+  const lines = text.split('\n');
+  const touched = new Set(changed.map((l) => l.line));
+  return changed.filter((l) => (at[l.line] ?? []).some((open, k, all) => !touched.has(open) && opener(lines[open - 1] ?? '', k, all, touched)));
+}
+
+// (a) a test, fixture or gate weakened or deleted. `texts.base`/`texts.head`
+// give the file at each side for edits inside an existing test or assertion.
+export function triggerA(change, texts = {}) {
   const { path: file, status } = change;
   const out = [];
   if (file.startsWith('.github/')) out.push(reason('a', file, 'edit under .github/'));
@@ -90,35 +146,102 @@ export function triggerA(change) {
     return out;
   }
   if (status !== 'A' && isExpectedData(file)) out.push(reason('a', file, 'fixture or expected data changed'));
+  if (!RUST.test(file) && !JS.test(file)) return out;
   const removed = unpaired(change.removed, change.added).filter((l) => !isComment(l.text));
-  if (isTestPath(file) && (RUST.test(file) || JS.test(file))) {
+  const added = status === 'A' ? [] : unpaired(change.added, change.removed).filter((l) => !isComment(l.text));
+  const head = lazy(texts.head);
+  const base = lazy(texts.base);
+  if (isTestPath(file)) {
     if (removed.length > 0) {
       out.push(reason('a', file, `test code removed or changed at base lines ${ranges(removed.map((l) => l.line))}`, removed[0].line));
     }
+    const container = RUST.test(file) ? CONTAINER.rust : CONTAINER.js;
+    // The innermost bracket opened on an unchanged line decides: a container
+    // (or an import list) takes new tests; anything else is an existing one.
+    const innermost = (text, k, all, touched) => {
+      for (let n = all.length - 1; n > k; n -= 1) if (!touched.has(all[n])) return false;
+      return !container.test(text) && !IMPORT_LINE.test(text);
+    };
+    const into = inside(file, added.length > 0 ? head() : null, added, innermost);
+    if (into.length > 0) {
+      out.push(reason('a', file, `test code inserted into an existing test at head lines ${ranges(into.map((l) => l.line))}`, into[0].line));
+    }
     return out;
   }
-  const assertion = RUST.test(file) ? RUST_ASSERTION : JS.test(file) ? JS_ASSERTION : null;
-  if (assertion) {
-    const lost = removed.filter((l) => assertion.test(l.text));
-    if (lost.length > 0) {
-      out.push(reason('a', file, `assertion removed or changed at base lines ${ranges(lost.map((l) => l.line))}`, lost[0].line));
-    }
+  const assertion = RUST.test(file) ? RUST_ASSERTION : JS_ASSERTION;
+  const inAssertion = (text) => assertion.test(text);
+  const lost = removed.filter((l) => assertion.test(l.text));
+  const within = inside(file, removed.length > lost.length ? base() : null, removed.filter((l) => !lost.includes(l)), inAssertion);
+  const changedLines = [...lost, ...within].sort((x, y) => x.line - y.line);
+  if (changedLines.length > 0) {
+    out.push(reason('a', file, `assertion removed or changed at base lines ${ranges(changedLines.map((l) => l.line))}`, changedLines[0].line));
+  }
+  const grown = inside(file, added.length > 0 ? head() : null, added, inAssertion);
+  if (grown.length > 0) {
+    out.push(reason('a', file, `existing assertion changed at head lines ${ranges(grown.map((l) => l.line))}`, grown[0].line));
   }
   return out;
 }
 
-// (b) an added suppression marker.
-export function triggerB(change) {
-  const file = change.path;
-  if (file.endsWith('.md')) return [];
-  const out = [];
-  for (const l of unpaired(change.added, change.removed)) {
-    for (const s of SUPPRESSIONS) {
-      if (s.js && !JS.test(file)) continue;
-      if (s.re.test(l.text)) out.push(reason('b', file, `adds ${s.name} at line ${l.line}`, l.line));
+function lineStarts(text) {
+  const starts = [0];
+  for (let i = 0; i < text.length; i += 1) if (text[i] === '\n') starts.push(i + 1);
+  return starts;
+}
+
+function lineOf(starts, index) {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (starts[mid] <= index) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo + 1;
+}
+
+// The first added line each match of `re` in `code` spans, by marker name.
+function spanHits(code, markers, addedLines) {
+  const starts = lineStarts(code);
+  const hits = [];
+  for (const { name, re } of markers) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(code)) !== null) {
+      const first = lineOf(starts, m.index);
+      const last = lineOf(starts, m.index + m[0].length - 1);
+      for (let n = first; n <= last; n += 1) {
+        if (addedLines.has(n)) {
+          hits.push({ name: name ?? `.${m[1]}`, line: n });
+          break;
+        }
+      }
     }
   }
-  return out;
+  return hits;
+}
+
+// (b) an added suppression marker. `texts.head` gives the head file, so a
+// marker split across lines is read whole.
+export function triggerB(change, texts = {}) {
+  const file = change.path;
+  if (file.endsWith('.md')) return [];
+  const added = unpaired(change.added, change.removed);
+  if (added.length === 0) return [];
+  const hits = [];
+  for (const l of added) {
+    for (const s of COMMENT_MARKERS) if (s.re.test(l.text)) hits.push({ name: s.name, line: l.line });
+  }
+  const code = RUST.test(file) || JS.test(file) ? codeOf(file, lazy(texts.head)()) : null;
+  const addedLines = new Set(added.map((l) => l.line));
+  if (code !== null && RUST.test(file)) hits.push(...spanHits(code, RUST_MARKERS, addedLines));
+  else if (code !== null) hits.push(...spanHits(code, [{ re: JS_MARKER }], addedLines));
+  else if (!JS.test(file)) {
+    for (const l of added) {
+      for (const s of RUST_MARKERS) if (new RegExp(s.re.source).test(l.text)) hits.push({ name: s.name, line: l.line });
+    }
+  }
+  return hits.sort((x, y) => x.line - y.line).map((h) => reason('b', file, `adds ${h.name} at line ${h.line}`, h.line));
 }
 
 // (c) the structure, or a file an Interface names in DefinedBy or Routed with.
@@ -141,10 +264,13 @@ const ENTRY = /^\s*[-*]\s+\*\*((?:AC|VER)-\d+)\*\*/;
 const ENTRY_NAMES = { AC: 'acceptance criterion', VER: 'verification entry' };
 
 // Labels each line of a ScopeOfWork.md that belongs to an acceptance
-// criterion, a verification entry or a row of the matrix.
+// criterion, a verification entry or a row of the matrix. An entry holds its
+// continuation lines and anything indented under it, sub-bullets included.
 export function scopeEntries(text) {
   const labels = new Map();
   let current = null;
+  let indent = 0;
+  let blank = false;
   let inMatrix = false;
   (text ?? '').split('\n').forEach((line, i) => {
     const n = i + 1;
@@ -161,14 +287,20 @@ export function scopeEntries(text) {
     const m = ENTRY.exec(line);
     if (m) {
       current = `${ENTRY_NAMES[m[1].split('-')[0]]} ${m[1]}`;
+      indent = line.length - line.trimStart().length;
+      blank = false;
       labels.set(n, current);
       return;
     }
-    if (line.trim() === '' || /^\s*[-*]\s/.test(line)) {
-      current = null;
+    if (line.trim() === '') {
+      blank = true;
       return;
     }
-    if (current) labels.set(n, current);
+    const lead = line.length - line.trimStart().length;
+    const bullet = /^\s*(?:[-*+]|\d+[.)])\s/.test(line);
+    if (current && (lead > indent || (!bullet && !blank))) labels.set(n, current);
+    else current = null;
+    blank = false;
   });
   return labels;
 }

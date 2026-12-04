@@ -16,7 +16,7 @@ import {
   parseStructure,
   unmatchedTokens,
 } from './product-structure.mjs';
-import { cargoEdges, rustEdges, typescriptProblems } from './dependency-rules.mjs';
+import { cargoEdges, rustEdges, typescriptEdges, typescriptProblems } from './dependency-rules.mjs';
 
 export function trackedFiles(root) {
   return execFileSync('git', ['-c', 'core.quotePath=false', 'ls-files', '-z'], {
@@ -136,7 +136,7 @@ export function runBoundaryCheck(root = process.cwd()) {
   problems.push(...orderProblems(structure));
   const cargo = cargoEdges({ structure, files, read });
   problems.push(...cargo.problems);
-  const deps = dependencyProblems(structure, [...cargo.edges, ...rustEdges({ structure, files, read })]);
+  const deps = dependencyProblems(structure, [...cargo.edges, ...rustEdges({ structure, files, read }), ...typescriptEdges({ structure, files, read })]);
   problems.push(...deps.problems);
   problems.push(...typescriptProblems({ structure, files, read }));
   const departures = [...deps.used.keys()].map((d) => `${d.path} (${d.from} -> ${d.to}, ${deps.used.get(d)} references)`);

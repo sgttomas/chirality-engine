@@ -2,6 +2,8 @@
 // commit pair in a scratch clone and reads the router's verdict and reasons.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { route } from './pr-router.mjs';
 import { append, cloneRepo, commit, read, replaceOnce, runScript, sh, write } from './gate-test-repo.mjs';
@@ -96,6 +98,25 @@ export function routerCases(baseRepo) {
     assertReason(result, 'a', /routerCase\.ts: assertion removed or changed at base lines 3$/);
   });
 
+  test('AC-003 (a) an element inserted into an existing multiline toEqual', () => {
+    const file = 'packages/ui/src/state/selectors.test.ts';
+    const { result } = pair(b(), (d) => replaceOnce(d, file, '      ["inner", 1],\n    ]);', '      ["inner", 1],\n      ["extra", 2],\n    ]);'));
+    assertReason(result, 'a', /^packages\/ui\/src\/state\/selectors\.test\.ts: test code inserted into an existing test at head lines \d+$/);
+  });
+
+  test('AC-003 (a) expected value changed on a continuation line of a Rust assert_eq!', () => {
+    const { result } = pair(b(), (d) => replaceOnce(d, 'crates/engine/src/tools.rs', '"success": false})', '"success": true})'));
+    assertReason(result, 'a', /^crates\/engine\/src\/tools\.rs: assertion removed or changed at base lines \d+$/);
+  });
+
+  test('AC-003 ordinary: a new standalone test in an existing UI test file and an edit inside MOD-05 code', () => {
+    const { result } = pair(b(), (d) => {
+      replaceOnce(d, 'packages/ui/src/state/selectors.test.ts', "  it(\"put a subagent's request before its parent too", '  it("router case", () => {\n    expect([1, 2]).toEqual([\n      1,\n      2,\n    ]);\n  });\n\n  it("put a subagent\'s request before its parent too');
+      replaceOnce(d, 'packages/ui/src/state/store.ts', 'export function describe(error: unknown): string {\n', 'export function describe(error: unknown): string {\n  void error;\n');
+    });
+    assertOrdinary(result);
+  });
+
   test('AC-003 (a) edit under .github/', () => {
     const { result } = pair(b(), (d) => append(d, '.github/workflows/checks.yml', '# case\n'));
     assertReason(result, 'a', /^\.github\/workflows\/checks\.yml: edit under \.github\/$/);
@@ -144,6 +165,23 @@ export function routerCases(baseRepo) {
     assert.ok(!result.reasons.some((r) => r.trigger === 'b'), lines(result).join('\n'));
   });
 
+  test('AC-003 (b) a test skip split across lines', () => {
+    const { result } = pair(b(), (d) => write(d, TS_TEST, 'import { it } from "vitest";\nit.\nskip("a", () => {});\ntest\n  .only("b", () => {});\n'));
+    assertReason(result, 'b', /router-case\.test\.ts: adds \.skip at line 2$/);
+    assertReason(result, 'b', /router-case\.test\.ts: adds \.only at line 4$/);
+  });
+
+  test('AC-003 ordinary: a property named skip in MOD-05 code', () => {
+    const { result } = pair(b(), (d) => append(d, 'packages/ui/src/state/store.ts', '\nexport function routerCase(options: { skip?: boolean; only?: boolean }) {\n  if (options.skip || options.only) return;\n}\n'));
+    assertOrdinary(result);
+  });
+
+  test('AC-003 (b) #[cfg_attr(..., ignore)], on one line and across lines', () => {
+    const { result } = pair(b(), (d) => write(d, 'crates/embedded/tests/router_case.rs', '#[test]\n#[cfg_attr(not(test), ignore)]\nfn t() {}\n#[test]\n#[cfg_attr(\n    not(test),\n    ignore\n)]\nfn u() {}\n'));
+    assertReason(result, 'b', /router_case\.rs: adds #\[cfg_attr\(\.\.\., ignore\)\] at line 2$/);
+    assertReason(result, 'b', /router_case\.rs: adds #\[cfg_attr\(\.\.\., ignore\)\] at line 5$/);
+  });
+
   test('AC-003 (c) product structure edited', () => {
     const { result } = pair(b(), (d) => replaceOnce(d, 'execution/PRODUCT_STRUCTURE.md', 'No consuming Deliverable is named.', 'No consuming Deliverable is named here.'));
     assertReason(result, 'c', /^execution\/PRODUCT_STRUCTURE\.md: product structure edited$/);
@@ -183,6 +221,14 @@ export function routerCases(baseRepo) {
     assertReason(result, 'd', /acceptance criterion AC-010 edited at base line \d+$/);
   });
 
+  test('AC-003 (d) an indented sub-bullet under an acceptance criterion', () => {
+    const { result } = pair(b(), (d) => {
+      const ac = read(d, SOW).split('\n').find((l) => l.startsWith('- **AC-002**'));
+      replaceOnce(d, SOW, `${ac}\n`, `${ac}\n  - The failure names the source file.\n`);
+    });
+    assertReason(result, 'd', /ScopeOfWork\.md: acceptance criterion AC-002 edited at line \d+$/);
+  });
+
   test('AC-003 (e) HighConsequence: yes Module', () => {
     const { result } = pair(b(), (d) => append(d, 'crates/tauri/src/lib.rs', '\n// case\n'));
     assertReason(result, 'e', /^crates\/tauri\/src\/lib\.rs: home MOD-04 is HighConsequence: yes$/);
@@ -214,6 +260,42 @@ export function routerCases(baseRepo) {
     assert.match(text, /^verdict: targeted-examination\nbase: [0-9a-f]{40}\nhead: [0-9a-f]{40}\n/);
     assert.match(text, /\n\(b\) crates\/tauri\/src\/lib\.rs: adds #\[allow\(\.\.\.\)\] at line \d+\n/);
     assert.match(text, /\n\(e\) crates\/tauri\/src\/lib\.rs: home MOD-04 is HighConsequence: yes\n/);
+  });
+
+  test('AC-004 a file replaced by a symlink gives a verdict', () => {
+    const file = 'packages/ui/src/state/routerLink.ts';
+    const { dir, from, to } = pair(
+      b(),
+      (d) => {
+        fs.rmSync(path.join(d, file));
+        fs.symlinkSync('store.ts', path.join(d, file));
+      },
+      (d) => write(d, file, 'export const routerLink = 1;\n')
+    );
+    const r = runScript('pr-router.mjs', ['--base', from, '--head', to, '--root', dir]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^verdict: ordinary\n(?:.*\n){3}changed files: 1\n$/);
+  });
+
+  test('AC-004 local, process and attribute git settings do not change the output', () => {
+    const big = 'packages/ui/src/state/routerBig.ts';
+    const { dir, from, to } = pair(
+      b(),
+      (d) => append(d, big, '// eslint-disable-next-line\nexport const added = 1;\n'),
+      (d) => write(d, big, Array.from({ length: 400 }, (_, i) => `export const line${i} = ${i};\n`).join(''))
+    );
+    const args = ['--base', from, '--head', to, '--root', dir];
+    const plain = runScript('pr-router.mjs', args);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(plain.stdout, /\n\(b\) packages\/ui\/src\/state\/routerBig\.ts: adds eslint-disable at line 401\n/);
+    for (const [key, value] of [['core.bigFileThreshold', '4k'], ['diff.noprefix', 'true'], ['diff.suppressBlankEmpty', 'true'], ['diff.orderFile', 'nowhere']]) {
+      sh(dir, ['config', key, value]);
+    }
+    write(dir, '.git/info/attributes', '* binary\n');
+    const env = { GIT_CONFIG_PARAMETERS: "'core.bigFileThreshold=4k' 'diff.mnemonicPrefix=true'" };
+    const configured = runScript('pr-router.mjs', args, undefined, env);
+    assert.equal(configured.status, 0, configured.stderr);
+    assert.equal(configured.stdout, plain.stdout);
   });
 
   test('router CLI rejects an unknown revision', () => {

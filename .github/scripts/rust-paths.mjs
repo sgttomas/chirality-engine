@@ -167,7 +167,9 @@ function splitTopLevelCommas(text) {
   return parts;
 }
 
-export function expandUseTree(treeText, prefixSegments) {
+// Each path a `use` tree imports, with the name it is bound to when an
+// `as` alias renames it: `{ segs, alias }`.
+function useItems(treeText, prefixSegments) {
   const trimmed = treeText.trim();
   if (!trimmed) return [];
   const braceIdx = trimmed.indexOf('{');
@@ -180,18 +182,24 @@ export function expandUseTree(treeText, prefixSegments) {
     const nextPrefix = [...prefixSegments, ...headSegs];
     const results = [];
     for (const item of splitTopLevelCommas(inner)) {
-      results.push(...expandUseTree(item, nextPrefix));
+      results.push(...useItems(item, nextPrefix));
     }
     return results;
   }
   // Drop trailing `as <alias>` (including raw identifiers like `as r#assign`)
   // so `state as assignment` resolves to `state`, while `assignment as r#assign` resolves to `assignment`.
-  const withoutAlias = trimmed.replace(/\s+as\s+(?:r#)?[A-Za-z0-9_]+\s*$/, '').trim();
+  const as = /\s+as\s+(?:r#)?([A-Za-z0-9_]+)\s*$/.exec(trimmed);
+  const alias = as && as[1] !== '_' ? as[1] : null;
+  const withoutAlias = as ? trimmed.slice(0, as.index).trim() : trimmed;
   const segs = withoutAlias.split('::').map((s) => s.trim()).filter(Boolean);
   if (segs.length === 1 && segs[0] === 'self') {
-    return [prefixSegments];
+    return [{ segs: prefixSegments, alias }];
   }
-  return [[...prefixSegments, ...segs]];
+  return [{ segs: [...prefixSegments, ...segs], alias }];
+}
+
+export function expandUseTree(treeText, prefixSegments) {
+  return useItems(treeText, prefixSegments).map((item) => item.segs);
 }
 
 const USE_RE = /(?<![A-Za-z0-9_])use\s+([^;]+);/g;
@@ -201,9 +209,32 @@ function stripRaw(segment) {
   return segment.startsWith('r#') ? segment.slice(2) : segment;
 }
 
-function namesModule(segments, moduleSegments) {
+// Local names bound to the crate root or to an ancestor module
+// (`use crate as root;`, `use super::{self as up};`, `extern crate self as
+// root;`), each with the relative path it stands for.
+export function relativeAliases(code) {
+  const aliases = new Map();
+  const ext = /(?<![A-Za-z0-9_])extern\s+crate\s+self\s+as\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;/g;
+  let e;
+  while ((e = ext.exec(code)) !== null) aliases.set(e[1], ['crate']);
+  const items = [];
+  USE_RE.lastIndex = 0;
+  let u;
+  while ((u = USE_RE.exec(code)) !== null) items.push(...useItems(u[1], []).filter((it) => it.alias && it.segs.length > 0));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const it of items) {
+      if (aliases.has(it.alias) || !it.segs.every((s) => RELATIVE_HEADS.has(s) || aliases.has(s))) continue;
+      aliases.set(it.alias, it.segs.flatMap((s) => aliases.get(s) ?? [s]));
+      changed = true;
+    }
+  }
+  return aliases;
+}
+
+function namesModule(segments, moduleSegments, aliases) {
   let i = 0;
-  while (i < segments.length && RELATIVE_HEADS.has(segments[i])) i += 1;
+  while (i < segments.length && (RELATIVE_HEADS.has(segments[i]) || aliases.has(segments[i]))) i += 1;
   if (segments.length < 2) return false;
   return moduleSegments.every((seg, k) => stripRaw(segments[i + k] ?? '') === seg);
 }
@@ -213,16 +244,18 @@ function escapeRe(text) {
 }
 
 // Every reference in stripped Rust `code` to the crate module `moduleSegments`
-// (e.g. ['assignment']), by any relative head: `use` trees (nested braces,
-// aliases, `crate`/`super`/`self`), `crate|super|self::<module>` and bare
-// `<module>::`. With ['assignment'] this is the safety scan's core-layering rule.
+// (e.g. ['assignment']), by any relative head or a local alias of one: `use`
+// trees (nested braces, aliases, `crate`/`super`/`self`),
+// `crate|super|self::<module>` and bare `<module>::`. With ['assignment'] this is the safety scan's core-layering rule.
 export function findModuleReferences(code, moduleSegments) {
   const found = [];
+  const aliases = relativeAliases(code);
+  const heads = ['crate', 'super', 'self', ...aliases.keys()].join('|');
   USE_RE.lastIndex = 0;
   let u;
   while ((u = USE_RE.exec(code)) !== null) {
     for (const segs of expandUseTree(u[1], [])) {
-      if (namesModule(segs, moduleSegments)) {
+      if (namesModule(segs, moduleSegments, aliases)) {
         found.push({ line: lineNumberAt(code, u.index), kind: 'imports', path: segs.join('::') });
       }
     }
@@ -233,7 +266,7 @@ export function findModuleReferences(code, moduleSegments) {
   const pathPatterns = [
     {
       label: `references crate/super/self::${moduleLabel}`,
-      re: new RegExp(`(?<![A-Za-z0-9_])(?:crate|super|self)\\s*::\\s*${name}(?![A-Za-z0-9_])`, 'g'),
+      re: new RegExp(`(?<![A-Za-z0-9_])(?:${heads})\\s*::\\s*${name}(?![A-Za-z0-9_])`, 'g'),
     },
     {
       label: `references ${moduleLabel}::`,
@@ -253,7 +286,9 @@ export function findModuleReferences(code, moduleSegments) {
 // `use` trees and from qualified paths elsewhere, resolved against the file's
 // own module path to segments from the crate root.
 export function findAnchoredPaths(code, fileModulePath) {
-  const resolve = (segs) => {
+  const aliases = relativeAliases(code);
+  const resolve = (named) => {
+    const segs = aliases.has(named[0]) ? [...aliases.get(named[0]), ...named.slice(1)] : named;
     if (segs.length === 0 || !RELATIVE_HEADS.has(segs[0])) return null;
     let base = segs[0] === 'crate' ? [] : [...fileModulePath];
     let i = segs[0] === 'crate' ? 1 : 0;
@@ -275,7 +310,8 @@ export function findAnchoredPaths(code, fileModulePath) {
     }
   }
   const nonUseCode = code.replace(/(?<![A-Za-z0-9_])use\s+[^;]+;/g, (m) => preserveNewlines(m));
-  const re = /(?<![A-Za-z0-9_:])((?:crate|self|super)(?:\s*::\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*)+)/g;
+  const heads = ['crate', 'self', 'super', ...aliases.keys()].join('|');
+  const re = new RegExp(`(?<![A-Za-z0-9_:])((?:${heads})(?:\\s*::\\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*)+)`, 'g');
   let m;
   while ((m = re.exec(nonUseCode)) !== null) {
     const segs = m[1].split('::').map((s) => s.trim());

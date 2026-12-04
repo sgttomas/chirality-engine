@@ -1,7 +1,8 @@
 // Finds the product dependencies the boundary check holds to DependsOn:
-// Cargo path dependencies between workspace crates (REQ-004), Rust paths
-// between Modules that share a crate (REQ-004), and the two TypeScript
-// rules of packages/ui (REQ-005). Every location comes from the structure.
+// Cargo path dependencies between workspace crates, Rust paths between
+// Modules that share a crate and TypeScript imports and commands of an
+// Interface (REQ-004), and the two TypeScript rules of packages/ui
+// (REQ-005). Every location comes from the structure.
 
 import path from 'node:path';
 import { homesOf, interfacePaths, tokenMatches } from './product-structure.mjs';
@@ -44,6 +45,7 @@ function depSection(keys) {
   if (keys.length === 2 && keys[0] === 'workspace' && keys[1] === 'dependencies') return { list: true };
   if (keys.length === 3 && keys[0] === 'target' && DEP_TABLES.has(keys[2])) return { list: true };
   if (keys.length === 2 && DEP_TABLES.has(keys[0])) return { name: keys[1] };
+  if (keys.length === 3 && keys[0] === 'workspace' && keys[1] === 'dependencies') return { name: keys[2] };
   if (keys.length === 4 && keys[0] === 'target' && DEP_TABLES.has(keys[2])) return { name: keys[3] };
   return null;
 }
@@ -86,6 +88,11 @@ export function cargoDependencies(text) {
   return deps;
 }
 
+// A crate directory as the workspace names it: `../engine/` is `engine`'s root.
+function crateDir(p) {
+  return posix.normalize(p).replace(/\/+$/, '') || '.';
+}
+
 export function crateDirs(files) {
   return files
     .filter((f) => posix.basename(f) === 'Cargo.toml')
@@ -110,7 +117,7 @@ export function cargoEdges({ structure, files, read }) {
   const rootManifest = read('Cargo.toml') ?? '';
   const workspacePaths = new Map();
   for (const d of cargoDependencies(rootManifest)) {
-    if (d.path) workspacePaths.set(d.name, posix.normalize(d.path));
+    if (d.path) workspacePaths.set(d.name, crateDir(d.path));
   }
   for (const crate of crates) {
     const manifest = `${crate}/Cargo.toml`;
@@ -118,7 +125,7 @@ export function cargoEdges({ structure, files, read }) {
     if (!from) continue;
     for (const dep of cargoDependencies(read(manifest) ?? '')) {
       let target = null;
-      if (dep.path) target = posix.normalize(posix.join(crate, dep.path));
+      if (dep.path) target = crateDir(posix.join(crate, dep.path));
       else if (dep.workspace && workspacePaths.has(dep.name)) target = workspacePaths.get(dep.name);
       if (!target) continue;
       if (!crates.includes(target)) {
@@ -224,6 +231,52 @@ export function rustEdges({ structure, files, read }) {
 
 const JS_SOURCE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const ENGINE_COMMAND = /(?:^|[^A-Za-z0-9_])engine:(?=[A-Za-z_$]|$)/;
+const JS_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.d.ts', '.js', '.jsx', '.mjs', '.cjs'];
+
+// The tracked file a relative specifier names, trying the extensions and
+// index files TypeScript resolves; otherwise the joined path itself.
+function resolveRelative(file, specifier, fileSet) {
+  const target = posix.normalize(posix.join(posix.dirname(file), specifier));
+  const stem = target.replace(/\.[cm]?js$/, '');
+  const candidates = [target, ...JS_EXTENSIONS.map((e) => `${stem}${e}`), ...JS_EXTENSIONS.map((e) => `${target}/index${e}`)];
+  return candidates.find((c) => fileSet.has(c)) ?? target;
+}
+
+// REQ-004 TypeScript: an import of a file an Interface names, or a named
+// `engine:` command (the Interface naming the command list), is a dependency
+// on that Interface's provider.
+export function typescriptEdges({ structure, files, read }) {
+  const edges = [];
+  const fileSet = new Set(files);
+  const named = interfacePaths(structure);
+  const provider = new Map(structure.interfaces.map((f) => [f.id, f.provider]));
+  const commandList = named.find((p) => p.token === REQ005_PATHS.commands);
+  for (const file of files) {
+    if (!JS_SOURCE.test(file)) continue;
+    const from = moduleHome(structure, file);
+    const text = from ? read(file) : null;
+    if (text === null) continue;
+    const seen = new Set();
+    const add = (iface, line, by) => {
+      const to = provider.get(iface);
+      if (!to || to === from || seen.has(`${to}:${line}`)) return;
+      seen.add(`${to}:${line}`);
+      edges.push({ from, to, file, line, by });
+    };
+    for (const { specifier, line } of importSpecifiers(text)) {
+      if (!specifier.startsWith('.')) continue;
+      const target = resolveRelative(file, specifier, fileSet);
+      for (const p of named) {
+        if (tokenMatches(p.token, target)) add(p.interface, line, `import "${specifier}" of ${p.interface} ${p.role} \`${p.token}\``);
+      }
+    }
+    if (!commandList) continue;
+    for (const { value, line } of stringLiterals(text)) {
+      if (ENGINE_COMMAND.test(value)) add(commandList.interface, line, `${commandList.interface} command "${value}"`);
+    }
+  }
+  return edges;
+}
 
 // The paths REQ-005 names. Each must be named by the Interface Register, so
 // the rule cannot drift from the structure without failing.

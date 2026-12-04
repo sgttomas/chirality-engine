@@ -71,7 +71,8 @@ function readTable(lines, section, problems) {
     return [];
   }
   const rows = [];
-  for (let j = i + 2; j < lines.length && lines[j].trim().startsWith('|'); j += 1) {
+  let j = i + 2;
+  for (; j < lines.length && lines[j].trim().startsWith('|'); j += 1) {
     const cells = splitRow(lines[j]);
     if (!cells || cells.length !== header.length) {
       problems.push(problem('REQ-001', `${STRUCTURE_PATH}:${j + 1}: malformed row (expected ${header.length} cells, found ${cells ? cells.length : 'an unterminated row'})`));
@@ -82,6 +83,9 @@ function readTable(lines, section, problems) {
       row[name] = cells[k];
     });
     rows.push(row);
+  }
+  if (j < lines.length && lines[j].trim() !== '') {
+    problems.push(problem('REQ-001', `${STRUCTURE_PATH}:${j + 1}: table under "${section.heading}" continues with a line that is not a row (a table ends at a blank line)`));
   }
   return rows;
 }
@@ -179,9 +183,10 @@ function parseInterfaces(rows, problems) {
     if (!INTERFACE_ID.test(row.InterfaceID)) problems.push(problem('REQ-001', `${where} InterfaceID: "${row.InterfaceID}" is not an IF-NN`));
     const provider = moduleId(row.ProviderModuleID, `${where} ProviderModuleID`, problems);
     const d = /^`([^`]+)`/.exec(row.DefinedBy);
+    const count = (row.DefinedBy.match(/`[^`]*`/g) ?? []).length;
     let definedBy = null;
-    if (!d) {
-      problems.push(problem('REQ-001', `${where} DefinedBy: expected a backticked token first, found "${row.DefinedBy}"`));
+    if (!d || count !== 1) {
+      problems.push(problem('REQ-001', `${where} DefinedBy: expected exactly one backticked token, first, found "${row.DefinedBy}"`));
     } else if (d[1].startsWith('external:')) {
       if (!/^external:[a-z0-9][a-z0-9.-]*$/.test(d[1])) problems.push(problem('REQ-001', `${where} DefinedBy: malformed external definer "${d[1]}"`));
       definedBy = { external: d[1] };

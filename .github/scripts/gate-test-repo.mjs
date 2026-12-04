@@ -94,6 +94,6 @@ export function commit(dir, message) {
   return sh(dir, ['rev-parse', 'HEAD']).trim();
 }
 
-export function runScript(script, args, cwd = REPO) {
-  return spawnSync(process.execPath, [path.join(SCRIPTS, script), ...args], { cwd, encoding: 'utf8' });
+export function runScript(script, args, cwd = REPO, env = {}) {
+  return spawnSync(process.execPath, [path.join(SCRIPTS, script), ...args], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
 }

@@ -3,13 +3,31 @@
 
 import { execFileSync } from 'node:child_process';
 
+// Settings from outside the commit pair (system, global, local and process
+// configuration, attributes, replace refs) cannot reach these commands.
 const PINNED = [
   '-c', 'core.quotePath=false',
+  '-c', 'core.bigFileThreshold=512m',
+  '-c', 'core.attributesFile=/dev/null',
   '-c', 'diff.relative=false',
   '-c', 'diff.noprefix=false',
   '-c', 'diff.mnemonicPrefix=false',
+  '-c', 'diff.renames=false',
+  '-c', 'diff.algorithm=myers',
+  '-c', 'diff.interHunkContext=0',
+  '-c', 'diff.suppressBlankEmpty=false',
+  '-c', 'diff.orderFile=/dev/null',
   '-c', 'diff.external=',
 ];
+
+function isolatedEnv() {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (/^GIT_(?:CONFIG(?:_.*)?|DIFF_OPTS|EXTERNAL_DIFF|ATTR_SOURCE|REPLACE_REF_BASE)$/.test(k)) continue;
+    env[k] = v;
+  }
+  return { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1' };
+}
 
 export function git(root, args, options = {}) {
   return execFileSync('git', [...PINNED, ...args], {
@@ -17,6 +35,7 @@ export function git(root, args, options = {}) {
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: isolatedEnv(),
     ...options,
   });
 }
@@ -32,7 +51,7 @@ export function mergeBase(root, base, head) {
 // The file's text at `rev`, or null when it does not exist there.
 export function showFile(root, rev, file) {
   try {
-    return git(root, ['show', `${rev}:${file}`]);
+    return git(root, ['cat-file', 'blob', `${rev}:${file}`]);
   } catch {
     return null;
   }
@@ -43,14 +62,20 @@ const DIFF_FLAGS = [
   '--no-color',
   '--no-ext-diff',
   '--no-textconv',
+  '--text',
+  '--submodule=short',
   '--diff-algorithm=myers',
   '--indent-heuristic',
   '--ignore-submodules=none',
 ];
 
+// Lines of one patch section. `--text` keeps git's own binary guess (which
+// local settings move) out; a section holding a NUL byte is binary content
+// and carries no lines.
 function parseHunks(section) {
   const removed = [];
   const added = [];
+  if (section.includes('\0')) return { removed, added };
   let oldLine = 0;
   let newLine = 0;
   let inHunk = false;
@@ -77,8 +102,31 @@ function parseHunks(section) {
   return { removed, added };
 }
 
+// The path of a `diff --git a/<p> b/<p>` header (renames are off, so both
+// sides name the same path), unquoting git's C-style quoting.
+function sectionPath(section) {
+  const header = section.slice('diff --git '.length, section.indexOf('\n') === -1 ? undefined : section.indexOf('\n'));
+  if (!header.startsWith('"')) return header.slice(2, 2 + (header.length - 5) / 2);
+  const bytes = [];
+  for (let i = 1; i < header.length && header[i] !== '"'; i += 1) {
+    if (header[i] !== '\\') {
+      bytes.push(...Buffer.from(header[i]));
+      continue;
+    }
+    i += 1;
+    if (/[0-7]/.test(header[i])) {
+      bytes.push(parseInt(header.slice(i, i + 3), 8));
+      i += 2;
+    } else {
+      bytes.push(({ a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 })[header[i]] ?? header.charCodeAt(i));
+    }
+  }
+  return Buffer.from(bytes).toString('utf8').slice(2);
+}
+
 // Every file changed from `from` to `to`: `{ path, status, removed, added }`,
-// where status is A, D, M or T and removed/added carry base and head line numbers.
+// where status is A, D, M or T and removed/added carry base and head line
+// numbers. A type change (file to symlink) gives two patch sections for one path.
 export function changedFiles(root, from, to) {
   const names = git(root, ['diff', ...DIFF_FLAGS, '--name-status', '-z', from, to, '--'])
     .split('\0')
@@ -88,9 +136,19 @@ export function changedFiles(root, from, to) {
     entries.push({ status: names[i][0], path: names[i + 1] });
   }
   const patch = git(root, ['diff', ...DIFF_FLAGS, '-U0', '--src-prefix=a/', '--dst-prefix=b/', from, to, '--']);
-  const sections = patch.split(/^(?=diff --git )/m).filter((s) => s.startsWith('diff --git '));
-  if (sections.length !== entries.length) {
-    throw new Error(`git diff listed ${entries.length} files but produced ${sections.length} patches`);
+  const byPath = new Map();
+  for (const section of patch.split(/^(?=diff --git )/m).filter((s) => s.startsWith('diff --git '))) {
+    const file = sectionPath(section);
+    byPath.set(file, [...(byPath.get(file) ?? []), section]);
   }
-  return entries.map((entry, i) => ({ ...entry, ...parseHunks(sections[i]) }));
+  const listed = new Set(entries.map((e) => e.path));
+  const stray = [...byPath.keys()].filter((p) => !listed.has(p));
+  const missing = entries.filter((e) => !byPath.has(e.path)).map((e) => e.path);
+  if (stray.length > 0 || missing.length > 0) {
+    throw new Error(`git diff patches do not match its file list (unlisted: ${stray.join(', ') || '-'}; without a patch: ${missing.join(', ') || '-'})`);
+  }
+  return entries.map((entry) => {
+    const parts = byPath.get(entry.path).map(parseHunks);
+    return { ...entry, removed: parts.flatMap((p) => p.removed), added: parts.flatMap((p) => p.added) };
+  });
 }

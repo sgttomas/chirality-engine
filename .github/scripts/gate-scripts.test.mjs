@@ -162,6 +162,72 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
     assertFails(r, 'REQ-005', /^packages\/ui\/src\/state\/direct\.ts:2: names an engine: command \("engine:start_thread"\)/);
   });
 
+  test('REQ-005 TSX: commands and imports after JSX closing and self-closing tags', () => {
+    const r = broken((d) => {
+      write(d, 'packages/ui/src/ui/Bypass1.tsx', 'export const X = () => <div><span>hi</span><button onClick={() => invoke("engine:start_thread")} /></div>;\n');
+      write(d, 'packages/ui/src/ui/Bypass2.tsx', 'export const X = () => <div><span>hi</span><button onClick={() => import("../engine/bindings/Event")} /></div>;\n');
+      write(d, 'packages/ui/src/ui/Bypass3.tsx', 'export const X = ({ a }: any) => <><Foo x={a}/>{invoke("engine:start_thread")}</>;\n');
+    });
+    assertFails(r, 'REQ-005', /^packages\/ui\/src\/ui\/Bypass1\.tsx:1: names an engine: command \("engine:start_thread"\)/);
+    assertFails(r, 'REQ-005', /^packages\/ui\/src\/ui\/Bypass2\.tsx:1: imports the generated bindings \("\.\.\/engine\/bindings\/Event"\)/);
+    assertFails(r, 'REQ-005', /^packages\/ui\/src\/ui\/Bypass3\.tsx:1: names an engine: command \("engine:start_thread"\)/);
+  });
+
+  test('REQ-005 TSX: lines reported exactly after multi-line JSX', () => {
+    const r = broken((d) => write(d, 'packages/ui/src/ui/Lines.tsx', [
+      'export const X = () => (',
+      '  <div>',
+      '    <span>a</span>',
+      '    <p>b</p>',
+      '    <Foo x={1}/>',
+      '  </div>',
+      ');',
+      'export const c = "engine:start_thread";',
+      'export const load = () => import("../engine/bindings/Event");',
+    ].join('\n') + '\n'));
+    assertFails(r, 'REQ-005', /^packages\/ui\/src\/ui\/Lines\.tsx:8: names an engine: command/);
+    assertFails(r, 'REQ-005', /^packages\/ui\/src\/ui\/Lines\.tsx:9: imports the generated bindings/);
+  });
+
+  test('REQ-001 an Interface row without its leading |', () => {
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '| IF-08 | MOD-05 |', 'IF-08 | MOD-05 |'));
+    assertFails(r, 'REQ-001', /table under "## 2\. Interface Register" continues with a line that is not a row/);
+  });
+
+  test('REQ-001 DefinedBy with two backticked tokens', () => {
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '| `packages/ui/package.json` | versioned |', '| `packages/ui/package.json` `packages/ui/gone.json` | versioned |'));
+    assertFails(r, 'REQ-001', /DefinedBy: expected exactly one backticked token/);
+  });
+
+  test('REQ-004 Cargo workspace = true dependency against DependsOn', () => {
+    const r = broken((d) => {
+      append(d, 'Cargo.toml', '\n[workspace.dependencies.chirality-engine]\npath = "crates/engine"\n');
+      replaceOnce(d, 'crates/tauri/Cargo.toml', 'chirality-engine = { path = "../engine" }', 'chirality-engine = { workspace = true }');
+      replaceOnce(d, STRUCTURE, '| MOD-02, MOD-03 |', '| MOD-02 |');
+    });
+    assertFails(r, 'REQ-004', /^crates\/tauri\/Cargo\.toml:\d+: MOD-04 -> MOD-03 by Cargo dependency chirality-engine \(crates\/engine\)/);
+  });
+
+  test('REQ-004 a Cargo path with a trailing slash names the same crate', () => {
+    const r = broken((d) => replaceOnce(d, 'crates/tauri/Cargo.toml', '{ path = "../engine" }', '{ path = "../engine/" }'));
+    assert.deepEqual(r.problems, []);
+  });
+
+  test('REQ-004 Rust path through an alias of the crate root', () => {
+    const r = broken((d) => append(d, CORE_FILE, '\nuse crate as root;\nuse root::assignment::Assignments;\n'));
+    assertFails(r, 'REQ-004', /crates\/engine\/src\/hooks\.rs:\d+: MOD-02 -> MOD-03 by Rust path root::assignment::Assignments/);
+  });
+
+  test('REQ-004 interface imports of IF-03 need its provider in MOD-05 DependsOn', () => {
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '| MOD-02, MOD-04 |', '| MOD-04 |'));
+    assertFails(r, 'REQ-004', /^packages\/ui\/src\/engine\/types\.ts:\d+: MOD-05 -> MOD-02 by import "\.\/bindings\/\w+" of IF-03/);
+  });
+
+  test('REQ-004 interface engine: commands need IF-07\'s provider in MOD-05 DependsOn', () => {
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '| MOD-02, MOD-04 |', '| MOD-02 |'));
+    assertFails(r, 'REQ-004', /^packages\/ui\/src\/engine\/commands\.ts:\d+: MOD-05 -> MOD-04 by IF-07 command "engine:[^"]*"/);
+  });
+
   test('REQ-005 path no Interface names', () => {
     const r = broken((d) => replaceOnce(d, STRUCTURE, ' `packages/ui/src/engine/commands.ts` |', ' |'));
     assertFails(r, 'REQ-005', /packages\/ui\/src\/engine\/commands\.ts \(commands\) is not named by any Interface/);
@@ -190,6 +256,10 @@ describe('AC-005 agreement with the safety scan core-layering check', () => {
     { name: 'super use', file: CORE_FILE, text: 'use super::assignment;', fails: true },
     { name: 'qualified path', file: CORE_FILE, text: 'fn f() { let _ = crate::assignment::Assignments::default(); }', fails: true },
     { name: 'bare path', file: CORE_FILE, text: 'fn f() { let _ = assignment::Assignments::default(); }', fails: true },
+    { name: 'crate root alias', file: CORE_FILE, text: 'use crate as root;\nuse root::assignment::Assignments;', fails: true },
+    { name: 'alias of an alias', file: CORE_FILE, text: 'use crate::{self as root};\nuse root as top;\nuse top::{assignment::Assignments};', fails: true },
+    { name: 'extern crate self alias', file: CORE_FILE, text: 'extern crate self as me;\nuse me::assignment;', fails: true },
+    { name: 'alias of a sibling module', file: CORE_FILE, text: 'use crate::session as root;\nuse root::assignment_count;', fails: false },
     { name: 'string mention', file: CORE_FILE, text: 'const S: &str = "crate::assignment::Assignments";', fails: false },
     { name: 'raw string mention', file: CORE_FILE, text: 'const S: &str = r#"use crate::assignment;"#;', fails: false },
     { name: 'line comment', file: CORE_FILE, text: '// use crate::assignment::Assignments;', fails: false },
@@ -266,6 +336,11 @@ describe('parsing units', () => {
     assert.deepEqual(stringLiterals('const a = 1;\n// "engine:x"\nconst b = "engine:y";').map((s) => [s.value, s.line]), [['engine:y', 3]]);
   });
 
+  test('a slash with no closing slash on its line is not a regular expression', () => {
+    const src = 'const a = <p>\n</p>;\nconst b = f(1,\n  / 2);\nconst r = s.split(/>/);\nconst c = "engine:y";';
+    assert.deepEqual(stringLiterals(src).map((s) => [s.value, s.line]), [['engine:y', 6]]);
+  });
+
   test('cargo path dependencies: inline, dotted, table and target forms; not dev', () => {
     const deps = cargoDependencies([
       '[dependencies]',
@@ -275,10 +350,12 @@ describe('parsing units', () => {
       'path = "../c"',
       "[target.'cfg(unix)'.dependencies]",
       'd = { version = "1", path = "../d" }',
+      '[workspace.dependencies.f]',
+      'path = "crates/f"',
       '[dev-dependencies]',
       'e = { path = "../e" }',
     ].join('\n'));
-    assert.deepEqual(deps.filter((d) => d.path).map((d) => [d.name, d.path]), [['a', '../a'], ['b', '../b'], ['c', '../c'], ['d', '../d']]);
+    assert.deepEqual(deps.filter((d) => d.path).map((d) => [d.name, d.path]), [['a', '../a'], ['b', '../b'], ['c', '../c'], ['d', '../d'], ['f', 'crates/f']]);
   });
 });
 

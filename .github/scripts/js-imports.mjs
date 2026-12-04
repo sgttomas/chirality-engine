@@ -17,6 +17,35 @@ function regexAllowed(out) {
   return Boolean(word && REGEX_KEYWORDS.has(word[1]));
 }
 
+// A slash in JSX markup: a closing tag (`</a>`, `</>`) or the end of a
+// self-closing tag after an expression attribute (`<A x={a}/>`).
+function jsxSlash(source, i, out) {
+  return out.endsWith('<') || (source[i + 1] === '>' && out.trimEnd().endsWith('}'));
+}
+
+// The end (after any flags) of the regular expression literal opening at
+// `i`, or -1 when no unescaped `/` closes it on the same line.
+function regexEnd(source, i) {
+  let j = i + 1;
+  let inClass = false;
+  while (j < source.length && source[j] !== '\n') {
+    if (source[j] === '\\') {
+      if (source[j + 1] === '\n' || j + 1 >= source.length) return -1;
+      j += 2;
+      continue;
+    }
+    if (source[j] === '[') inClass = true;
+    else if (source[j] === ']') inClass = false;
+    else if (source[j] === '/' && !inClass) {
+      j += 1;
+      while (j < source.length && /[a-z]/.test(source[j])) j += 1;
+      return j;
+    }
+    j += 1;
+  }
+  return -1;
+}
+
 function blank(text) {
   return text.replace(/[^\n]/g, ' ');
 }
@@ -56,9 +85,11 @@ export function lexJs(source) {
     if (c === '"' || c === "'") {
       let j = i + 1;
       let value = '';
+      let breaks = 0;
       while (j < source.length && source[j] !== c && source[j] !== '\n') {
         if (source[j] === '\\' && j + 1 < source.length) {
-          value += source[j + 1];
+          if (source[j + 1] === '\n') breaks += 1;
+          else value += source[j + 1];
           j += 2;
           continue;
         }
@@ -66,6 +97,8 @@ export function lexJs(source) {
         j += 1;
       }
       push(value, line);
+      out += '\n'.repeat(breaks);
+      line += breaks;
       i = source[j] === c ? j + 1 : j;
       continue;
     }
@@ -94,24 +127,13 @@ export function lexJs(source) {
       i = j + 1;
       continue;
     }
-    if (c === '/' && regexAllowed(out)) {
-      let j = i + 1;
-      let inClass = false;
-      while (j < source.length && source[j] !== '\n') {
-        if (source[j] === '\\') {
-          j += 2;
-          continue;
-        }
-        if (source[j] === '[') inClass = true;
-        else if (source[j] === ']') inClass = false;
-        else if (source[j] === '/' && !inClass) break;
-        j += 1;
+    if (c === '/' && !jsxSlash(source, i, out) && regexAllowed(out)) {
+      const end = regexEnd(source, i);
+      if (end !== -1) {
+        out += blank(source.slice(i, end));
+        i = end;
+        continue;
       }
-      j += 1;
-      while (j < source.length && /[a-z]/.test(source[j])) j += 1;
-      out += blank(source.slice(i, j));
-      i = j;
-      continue;
     }
     out += c;
     i += 1;
