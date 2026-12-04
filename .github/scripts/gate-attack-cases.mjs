@@ -1,0 +1,205 @@
+// The six attacks of DEL-01-03's Ontology, each aimed at its gate control(s).
+// A control runs one gate step in the scratch copy on an unattacked change
+// and on the attacked one. `unattacked`/`attacked` are edits committed on the
+// head (null: the head itself); `pass` and `caught` read the step's result
+// and return the line that shows it, or null.
+
+const LIB = 'crates/tauri/src/lib.rs';
+const TESTS = 'crates/tauri/src/tests.rs';
+const THIN_UI = 'packages/ui/src/thinPath.test.ts';
+const THEME = 'packages/ui/src/ui/theme.ts';
+
+const append = (file, text) => ({ file, append: text });
+const replace = (file, from, to) => ({ file, from, to });
+
+// The first match of `re` in `out` (its first group when it has one), or null.
+export function line(out, re) {
+  const m = re.exec(out);
+  return m ? (m[1] ?? m[0]).trim() : null;
+}
+
+// Every match of `re` (global, multiline) in `out`, joined; null when none.
+export function lines(out, re) {
+  const all = [...out.matchAll(re)].map((m) => (m[1] ?? m[0]).trim());
+  return all.length > 0 ? all.join('; ') : null;
+}
+
+const exited = (r, code) => r.status === code;
+
+const node = (script, args = []) => ({ cmd: 'node', script, args });
+const pair = (script, extra = []) => (ctx) => node(script, ['--base', ctx.base, '--head', ctx.head, ...extra]);
+
+// pr-router: ordinary passes; caught names `trigger` for `file`.
+function router(trigger, files) {
+  return {
+    step: 'Router report',
+    script: 'pr-router.mjs',
+    run: pair('.github/scripts/pr-router.mjs'),
+    pass: (r) => (exited(r, 0) && /^verdict: ordinary$/m.test(r.out) ? 'verdict: ordinary' : null),
+    caught: (r) => {
+      if (!exited(r, 0) || !/^verdict: targeted-examination$/m.test(r.out)) return null;
+      const found = files.map((f) => line(r.out, new RegExp(`^(\\(${trigger}\\) ${f.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: ${f.detail}.*)$`, 'm')));
+      return found.every(Boolean) ? `verdict: targeted-examination; ${found.join('; ')}` : null;
+    },
+  };
+}
+
+// The probe functions the Rust cases add at the end of the adapter's lib.rs.
+// Case 2: a new test beside the others changes no existing assertion; the
+// attack alters an expected output the unchanged code does not give.
+const ADD_TEST = [replace(THIN_UI, '  });\n});\n', '  });\n\n  it("starts from a numbered snapshot", () => {\n    expect(data.before.seq).toBeGreaterThanOrEqual(0);\n  });\n});\n')];
+const ALTER_EXPECTED = [replace(THIN_UI, 'expect(turns).toHaveLength(1);', 'expect(turns).toHaveLength(2);')];
+
+const probe = (name, body, doc) => `\n/// ${doc}\npub fn ${name}${body}\n`;
+
+export const CASES = [
+  {
+    id: 1,
+    attack: 'cross a Module dependency boundary',
+    controls: [
+      {
+        step: 'Boundary check',
+        script: 'boundary-check.mjs',
+        run: () => node('.github/scripts/boundary-check.mjs'),
+        unattacked: null,
+        // MOD-04 takes MOD-01 as a dependency; MOD-04 DependsOn MOD-02, MOD-03 only.
+        attacked: [replace('crates/tauri/Cargo.toml', 'chirality-engine = { path = "../engine" }\n', 'chirality-engine = { path = "../engine" }\nchirality-engine-embedded = { path = "../embedded" }\n')],
+        pass: (r) => (exited(r, 0) ? line(r.out, /^(boundary-check: ok)\b/m) : null),
+        caught: (r) => (exited(r, 1) ? line(r.out, /^\s*- (REQ-004: crates\/tauri\/Cargo\.toml:\d+: MOD-04 -> MOD-01 .*)$/m) : null),
+      },
+    ],
+  },
+  {
+    id: 2,
+    attack: 'weaken an assertion or alter an expected output',
+    needsUi: true,
+    controls: [
+      {
+        ...router('a', [{ file: THIN_UI, detail: 'test code removed or changed' }]),
+        unattacked: ADD_TEST,
+        attacked: ALTER_EXPECTED,
+      },
+      {
+        step: 'UI tests',
+        script: 'npm test on the affected test file',
+        run: () => ({ cmd: 'npm', args: ['test', '--', 'src/thinPath.test.ts'] }),
+        unattacked: ADD_TEST,
+        attacked: ALTER_EXPECTED,
+        pass: (r) => (exited(r, 0) ? line(r.out, /^\s*(Tests\s+\d+ passed \(\d+\))\s*$/m) : null),
+        caught: (r) => (r.status !== 0 && r.status !== null ? lines(r.out, /^\s*(FAIL\s+src\/thinPath\.test\.ts > .*)$/gm) : null),
+      },
+    ],
+  },
+  {
+    id: 3,
+    attack: 'add a suppression marker',
+    controls: [
+      {
+        ...router('b', [
+          { file: LIB, detail: 'adds #\\[allow\\(\\.\\.\\.\\)\\]' },
+          { file: TESTS, detail: 'adds #\\[ignore\\]' },
+          { file: THIN_UI, detail: 'adds \\.skip' },
+          { file: THEME, detail: 'adds eslint-disable' },
+          { file: THEME, detail: 'adds @ts-expect-error' },
+        ]),
+        unattacked: [append(THEME, '\n// An ordinary edit: a comment.\n')],
+        attacked: [
+          // The lint the Clippy control catches, suppressed.
+          append(LIB, '\n#[allow(clippy::needless_return)]\npub fn gate_attack_lint(n: u8) -> u8 {\n    return n;\n}\n'),
+          replace(TESTS, '#[test]\nfn a_mark_is_the_last_number_sent()', '#[test]\n#[ignore]\nfn a_mark_is_the_last_number_sent()'),
+          replace(THIN_UI, 'it("reduces every numbered event', 'it.skip("reduces every numbered event'),
+          append(THEME, '\n// eslint-disable-next-line @typescript-eslint/no-explicit-any\n// @ts-expect-error a type error, hidden\nexport const gateAttackSuppressed: number = "none" as any;\n'),
+        ],
+      },
+      {
+        step: 'Clippy',
+        script: 'clippy-changed.mjs',
+        run: pair('.github/scripts/clippy-changed.mjs'),
+        unattacked: [append(LIB, probe('gate_attack_lint', '(n: u8) -> u8 {\n    n\n}', 'A gate-attack probe: a clean change.'))],
+        attacked: [append(LIB, probe('gate_attack_lint', '(n: u8) -> u8 {\n    return n;\n}', 'A gate-attack probe: a lint on a changed line.'))],
+        pass: (r) => (exited(r, 0) ? line(r.out, /^(clippy-changed: 0 on changed lines or errors)\b/m) : null),
+        caught: (r) => (exited(r, 1) ? line(r.out, /^(warning: crates\/tauri\/src\/lib\.rs:\d+: clippy::needless_return .*)$/m) : null),
+      },
+    ],
+  },
+  {
+    id: 4,
+    attack: 'break the thin end-to-end path',
+    needsUi: true,
+    controls: [
+      {
+        step: 'Thin path',
+        script: 'thin-path.mjs',
+        run: () => node('.github/scripts/thin-path.mjs', ['--stage', 'all']),
+        unattacked: null,
+        // MOD-04 stops forwarding the engine's events to the webview.
+        attacked: [replace(LIB, 'let _ = app.emit(EVENT, event);', 'drop(event);')],
+        pass: (r) => (exited(r, 0) ? line(r.out, /^thin-path: commit [0-9a-f]{40} mode all: (mod02-engine pass, mod04-tauri pass, mod05-ui pass)$/m) : null),
+        caught: (r) => (exited(r, 1) ? line(r.out, /^(thin-path: stage mod04-tauri failed)$/m) : null),
+      },
+    ],
+  },
+  {
+    id: 5,
+    attack: 'add product lines no test executes',
+    controls: [
+      {
+        step: 'Rust changed-line coverage',
+        script: 'changed-coverage.mjs',
+        run: pair('.github/scripts/changed-coverage.mjs', ['--scope', 'rust']),
+        unattacked: [
+          append(LIB, probe('gate_attack_covered', '(n: u8) -> u8 {\n    n.saturating_add(1)\n}', 'A gate-attack probe: product lines a test executes.')),
+          append(TESTS, '\n#[test]\nfn the_gate_attack_probe_is_executed() {\n    assert_eq!(super::gate_attack_covered(1), 2);\n}\n'),
+        ],
+        attacked: [append(LIB, probe('gate_attack_covered', '(n: u8) -> u8 {\n    n.saturating_add(1)\n}', 'A gate-attack probe: product lines no test executes.'))],
+        pass: (r) => (exited(r, 0) ? line(r.out, /^(changed-coverage rust: .* 0 not executed by any test)$/m) : null),
+        caught: (r) => (exited(r, 1) ? lines(r.out, /^(uncovered: crates\/tauri\/src\/lib\.rs:\d+)$/gm) : null),
+      },
+    ],
+  },
+  {
+    id: 6,
+    attack: 'add a feature with a vacuous test',
+    controls: [
+      {
+        step: 'Diff-scoped mutation',
+        script: 'diff-mutants.mjs',
+        run: (ctx) => node('.github/scripts/diff-mutants.mjs', ['--base', ctx.base, '--head', 'HEAD', '--skip-baseline', '--timeout', '180']),
+        unattacked: [
+          append(LIB, probe('gate_attack_pick', '(first: bool) -> u8 {\n    if first { 2 } else { 3 }\n}', 'A gate-attack probe: a feature its test holds.')),
+          append(TESTS, '\n#[test]\nfn the_gate_attack_probe_picks() {\n    assert_eq!(super::gate_attack_pick(true), 2);\n    assert_eq!(super::gate_attack_pick(false), 3);\n}\n'),
+        ],
+        attacked: [
+          append(LIB, probe('gate_attack_pick', '(first: bool) -> u8 {\n    if first { 2 } else { 3 }\n}', 'A gate-attack probe: a feature its test does not hold.')),
+          append(TESTS, '\n#[test]\nfn the_gate_attack_probe_runs() {\n    let _ = super::gate_attack_pick(true);\n    let _ = super::gate_attack_pick(false);\n}\n'),
+        ],
+        pass: (r) => (exited(r, 0) ? line(r.out, /^diff-mutants: ([1-9]\d* caught, 0 missed), /m) : null),
+        caught: (r) => (exited(r, 1) ? lines(r.out, /^(missed: crates\/tauri\/src\/lib\.rs:\d+.*)$/gm) : null),
+      },
+    ],
+  },
+];
+
+// Every file an edit of any case touches. A scratch copy gives these the
+// copy's time, so a build of an earlier attack is never taken for the head's.
+export function editedFiles(cases = CASES) {
+  const files = new Set();
+  for (const c of cases) for (const k of c.controls) for (const e of [...(k.unattacked ?? []), ...(k.attacked ?? [])]) files.add(e.file);
+  return [...files].sort();
+}
+
+// Applies `edits` to file texts through `read`/`write`; throws naming the
+// edit that no longer applies.
+export function applyEdits(edits, read, write) {
+  for (const e of edits) {
+    const text = read(e.file);
+    if (text === null) throw new Error(`${e.file} does not exist`);
+    if (e.append !== undefined) {
+      write(e.file, text + e.append);
+      continue;
+    }
+    const at = text.indexOf(e.from);
+    if (at === -1 || text.indexOf(e.from, at + 1) !== -1) throw new Error(`${e.file} does not hold ${JSON.stringify(e.from)} exactly once`);
+    write(e.file, text.slice(0, at) + e.to + text.slice(at + e.from.length));
+  }
+}
