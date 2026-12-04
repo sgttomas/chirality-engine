@@ -204,9 +204,12 @@ back. Each launch opens the executable once and launches that same anchor:
 when its digest differs from the one last probed, its version is probed again
 on that anchor, and the minimum enforced, before anything runs. Bytes probed
 before say nothing of the file now named: every check first requires that
-this process may run that file (on Unix, its execute permission; on Windows,
-opening it, never through a link, for reading and execution), and is
-`Failed` otherwise. A launch that
+this process may run that file, and is `Failed` otherwise. On Unix that is
+its execute permission. On Windows the file is opened for reading its data
+and attributes and for execution (access mask `0x00A1`), following a link
+as on Unix, and the final path it resolves to must end in `.exe`, as the
+launch requires. A managed release reached through a link is still refused
+before this, when it is checked for reuse. A launch that
 finds a harness unusable publishes its `install` as it found it. A call that
 would open an Antigravity or Claude Code session the snapshot shows unusable
 checks it again first, so an executable put right is used without a restart. A probe that fails (missing, not a regular file, unreadable, or no
@@ -405,7 +408,8 @@ version only when no Codex work is running.
   again until then. When `active.json` is gone or cannot be read, and the
   last check read something else of it (an entry, or the other of these
   two), the installation is checked again, so the snapshot says
-  `NotInstalled` or `Failed` and no restart stays pending. A host with
+  `NotInstalled` or `Failed` and no restart stays pending. An engine that
+  starts with no `active.json` remembers that it read none. A host with
   `allow_managed_installs: false` and no `path_override` still reads the
   shared folder's `active.json` and moves to the version another
   application made active; only an override reads none.
@@ -416,33 +420,40 @@ version only when no Codex work is running.
   2. Prepare the exact release to launch: resolved, verified against its
      digest and file list, probed, leased and opened. Nothing is held while
      this runs, so Send and Stop wait on none of it; work running already
-     is refused first, as in step 3. If preparing fails, the restart is
-     abandoned and Codex keeps running. A preparation that ends after
-     `active.json` has changed (a rollback, a promotion) publishes nothing,
-     so what it found never replaces the newer state.
+     is refused first, as in step 3. If preparing fails, `active.json` is
+     read again: when it names another entry by then (a rollback, a
+     promotion), the move is decided again from step 1 for that entry;
+     otherwise the restart is abandoned and Codex keeps running. A check or
+     preparation that ends after `active.json` has changed publishes
+     nothing, so what it found never replaces the newer state; this holds
+     for every check of an installation, the first one of a restart included.
   3. Hold admission: no new engine request of (1) is sent; one asked for
      meanwhile waits. If (1), (2), (3) or (4) holds, release admission; the
      restart waits for the last of that work to end with `pending_restart`
      set, and an explicit `apply_harness_update` returns `Invalid` and stops
      nothing.
-  4. Confirm with Codex: handle every notification already received, then
+  4. Confirm with Codex, all of it within one 10-second deadline that
+     shutdown also ends: handle every notification already received, then
      `thread/read` each thread Codex has loaded in this `app-server`
      (subagents included) and require each to answer idle or not loaded.
-     Anything else is no confirmation: a thread reported active or with no
-     status, an error from Codex, no answer within 10 seconds, the
-     connection closing or shutdown, or a `thread/status/changed` to
-     active, `turn/started` or subagent item arriving meanwhile. Then the
-     restart is abandoned: admission is released, `pending_restart` stays
-     set, and an explicit `apply_harness_update` returns `Invalid`.
-     Then, with nothing left that waits on another application, a hash or
-     a probe: every notification received is handled again, Codex must
-     still be quiet with no new work, and `active.json`, read without
-     waiting for `.lock`, must still name the release prepared. When it
-     names another entry, nothing is stopped and the move is decided again
-     from step 1 for that entry: none when it is the running version (a
-     rollback), the newer one when it is ready, and abandoned when it is
-     missing or unusable. After four such changes in a row the restart
-     waits for the next look.
+     Next, `active.json`, read without waiting for `.lock`, must still name
+     the release prepared. When it names another entry, nothing is stopped
+     and the move is decided again from step 1 for that entry: none when it
+     is the running version (a rollback), the newer one when it is ready,
+     and abandoned when it is missing or unusable. After four such changes
+     in a row the restart waits for the next look. Then every notification
+     received meanwhile is handled. Last comes one decision that waits on
+     nothing, made while no notification can be noted: every notification
+     received has been handled, Codex is still quiet, and no new work
+     started since the confirmation began; Codex is then taken from being
+     the running one. Anything else is no confirmation: a thread reported
+     active or with no status, an error from Codex, the deadline passing
+     (a notification whose handling waits on an unanswered request
+     included), the connection closing or shutdown, or a
+     `thread/status/changed` to active, `turn/started` or subagent item
+     arriving meanwhile. Then the restart is abandoned: admission is
+     released, `pending_restart` stays set, and an explicit
+     `apply_harness_update` returns `Invalid`.
   5. Only then stop `app-server`, start the release prepared, update
      `running_version`, clear `pending_restart`, and release admission. If
      that start fails, no Codex runs; the next start (a rollback, a
@@ -477,7 +488,10 @@ version only when no Codex work is running.
   new start needs the active version to be usable. The standard interface
   keeps the workspace while a harness's `runtime` is `Running`, and a
   thread on a running Codex keeps Send, Steer and Stop, whatever its
-  `install` says.
+  `install` says. Once the person is signed out, the workspace stays while
+  a running Codex has a turn under way or a request waiting on the person,
+  with that turn's Stop and the request's answer; a new message waits for
+  sign-in.
 - **Roll back** changes `active.json` under `.lock` whatever is running,
   since the running `app-server` keeps its lease on its own version; the
   move to the rolled-back version follows the steps above.

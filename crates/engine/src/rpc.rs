@@ -161,6 +161,14 @@ impl RpcClient {
         }
     }
 
+    /// [`RpcClient::drained`] this moment, without waiting: every frame
+    /// Codex sent of its own accord and queued so far has been handled.
+    pub fn is_drained(&self) -> bool {
+        let queued = self.routed.load(Ordering::SeqCst);
+        let h = *self.handled.borrow();
+        !h.closed && h.count >= queued
+    }
+
     /// Whether the connection's source has ended, even if lines it delivered before still wait.
     pub fn has_ended(&self) -> bool {
         self.ended.is_set()

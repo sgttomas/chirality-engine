@@ -188,6 +188,10 @@ impl Inner {
                 s.install = known.clone().unwrap_or(InstallState::Checking);
             });
             if known.is_some() {
+                // Read as absent, so a later read that differs (one that cannot be read) is checked and published.
+                if !(harness == Harness::Codex && codex.is_some()) && known == Some(InstallState::NotInstalled) && self.installs.shared(harness) {
+                    self.installs.publish_found(harness, InstallState::NotInstalled, Some(crate::harness::folder::ActiveRead::Absent));
+                }
                 // No `active.json`, yet a folder: what a first install that crashed left is removed.
                 if known == Some(InstallState::NotInstalled) && managed && self.installs.folder(harness).is_some_and(|f| f.is_dir()) {
                     let installs = self.installs.clone();

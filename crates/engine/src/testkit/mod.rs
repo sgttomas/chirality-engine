@@ -15,6 +15,8 @@ mod claude;
 mod claude_model;
 mod claude_scratch;
 #[cfg(unix)]
+mod codex_decision;
+#[cfg(unix)]
 mod codex_entries;
 #[cfg(unix)]
 mod codex_prepare;

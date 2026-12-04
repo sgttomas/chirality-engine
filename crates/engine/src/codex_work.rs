@@ -142,6 +142,20 @@ impl CodexWork {
         self.state.lock().unwrap().activity
     }
 
+    /// `decide`'s result, made while no notification can be noted, when no
+    /// work runs and none has started since `activity`; `None` otherwise.
+    /// Locks taken: this tracker's, then the store's, then whatever `decide`
+    /// takes (never this tracker's).
+    pub fn while_quiet<R>(&self, store: &Store, activity: u64, decide: impl FnOnce() -> R) -> Option<R> {
+        let state = self.state.lock().unwrap();
+        if state.activity != activity || state.busy() || threads_busy(store) {
+            return None;
+        }
+        let decided = decide();
+        drop(state);
+        Some(decided)
+    }
+
     /// A Codex process has ended, and with it the work it ran; requests still out stay counted.
     pub fn reset(&self) {
         let mut state = self.state.lock().unwrap();

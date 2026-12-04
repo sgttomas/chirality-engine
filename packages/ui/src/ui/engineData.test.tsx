@@ -188,4 +188,31 @@ describe("a running Codex whose installation would not start again", () => {
     expect(screen.getByText("Done.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   });
+
+  it("keeps the conversation, the turn's Stop and its approval once Codex says the person is signed out, and holds new messages for sign-in", async () => {
+    const engine = failedInstall("command_approved");
+    const mounted = await mount(engine.client);
+    const first = await act(async () => engine.play((e) => e.type === "thread"));
+    if (first?.type !== "thread") throw new Error("no thread");
+    await act(() => mounted.store.selectThread(first.thread.id));
+    await settle();
+    await playTo(engine, "pending");
+    await playTo(engine, "thread");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+
+    await act(async () => engine.emit({ type: "account", account: { state: "signedOut" } }));
+    await settle();
+    expect(mounted.store.get().model!.snapshot.harnesses.find((h) => h.harness === "codex")?.runtime.state).toBe("running");
+    expect(screen.queryByRole("list", { name: "Harnesses" })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/printf ok > approve\.txt/).length).toBeGreaterThan(1);
+    const ask = screen.getByRole("dialog", { name: "Run this command?" });
+    expect(within(ask).getByRole("button", { name: "Allow" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox"), "Use the other folder");
+    expect(screen.getByRole("button", { name: "Steer" })).toBeDisabled();
+
+    await userEvent.click(within(ask).getByRole("button", { name: "Allow" }));
+    expect(engine.answers).toEqual([{ request: "1:0", answer: { kind: "allow" } }]);
+  });
 });

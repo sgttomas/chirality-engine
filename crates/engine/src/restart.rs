@@ -225,12 +225,11 @@ impl Inner {
     /// verified as a usable version to move to (one found unusable is
     /// remembered with its entry); prepare the exact release to launch
     /// (resolved, verified, probed and leased) while nothing is held, so Send
-    /// and Stop wait on none of it; hold admission unless work runs; confirm
-    /// with Codex that none does. Then, with nothing slow left before the
-    /// stop: every notification received is handled, Codex must still be
-    /// quiet, and `active.json` must still name the release prepared. When it
-    /// names another entry, nothing is stopped and the move is decided again
-    /// for that one (none, when it is the running version).
+    /// and Stop wait on none of it; hold admission unless work runs; then
+    /// [`Inner::confirm_and_retire`]. When `active.json` names another entry
+    /// (also when a preparation failed after it changed), nothing is stopped
+    /// and the move is decided again for that one (none, when it is the
+    /// running version).
     async fn restart_codex(self: &Arc<Self>) -> std::result::Result<(), Refused> {
         let _one = self.restarting.lock().await;
         // Once a move was found due, an entry that cannot be moved to is refused, not passed over.
@@ -246,7 +245,12 @@ impl Inner {
             if !self.work.quiet(&self.store) {
                 return Err(Refused::Busy);
             }
-            let prepared = self.connector.prepare().await.map_err(|message| Refused::Abandoned(EngineError::Invalid { message }))?;
+            let prepared = match self.connector.prepare().await {
+                Ok(prepared) => prepared,
+                // Its entry was superseded meanwhile (a rollback, a promotion): its failure says nothing of the move now.
+                Err(_) if self.installs.active_now(Harness::Codex).as_ref().and_then(ActiveRead::entry) != active.as_ref() => continue,
+                Err(message) => return Err(Refused::Abandoned(EngineError::Invalid { message })),
+            };
             // The entry prepared; for a connector that prepares nothing, the one verified.
             let target = match &prepared {
                 Some(prepared) => prepared.entry.clone(),
@@ -258,21 +262,13 @@ impl Inner {
                 Move::Done => return Ok(()),
             }
             let hold = self.work.hold(&self.store).ok_or(Refused::Busy)?;
-            let activity = self.work.activity();
-            if !self.confirm_idle(&session).await || !session.client.drained().await || self.work.activity() != activity || !self.work.quiet(&self.store) {
-                return Err(Refused::Busy);
-            }
-            // The decision: nothing from here to the stop waits on another application, a hash or a probe.
-            match self.still_target(target.as_ref())? {
+            match self.confirm_and_retire(&session, target.as_ref()).await? {
                 Move::Make => {}
                 Move::Again => {
                     drop((hold, prepared));
                     continue;
                 }
                 Move::Done => return Ok(()),
-            }
-            if !self.retire(&session) {
-                return Err(Refused::Abandoned(EngineError::CodexUnavailable { message: "Codex stopped".into() }));
             }
             // Until its replacement runs, no start is held for a Codex that is gone,
             // however this ends (a failed start, or this task's end).
@@ -329,38 +325,64 @@ impl Inner {
         }
     }
 
-    /// Every notification already received is handled, then each thread
-    /// Codex has loaded is read and must say it is idle or not loaded; then
-    /// the notifications that came meanwhile are handled too. Anything else
-    /// (an error, no answer within [`CONFIRM`], shutdown) is not a confirmation.
-    async fn confirm_idle(&self, session: &Session) -> bool {
+    /// Within one [`CONFIRM`] deadline, raced with shutdown, so admission is
+    /// never held longer: Codex confirms that nothing runs
+    /// ([`Inner::confirm_idle`]); `active.json` must still name `target`;
+    /// every notification received meanwhile is handled. Then one decision,
+    /// waiting on nothing (no other lock of the installs, no file): with no
+    /// notification noted meanwhile, every one received handled and no work
+    /// running or started since the confirmation began, `session` is retired.
+    /// `Make` once it is; `Busy` for anything that is not a confirmation.
+    async fn confirm_and_retire(&self, session: &Arc<Session>, target: Option<&folder::Entry>) -> std::result::Result<Move, Refused> {
+        let activity = self.work.activity();
         let confirm = async {
-            if !session.client.drained().await || !self.work.quiet(&self.store) {
-                return false;
+            if !self.confirm_idle(session).await {
+                return Err(Refused::Busy);
             }
-            let mut threads = Vec::new();
-            let mut cursor: Option<String> = None;
-            loop {
-                let Ok(page) = session.call::<Loaded>("thread/loaded/list", json!({ "cursor": cursor })).await else { return false };
-                threads.extend(page.data);
-                match page.next_cursor {
-                    Some(next) => cursor = Some(next),
-                    None => break,
-                }
+            match self.still_target(target)? {
+                Move::Make => {}
+                other => return Ok(other),
             }
-            for thread in threads {
-                let Ok(read) = session.call_value("thread/read", json!({ "threadId": thread, "includeTurns": false })).await else { return false };
-                if !matches!(read.pointer("/thread/status/type").and_then(Value::as_str), Some("idle" | "notLoaded")) {
-                    return false;
-                }
+            if !session.client.drained().await {
+                return Err(Refused::Busy);
             }
-            session.client.drained().await
+            match self.work.while_quiet(&self.store, activity, || session.client.is_drained().then(|| self.retire(session))) {
+                Some(Some(true)) => Ok(Move::Make),
+                Some(Some(false)) => Err(Refused::Abandoned(EngineError::CodexUnavailable { message: "Codex stopped".into() })),
+                _ => Err(Refused::Busy),
+            }
         };
         tokio::select! {
             biased;
-            () = stopped(self.installs.stop_signal()) => false,
-            confirmed = tokio::time::timeout(CONFIRM, confirm) => confirmed.unwrap_or(false),
+            () = stopped(self.installs.stop_signal()) => Err(Refused::Busy),
+            decided = tokio::time::timeout(CONFIRM, confirm) => decided.unwrap_or(Err(Refused::Busy)),
         }
+    }
+
+    /// Every notification already received is handled, then each thread
+    /// Codex has loaded is read and must say it is idle or not loaded.
+    /// Anything else (an error) is not a confirmation.
+    async fn confirm_idle(&self, session: &Session) -> bool {
+        if !session.client.drained().await || !self.work.quiet(&self.store) {
+            return false;
+        }
+        let mut threads = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let Ok(page) = session.call::<Loaded>("thread/loaded/list", json!({ "cursor": cursor })).await else { return false };
+            threads.extend(page.data);
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        for thread in threads {
+            let Ok(read) = session.call_value("thread/read", json!({ "threadId": thread, "includeTurns": false })).await else { return false };
+            if !matches!(read.pointer("/thread/status/type").and_then(Value::as_str), Some("idle" | "notLoaded")) {
+                return false;
+            }
+        }
+        true
     }
 
     /// What a dead process leaves: its requests can no longer be answered and

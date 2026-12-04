@@ -333,7 +333,18 @@ impl Installs {
     /// must not wait on another application. `None` as for [`Installs::active_entry`].
     pub fn active_now(&self, harness: Harness) -> Option<ActiveRead> {
         let folder = self.folder(harness).filter(|_| self.shared(harness))?;
-        Some(if folder.is_dir() { ActiveRead::of(&folder) } else { ActiveRead::Absent })
+        // As `.lock` is taken: no folder is no `active.json`, anything else there cannot be read.
+        Some(match std::fs::metadata(&folder) {
+            Ok(meta) if meta.is_dir() => ActiveRead::of(&folder),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ActiveRead::Absent,
+            _ => ActiveRead::Unreadable,
+        })
+    }
+
+    /// Holds what the last checks read, as a publication does.
+    #[cfg(all(test, unix))]
+    pub fn hold_found(&self) -> std::sync::MutexGuard<'_, HashMap<Harness, (ActiveRead, bool)>> {
+        self.found.lock().unwrap()
     }
 
     /// The installation as it is now: resolved, its version probed through the
@@ -423,10 +434,11 @@ impl Installs {
         (state, found)
     }
 
-    /// [`Installs::check`]'s state, published unless the engine has shut down.
+    /// [`Installs::check`]'s state, published unless the engine has shut
+    /// down or `active.json` changed since it was read (as [`Installs::launch`]).
     pub async fn refresh(self: &Arc<Self>, harness: Harness) -> InstallState {
         let (state, found) = self.inspect_found(harness).await;
-        self.publish_found(harness, state.clone(), found);
+        self.publish_current(harness, state.clone(), found);
         state
     }
 
