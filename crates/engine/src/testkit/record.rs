@@ -106,10 +106,14 @@ struct RecordingConnector {
 }
 
 impl Connector for RecordingConnector {
-    fn connect(&self) -> ConnectFuture {
+    fn prepare(&self) -> crate::transport::PrepareFuture {
+        self.inner.prepare()
+    }
+
+    fn connect(&self, prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
         let (inner, log, stopping) = (self.inner.clone(), self.log.clone(), self.stopping.clone());
         Box::pin(async move {
-            let Connection { outgoing, mut incoming, stopper, ended } = inner.connect().await?;
+            let Connection { outgoing, mut incoming, stopper, ended } = inner.connect(prepared).await?;
             let (tx, rx) = mpsc::unbounded_channel();
             tokio::spawn(async move {
                 while let Some(line) = incoming.recv().await {
@@ -212,7 +216,7 @@ fn matches(expected: &Value, actual: &Value) -> bool {
 }
 
 impl Connector for Replay {
-    fn connect(&self) -> ConnectFuture {
+    fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
         let (cursor, places) = (self.cursor.clone(), self.places.clone());
         Box::pin(async move {
             let (out_tx, out_rx) = mpsc::unbounded_channel();
@@ -329,7 +333,7 @@ mod tests {
     /// Plays `expected`, sending `sent` (methods, with ids in sending order); the failure, if any.
     async fn play_out(expected: Vec<Entry>, sent: &[&str]) -> Option<String> {
         let replay = Replay::new(expected, Places::new(vec![]));
-        let connection = replay.connect().await.unwrap();
+        let connection = replay.connect(None).await.unwrap();
         for (id, method) in sent.iter().enumerate() {
             let _ = connection.outgoing.send(json!({"id": id + 1, "method": method, "params": {"threadId": "t"}}).to_string());
         }

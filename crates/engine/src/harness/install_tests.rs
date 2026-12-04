@@ -1,6 +1,9 @@
 use super::*;
 #[cfg(unix)]
+pub(crate) use super::super::folder::{ActiveFile, Entry, Verified, VerifiedFile};
+#[cfg(unix)]
 use crate::embedded::probe::hex;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -38,6 +41,111 @@ fn versions_are_read_from_what_each_harness_prints() {
     assert!(older("garbage", CODEX_MINIMUM), "a version that cannot be compared is not enough");
 }
 
+/// Only a path whose name ends in `.exe`, in any case, is one the Windows
+/// launch runs: a byte-identical copy under another name is not runnable there.
+#[test]
+fn only_an_exe_is_launched_on_windows() {
+    use super::super::folder::names_an_exe;
+    for good in ["C:\\codex\\bin\\codex.exe", "codex.EXE", "x.Exe"] {
+        assert!(names_an_exe(Path::new(good)), "{good}");
+    }
+    for bad in ["bin/codex.backup", "bin/codex", "codex.exe.bak", "codex.cmd", ".exe", "codex.ex"] {
+        assert!(!names_an_exe(Path::new(bad)), "{bad}");
+    }
+}
+
+/// A version is three plain ASCII-decimal numbers: no sign, no leading zero,
+/// nothing empty. A folder named otherwise is never pruned.
+#[test]
+fn only_plain_decimal_versions_are_versions_and_pruned() {
+    for bad in ["1.+2.3", "+1.0.0", "-1.0.0", "1.02.3", "01.2.3", "1..3", "1.2", "1.2.3.4", "1.2.3 ", "\u{0661}.2.3"] {
+        assert_eq!(numbers(bad), None, "{bad}");
+    }
+    assert_eq!(numbers("0.171.0"), Some((0, 171, 0)));
+    assert_eq!(numbers("10.0.20"), Some((10, 0, 20)));
+    let dir = Scratch::new();
+    for name in ["1.+2.3", "+1.0.0", "1.02.3", "0.170.0"] {
+        std::fs::create_dir(dir.0.join(name)).unwrap();
+    }
+    super::super::folder::prune(&dir.0, &[]);
+    for kept in ["1.+2.3", "+1.0.0", "1.02.3"] {
+        assert!(dir.0.join(kept).is_dir(), "{kept} is not a version and is left alone");
+    }
+    assert!(!dir.0.join("0.170.0").exists(), "an unleased version is pruned");
+}
+
+/// A version folder and its control files must be real: a linked folder, a
+/// linked `.verified.json` or `.in-use`, or a FIFO `.in-use` is refused at
+/// once, never followed and never waited on.
+#[cfg(unix)]
+#[test]
+fn a_release_is_a_real_folder_with_regular_control_files() {
+    use super::super::folder::{lease, read_verified, release_files, remove_version};
+    let dir = Scratch::new();
+    let release = |name: &str| {
+        let version = dir.0.join(name);
+        std::fs::create_dir_all(version.join("bin")).unwrap();
+        std::fs::write(version.join("bin/codex"), name).unwrap();
+        version
+    };
+    let real = release("0.171.0");
+    std::fs::write(real.join(".in-use"), b"").unwrap();
+    managed::verified(&real, &["bin/codex"]);
+    assert!(read_verified(&real).is_ok() && lease(&real).is_some());
+    assert_eq!(release_files(&real).unwrap().len(), 1);
+
+    let linked = dir.0.join("0.172.0");
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+    assert!(read_verified(&linked).is_err() && lease(&linked).is_none() && release_files(&linked).is_err(), "a linked version folder");
+
+    let list = release("0.173.0");
+    std::fs::write(list.join(".in-use"), b"").unwrap();
+    std::os::unix::fs::symlink(real.join(".verified.json"), list.join(".verified.json")).unwrap();
+    assert!(read_verified(&list).is_err(), "a linked .verified.json");
+    assert!(release_files(&list).unwrap_err().contains(".verified.json"));
+
+    let leased = release("0.174.0");
+    std::os::unix::fs::symlink(real.join(".in-use"), leased.join(".in-use")).unwrap();
+    assert!(lease(&leased).is_none(), "a linked .in-use");
+    assert!(release_files(&leased).unwrap_err().contains(".in-use"));
+
+    let fifo = release("0.175.0");
+    assert!(std::process::Command::new("mkfifo").arg(fifo.join(".in-use")).status().unwrap().success());
+    let started = std::time::Instant::now();
+    assert!(lease(&fifo).is_none(), "a FIFO .in-use");
+    assert!(release_files(&fifo).unwrap_err().contains(".in-use"));
+    assert!(!remove_version(&fifo), "not pruned through it");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "nothing waited on the FIFO");
+}
+
+/// Staging cleanup, under `.lock`, never waits on an `.owner` that is a FIFO
+/// or follows one that is a link: those folders are left alone, and an
+/// abandoned one beside them is still removed.
+#[cfg(unix)]
+#[test]
+fn staging_cleanup_never_waits_on_a_fifo_or_link_owner() {
+    use super::super::folder::clean_staging;
+    let dir = Scratch::new();
+    let staging = |name: &str| {
+        let path = dir.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let fifo = staging(".staging-fifo");
+    assert!(std::process::Command::new("mkfifo").arg(fifo.join(".owner")).status().unwrap().success());
+    let linked = staging(".staging-link");
+    std::fs::write(dir.0.join("elsewhere"), b"").unwrap();
+    std::os::unix::fs::symlink(dir.0.join("elsewhere"), linked.join(".owner")).unwrap();
+    let abandoned = staging(".staging-abandoned");
+    std::fs::write(abandoned.join(".owner"), b"").unwrap();
+    let started = std::time::Instant::now();
+    clean_staging(&dir.0, None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "nothing waited on the FIFO");
+    assert!(fifo.exists() && linked.exists(), "left alone");
+    assert!(!abandoned.exists(), "an abandoned staging folder is removed");
+    assert!(dir.0.join("elsewhere").exists());
+}
+
 #[test]
 fn this_platform_is_a_supported_target_and_the_shared_folder_is_the_users() {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -68,12 +176,22 @@ pub(crate) mod managed {
         hex(&sha2::Sha256::digest(std::fs::read(path).unwrap()))
     }
 
+    /// Where the executable [`install`] makes for `harness` `version` marks that it ran.
+    pub fn started(dir: &Path, harness: Harness, version: &str) -> PathBuf {
+        dir.join(".tools").join(folder_name(harness)).join(version).join("started")
+    }
+
     /// A managed version of `harness` in `<dir>/<harness>/<version>/`, active, with `previous` named;
-    /// Codex's with its `.verified.json`.
+    /// Codex's with its `.verified.json`. The version folder holds only the
+    /// executable, `.in-use` and that list: the script it runs, and its
+    /// [`started`] mark, are kept outside it.
     pub fn install(dir: &Path, harness: Harness, version: &str, prints: &str, previous: Option<&str>) -> PathBuf {
         let folder = dir.join(folder_name(harness));
         let exe = folder.join(version).join("bin/tool");
-        script(&exe, &format!("test \"$1\" = --version && {{ echo '{prints}'; exit 0; }}\ntouch '{}'", folder.join(version).join("started").display()));
+        let source = dir.join(".tools").join(folder_name(harness)).join(version).join("tool");
+        script(&source, &format!("test \"$1\" = --version && {{ echo '{prints}'; exit 0; }}\ntouch '{}'", started(dir, harness, version).display()));
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::copy(&source, &exe).unwrap();
         std::fs::write(folder.join(version).join(".in-use"), b"").unwrap();
         let entry = |v: &str| Entry { version: v.into(), executable: "bin/tool".into(), sha256: sha(&exe) };
         let file = ActiveFile { active: entry(version), previous: previous.map(entry) };
@@ -188,10 +306,10 @@ pub(crate) mod managed {
         let dir = Scratch::new();
         install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332", None);
         std::fs::create_dir_all(dir.0.join("claude-code/.lock")).unwrap();
-        let InstallState::Failed { message } = Installs::alone(&config(&dir.0)).resolve(Harness::ClaudeCode).err().unwrap() else { panic!("not failed") };
+        let InstallState::Failed { message } = Installs::alone(&config(&dir.0)).resolve(Harness::ClaudeCode, &watch::channel(false).1).err().unwrap() else { panic!("not failed") };
         assert!(message.contains("cannot be read"), "{message}");
         let none = HarnessesConfig { managed_dir: Some(dir.0.join("nothing-here")), ..HarnessesConfig::default() };
-        assert!(matches!(Installs::alone(&none).resolve(Harness::ClaudeCode), Err(InstallState::NotInstalled)));
+        assert!(matches!(Installs::alone(&none).resolve(Harness::ClaudeCode, &watch::channel(false).1), Err(InstallState::NotInstalled)));
     }
 
     /// A managed version's probe runs with its lease: the probe reports its
@@ -263,5 +381,51 @@ pub(crate) mod managed {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         in_use.try_lock().expect("free once the launch is gone");
+    }
+
+    /// A FIFO at `active.json` fails at once, as a damaged installation, and
+    /// never holds `.lock` waiting for a writer.
+    #[tokio::test]
+    async fn a_fifo_at_active_json_fails_at_once() {
+        let dir = Scratch::new();
+        let folder = dir.0.join("claude-code");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(folder.join("active.json")).status().unwrap().success());
+        let installs = Installs::alone(&config(&dir.0));
+        let started = std::time::Instant::now();
+        let state = tokio::time::timeout(std::time::Duration::from_secs(5), installs.inspect(Harness::ClaudeCode)).await.expect("not held by the FIFO");
+        assert!(matches!(&state, InstallState::Failed { message } if message.contains("cannot be read")), "{state:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        let lock = File::open(folder.join(".lock")).unwrap();
+        // A process another test is starting can hold a copy for the instant between its fork and exec.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while lock.try_lock().is_err() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        lock.try_lock().expect(".lock is free again");
+    }
+
+    /// Another process holding `.lock` cannot stall shutdown or the
+    /// runtime's end: the wait for it looks at the stop signal, and the
+    /// blocking resolver is joined.
+    #[test]
+    fn shutdown_and_the_runtime_end_promptly_while_another_holds_the_lock() {
+        let dir = Scratch::new();
+        install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332 (Claude Code)", None);
+        let held = File::open(dir.0.join("claude-code/.lock")).or_else(|_| File::create(dir.0.join("claude-code/.lock"))).unwrap();
+        held.lock().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let started = std::time::Instant::now();
+        runtime.block_on(async {
+            let root = dir.0.join("engine");
+            std::fs::create_dir_all(root.join("state")).unwrap();
+            let config = EngineConfig { harnesses: config(&dir.0), codex_home: Some(root.join("home")), state_dir: root.join("state"), workflow_roots: Vec::new(), codex_settings: Vec::new(), tools: None };
+            let engine = crate::Engine::new(config).unwrap();
+            assert_eq!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::Checking);
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            engine.shutdown().await;
+        });
+        drop(runtime);
+        assert!(started.elapsed() < std::time::Duration::from_secs(3), "took {:?}", started.elapsed());
     }
 }

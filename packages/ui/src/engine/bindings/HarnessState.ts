@@ -10,6 +10,6 @@ import type { InstallState } from "./InstallState";
  * its runtime. `managed`: the engine installs, updates and rolls it back (no
  * `path_override`, installs allowed, a supported platform).
  * `running_version`: Codex's, the version its `app-server` runs.
- * `pending_restart`: Codex's installed version differs from the running one.
+ * `pending_restart`: Codex's installed version is `Ready` and differs from the running one.
  */
 export type HarnessState = { harness: Harness, managed: boolean, install: InstallState, operation: HarnessOperation | null, runtime: HarnessRuntime, runningVersion: string | null, pendingRestart: boolean, capabilities: Array<HarnessAction>, };

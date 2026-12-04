@@ -76,7 +76,7 @@ impl Harness {
 /// its runtime. `managed`: the engine installs, updates and rolls it back (no
 /// `path_override`, installs allowed, a supported platform).
 /// `running_version`: Codex's, the version its `app-server` runs.
-/// `pending_restart`: Codex's installed version differs from the running one.
+/// `pending_restart`: Codex's installed version is `Ready` and differs from the running one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

@@ -28,4 +28,10 @@ commands.allow = [
   "engine:mark_read",
   "engine:answer",
   "engine:read_file",
+  "engine:check_harness_updates",
+  "engine:install_harness",
+  "engine:update_harness",
+  "engine:cancel_harness_install",
+  "engine:rollback_harness",
+  "engine:apply_harness_update",
 ]

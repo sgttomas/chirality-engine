@@ -9,14 +9,17 @@ pub use chirality_engine_embedded as embedded;
 mod account;
 mod assignment;
 mod calls;
+mod codex_work;
 mod events;
 mod harness;
 pub mod mcp;
 mod hooks;
 mod mapping;
 mod marker;
+mod once;
 mod projects;
 mod protocol;
+mod restart;
 mod rpc;
 mod session;
 mod store;
@@ -136,6 +139,46 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn inner(&self) -> &Arc<Inner> {
         &self.inner
+    }
+
+    // Harnesses
+
+    /// Reads each managed harness's `active.json` again, then its release
+    /// channel: `update_available` is set where a newer version is offered. A
+    /// channel that cannot be read changes nothing. `Invalid` with update checks off.
+    pub async fn check_harness_updates(&self) -> Result<()> {
+        self.inner.installs.check_updates().await
+    }
+
+    /// Installs a managed harness from its official channel; returns once
+    /// accepted, its progress and result arriving as `Event::Harness`.
+    pub async fn install_harness(&self, harness: Harness) -> Result<()> {
+        self.inner.installs.install(harness, false).await
+    }
+
+    /// Updates a managed harness to its channel's newest version, as [`Engine::install_harness`].
+    pub async fn update_harness(&self, harness: Harness) -> Result<()> {
+        self.inner.installs.install(harness, true).await
+    }
+
+    /// Cancels an install or update in flight; the installation is as it was.
+    pub async fn cancel_harness_install(&self, harness: Harness) -> Result<()> {
+        self.inner.installs.cancel(harness).await
+    }
+
+    /// Makes the previous version active again, checked and probed first.
+    pub async fn rollback_harness(&self, harness: Harness) -> Result<()> {
+        self.inner.installs.rollback(harness).await
+    }
+
+    /// Codex: restarts it on the active version when no Codex work runs
+    /// (`Invalid`, stopping nothing, while some does). Antigravity and Claude
+    /// Code: nothing (a new session runs the active version).
+    pub async fn apply_harness_update(&self, harness: Harness) -> Result<()> {
+        match harness {
+            Harness::Codex => self.inner.apply_codex().await,
+            _ => Ok(()),
+        }
     }
 
     /// Ends Codex (one still starting too) and every turn in it, once; every

@@ -107,13 +107,13 @@ impl FakeCodex {
         self.held.lock().unwrap().insert(method.to_string());
     }
 
-    /// From now on a stopped process takes `delay` to be reaped.
+    /// From now on a stopped process takes `delay` to be reaped, on every connection.
     pub fn reap_after(&self, delay: Duration) {
         *self.reaping.lock().unwrap() = delay;
     }
 }
 
-struct Stop(Line, Duration);
+struct Stop(Line, Arc<Mutex<Duration>>);
 
 impl Stopper for Stop {
     fn stop(&self) {
@@ -123,12 +123,12 @@ impl Stopper for Stop {
         self.0.end();
     }
     fn reaped(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
-        Box::pin(tokio::time::sleep(self.1))
+        Box::pin(tokio::time::sleep(*self.1.lock().unwrap()))
     }
 }
 
 impl Connector for FakeCodex {
-    fn connect(&self) -> ConnectFuture {
+    fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
         let (in_tx, in_rx) = mpsc::unbounded_channel::<String>();
         let (test_tx, test_rx) = mpsc::unbounded_channel::<Value>();
@@ -163,7 +163,7 @@ impl Connector for FakeCodex {
             }
         });
         let ended = line.ended.clone();
-        let reaping = *self.reaping.lock().unwrap();
+        let reaping = self.reaping.clone();
         Box::pin(async move { Ok(Connection { outgoing: out_tx, incoming: in_rx, stopper: Box::new(Stop(line, reaping)), ended }) })
     }
 }
@@ -174,11 +174,17 @@ static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new
 /// first one, the scripted Codex itself, and a project folder the engine
 /// knows nothing of yet.
 pub async fn start_engine(name: &str, tools: Option<AppTools>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
+    start_engine_on(name, tools, |_| None).await
+}
+
+/// [`start_engine`], with Codex's `path_override` the path `codex` gives for
+/// the run's folder (the project's parent), if any.
+pub async fn start_engine_on(name: &str, tools: Option<AppTools>, codex: impl FnOnce(&std::path::Path) -> Option<std::path::PathBuf>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
     let n = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let root = std::env::temp_dir().join(format!("chirality-{name}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let config = EngineConfig {
-        harnesses: super::harness::harnesses(&root, None, None, None),
+        harnesses: super::harness::harnesses(&root, codex(&root), None, None),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),

@@ -14,6 +14,36 @@ mod antigravity;
 mod claude;
 mod claude_model;
 mod claude_scratch;
+#[cfg(unix)]
+mod codex_decision;
+#[cfg(unix)]
+mod codex_entries;
+#[cfg(unix)]
+mod codex_freeze;
+#[cfg(unix)]
+mod codex_prepare;
+#[cfg(unix)]
+mod codex_lifecycle;
+#[cfg(unix)]
+mod codex_recovery;
+#[cfg(unix)]
+mod codex_restart;
+#[cfg(unix)]
+mod codex_sessions;
+#[cfg(unix)]
+mod codex_superseded;
+#[cfg(unix)]
+mod codex_targets;
+#[cfg(unix)]
+mod managed;
+#[cfg(unix)]
+mod managed_limits;
+#[cfg(unix)]
+mod managed_recovery;
+#[cfg(unix)]
+mod promotion;
+#[cfg(unix)]
+mod releases;
 mod gemini;
 mod assignment_paths;
 mod read_paths;

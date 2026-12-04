@@ -74,8 +74,8 @@ or startup failure affects the selected harness; other harnesses remain
 usable. Authentication belongs to the supplier runtime.
 
 No application bundles or supplies a harness. Each is the person's managed
-install, or a host's `path_override` (below); the engine installing and
-updating them is designed and not yet built.
+install, which the engine installs and updates, or a host's `path_override`
+(below).
 
 ### Installing and updating
 
@@ -83,8 +83,8 @@ Designed with the owner (2026-12-03) for v0.4.0. A breaking change, with no
 deprecated forms kept. Types, folder layout and release channels are in
 [`docs/harnesses.md`](docs/harnesses.md). Built: no bundled harness, each
 harness's state, the active version read and leased, every launch through
-the anchor, and when Codex starts. Not yet built: the update check,
-install, update, roll back and apply.
+the anchor, when Codex starts, the update check, install, update, cancel,
+roll back and apply, and their Tauri commands and interface.
 
 - **No bundled harness.** Codex, Antigravity and Claude Code are optional and
   equal. An application works with none, some or all of them installed. Each
@@ -107,8 +107,10 @@ install, update, roll back and apply.
   with `active.json`, replaced atomically, naming the version in use. The
   previous working version stays for one-press rollback, verified again
   before it is used. Older ones are removed once no process of any Chirality
-  application is still running them. An application may name another folder
-  (tests, a contained host).
+  application is still running them; a supplier runtime that closes
+  descriptors it did not expect drops its copy of the lease, so a version it
+  runs can be removed while it is still exiting after its application
+  crashed. An application may name another folder (tests, a contained host).
 - **The person's own profiles.** Managed binaries are the official ones, so
   they use the person's ordinary supplier homes (`~/.codex`, `~/.claude`,
   `~/.gemini`): existing sign-ins and conversations carry over.
@@ -144,8 +146,9 @@ Protocol over stdio. Antigravity supplies its session identifiers, model and
 configuration options, updates and permission choices. Its supported session
 loading interface restores a conversation. The person signs in through
 Antigravity. It is a managed install (or a host's `path_override`). `agy` updates itself in the background during
-ordinary runs; how a managed version is kept unchanged, so rollback holds, is
-verified before managed Antigravity installs ship. The adapter projects live
+ordinary runs and documents no way to turn that off; a managed version's
+folder is read-only, so an update it attempts cannot change that version and
+rollback holds. The adapter projects live
 activity from a prompt the engine started. A loaded history contains the
 updates Antigravity replays; ACP replay does not supply a terminal status for
 every past turn.
@@ -188,7 +191,7 @@ workflow discovery, the event stream and the interface event numbering are
 shared across harnesses.
 
 - **Codex process:** start, health, restart, stop; one process for all projects. After a restart, every project's threads are listed again. It starts in the background when installed and projects exist, otherwise when first needed, and not at all when Codex is not installed.
-- **Harnesses (v0.4.0):** each harness's installation, any install or update in flight, runtime, whether it is managed, and for Codex the running version and a pending restart, in the snapshot and as an event (built); check for updates, install, update, cancel an install, roll back, apply an update (designed).
+- **Harnesses (v0.4.0):** each harness's installation, any install or update in flight, runtime, whether it is managed, and for Codex the running version and a pending restart, in the snapshot and as an event; check for updates, install, update, cancel an install, roll back, apply an update.
 - **Account:** read, sign in with ChatGPT through Codex, sign out.
 - **Models:** the models Codex lists, each with its reasoning levels.
 - **Projects:** folders the person adds; each thread belongs to one.
@@ -220,7 +223,7 @@ together. An application pins one engine revision for all of them.
   Tauri builder (`plugin(config)` and `commands(its own handler)`), gives its
   own tools in the engine's setup, and reaches the engine from its own
   commands. Tested headless against the pinned Codex. It never waits for
-  Codex at start. From v0.4.0 it adds the harness commands
+  Codex at start. From v0.4.0 it has the harness commands
   (`engine:install_harness` and the rest).
 - **Interface package** (`packages/ui`, package `@chirality/engine-ui`): the
   engine client over a host transport (invoke and listen; Tauri is one, recorded
@@ -237,8 +240,8 @@ together. An application pins one engine revision for all of them.
   - **Subagents:** listed under the thread that started them, folded unless one runs or waits on the person (one waiting, or open, is always shown), and their parent's mark counts theirs; each opens as a conversation, with a way back to its parent and Stop in place of the composer. In the parent, each start, message, stop and finish names the subagent and opens it, and an approval a subagent waits on is answered there too.
   - **Background:** several threads may run at once; a notice when one finishes or needs the person.
   - **Item views:** an application may show an item its own way: `ItemView`, a context exported from the package root, maps an item to a node, or to `null` or `undefined` for none (never `false`). `StandardLayout`'s `itemView` prop, when given, overrides an `ItemView` around the layout; when absent, that one applies. `TurnView` calls it once per item per render; an item with a node is a block of its own (keyed `item:${id}`), the work on either side still folded (`work:${id}`), and the split follows the answer as it changes. Items with no node and no standard view are dropped before grouping, and Working follows the last visible block. Designed for EPC and built (2026-11-22).
-  - **First use:** each harness's state; install a harness unless one is ready (Install only where the harness is managed; not yet built), sign in with ChatGPT when Codex is installed (enabled as soon as it is, before Codex has started), add a project folder (at once when Antigravity or Claude Code is ready, as each signs in through its own runtime), start. Nothing else; it works with none to three installed. A returning person with a project opens to the workspace while Codex starts.
-  - **Harnesses (v0.4.0, designed):** each managed harness with Install, or its version with Update when one is available (a quiet notice, no prompt) and Roll back when a previous version is kept; progress while installing or updating, with Cancel; for Codex, the running version when it differs, with Apply when nothing runs. Nothing else.
+  - **First use:** each harness's state; install a harness unless one is ready (Install only where the harness is managed, with its progress and Cancel), sign in with ChatGPT when Codex is installed (enabled as soon as it is, before Codex has started), add a project folder (at once when Antigravity or Claude Code is ready, as each signs in through its own runtime), start. Nothing else; it works with none to three installed. A returning person with a project opens to the workspace while Codex starts, and stays in it while a harness runs, whatever its installation says of a later start, and while a running Codex turn or request waits on them after they are signed out.
+  - **Harnesses (v0.4.0):** reached from a quiet button in the navigator, marked when an update is available or Codex runs another version; each managed harness with Install, or its version with Update when one is available (a quiet notice, no prompt) and Roll back when a previous version is kept; progress while installing or updating, with Cancel; for Codex, the running version when it differs, with Apply when nothing runs. Nothing else. Opening it, and opening the workspace while a managed harness is installed, checks for updates.
 
 An application consumes both from this repository at a pinned revision (a git
 dependency in Cargo, and `#<revision>::path:packages/ui` in npm), fetched with

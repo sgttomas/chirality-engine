@@ -31,6 +31,8 @@ export class ReplayTransport implements Transport {
   readonly answers: { request: string; answer: Answer }[] = [];
   /** Commands the recording has no answer for, by name. */
   readonly calls: EngineCommand[] = [];
+  /** Each harness command, with the harness it named. */
+  readonly harnessCalls: { command: EngineCommand; harness?: string }[] = [];
   readonly reads: string[] = [];
   readonly optionReads: Record<string, unknown>[] = [];
   /** Each send and start, with what it carried. */
@@ -108,6 +110,7 @@ export class ReplayTransport implements Transport {
       case "fork":
         throw notRecorded;
       default:
+        if (command.includes("harness")) this.harnessCalls.push({ command, harness: args.harness as string | undefined });
         this.calls.push(command);
         return null;
     }

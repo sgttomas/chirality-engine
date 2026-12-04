@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { harnessNames, harnessState, installText, isReady, readyHarnesses } from "../state/harness";
 import { useStore, useStoreHandle } from "../state/store";
+import { HarnessActions } from "./Harnesses";
 import "./styles/first-use.css";
 
 /** Each harness's state; with one ready, sign in with ChatGPT when Codex is ready, add a project folder, start. */
@@ -53,7 +54,7 @@ export function FirstUse({ brand = "Chirality" }: { brand?: ReactNode }) {
   );
 }
 
-/** Each harness with its version, or why it has none. */
+/** Each harness with its version, or why it has none; Install, with its progress, where the harness is managed. */
 export function HarnessList() {
   const harnesses = useStore((s) => s.model!.snapshot.harnesses);
   return (
@@ -62,6 +63,7 @@ export function HarnessList() {
         <li key={h.harness} className={h.install.state === "ready" ? "ready" : ""}>
           <span className="first-use-harness">{harnessNames[h.harness]}</span>
           <span className="faint">{installText(h)}</span>
+          <HarnessActions state={h} installOnly />
         </li>
       ))}
     </ul>

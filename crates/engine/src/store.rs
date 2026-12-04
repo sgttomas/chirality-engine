@@ -148,14 +148,15 @@ impl Store {
     }
 
     /// Changes one harness's state, and says so if it changed. Codex's restart
-    /// is pending while the version installed differs from the one running.
+    /// is pending while the version installed is `Ready` and differs from the
+    /// one running: an incompatible or failed one is never moved to.
     pub fn change_harness(&self, harness: Harness, change: impl FnOnce(&mut HarnessState)) {
         let mut state = self.state.lock().unwrap();
         let entry = &mut state.harnesses[harness as usize];
         let before = entry.clone();
         change(entry);
         entry.pending_restart = match (&entry.running_version, &entry.install) {
-            (Some(running), InstallState::Ready { version, .. } | InstallState::Incompatible { version, .. }) => running != version,
+            (Some(running), InstallState::Ready { version, .. }) => running != version,
             _ => false,
         };
         if *entry != before {

@@ -168,6 +168,9 @@ impl Inner {
     /// `assigned`: the assigning thread's mark and the title it gave, which the thread has from the start.
     async fn start_thread_from(self: &Arc<Self>, project: &ProjectId, message: Message, settings: TurnSettings, assigned: Option<(Marker, String)>) -> Result<ThreadId> {
         let project = self.project(project)?;
+        // Counted as Codex work until Codex answers; waits while Codex moves to another version.
+        let _work = self.work.request().await;
+        self.notice_codex().await;
         let session = self.session()?;
         // A first message that cannot be made makes no thread.
         if let Some(id) = &message.workflow {

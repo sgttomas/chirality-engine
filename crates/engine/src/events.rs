@@ -18,7 +18,17 @@ fn decode<T: DeserializeOwned>(params: Value) -> Option<T> {
 }
 
 impl Inner {
+    /// No turn of the thread runs any more: one the snapshot still shows running has ended.
+    fn no_turn_runs(&self, thread: &ThreadId) {
+        self.store.update_thread(thread, |e| {
+            if let Some(turn) = e.active_turn.take() {
+                e.last_ended = Some(turn);
+            }
+        });
+    }
+
     pub(crate) async fn on_notification(self: &Arc<Self>, method: &str, params: Value) {
+        self.work.note(method, &params);
         match method {
             "thread/started" => {
                 if let Some(note) = decode::<p::ThreadResponse>(params) {
@@ -37,17 +47,12 @@ impl Inner {
                 match note.status {
                     p::ThreadStatus::SystemError => {
                         self.store.update_thread(&thread, |e| e.failed = Some("Codex reported an error".into()));
+                        self.no_turn_runs(&thread);
                     }
                     // Idle means no turn runs, even if a note was missed; the
                     // turn's own end (which follows) still says how it ended.
-                    p::ThreadStatus::Idle => {
-                        self.store.update_thread(&thread, |e| {
-                            if let Some(turn) = e.active_turn.take() {
-                                e.last_ended = Some(turn);
-                            }
-                        });
-                    }
-                    _ => {}
+                    p::ThreadStatus::Idle | p::ThreadStatus::NotLoaded => self.no_turn_runs(&thread),
+                    p::ThreadStatus::Active => {}
                 }
             }
             "thread/name/updated" => {
@@ -66,6 +71,8 @@ impl Inner {
                 }
                 if method == "thread/closed" {
                     self.store.drop_requests(&thread);
+                    // Closed, no turn of it runs, even with no `turn/completed` to say so.
+                    self.no_turn_runs(&thread);
                 } else {
                     self.hooks.forget_thread(&thread);
                     self.store.remove_thread(&thread);
