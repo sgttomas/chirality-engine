@@ -16,7 +16,7 @@ Report any difference, or a comparison that could not be made, before relying
 on the file. A deliberately older task branch can be right; a silently stale
 checkout is not.
 
-Read `{REPO_ROOT}/AGENTS.md`, `{REPO_ROOT}/SPEC.md`, and `{REPO_ROOT}/README.md`.
+Read `{REPO_ROOT}/AGENTS.md`, `{REPO_ROOT}/docs/PRD.md`, and `{REPO_ROOT}/README.md`.
 Resolve the Chirality Library (`sgttomas/chirality-library`) edition named in
 `{REPO_ROOT}/AGENTS.md`, and read `agents/AGENT_HELP_HUMAN.md` at that exact
 revision (never a different revision from a local checkout).

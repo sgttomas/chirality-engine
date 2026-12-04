@@ -1,7 +1,7 @@
 //! Chirality engine: a built-in agent for applications, over the Codex app-server.
 //!
 //! An application creates one [`Engine`], reads [`Engine::snapshot`], follows
-//! [`Engine::subscribe`] and acts through the methods below. See `SPEC.md`.
+//! [`Engine::subscribe`] and acts through the methods below. See `docs/PRD.md`.
 
 pub mod api;
 pub use chirality_engine_embedded as embedded;

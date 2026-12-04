@@ -275,11 +275,11 @@ export function routerCases(baseRepo) {
 
   test('AC-003 (f) standing rules and docs', () => {
     const { result } = pair(b(), (d) => {
-      append(d, 'SPEC.md', '\n');
-      append(d, 'docs/embedding.md', '\n');
+      append(d, 'AGENTS.md', '\n');
+      append(d, 'docs/PRD.md', '\n');
     });
-    assertReason(result, 'f', /^SPEC\.md: /);
-    assertReason(result, 'f', /^docs\/embedding\.md: /);
+    assertReason(result, 'f', /^AGENTS\.md: /);
+    assertReason(result, 'f', /^docs\/PRD\.md: /);
   });
 
   test('AC-004 the same pair gives byte-identical output, text and JSON', () => {

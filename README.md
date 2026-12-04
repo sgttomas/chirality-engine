@@ -2,7 +2,7 @@
 
 A Rust engine that runs the chosen agent harness and gives an application a
 built-in agent working on workflows, with the parts an application builds its
-interface from. See [SPEC.md](SPEC.md).
+interface from. See [docs/PRD.md](docs/PRD.md).
 
 | Part | Where | Name |
 | --- | --- | --- |
@@ -139,7 +139,7 @@ unless these name them:
 
 | Variable | What it names |
 | --- | --- |
-| `CHIRALITY_TEST_CODEX` | The pinned `codex` binary (see the Supplier in `SPEC.md`) |
+| `CHIRALITY_TEST_CODEX` | The pinned `codex` binary (see [Reference versions](docs/harnesses.md#reference-versions)) |
 | `CHIRALITY_TEST_AGY` | The installed Antigravity executable for the loopback ACP workflow test |
 | `CHIRALITY_TEST_CLAUDE` | The installed Claude Code executable for the loopback Messages workflow test |
 | `CHIRALITY_TEST_LIBRARY` | A Chirality Library edition's `workflows` folder |
