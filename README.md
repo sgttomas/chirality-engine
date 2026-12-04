@@ -73,7 +73,7 @@ own, so they need no permission unless the app has its own ACL manifest
 
 No application bundles or names a harness. Codex, Antigravity and Claude Code
 are each used from the person's managed install in the shared Chirality folder
-(`EngineConfig::harnesses`, [Managed harnesses](docs/harnesses.md#managed-harnesses-v040-designed));
+(`EngineConfig::harnesses`, [Managed harnesses](docs/harnesses.md#managed-harnesses-v040));
 the snapshot gives each one's state. Tests and specialized hosts can name an
 executable instead, in Rust only:
 
