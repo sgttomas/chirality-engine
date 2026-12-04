@@ -28,13 +28,13 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 
 **Terms.**
 
-- *Module, Location, exclusion, outside root, recorded departure, Interface, `DefinedBy`, `HighConsequence`*: as `execution/PRODUCT_STRUCTURE.md` defines them under "Reading the tables".
+- *Module, path token, Location, exclusion, outside root, recorded departure, Interface, `DefinedBy`, `Routed with:`, `HighConsequence`*: as `execution/PRODUCT_STRUCTURE.md` defines them under "Reading the tables".
 - *Home.* The one Module, or the one outside root, a tracked file belongs to.
 - *Product dependency.* A Cargo `[dependencies]` path dependency between workspace crates; a Rust path (`use` or qualified) between Modules that share a crate; a TypeScript import in `packages/ui` that crosses into the generated bindings or names an `engine:` command.
 - *Trigger.* A property of a diff that sends a pull request to targeted examination. The triggers are:
   - (a) a test, fixture or gate weakened or deleted: a deleted test file or fixture, a removed or loosened assertion, a changed expected value, or an edit under `.github/`;
   - (b) an added suppression marker: `#[ignore]`, `#[allow(...)]`, `#![allow(...)]`, `.skip`, `.only`, `.todo`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
-  - (c) an edit to `execution/PRODUCT_STRUCTURE.md`, to a file an Interface names in `DefinedBy`, to `packages/ui/src/engine/bindings`, or to the IPC command list (`crates/tauri/src/commands.rs`, `crates/tauri/permissions/engine.toml`, `packages/ui/src/engine/commands.ts`);
+  - (c) an edit to `execution/PRODUCT_STRUCTURE.md`, or to a file matched by a repository path an Interface names in `DefinedBy` or after `Routed with:` (an `external:` definer matches no file);
   - (d) an edit to an acceptance criterion, verification entry or matrix row of any `ScopeOfWork.md`;
   - (e) an edit to a file whose home is a Module marked `HighConsequence: yes`;
   - (f) an edit to `AGENTS.md`, `CLAUDE.md`, `SPEC.md` or `docs/`, which hold standing rules and the product's meaning.
@@ -49,11 +49,11 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 
 ### Requirements
 
-- **REQ-001** — The check parses the Module table, the outside table, the recorded departures and the Interface Register of `execution/PRODUCT_STRUCTURE.md` as "Reading the tables" defines them, and fails on a malformed row, an unknown `MOD-NN` in `DependsOn`, or a Location that does not exist.
-- **REQ-002** — Every tracked file has exactly one home. A file with none or with two fails, as does an exclusion that is not a root of another Module or of the outside table.
+- **REQ-001** — The check parses the Module table, the outside table, the recorded departures table and the Interface Register of `execution/PRODUCT_STRUCTURE.md` as "Reading the tables" defines them, and fails on a malformed row, an unknown `MOD-NN` in `DependsOn`, `From` or `To`, or a path token (Location, outside root, departure `Path`, repository `DefinedBy` or `Routed with:` path) that matches no tracked file.
+- **REQ-002** — Every tracked file has exactly one home. A file with none or with two fails, as does an exclusion that does not appear verbatim as an outside root or as an included token of another Module.
 - **REQ-003** — `DependsOn` has no cycle, and the Module table lists each Module after every Module it depends on.
 - **REQ-004** — Every product dependency runs from a Module to one its `DependsOn` names, except a recorded departure at its recorded file. A Cargo dependency on a crate is a dependency on every Module whose Locations lie in that crate.
-- **REQ-005** — Within `packages/ui`, only `src/engine/types.ts` imports the generated bindings, and only `src/engine/commands.ts` names an `engine:` command.
+- **REQ-005** — Within `packages/ui`, from outside `src/engine/bindings/` only `src/engine/types.ts`, the generated bindings barrel, imports the generated bindings, and only `src/engine/commands.ts` names an `engine:` command.
 - **REQ-006** — The router's verdict and reasons depend only on the base and head commits: the same pair gives byte-identical output. Each reason names its trigger letter and the file, line or row that set it.
 - **REQ-007** — The router applies every trigger (a) to (f) the Ontology lists, and each is shown to fire on a case built for it and to stay silent on an ordinary change.
 - **REQ-008** — This deliverable shall perform no act owned by another deliverable: wiring into `harness` (`DEL-01-02`) and proving resistance to evasion (`DEL-01-03`) are each cited to its owner in CLM-001.

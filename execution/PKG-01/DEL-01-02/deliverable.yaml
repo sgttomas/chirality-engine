@@ -7,11 +7,6 @@ needs:
       installed packages, exit non-zero on a breach, and print a deterministic
       verdict with reasons for a base and head commit.
     when: Before the steps that call them are added to harness.
-  - from: external:owner
-    condition: >-
-      Approval of the changed content of the required check harness, as
-      AGENTS.md requires for a change to required checks.
-    when: Before the delivering pull request merges.
   - from: doc:execution/PRODUCT_STRUCTURE.md
     condition: >-
       Each Module's Locations and DependsOn, used to derive which fast tests a
@@ -19,3 +14,8 @@ needs:
 code_paths:
   - .github/workflows/**
   - .github/scripts/**
+  - AGENTS.md
+  - Cargo.toml
+  - Cargo.lock
+  - packages/ui/package.json
+  - packages/ui/package-lock.json

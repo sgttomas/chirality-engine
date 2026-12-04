@@ -75,7 +75,11 @@ things are required:
 2. **Evidence by use:** The author exercises the engine or UI locally at the
    head commit and records that commit, the commands run, and safe-to-publish
    outputs in the PR. This repository is public; private evidence stays out of
-   the PR and is kept where reviewers can read it until merge.
+   the PR and is kept where reviewers can read it until merge. For a change
+   to an instruction or workflow that claims agents will act differently,
+   evidence by use is a blind trial: a fresh agent carries out the changed
+   instruction on a representative case with none of the author's
+   conclusions. Removing redundant text needs no trial.
 3. **Independent review:** Every PR is reviewed before merge; no agent approves
    its own work. The owner's session steering sets reviewer count and model
    diversity. A change to a Module's Interface is examined against what that
