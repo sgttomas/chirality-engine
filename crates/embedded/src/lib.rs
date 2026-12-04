@@ -2,27 +2,32 @@
 //! transport, the host's tools only, calls through the event stream, and
 //! bounded memory. It shares none of the ordinary engine's structure.
 
+mod activity;
 mod budget;
 mod calls;
+mod cause;
 mod consumer;
 pub mod probe;
+mod replies;
+mod slots;
 mod types;
 mod wire;
 
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 
 use tokio::sync::mpsc::{self, error::TryRecvError, error::TrySendError};
 use tokio::task::JoinHandle;
 
+pub use activity::{BuiltInToolKind, ItemActivity};
 pub use budget::Finished;
+pub use cause::{BoundaryCause, PolicyViolation, TerminationCause, TransportEnd};
 pub use types::*;
 
 use budget::{Charge, FRAME_TEXT, Ledger, REPLY_SLOTS, Ring, class};
 use consumer::{Held, Turns};
+use slots::{Reply, Slot, Wait};
 use types::ToolNames;
 use wire::Writer;
 
@@ -85,21 +90,21 @@ impl EmbeddedEngine {
             };
             st.connect_called = true;
             out.to_codex = Some(to_codex);
+            // The consumer's input from now on: one owner, polled under the locks.
+            st.from_codex = Some(from_codex);
             let id = st.next_id;
             let sent = out.send(&self.shared.ledger, |w| {
                 w.raw("{\"id\":").integer(id).raw(",\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"chirality-embedded\",\"version\":");
                 w.string(env!("CARGO_PKG_VERSION")).raw("},\"capabilities\":{\"experimentalApi\":true}}}");
             });
             if let Err(unsent) = sent {
-                // Codex's frames are freed before the close can finish.
-                drop(from_codex);
                 return Err(self.shared.unsent(&mut out, &mut st, unsent));
             }
             st.next_id += 1;
             st.slots[INITIALIZE] = Slot::waiting(id);
             self.shared.ledger.consumer_started();
-            let input = consumer::Input::new(from_codex, self.shared.ledger.clone());
-            st.consumer = Some(tokio::spawn(consumer::consume(self.shared.clone(), input)));
+            let end = consumer::End::new(self.shared.ledger.clone());
+            st.consumer = Some(tokio::spawn(consumer::consume(self.shared.clone(), end)));
             Wait { shared: &self.shared, slot: INITIALIZE, done: false }
         };
         match wait.await? {
@@ -213,10 +218,10 @@ impl EmbeddedEngine {
     }
 
     /// Closes: ends `to_codex`, fails pending callers, and frees every buffer
-    /// but the fixed row. Idempotent; the first fault wins.
+    /// but the fixed row. Idempotent; `HostClosed` never lowers a cause.
     pub fn close(&self) {
         let (mut out, mut st) = self.shared.lock();
-        self.shared.close_step(&mut out, &mut st, None);
+        self.shared.close_step(&mut out, &mut st, TerminationCause::HostClosed);
     }
 }
 
@@ -236,60 +241,6 @@ impl EmbeddedEvents {
             Poll::Ready(Some(event)) => Ok(event),
             Poll::Ready(None) => Err(TryRecvError::Disconnected),
             Poll::Pending => Err(TryRecvError::Empty),
-        }
-    }
-}
-
-/// A caller's wait for its method's reply. Dropped before the reply, it
-/// leaves the method in flight until the reply comes and is discarded.
-struct Wait<'e> {
-    shared: &'e Shared,
-    slot: usize,
-    done: bool,
-}
-
-impl Future for Wait<'_> {
-    type Output = Result<Reply, EmbeddedError>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let this = self.get_mut();
-        let mut st = this.shared.lock_state();
-        if st.closed {
-            this.done = true;
-            return Poll::Ready(Err(closed(&st)));
-        }
-        match &mut st.slots[this.slot] {
-            Slot::Waiting { waker, .. } => {
-                if !waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
-                    *waker = Some(cx.waker().clone());
-                }
-                Poll::Pending
-            }
-            slot => {
-                this.done = true;
-                match std::mem::replace(slot, Slot::Free) {
-                    Slot::Ready { reply, .. } => Poll::Ready(Ok(reply)),
-                    _ => Poll::Ready(Err(closed(&st))),
-                }
-            }
-        }
-    }
-}
-
-impl Drop for Wait<'_> {
-    fn drop(&mut self) {
-        if self.done {
-            return;
-        }
-        let mut st = self.shared.lock_state();
-        let slot = &mut st.slots[self.slot];
-        match slot {
-            Slot::Waiting { abandoned, waker, .. } => {
-                *abandoned = true;
-                *waker = None;
-            }
-            Slot::Ready { .. } => *slot = Slot::Free,
-            Slot::Free => {}
         }
     }
 }
@@ -331,22 +282,32 @@ impl Shared {
     fn unsent(&self, out: &mut Output, st: &mut State, unsent: Unsent) -> EmbeddedError {
         match unsent {
             Unsent::TooLong => invalid("the frame is over 131,071 bytes"),
-            Unsent::Fault(fault) => {
-                self.close_step(out, st, Some(fault));
+            Unsent::Cause(cause) => {
+                self.close_step(out, st, cause);
                 closed(st)
             }
         }
     }
 
     /// The close step, with both locks held: synchronous, awaiting nothing.
-    fn close_step(&self, out: &mut Output, st: &mut State, fault: Option<Fault>) {
+    /// Once closed, it only raises the latched cause.
+    fn close_step(&self, out: &mut Output, st: &mut State, cause: TerminationCause) {
         if st.closed {
+            cause::raise(&mut st.cause, cause);
             return;
         }
+        // Nothing more is admitted, published or written.
         st.closed = true;
-        st.fault = fault;
         out.to_codex = None;
         st.transport = None;
+        // Frames Codex sent before its output ended still count, classified
+        // while the record, thread, turn and names are held.
+        let mut latched = Some(cause);
+        if let TerminationCause::Transport(_) = cause {
+            self.drain(out, st, &mut latched);
+        }
+        st.cause = latched;
+        let cause = latched.unwrap_or(cause);
         for slot in &mut st.slots {
             if let Slot::Waiting { waker: Some(waker), .. } = std::mem::replace(slot, Slot::Free) {
                 waker.wake();
@@ -356,10 +317,11 @@ impl Shared {
         out.writer = None;
         st.record = None;
         st.ring = None;
+        st.from_codex = None;
         if let Some(consumer) = st.consumer.take() {
             consumer.abort();
         }
-        st.terminal = Terminal::Closed(fault);
+        st.terminal = Terminal::Closed(cause);
         if let Some(reader) = st.reader.take() {
             reader.wake();
         }
@@ -373,9 +335,9 @@ impl Shared {
             return Poll::Ready(Some(event));
         }
         match st.terminal {
-            Terminal::Closed(fault) => {
+            Terminal::Closed(cause) => {
                 st.terminal = Terminal::Read;
-                Poll::Ready(Some(EmbeddedEvent::Closed { fault }))
+                Poll::Ready(Some(EmbeddedEvent::Closed { cause }))
             }
             Terminal::Read => Poll::Ready(None),
             Terminal::Open => {
@@ -407,14 +369,18 @@ struct Output {
 /// Why a frame was not sent.
 enum Unsent {
     TooLong,
-    Fault(Fault),
+    Cause(TerminationCause),
 }
 
 struct State {
     closed: bool,
-    fault: Option<Fault>,
+    /// Latched once, only ever raised.
+    cause: Option<TerminationCause>,
+    policy: EmbeddedPolicy,
     /// The whole transport, until `connect`.
     transport: Option<HostTransport>,
+    /// Codex's frames from `connect`, polled only under the locks.
+    from_codex: Option<mpsc::Receiver<String>>,
     /// Tools, description and `work_dir`, until `open_thread` writes them.
     config: Option<Config>,
     namespace: String,
@@ -446,33 +412,17 @@ struct Config {
     _charge: Charge,
 }
 
-/// A method's slot: free, holding its RPC id until the reply, or holding the
-/// reply until its future takes it.
-enum Slot {
-    Free,
-    Waiting { id: i64, waker: Option<Waker>, abandoned: bool },
-    Ready { reply: Reply, _charge: Option<Charge> },
-}
-
-enum Reply {
-    Connected,
-    Opened(OpenedThread),
-    Started(TurnId),
-    Interrupted,
-    Codex { code: i64, message: String },
-}
-
 /// The terminal slot: `Closed` once closed, until it is read.
 #[derive(Clone, Copy)]
 enum Terminal {
     Open,
-    Closed(Option<Fault>),
+    Closed(TerminationCause),
     Read,
 }
 
 impl Shared {
     fn new(config: EmbeddedConfig, ledger: Arc<Ledger>, names: &ToolNames) -> Result<Shared, Fault> {
-        let EmbeddedConfig { transport, work_dir, namespace, namespace_description, tools, limits } = config;
+        let EmbeddedConfig { transport, work_dir, namespace, namespace_description, tools, limits, policy } = config;
         // In the fixed row.
         let tool_names = names.iter().map(str::to_owned).collect();
         let held = class(tools.capacity() as u64) + class(namespace_description.capacity() as u64) + class(work_dir.capacity() as u64);
@@ -483,8 +433,10 @@ impl Shared {
         let record = calls::Record::new(&ledger, limits.calls_per_turn)?;
         let state = State {
             closed: false,
-            fault: None,
+            cause: None,
+            policy,
             transport: Some(transport),
+            from_codex: None,
             config: Some(config),
             namespace,
             tool_names,
@@ -514,20 +466,20 @@ impl Output {
     /// `try_send` takes it.
     fn send(&mut self, ledger: &Arc<Ledger>, build: impl FnOnce(&mut Writer)) -> Result<(), Unsent> {
         let (Some((writer, _)), Some(to_codex)) = (self.writer.as_mut(), self.to_codex.as_ref()) else {
-            return Err(Unsent::Fault(Fault::OutputClosed));
+            return Err(Unsent::Cause(TransportEnd::OutputClosed.into()));
         };
         build(writer.begin());
         let text = writer.text().ok_or(Unsent::TooLong)?;
-        let charge = ledger.charge(class(text.len() as u64)).map_err(Unsent::Fault)?;
+        let charge = ledger.charge(class(text.len() as u64)).map_err(|fault| Unsent::Cause(fault.into()))?;
         // The copy is freed before its charge is released.
-        let (fault, copy) = match to_codex.try_send(text.to_owned()) {
+        let (end, copy) = match to_codex.try_send(text.to_owned()) {
             Ok(()) => return Ok(()),
-            Err(TrySendError::Full(copy)) => (Fault::OutputFull, copy),
-            Err(TrySendError::Closed(copy)) => (Fault::OutputClosed, copy),
+            Err(TrySendError::Full(copy)) => (TransportEnd::OutputFull, copy),
+            Err(TrySendError::Closed(copy)) => (TransportEnd::OutputClosed, copy),
         };
         drop(copy);
         drop(charge);
-        Err(Unsent::Fault(fault))
+        Err(Unsent::Cause(end.into()))
     }
 }
 
@@ -537,45 +489,18 @@ impl State {
     }
 }
 
-impl Slot {
-    fn waiting(id: i64) -> Slot {
-        Slot::Waiting { id, waker: None, abandoned: false }
-    }
-
-    fn waits_for(&self, rpc: i64) -> bool {
-        matches!(self, Slot::Waiting { id, .. } if *id == rpc)
-    }
-
-    /// The reply arrived: held for its caller, or discarded when the caller
-    /// gave up, which frees the slot.
-    fn fill(&mut self, reply: Reply, charge: Option<Charge>) {
-        match std::mem::replace(self, Slot::Free) {
-            Slot::Waiting { waker, abandoned: false, .. } => {
-                *self = Slot::Ready { reply, _charge: charge };
-                if let Some(waker) = waker {
-                    waker.wake();
-                }
-            }
-            _ => {
-                drop(reply);
-                drop(charge);
-            }
-        }
-    }
-}
-
 fn invalid(reason: &'static str) -> EmbeddedError {
     EmbeddedError::Invalid { reason }
 }
 
 fn closed(st: &State) -> EmbeddedError {
-    EmbeddedError::Closed { fault: st.fault }
+    EmbeddedError::Closed { cause: st.cause.unwrap_or(TerminationCause::HostClosed) }
 }
 
 fn codex(reply: Reply) -> EmbeddedError {
     match reply {
         Reply::Codex { code, message } => EmbeddedError::Codex { code, message },
-        _ => EmbeddedError::Closed { fault: Some(Fault::InvalidFrame) },
+        _ => EmbeddedError::Closed { cause: TerminationCause::Protocol(Fault::InvalidFrame) },
     }
 }
 
@@ -586,6 +511,10 @@ mod calls_tests;
 #[cfg(test)]
 mod close_tests;
 #[cfg(test)]
+mod drain_tests;
+#[cfg(test)]
 mod offer_tests;
+#[cfg(test)]
+mod strict_tests;
 #[cfg(test)]
 mod tests;

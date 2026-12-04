@@ -282,7 +282,7 @@ pub(crate) fn event_bytes(event: &EmbeddedEvent) -> u64 {
             };
             rpc + size(&call.call_id) + size(&call.turn.0) + size(tool) + class(arguments.len() as u64)
         }
-        EmbeddedEvent::Refused { method, thread, json } | EmbeddedEvent::Unmapped { method, thread, json } => size(method) + maybe(thread) + size(json),
+        EmbeddedEvent::Refused { method, thread, json, .. } | EmbeddedEvent::Unmapped { method, thread, json } => size(method) + maybe(thread) + size(json),
         EmbeddedEvent::Unheld { method, thread, json } => size(method) + size(thread) + size(json),
     }
 }

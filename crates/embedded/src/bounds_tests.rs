@@ -93,7 +93,7 @@ async fn a_full_ring_faults_and_a_drained_one_takes_more() {
         host.send(note("account/rateLimits/updated", json!({"n": n}))).await;
     }
     settle().await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::OverBudget));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::OverBudget));
 }
 
 #[tokio::test]
@@ -107,7 +107,7 @@ async fn unread_strings_are_bounded_by_event_bytes() {
     host.send(&big).await;
     host.send(&big).await;
     settle().await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::OverBudget));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::OverBudget));
 }
 
 #[tokio::test]
@@ -116,12 +116,12 @@ async fn a_frame_over_its_bounds_faults() {
     let mut frame = String::with_capacity(128 * 1024 + 1);
     frame.push_str(&note("account/rateLimits/updated", json!({})));
     host.send_as_is(frame).await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::OverBudget));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::OverBudget));
 
     let (_engine, mut events, host) = opened().await;
     let pad = |n: usize| note("account/rateLimits/updated", json!({"pad": "p".repeat(n)}));
     let frame = pad(131_072 - pad(0).len());
     assert_eq!(frame.len(), 131_072, "a frame's text is at most 131,071 bytes");
     host.send(frame).await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::InvalidFrame));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::InvalidFrame));
 }
