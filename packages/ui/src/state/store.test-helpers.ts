@@ -1,6 +1,7 @@
 // The store's test transport and data: a transport that delivers as Tauri does (listening takes
 // a round trip, events can be lost, a read's answer and events cross), and a small engine state.
 import type { Transport } from "../engine/client";
+import { harnessStates } from "../fake/harnesses";
 import type { EngineCommand } from "../engine/commands";
 import type { Event, Item, Numbered, Snapshot, ThreadSummary } from "../engine/types";
 
@@ -18,7 +19,7 @@ export const summary: ThreadSummary = {
 };
 
 export const snapshot = (seq: number, patch: Partial<Snapshot> = {}): Snapshot => ({
-  codex: { state: "ready", version: "0.171.0" },
+  harnesses: harnessStates(),
   account: { state: "signedOut" },
   models: [],
   projects: [{ id: "p", name: "project", path: "/work/project" }],

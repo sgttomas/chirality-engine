@@ -65,16 +65,12 @@ impl Host {
         };
         Engine::new_with_native_options(
             EngineConfig {
-                codex_bin: root.join("no-codex"),
+                harnesses: crate::testkit::harness::harnesses(root, Some(root.join("no-codex")), None, std::env::var_os("CHIRALITY_TEST_CLAUDE").map(Into::into)),
                 codex_home: Some(root.join("codex")),
                 state_dir: root.join("state"),
                 workflow_roots: vec![],
                 codex_settings: vec![],
                 tools: Some(tools),
-            },
-            HarnessConfig {
-                claude_code: Some(std::env::var_os("CHIRALITY_TEST_CLAUDE").unwrap().into()),
-                ..Default::default()
             },
             NativeHarnessOptions {
                 claude_code_tool_policy: policy,

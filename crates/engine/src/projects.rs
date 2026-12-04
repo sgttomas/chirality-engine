@@ -59,15 +59,13 @@ impl Inner {
         save(&self.config.state_dir, &projects)?;
         self.store.set_projects(projects);
         self.harnesses.list(&project.id);
-        if self.harnesses.configured() {
-            // Discovery in one harness must never block another, even if Codex stops replying.
-            if self.session().is_ok() {
-                let inner = self.clone();
-                let listed = project.clone();
-                tokio::spawn(async move { let _ = inner.list_threads(&listed).await; });
-            }
-        } else {
+        if self.session().is_ok() {
             self.list_threads(&project).await?;
+        } else if self.codex_unusable().is_none() {
+            // Adding a project starts Codex when it is installed, in the
+            // background: its start lists every project's threads.
+            let inner = self.clone();
+            tokio::spawn(async move { inner.connect().await });
         }
         Ok(project)
     }

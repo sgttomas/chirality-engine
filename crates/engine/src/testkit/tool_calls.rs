@@ -207,7 +207,7 @@ async fn codex_dying_cancels_its_calls_and_the_next_codex_takes_new_ones() {
     wire.kill();
     probe.settle(|p| p.dropped.load(Ordering::SeqCst) == 1).await;
     let mut next = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
-    probe.settle(|_| matches!(engine.snapshot().codex, CodexStatus::Ready { .. })).await;
+    probe.settle(|_| super::harness::codex_state(&engine.snapshot()).runtime == HarnessRuntime::Running).await;
     // The new process numbers its requests from the start again.
     next.send(call(1, "a", "call_a", "quick"));
     assert_eq!(next.next().await, reply(1, "quick", true));
@@ -307,7 +307,7 @@ async fn shutdown_waits_for_the_calls_of_a_codex_that_died() {
     probe.settle(|p| p.called() == 1).await;
     wire.kill();
     let _next = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
-    probe.settle(|_| matches!(engine.snapshot().codex, CodexStatus::Ready { .. })).await;
+    probe.settle(|_| super::harness::codex_state(&engine.snapshot()).runtime == HarnessRuntime::Running).await;
     engine.shutdown().await;
     assert_eq!(probe.dropped.load(Ordering::SeqCst), 1, "the dead session's handler was still being dropped");
 }
@@ -381,7 +381,7 @@ async fn calls_delivered_just_before_codex_dies_are_not_run() {
     }
     wire.kill();
     let _next = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
-    probe.settle(|_| matches!(engine.snapshot().codex, CodexStatus::Ready { .. })).await;
+    probe.settle(|_| super::harness::codex_state(&engine.snapshot()).runtime == HarnessRuntime::Running).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(probe.called(), 0, "a call of a dead connection ran");
     engine.shutdown().await;
@@ -458,7 +458,7 @@ async fn calls_still_buffered_when_the_transport_ends_never_run() {
     let (engine, mut wires, wire) = start(&probe).await;
     wire.end_with((1..=512).map(|id| call(id, "a", &format!("call_{id}"), "quick")).collect());
     let _next = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
-    probe.settle(|_| matches!(engine.snapshot().codex, CodexStatus::Ready { .. })).await;
+    probe.settle(|_| super::harness::codex_state(&engine.snapshot()).runtime == HarnessRuntime::Running).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(probe.called(), 0, "a call delivered after the transport ended ran");
     engine.shutdown().await;

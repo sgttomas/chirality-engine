@@ -1,0 +1,211 @@
+//! When Codex starts (`docs/harnesses.md`, When Codex starts): never while the
+//! engine is made, in the background when it is installed and projects exist,
+//! on first need otherwise, and never when it is not installed or unusable.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::fake::FakeCodex;
+use super::harness::{codex_state, harnesses};
+use crate::*;
+
+struct Root(PathBuf);
+
+impl Root {
+    fn new(name: &str) -> Root {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let root = std::env::temp_dir().join(format!("chirality-lazy-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["home", "state", "project"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        Root(root.canonicalize().unwrap())
+    }
+
+    fn config(&self, harnesses: HarnessesConfig) -> EngineConfig {
+        EngineConfig {
+            harnesses,
+            codex_home: Some(self.0.join("home")),
+            state_dir: self.0.join("state"),
+            workflow_roots: Vec::new(),
+            codex_settings: Vec::new(),
+            tools: None,
+        }
+    }
+
+    /// A project the person added before this start.
+    fn with_project(&self) -> Project {
+        let project = crate::projects::project_for(&self.0.join("project")).unwrap();
+        crate::projects::save(&self.0.join("state"), std::slice::from_ref(&project)).unwrap();
+        project
+    }
+}
+
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(unix)]
+fn script(path: &Path, body: &str) {
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+async fn no_connection(wires: &mut tokio::sync::mpsc::UnboundedReceiver<super::fake::Wire>) {
+    assert!(tokio::time::timeout(Duration::from_millis(300), wires.recv()).await.is_err(), "Codex was started");
+}
+
+#[tokio::test]
+async fn with_no_harness_installed_everything_else_is_usable_and_codex_never_starts() {
+    let root = Root::new("none");
+    root.with_project();
+    let engine = Engine::new(root.config(harnesses(&root.0, None, None, None))).unwrap();
+    let snapshot = engine.snapshot();
+    assert_eq!(snapshot.harnesses.iter().map(|h| (h.harness, h.install.clone(), h.runtime.clone())).collect::<Vec<_>>(), Harness::ALL.map(|h| (h, InstallState::NotInstalled, HarnessRuntime::Idle)));
+    assert!(snapshot.harnesses.iter().all(|h| h.managed), "the engine would install each on this platform");
+    assert_eq!(snapshot.projects.len(), 1);
+    let error = engine.sign_in().await.unwrap_err();
+    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex is not installed".into() });
+    std::fs::create_dir_all(root.0.join("second")).unwrap();
+    engine.add_project(root.0.join("second")).await.unwrap();
+    assert_eq!(codex_state(&engine.snapshot()).runtime, HarnessRuntime::Idle, "never started");
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_ready_codex_with_projects_starts_in_the_background() {
+    let root = Root::new("background");
+    root.with_project();
+    let (connector, mut wires) = FakeCodex::new();
+    connector.hold("initialize");
+    let engine = Engine::made_with(root.config(harnesses(&root.0, None, None, None)), connector, None).unwrap();
+    // Made, and usable, while Codex has not answered.
+    assert_eq!(engine.snapshot().projects.len(), 1);
+    let mut wire = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.expect("Codex starts without being asked").unwrap();
+    let initialize = wire.next().await;
+    assert_eq!(initialize["method"], "initialize");
+    assert_eq!(codex_state(&engine.snapshot()).runtime, HarnessRuntime::Starting);
+    wire.send(serde_json::json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.171.0 (fake)" } }));
+    wire.answer("thread/list", serde_json::json!({ "data": [], "nextCursor": null })).await;
+    let mut events = engine.subscribe();
+    while codex_state(&engine.snapshot()).runtime != HarnessRuntime::Running {
+        tokio::time::timeout(Duration::from_secs(5), events.recv()).await.expect("Codex runs").unwrap();
+    }
+    assert_eq!(codex_state(&engine.snapshot()).running_version.as_deref(), Some("0.171.0"));
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_ready_codex_without_projects_waits_for_a_project_or_a_sign_in() {
+    for first in ["add_project", "sign_in"] {
+        let root = Root::new(first);
+        let (connector, mut wires) = FakeCodex::new();
+        let engine = Engine::made_with(root.config(harnesses(&root.0, None, None, None)), connector, None).unwrap();
+        no_connection(&mut wires).await;
+        assert_eq!(codex_state(&engine.snapshot()).runtime, HarnessRuntime::Idle);
+        let acting = {
+            let engine = engine.clone();
+            let project = root.0.join("project");
+            tokio::spawn(async move {
+                match first {
+                    "add_project" => engine.add_project(project).await.map(|_| ()),
+                    _ => engine.sign_in().await,
+                }
+            })
+        };
+        let mut wire = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.expect("Codex starts").unwrap();
+        match first {
+            "add_project" => {
+                acting.await.unwrap().unwrap();
+                wire.answer("thread/list", serde_json::json!({ "data": [], "nextCursor": null })).await;
+            }
+            _ => {
+                wire.answer("account/login/start", serde_json::json!({ "type": "chatgpt", "loginId": "l", "authUrl": "https://example.invalid/login" })).await;
+                acting.await.unwrap().unwrap();
+            }
+        }
+        engine.shutdown().await;
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn codex_below_its_minimum_is_incompatible_and_never_started() {
+    let root = Root::new("old");
+    root.with_project();
+    let codex = root.0.join("codex");
+    let started = root.0.join("started");
+    script(&codex, &format!("test \"$1\" = --version && {{ echo 'codex-cli 0.170.0'; exit 0; }}\ntouch '{}'", started.display()));
+    let engine = Engine::new(root.config(harnesses(&root.0, Some(codex.clone()), None, None))).unwrap();
+    let state = codex_state(&engine.snapshot()).clone();
+    assert!(!state.managed, "a path override is not managed");
+    assert_eq!(state.install, InstallState::Incompatible { version: "0.170.0".into(), minimum: "0.171.0".into(), path: codex, update_available: None, rollback_version: None });
+    let error = engine.start_thread(&engine.snapshot().projects[0].id, super::harness::text("Hello"), super::harness::settings(Access::Ask)).await.unwrap_err();
+    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex 0.170.0 is older than 0.171.0".into() });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!started.exists(), "Codex was never started");
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_path_override_that_cannot_be_probed_is_failed() {
+    let root = Root::new("missing");
+    let engine = Engine::new(root.config(harnesses(&root.0, Some(root.0.join("no-codex")), None, Some(root.0.join("no-claude"))))).unwrap();
+    for harness in [Harness::Codex, Harness::ClaudeCode] {
+        let state = &engine.snapshot().harnesses[harness as usize];
+        assert!(!state.managed);
+        let InstallState::Failed { message } = &state.install else { panic!("{state:?}") };
+        assert!(message.ends_with("cannot be used: the file cannot be read."), "{message}");
+    }
+    assert_eq!(engine.snapshot().harnesses[Harness::Antigravity as usize].install, InstallState::NotInstalled);
+    engine.shutdown().await;
+}
+
+/// The host's launch settings reach the native harness: the restricted Claude
+/// Code launch is refused without an application catalog, before anything runs.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn native_options_are_kept_by_the_engine() {
+    let root = Root::new("options");
+    let project = root.with_project();
+    let claude = root.0.join("claude");
+    let started = root.0.join("started");
+    script(&claude, &format!("test \"$1\" = --version && {{ echo '2.1.332 (Claude Code)'; exit 0; }}\ntouch '{}'", started.display()));
+    let options = NativeHarnessOptions { claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog, ..Default::default() };
+    let engine = Engine::new_with_native_options(root.config(harnesses(&root.0, None, None, Some(claude))), options).unwrap();
+    assert!(matches!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::Ready { .. }));
+    let error = engine.harness_options(&project.id, Harness::ClaudeCode, None, None).await.unwrap_err();
+    assert!(error.to_string().contains("requires application tools"), "{error}");
+    assert!(!started.exists(), "nothing was launched");
+    engine.shutdown().await;
+}
+
+/// The pinned Codex (`CHIRALITY_TEST_CODEX`), anchored: probed through its
+/// anchor, then `app-server` launched through it in a scratch home, which
+/// answers `initialize`. Skipped without it.
+#[tokio::test]
+async fn live_codex_is_probed_and_launched_through_its_anchor() {
+    use crate::transport::{Connector, Launch, ProcessConnector};
+    let Some(codex) = super::harness::codex() else { return };
+    let root = Root::new("live-anchor");
+    let config = root.config(harnesses(&root.0, Some(codex.clone()), None, None));
+    let installs = std::sync::Arc::new(crate::harness::install::Installs::new(&config.harnesses));
+    let InstallState::Ready { version, path, .. } = installs.inspect(Harness::Codex).await else { panic!("the pinned Codex is not ready") };
+    assert_eq!((version.as_str(), path), ("0.171.0", codex.clone()));
+    let probed = crate::embedded::probe::probe(&codex, None, &[std::ffi::OsStr::new("--version")]).await.unwrap();
+    eprintln!("pinned Codex: version {:?}, sha256 {}", probed.version, crate::embedded::probe::hex(&probed.sha256));
+    let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("HOME".to_string(), root.0.join("home").display().to_string())];
+    let launch = Launch { home: Some(root.0.join("home")), settings: vec!["analytics.enabled=false".into()], env: Some(env), cwd: Some(root.0.join("project")) };
+    let connection = ProcessConnector { launch, installs }.connect().await.unwrap();
+    let initialize = serde_json::json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "chirality", "title": "Chirality", "version": "0" }, "capabilities": { "experimentalApi": true } } });
+    connection.outgoing.send(initialize.to_string()).unwrap();
+    let mut incoming = connection.incoming;
+    let answer = tokio::time::timeout(Duration::from_secs(30), incoming.recv()).await.expect("Codex answers").expect("a line");
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert!(answer["result"]["userAgent"].as_str().unwrap().contains("/0.171.0"), "{answer}");
+    connection.stopper.stop();
+    tokio::time::timeout(Duration::from_secs(10), connection.stopper.reaped()).await.expect("reaped");
+}

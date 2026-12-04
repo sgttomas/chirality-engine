@@ -1,0 +1,99 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import type { Harness, HarnessState, Snapshot } from "../engine/types";
+import { harnessStates } from "../fake/harnesses";
+import { bridge } from "../fake/fixtures";
+import { applyEvent } from "../state/reduce";
+import { fakeEngine, mount, settle } from "../testing/render";
+
+beforeEach(() => localStorage.clear());
+
+/** A fake engine whose snapshot has these harnesses. */
+function engineWith(harnesses: HarnessState[], options: { project?: boolean; account?: Snapshot["account"] } = {}) {
+  const engine = fakeEngine({ bare: true });
+  if (options.project) engine.seedProject(bridge);
+  if (options.account) engine.seedAccount(options.account);
+  const snapshot = engine.snapshot.bind(engine);
+  engine.snapshot = async () => ({ ...(await snapshot()), harnesses });
+  return engine;
+}
+
+const harnessList = () => within(screen.getByRole("list", { name: "Harnesses" }));
+
+describe("first use", () => {
+  it("shows each harness's state and nothing to press when none is installed", async () => {
+    await mount(engineWith(harnessStates([], { antigravity: { managed: false } })));
+    expect(harnessList().getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "CodexNot installed",
+      "AntigravityNot installed",
+      "Claude CodeNot installed",
+    ]);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("enables Sign in as soon as Codex is installed, before it has started", async () => {
+    await mount(engineWith(harnessStates(["codex"])));
+    expect(harnessList().getByText("0.171.0")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Choose folder" })).not.toBeInTheDocument();
+  });
+
+  it("adds a project folder without a ChatGPT sign-in when only a native harness is ready", async () => {
+    const { store } = await mount(engineWith(harnessStates(["claudeCode"])));
+    expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Choose folder" }));
+    await settle();
+    expect(store.get().project).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "estimating-demo" })).toBeInTheDocument();
+    expect(screen.queryByTitle("Harness")).not.toBeInTheDocument();
+  });
+
+  it("offers every ready harness, and the sign-in, when all three are installed", async () => {
+    await mount(engineWith(harnessStates(["codex", "antigravity", "claudeCode"])));
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Choose folder" }));
+    await settle();
+    await userEvent.click(screen.getByTitle("Harness"));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Codex", "Antigravity", "Claude Code"]);
+  });
+
+  it("says why Codex cannot be used when it is too old", async () => {
+    const old: HarnessState["install"] = { state: "incompatible", version: "0.170.0", minimum: "0.171.0", path: "/codex", updateAvailable: null, rollbackVersion: null };
+    await mount(engineWith(harnessStates([], { codex: { install: old } })));
+    expect(harnessList().getByText("0.170.0, needs 0.171.0 or later")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+  });
+});
+
+describe("a returning person", () => {
+  it("opens straight into the workspace while Codex starts", async () => {
+    const starting = harnessStates(["codex"], { codex: { runtime: { state: "starting" } } });
+    await mount(engineWith(starting, { project: true, account: { state: "unknown" } }));
+    expect(screen.queryByRole("list", { name: "Harnesses" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "harbour-bridge" })).toBeInTheDocument();
+  });
+
+  it("keeps a thread on its own harness when that harness is no longer installed", async () => {
+    const engine = engineWith(harnessStates(["codex"]), { project: true, account: { state: "signedIn", email: null, plan: null } });
+    const snapshot = engine.snapshot.bind(engine);
+    const native = { id: "claudeCode:1", project: bridge.id, title: "Draft", status: { state: "idle" }, unread: false, forkedFrom: null, subagent: null, assignedBy: null, updatedAt: 1, settings: null, harness: "claudeCode" as Harness };
+    engine.snapshot = async () => ({ ...(await snapshot()), threads: [native] }) as Snapshot;
+    engine.readThread = async () => ({ summary: native, turns: [], seq: 0 }) as never;
+    const { store } = await mount(engine);
+    await store.selectThread(native.id);
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("Claude Code is not installed.");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+});
+
+it("replaces one harness's state with the engine's event", () => {
+  const before = { snapshot: { harnesses: harnessStates(["codex"]), account: { state: "unknown" }, models: [], projects: [], threads: [], pending: [], seq: 0 } as Snapshot, views: {} };
+  const running: HarnessState = { ...before.snapshot.harnesses[0], runtime: { state: "running" }, runningVersion: "0.171.0" };
+  const after = applyEvent(before, { type: "harness", state: running }, 1);
+  expect(after.snapshot.harnesses.map((h: HarnessState) => h.runtime.state)).toEqual(["running", "idle", "idle"]);
+  expect(after.snapshot.harnesses[0].runningVersion).toBe("0.171.0");
+  expect(after.snapshot.seq).toBe(1);
+});

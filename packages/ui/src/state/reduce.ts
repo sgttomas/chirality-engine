@@ -128,8 +128,10 @@ function apply(model: Model, event: Event, seq: number | undefined): Model {
 
 function applyToSnapshot(s: Snapshot, event: Event): Snapshot {
   switch (event.type) {
-    case "codex":
-      return { ...s, codex: event.status };
+    case "harness": {
+      const known = s.harnesses.some((h) => h.harness === event.state.harness);
+      return { ...s, harnesses: known ? s.harnesses.map((h) => (h.harness === event.state.harness ? event.state : h)) : [...s.harnesses, event.state] };
+    }
     case "account":
       return { ...s, account: event.account };
     case "models":

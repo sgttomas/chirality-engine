@@ -23,6 +23,7 @@ mod apptools;
 pub(crate) mod catalog;
 mod export;
 mod fake;
+mod lazy_codex;
 mod history;
 mod history_live;
 mod peers;

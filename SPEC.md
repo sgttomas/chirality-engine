@@ -73,16 +73,18 @@ Each harness starts independently. An absent executable, sign-in requirement
 or startup failure affects the selected harness; other harnesses remain
 usable. Authentication belongs to the supplier runtime.
 
-Built today, the application supplies each executable: Codex's is required
-(`EngineConfig::codex_bin`), Antigravity's and Claude Code's are optional
-(`HarnessConfig`). From v0.4.0 no application bundles or supplies a harness;
-the engine installs and updates the person's harnesses (below).
+No application bundles or supplies a harness. Each is the person's managed
+install, or a host's `path_override` (below); the engine installing and
+updating them is designed and not yet built.
 
 ### Installing and updating
 
-Designed with the owner (2026-12-03) for v0.4.0; not yet built. A breaking
-change, with no deprecated forms kept. Types, folder layout and release
-channels are in [`docs/harnesses.md`](docs/harnesses.md).
+Designed with the owner (2026-12-03) for v0.4.0. A breaking change, with no
+deprecated forms kept. Types, folder layout and release channels are in
+[`docs/harnesses.md`](docs/harnesses.md). Built: no bundled harness, each
+harness's state, the active version read and leased, every launch through
+the anchor, and when Codex starts. Not yet built: the update check,
+install, update, roll back and apply.
 
 - **No bundled harness.** Codex, Antigravity and Claude Code are optional and
   equal. An application works with none, some or all of them installed. Each
@@ -141,8 +143,7 @@ The adapter runs Google’s unmodified CLI as `agy acp` using Agent Client
 Protocol over stdio. Antigravity supplies its session identifiers, model and
 configuration options, updates and permission choices. Its supported session
 loading interface restores a conversation. The person signs in through
-Antigravity. Today the application supplies the executable path; from v0.4.0
-it is a managed install. `agy` updates itself in the background during
+Antigravity. It is a managed install (or a host's `path_override`). `agy` updates itself in the background during
 ordinary runs; how a managed version is kept unchanged, so rollback holds, is
 verified before managed Antigravity installs ship. The adapter projects live
 activity from a prompt the engine started. A loaded history contains the
@@ -152,9 +153,9 @@ every past turn.
 ### Claude Code
 
 The adapter runs Anthropic’s unmodified `claude` executable with its
-programmatic streaming input and output. Today it is user-installed; from
-v0.4.0 it is a managed install, run with `DISABLE_AUTOUPDATER=1` so it does
-not update itself outside the person's choice. The person authenticates
+programmatic streaming input and output. It is a managed install, run with
+`DISABLE_AUTOUPDATER=1` so it does not update itself outside the person's
+choice (or a host's `path_override`, run as it is). The person authenticates
 directly in Claude Code with one of its built-in methods. Usage is billed to
 that person’s Anthropic account or configured provider. The app does not
 handle Claude.ai credentials or subscription tokens.
@@ -172,9 +173,8 @@ package `codex-package-aarch64-apple-darwin.tar.gz`, sha256
 `58c88032ec446e72922d911d8f03773102da20c16a6059cf21f6744bce57f210`. The engine
 starts `codex app-server` as a child process and speaks its JSON-RPC protocol
 over stdio. Moving the pin is a deliberate change with the protocol types
-regenerated. Today an application supplies the binary; from v0.4.0 the pin
-names the version the engine is generated and qualified at, not a package
-any application ships.
+regenerated. The pin names the version the engine is generated and qualified
+at, and Codex's minimum, not a package any application ships.
 
 The engine uses the person's own Codex home by default, as T3 Code does, so
 sign-in, models and settings are shared with their Codex. An application may
@@ -187,8 +187,8 @@ The following Codex contract continues to apply to Codex threads. Projects,
 workflow discovery, the event stream and the interface event numbering are
 shared across harnesses.
 
-- **Codex process:** start, health, restart, stop; one process for all projects. After a restart, every project's threads are listed again. From v0.4.0 it starts in the background when installed and projects exist, otherwise when first needed, and not at all when Codex is not installed.
-- **Harnesses (v0.4.0, designed):** each harness's installation, any install or update in flight, runtime, whether it is managed, and for Codex the running version and a pending restart, in the snapshot and as an event; check for updates, install, update, cancel an install, roll back, apply an update.
+- **Codex process:** start, health, restart, stop; one process for all projects. After a restart, every project's threads are listed again. It starts in the background when installed and projects exist, otherwise when first needed, and not at all when Codex is not installed.
+- **Harnesses (v0.4.0):** each harness's installation, any install or update in flight, runtime, whether it is managed, and for Codex the running version and a pending restart, in the snapshot and as an event (built); check for updates, install, update, cancel an install, roll back, apply an update (designed).
 - **Account:** read, sign in with ChatGPT through Codex, sign out.
 - **Models:** the models Codex lists, each with its reasoning levels.
 - **Projects:** folders the person adds; each thread belongs to one.
@@ -219,16 +219,16 @@ together. An application pins one engine revision for all of them.
   the app starts and its harness children shut down before the app exits. An application registers it on its
   Tauri builder (`plugin(config)` and `commands(its own handler)`), gives its
   own tools in the engine's setup, and reaches the engine from its own
-  commands. Tested headless against the pinned Codex. From v0.4.0 it adds
-  the harness commands (`engine:install_harness` and the rest) and no
-  longer waits for Codex at start.
+  commands. Tested headless against the pinned Codex. It never waits for
+  Codex at start. From v0.4.0 it adds the harness commands
+  (`engine:install_harness` and the rest).
 - **Interface package** (`packages/ui`, package `@chirality/engine-ui`): the
   engine client over a host transport (invoke and listen; Tauri is one, recorded
   engine data another), the generated bindings, the engine half of the state,
   and the interface as parts. Each part works inside an application's own
   layout; the standard layout puts them together:
   - **Left:** projects, each with its threads; new thread; search; a mark on a thread that is running, finished, or waiting on the person.
-  - **Centre:** the conversation. The person's messages, the agent's text rendered as Markdown, reasoning and tool activity folded, a plan when there is one, file changes as diffs. A composer with attachments, thread mentions (`@`), the harness picker on a new thread when additional harnesses are configured (from v0.4.0, when more than one is ready), the workflow picker (an application may name the workflows it lists before anything is typed, besides the project's own; a search finds every workflow; the list is read again each time it opens; each workflow shows its source beside its name, the project's own set apart, so same-name workflows are told apart and both stay listed; with a side panel that has the Workflow tab, each one's instructions can be read before it is picked, and the picked one's chip opens them), and one line of controls for the selected harness’s model and settings. Send becomes Stop while a turn runs.
+  - **Centre:** the conversation. The person's messages, the agent's text rendered as Markdown, reasoning and tool activity folded, a plan when there is one, file changes as diffs. A composer with attachments, thread mentions (`@`), the harness picker on a new thread when more than one harness is ready (a thread keeps its own, and says why when it cannot run), the workflow picker (an application may name the workflows it lists before anything is typed, besides the project's own; a search finds every workflow; the list is read again each time it opens; each workflow shows its source beside its name, the project's own set apart, so same-name workflows are told apart and both stay listed; with a side panel that has the Workflow tab, each one's instructions can be read before it is picked, and the picked one's chip opens them), and one line of controls for the selected harness’s model and settings. Send becomes Stop while a turn runs.
   - **Mentions:** an `@` typed (at the start or after a space, over a selection too), or the `@` button (at the caret), lists the person's threads by project, the current project first, then the others by latest activity; in each, those running or needing the person first, then unread (finished or failed), then the rest, most recent first; a few per project until a title is typed, which filters every project's threads by title (spaces and all), and closes the list for good when none matches. Not the current thread, nor subagents. The list takes the composer's arrows, Enter, Tab and Escape (none while an input method composes), and closes when the composer loses focus or the caret moves. A picked thread is `@<title>` in the text and a removable chip, and its `@` opens nothing again; in the sent message each is a chip that opens it, by its current title (the one it was mentioned with when it is gone). Files are attached, not mentioned.
   - **Approvals and questions:** shown where the person will see them, answered in one or two presses, then out of the way.
   - **Right panel:** the diff of the thread's changes, a workflow's instructions (the one opened to read for this thread, or else the thread's workflow in use) under its name, summary and source, and a preview of a file the agent produced; an application adds its own tabs.
@@ -237,7 +237,7 @@ together. An application pins one engine revision for all of them.
   - **Subagents:** listed under the thread that started them, folded unless one runs or waits on the person (one waiting, or open, is always shown), and their parent's mark counts theirs; each opens as a conversation, with a way back to its parent and Stop in place of the composer. In the parent, each start, message, stop and finish names the subagent and opens it, and an approval a subagent waits on is answered there too.
   - **Background:** several threads may run at once; a notice when one finishes or needs the person.
   - **Item views:** an application may show an item its own way: `ItemView`, a context exported from the package root, maps an item to a node, or to `null` or `undefined` for none (never `false`). `StandardLayout`'s `itemView` prop, when given, overrides an `ItemView` around the layout; when absent, that one applies. `TurnView` calls it once per item per render; an item with a node is a block of its own (keyed `item:${id}`), the work on either side still folded (`work:${id}`), and the split follows the answer as it changes. Items with no node and no standard view are dropped before grouping, and Working follows the last visible block. Designed for EPC and built (2026-11-22).
-  - **First use:** sign in with ChatGPT, add a project folder, start. Nothing else. When the application configures Antigravity or Claude Code, it is add a project folder only, as each native harness signs in through its own runtime. From v0.4.0: install a harness unless one is ready (Install only where the harness is managed), sign in with ChatGPT when Codex is installed (enabled as soon as it is, before Codex has started), add a project folder, start; it works with none to three installed.
+  - **First use:** each harness's state; install a harness unless one is ready (Install only where the harness is managed; not yet built), sign in with ChatGPT when Codex is installed (enabled as soon as it is, before Codex has started), add a project folder (at once when Antigravity or Claude Code is ready, as each signs in through its own runtime), start. Nothing else; it works with none to three installed. A returning person with a project opens to the workspace while Codex starts.
   - **Harnesses (v0.4.0, designed):** each managed harness with Install, or its version with Update when one is available (a quiet notice, no prompt) and Roll back when a previous version is kept; progress while installing or updating, with Cancel; for Codex, the running version when it differs, with Apply when nothing runs. Nothing else.
 
 An application consumes both from this repository at a pinned revision (a git
@@ -435,8 +435,8 @@ re-exported as `chirality_engine::embedded`) designed in
 
 Step 3, designed for v0.4.0, moves into the engine what each contained host
 would otherwise rebuild:
-- a shared executable probe and launch anchor (`probe`, `Anchor`), used by
-  the managed installs too: nothing runs before its digest is checked, and
+- a shared executable probe and launch anchor (`probe`, `Anchor`; built),
+  used by every harness launch too: nothing runs before its digest is checked, and
   the version probe and every launch go through the anchor, which executes
   the file it opened and hashed (by descriptor, by file identity, or through
   a handle that refuses writers, per platform), never a path looked up

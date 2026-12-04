@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub use chirality_engine;
-use chirality_engine::{Engine, EngineConfig, EngineError, HarnessConfig, NativeHarnessOptions, Result};
+use chirality_engine::{Engine, EngineConfig, EngineError, NativeHarnessOptions, Result};
 use serde::Serialize;
 use tauri::ipc::Invoke;
 use tauri::plugin::TauriPlugin;
@@ -75,12 +75,10 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(15);
 
 type Exit = Arc<dyn Fn(i32) + Send + Sync>;
 
-/// The engine, made when the app starts. Each
-/// command in a Codex-only app waits for that start. Multi-harness apps
-/// can use their other harnesses while Codex is starting.
+/// The engine, made when the app starts. Nothing waits for Codex: the
+/// engine starts it in the background, or when a call needs it.
 struct Started {
     engine: Result<Engine>,
-    wait_for_codex: bool,
     /// Shutting down for an exit has begun; then, it has finished.
     exiting: AtomicBool,
     exited: AtomicBool,
@@ -88,14 +86,10 @@ struct Started {
 }
 
 async fn started(s: &Started) -> Result<Engine> {
-    let engine = s.engine.clone()?;
-    if s.wait_for_codex {
-        engine.connect().await?;
-    }
-    Ok(engine)
+    s.engine.clone()
 }
 
-/// The app's engine for its own commands. The Codex-only plugin waits for its connection.
+/// The app's engine for its own commands.
 pub async fn engine<R: Runtime>(app: &AppHandle<R>) -> Result<Engine> {
     match app.try_state::<Started>() {
         Some(s) => started(&s).await,
@@ -124,21 +118,12 @@ where
     plugin_exiting_with(config, |app| Arc::new(move |code| app.exit(code)))
 }
 
-/// Enables the additional user-installed harnesses named by the application.
-pub fn plugin_with_harnesses<R, F>(config: F) -> TauriPlugin<R>
-where
-    R: Runtime,
-    F: FnOnce(&AppHandle<R>) -> std::result::Result<(EngineConfig, HarnessConfig), Box<dyn std::error::Error>> + Send + 'static,
-{
-    plugin_with_native_options(config, NativeHarnessOptions::default())
-}
-
-/// Configure the launch of user-installed harnesses, including their application tools.
-/// The host supplies the tool implementation in its ordinary engine configuration.
+/// [`plugin`], with host-selected launch settings for Antigravity and Claude Code.
+/// The host supplies its tools in the ordinary engine configuration.
 pub fn plugin_with_native_options<R, F>(config: F, options: NativeHarnessOptions) -> TauriPlugin<R>
 where
     R: Runtime,
-    F: FnOnce(&AppHandle<R>) -> std::result::Result<(EngineConfig, HarnessConfig), Box<dyn std::error::Error>> + Send + 'static,
+    F: FnOnce(&AppHandle<R>) -> std::result::Result<EngineConfig, Box<dyn std::error::Error>> + Send + 'static,
 {
     build_plugin(config, options, |app| Arc::new(move |code| app.exit(code)))
 }
@@ -148,26 +133,27 @@ where
     R: Runtime,
     F: FnOnce(&AppHandle<R>) -> std::result::Result<EngineConfig, Box<dyn std::error::Error>> + Send + 'static,
 {
-    build_plugin(move |app| Ok((config(app)?, HarnessConfig::default())), NativeHarnessOptions::default(), exit)
+    build_plugin(config, NativeHarnessOptions::default(), exit)
 }
 
 fn build_plugin<R, F>(config: F, options: NativeHarnessOptions, exit: impl FnOnce(AppHandle<R>) -> Exit + Send + 'static) -> TauriPlugin<R>
 where
     R: Runtime,
-    F: FnOnce(&AppHandle<R>) -> std::result::Result<(EngineConfig, HarnessConfig), Box<dyn std::error::Error>> + Send + 'static,
+    F: FnOnce(&AppHandle<R>) -> std::result::Result<EngineConfig, Box<dyn std::error::Error>> + Send + 'static,
 {
     tauri::plugin::Builder::new("chirality-engine")
         .setup(move |app, _api| {
-            let (config, harnesses) = config(app)?;
-            let wait_for_codex = harnesses.is_empty();
+            let config = config(app)?;
             let exit = exit(app.clone());
-            let engine = Engine::new_with_native_options(config, harnesses, options);
+            // In the app's runtime, where the engine starts Codex in the background when it is due.
+            let engine = {
+                let _runtime = tauri::async_runtime::handle().inner().enter();
+                Engine::new_with_native_options(config, options)
+            };
             if let Ok(engine) = &engine {
                 tauri::async_runtime::spawn(forward(app.clone(), engine.clone()));
-                let engine = engine.clone();
-                tauri::async_runtime::spawn(async move { engine.connect().await });
             }
-            app.manage(Started { engine, wait_for_codex, exiting: AtomicBool::new(false), exited: AtomicBool::new(false), exit });
+            app.manage(Started { engine, exiting: AtomicBool::new(false), exited: AtomicBool::new(false), exit });
             Ok(())
         })
         .on_event(|app, event| match event {

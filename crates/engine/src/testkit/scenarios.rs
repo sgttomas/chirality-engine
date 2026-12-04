@@ -51,7 +51,8 @@ async fn next_turn(ctx: &mut Ctx, thread: &ThreadId, key: &str, reply: &str) -> 
 
 pub async fn start_and_models(ctx: &mut Ctx) {
     let snapshot = ctx.engine.snapshot();
-    assert_eq!(snapshot.codex, CodexStatus::Ready { version: "0.171.0".into() });
+    let codex = super::harness::codex_state(&snapshot);
+    assert_eq!((&codex.runtime, codex.running_version.as_deref(), codex.pending_restart), (&HarnessRuntime::Running, Some("0.171.0"), false));
     assert_eq!(snapshot.account, Account::SignedOut);
     let default = snapshot.models.iter().find(|m| m.is_default).expect("a default model");
     assert!(!default.efforts.is_empty());
@@ -256,8 +257,8 @@ pub async fn restart(ctx: &mut Ctx) {
     let project = project(ctx).await;
     let (thread, _) = one_turn(ctx, &project, "before", "Before.", Access::Ask).await;
     ctx.kill_codex();
-    ctx.wait("Codex to stop", |e| matches!(e, Event::Codex { status: CodexStatus::Starting }).then_some(())).await;
-    ctx.wait("Codex to be back", |e| matches!(e, Event::Codex { status: CodexStatus::Ready { .. } }).then_some(())).await;
+    ctx.wait("Codex to stop", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Starting).then_some(())).await;
+    ctx.wait("Codex to be back", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Running).then_some(())).await;
     next_turn(ctx, &thread, "after", "After.").await;
     let all = turns(ctx, &thread).await;
     assert_eq!(all.iter().map(agent_text).collect::<Vec<_>>(), vec!["Before.".to_string(), "After.".to_string()]);
@@ -322,8 +323,8 @@ pub async fn app_tool_kept(ctx: &mut Ctx) {
     check_turn(ctx, Some(&fork), &project, "forked", 2).await;
     assert_eq!(tools.called(2).await[1].thread, fork);
     ctx.kill_codex();
-    ctx.wait("Codex to stop", |e| matches!(e, Event::Codex { status: CodexStatus::Starting }).then_some(())).await;
-    ctx.wait("Codex to be back", |e| matches!(e, Event::Codex { status: CodexStatus::Ready { .. } }).then_some(())).await;
+    ctx.wait("Codex to stop", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Starting).then_some(())).await;
+    ctx.wait("Codex to be back", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Running).then_some(())).await;
     let (_, resumed) = check_turn(ctx, Some(&thread), &project, "resumed", 3).await;
     assert_eq!(tools.called(3).await[2].thread, thread);
     assert!(agent_text(&resumed).contains("checks out"), "{}", agent_text(&resumed));

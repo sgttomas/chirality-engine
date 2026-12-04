@@ -25,8 +25,8 @@ id!(ProjectId, ThreadId, TurnId, ItemId, RequestId, WorkflowId);
 /// How the engine is set up by the application that embeds it.
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
-    /// The pinned `codex` binary.
-    pub codex_bin: PathBuf,
+    /// Where each harness is found: managed installs, or a host's own executable.
+    pub harnesses: HarnessesConfig,
     /// The Codex home; `None` uses the person's own (`$CODEX_HOME` or `~/.codex`).
     pub codex_home: Option<PathBuf>,
     /// Where the engine keeps its own small state (the projects list).
@@ -50,14 +50,8 @@ pub use app_tools::*;
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Snapshot {
-    /// Additional harnesses configured by the host application.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub harnesses: Option<Vec<Harness>>,
-    #[serde(default, rename = "harnessCapabilities", skip_serializing_if = "Option::is_none")]
-    #[ts(optional, rename = "harnessCapabilities")]
-    pub harness_capabilities: Option<std::collections::BTreeMap<Harness, Vec<HarnessAction>>>,
-    pub codex: CodexStatus,
+    /// Every harness, in [`Harness`] order.
+    pub harnesses: Vec<HarnessState>,
     pub account: Account,
     pub models: Vec<Model>,
     pub projects: Vec<Project>,
@@ -66,16 +60,6 @@ pub struct Snapshot {
     /// The [`Numbered::seq`] of the last event it includes (0 before any).
     #[ts(type = "number")]
     pub seq: u64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum CodexStatus {
-    #[default]
-    Starting,
-    Ready { version: String },
-    Failed { message: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -484,7 +468,7 @@ pub struct WorkflowDocument {
 #[ts(export)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
-    Codex { status: CodexStatus },
+    Harness { state: HarnessState },
     Account { account: Account },
     Models { models: Vec<Model> },
     Projects { projects: Vec<Project> },

@@ -79,18 +79,14 @@ fn engine(root: &Path) -> Engine {
 
 fn engine_with(root: &Path, tools: Option<AppTools>, options: NativeHarnessOptions) -> Engine {
     let config = EngineConfig {
-        codex_bin: root.join("unavailable-codex"),
+        harnesses: super::harness::harnesses(root, Some(root.join("unavailable-codex")), std::env::var_os("CHIRALITY_TEST_AGY").map(Into::into), None),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: vec![root.join("library")],
         codex_settings: vec![],
         tools,
     };
-    let harnesses = HarnessConfig {
-        antigravity: Some(std::env::var_os("CHIRALITY_TEST_AGY").unwrap().into()),
-        ..Default::default()
-    };
-    Engine::new_with_native_options(config, harnesses, options).unwrap()
+    Engine::new_with_native_options(config, options).unwrap()
 }
 
 fn message(text: &str, workflow: Option<WorkflowId>) -> Message {
@@ -162,7 +158,7 @@ async fn isolated_workflow() {
     }
     let app = engine(&root);
     let _ = app.connect().await;
-    assert!(matches!(app.snapshot().codex, CodexStatus::Failed { .. }));
+    assert!(matches!(super::harness::codex_state(&app.snapshot()).install, InstallState::Failed { .. }));
     let project = app.add_project(root.join("project")).await.unwrap();
     let workflows = app.workflows(&project.id).await.unwrap();
     let doc = app

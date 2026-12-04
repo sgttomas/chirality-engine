@@ -4,7 +4,8 @@ Part of the engine's design (`SPEC.md`). Designed 2026-11-22 for SWBPIPE,
 revised after five rounds of review. Step 1 (the core) and step 2 (calls,
 `calls.rs`) are built, and everything up to step 3 describes the built
 engine. Step 3 (the shared containment and terminal-cause interface, at the
-end) is designed for v0.4.0 and not built.
+end) is designed for v0.4.0; of it, the shared probe and launch anchor is
+built.
 
 SWBPIPE runs one Codex per session, with one ephemeral thread, no built-in
 capability, and remote control off; any built-in activity ends the session.
@@ -481,7 +482,8 @@ no credential and left nothing running.
 
 ## Step 3 — Shared containment & terminal-cause interface
 
-Designed with the owner (2026-12-03) for v0.4.0; not built. A breaking
+Designed with the owner (2026-12-03) for v0.4.0; the probe and anchor are
+built (`chirality_engine::embedded::probe`), the rest is not. A breaking
 change to the types above, with no deprecated forms kept. It moves into the
 engine what each contained host would otherwise rebuild, and adds no copy of
 supplier text. The classification, policy and cause types below
@@ -551,20 +553,25 @@ pub enum AnchorError {
     `spawn` re-checks `fstat` on the held descriptor and launches through
     Darwin's volume file system, `/.vol/<dev>/<ino>`, as SWBPIPE does:
     the kernel resolves the inode the anchor holds, not a name, so renaming
-    or replacing the original path or a directory on it changes nothing. If
+    or replacing a directory on the path, or pointing a symlink on it
+    elsewhere, changes nothing. Renaming or unlinking the file itself changes
+    its ctime, so the launch is `Changed` and nothing runs. If
     `/.vol` cannot resolve that inode (a volume without volfs support), the
     result is `Unsupported` and nothing is launched.
   - **Linux:** `open` uses `O_RDONLY`; `fstat` and the digest come from
     that descriptor. `spawn` re-checks `fstat` and executes the held
     descriptor through `/proc/self/fd/<fd>`, so no path is resolved at
-    `execve`. If `/proc` is unavailable, the result is `Unsupported`; a file
-    the kernel cannot execute from a descriptor (a `#!` script) fails as
-    `Spawn`.
+    `execve`. If `/proc` is unavailable, the result is `Unsupported`. A file
+    the kernel cannot execute from a descriptor, a `#!` script (its first two
+    bytes, read with the digest), is `Unsupported` before any process is
+    created.
   - **Windows:** `open` uses `CreateFileW` with `FILE_SHARE_READ` only (no
     `FILE_SHARE_WRITE`, no `FILE_SHARE_DELETE`), checks that the handle is a
     regular file, hashes through it, and resolves its final path with
-    `GetFinalPathNameByHandleW`, so a symlink or reparse point on the way is
-    resolved once, at `open`. The handle stays open through every `version`
+    `GetFinalPathNameByHandleW` in the volume GUID namespace
+    (`VOLUME_NAME_GUID`), so a symlink or reparse point on the way is
+    resolved once, at `open`, and a drive letter mapped again later changes
+    nothing. The handle stays open through every `version`
     and `spawn`, which call `CreateProcessW` on that final path. While the
     handle is held, the OS refuses any other open for writing, renaming or
     deleting, so the file at that path is the one hashed. If the handle

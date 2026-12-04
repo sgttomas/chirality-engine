@@ -3,3 +3,4 @@
 export { FakeEngine, type FakeOptions } from "./engine";
 export { buildScene, sceneNames, type Scene, type SceneName } from "./scenes";
 export { fakeHost } from "./host";
+export { harnessStates, readyInstall } from "./harnesses";

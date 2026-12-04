@@ -13,17 +13,129 @@ pub enum Harness {
     ClaudeCode,
 }
 
-/// Additional user-installed harnesses. An omitted executable leaves that harness unconfigured.
-#[derive(Clone, Debug, Default)]
-pub struct HarnessConfig {
-    pub antigravity: Option<PathBuf>,
-    pub claude_code: Option<PathBuf>,
+/// Where the engine finds each harness (`docs/harnesses.md`, Managed harnesses).
+#[derive(Clone, Debug)]
+pub struct HarnessesConfig {
+    /// The shared folder of managed versions; `None` is the user's
+    /// `<app-data>/Chirality/harnesses`, shared by every Chirality application.
+    pub managed_dir: Option<PathBuf>,
+    /// `false`: install, update and roll back are refused.
+    pub allow_managed_installs: bool,
+    /// `false`: no update check leaves the machine.
+    pub check_updates: bool,
+    pub codex: HarnessOverride,
+    pub antigravity: HarnessOverride,
+    pub claude_code: HarnessOverride,
 }
 
-impl HarnessConfig {
-    pub fn is_empty(&self) -> bool {
-        self.antigravity.is_none() && self.claude_code.is_none()
+impl Default for HarnessesConfig {
+    fn default() -> Self {
+        HarnessesConfig {
+            managed_dir: None,
+            allow_managed_installs: true,
+            check_updates: true,
+            codex: HarnessOverride::default(),
+            antigravity: HarnessOverride::default(),
+            claude_code: HarnessOverride::default(),
+        }
     }
+}
+
+impl HarnessesConfig {
+    pub fn get(&self, harness: Harness) -> &HarnessOverride {
+        match harness {
+            Harness::Codex => &self.codex,
+            Harness::Antigravity => &self.antigravity,
+            Harness::ClaudeCode => &self.claude_code,
+        }
+    }
+}
+
+/// A host's own executable for a harness (Rust only: tests and specialized
+/// hosts). Such a harness is not managed.
+#[derive(Clone, Debug, Default)]
+pub struct HarnessOverride {
+    pub path_override: Option<PathBuf>,
+}
+
+impl Harness {
+    /// Every harness, in snapshot order.
+    pub const ALL: [Harness; 3] = [Harness::Codex, Harness::Antigravity, Harness::ClaudeCode];
+
+    /// The harness's name as the person knows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Harness::Codex => "Codex",
+            Harness::Antigravity => "Antigravity",
+            Harness::ClaudeCode => "Claude Code",
+        }
+    }
+}
+
+/// One harness: its usable installation, an install or update in flight, and its runtime.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HarnessState {
+    pub harness: Harness,
+    /// The engine installs, updates and rolls it back (no `path_override`,
+    /// installs allowed, a supported platform).
+    pub managed: bool,
+    pub install: InstallState,
+    pub operation: Option<HarnessOperation>,
+    pub runtime: HarnessRuntime,
+    /// Codex: the version its `app-server` runs.
+    pub running_version: Option<String>,
+    /// Codex: the installed version differs from the running one.
+    pub pending_restart: bool,
+    pub capabilities: Vec<HarnessAction>,
+}
+
+/// The usable installation only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum InstallState {
+    NotInstalled,
+    Ready { version: String, path: PathBuf, update_available: Option<String>, rollback_version: Option<String> },
+    Incompatible { version: String, minimum: String, path: PathBuf, update_available: Option<String>, rollback_version: Option<String> },
+    /// No usable installation: a failed `path_override` probe, a corrupt active install.
+    Failed { message: String },
+}
+
+/// An install or update in flight, or the last one's failure.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum HarnessOperation {
+    Installing {
+        #[ts(type = "number")]
+        bytes: u64,
+        #[ts(type = "number | null")]
+        total: Option<u64>,
+    },
+    Updating {
+        to_version: String,
+        #[ts(type = "number")]
+        bytes: u64,
+        #[ts(type = "number | null")]
+        total: Option<u64>,
+    },
+    Failed { message: String },
+}
+
+/// Codex: its one `app-server`. Antigravity and Claude Code, one process per
+/// open thread: `Running` while any is open, `Starting` while one opens and
+/// none runs, `Failed` when none is open and the last start failed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum HarnessRuntime {
+    #[default]
+    Idle,
+    Starting,
+    Running,
+    Failed { message: String },
 }
 
 /// Launch settings for the additional native harnesses, supplied by the host.

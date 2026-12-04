@@ -2,12 +2,19 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { Harness } from "../engine/types";
+import type { Harness, Snapshot } from "../engine/types";
+import { harnessStates, readyInstall } from "../fake/harnesses";
 import { harnessNames } from "../state/harness";
 import { fakeEngine, mount, settle } from "../testing/render";
 import { engineData, ReplayTransport } from "../testing/replay";
 
 beforeEach(() => localStorage.clear());
+
+/** The recording's snapshot with Codex installed too, so the picker offers it. */
+const withCodex = (s: Snapshot): Snapshot => ({
+  ...s,
+  harnesses: s.harnesses.map((h) => (h.harness === "codex" ? { ...h, install: readyInstall("codex"), runtime: { state: "idle" } } : h)),
+});
 
 async function chooseHarness(harness: Harness) {
   await userEvent.click(screen.getByTitle("Harness"));
@@ -23,7 +30,7 @@ async function type(text: string) {
 
 describe.each(["antigravity", "claudeCode"] as const)("%s through the shared UI", (harness) => {
   it("selects the harness, picks a workflow, and sends with the native settings", async () => {
-    const transport = new ReplayTransport(engineData(harness));
+    const transport = new ReplayTransport(engineData(harness), withCodex);
     localStorage.setItem("chirality.harness", "codex");
     const { store } = await mount(transport.client);
     if (!store.get().project) await act(async () => void transport.play((e) => e.type === "projects"));
@@ -81,7 +88,7 @@ describe.each(["antigravity", "claudeCode"] as const)("%s through the shared UI"
   it("continues the original conversation after the default changes", async () => {
     const data = engineData(harness);
     const thread = data.after.threads[0];
-    const transport = new ReplayTransport({ ...data, before: data.after, events: [], reads: data.reads.map((r) => ({ ...r, afterEvents: 0 })) });
+    const transport = new ReplayTransport({ ...data, before: data.after, events: [], reads: data.reads.map((r) => ({ ...r, afterEvents: 0 })) }, withCodex);
     localStorage.setItem("chirality.harness", "codex");
     const { store } = await mount(transport.client);
     await act(() => store.selectThread(thread.id));
@@ -97,12 +104,11 @@ describe.each(["antigravity", "claudeCode"] as const)("%s through the shared UI"
   });
 });
 
-it("starts a Codex conversation when a configured harness cannot start", async () => {
-  const native = engineData("antigravity").before;
+it("starts a Codex conversation when an installed harness cannot start", async () => {
   const codex = engineData("text_turn");
   const transport = new ReplayTransport(codex, (s) => ({
     ...s, account: { state: "signedIn", email: null, plan: null },
-    harnesses: native.harnesses, harnessCapabilities: native.harnessCapabilities,
+    harnesses: harnessStates(["codex", "antigravity"]),
   }));
   transport.refuse.set("harness_options", { kind: "invalid", message: "Executable unavailable" });
   const { store } = await mount(transport.client);
@@ -119,16 +125,15 @@ it("starts a Codex conversation when a configured harness cannot start", async (
   expect(screen.queryByTitle("Harness")).not.toBeInTheDocument();
 });
 
-it("adds the first project while Codex is signed out", async () => {
+it("adds the first project while Codex is signed out when a native harness is ready", async () => {
   const native = engineData("antigravity");
   const engine = fakeEngine({ bare: true });
   const snapshot = engine.snapshot.bind(engine);
-  engine.snapshot = async () => ({
-    ...await snapshot(), harnesses: native.before.harnesses, harnessCapabilities: native.before.harnessCapabilities,
-  });
+  engine.snapshot = async () => ({ ...await snapshot(), harnesses: harnessStates(["codex", "antigravity"]) });
   const client = Object.assign(engine, { harnessOptions: async () => native.options! });
   const { store } = await mount(client);
-  await userEvent.click(screen.getByRole("button", { name: "Add a project folder" }));
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Choose folder" }));
   await settle();
   expect(store.get().model!.snapshot.account.state).toBe("signedOut");
   expect(store.get().project).not.toBeNull();
@@ -169,19 +174,14 @@ it("answers the Antigravity question and stops the next turn with a follow-up dr
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
 });
 
-it("opens Claude Code when Antigravity’s executable is missing", async () => {
+it("offers Claude Code alone when Antigravity’s executable is missing", async () => {
   const transport = new ReplayTransport(engineData("claudeCode"));
-  const readOptions = transport.client.harnessOptions!;
-  transport.client.harnessOptions = (project, harness, thread, settings) => {
-    if (harness === "antigravity") throw new Error("Antigravity executable unavailable");
-    return readOptions(project, harness, thread, settings);
-  };
+  expect(transport.data.before.harnesses.find((h) => h.harness === "antigravity")?.install.state).toBe("failed");
   localStorage.setItem("chirality.harness", "antigravity");
   await mount(transport.client);
-  expect(screen.getByRole("alert")).toHaveTextContent("Antigravity executable unavailable");
-  await chooseHarness("claudeCode");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getByTitle("Harness")).toHaveTextContent("Claude Code");
+  expect(screen.queryByTitle("Harness")).not.toBeInTheDocument();
+  expect(transport.optionReads.at(-1)).toMatchObject({ harness: "claudeCode" });
   await type("Hello.");
   await userEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(transport.sent[0]).toMatchObject({ command: "start_harness_thread", args: { harness: "claudeCode" } });
@@ -246,7 +246,7 @@ it("routes by harness when both catalogs offer the same Claude model", async () 
   const shared = { ...model, choices: [choice] };
   const transport = new ReplayTransport({
     ...agy, options: [shared], configuredOptions: [shared],
-    before: { ...agy.before, harnesses: ["antigravity", "claudeCode"] },
+    before: { ...agy.before, harnesses: harnessStates(["antigravity", "claudeCode"]) },
   });
   localStorage.setItem("chirality.harness", "claudeCode");
   await mount(transport.client);
@@ -259,10 +259,10 @@ it("routes by harness when both catalogs offer the same Claude model", async () 
   expect(transport.sent[0].args).toMatchObject({ harness: "antigravity", settings: { values: { model: choice.id } } });
 });
 
-it("keeps the Codex default while its account is loading", async () => {
+it("keeps the Codex default while it starts and its account is loading", async () => {
   const data = engineData("antigravity");
   const transport = new ReplayTransport(data, (snapshot) => ({
-    ...snapshot, codex: { state: "starting" }, account: { state: "unknown" },
+    ...snapshot, harnesses: harnessStates(["codex", "antigravity"], { codex: { runtime: { state: "starting" } } }), account: { state: "unknown" },
   }));
   transport.refuse.set("harness_options", { kind: "invalid", message: "Executable unavailable" });
   await mount(transport.client);

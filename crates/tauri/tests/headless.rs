@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
-    AppTool, AppTools, CodexStatus, EngineConfig, EngineError, Event, Harness, HarnessConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
+    AppTool, AppTools, EngineConfig, EngineError, Event, Harness, HarnessOverride, HarnessRuntime, HarnessesConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
     ToolCallStatus, ToolNamespace, ToolOutput, TurnState, Workflow, WorkflowDocument,
 };
-use chirality_engine_tauri::{EVENT, commands, engine, plugin, plugin_with_harnesses, shutdown};
+use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets};
@@ -58,7 +58,11 @@ fn tools(namespace: &str) -> AppTools {
 
 fn config(codex: PathBuf, root: &std::path::Path, tools: Option<AppTools>) -> EngineConfig {
     EngineConfig {
-        codex_bin: codex,
+        harnesses: HarnessesConfig {
+            managed_dir: Some(root.join("managed-harnesses")),
+            codex: HarnessOverride { path_override: Some(codex) },
+            ..HarnessesConfig::default()
+        },
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
@@ -96,10 +100,13 @@ fn restricted_claude_requires_the_desktops_catalog() {
 
     let root = std::env::temp_dir().join(format!("chirality-tauri-native-options-{}", std::process::id()));
     std::fs::create_dir_all(root.join("project")).unwrap();
-    let config = config(root.join("no-codex"), &root, None);
-    let harnesses = HarnessConfig { claude_code: Some(root.join("no-claude")), ..Default::default() };
+    let claude = root.join("claude");
+    std::fs::write(&claude, "#!/bin/sh\necho '2.1.332 (Claude Code)'\n").unwrap();
+    std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut config = config(root.join("no-codex"), &root, None);
+    config.harnesses.claude_code.path_override = Some(claude);
     let options = NativeHarnessOptions { claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog, ..Default::default() };
-    let app = mock_builder().plugin(plugin_with_native_options(move |_| Ok((config, harnesses)), options))
+    let app = mock_builder().plugin(plugin_with_native_options(move |_| Ok(config), options))
         .invoke_handler(commands(|_| false)).build(mock_context(noop_assets())).unwrap();
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
     let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({"path":root.join("project")})).unwrap()).unwrap();
@@ -134,17 +141,17 @@ fn the_interface_reaches_the_real_engine_without_a_window() {
     app.listen_any(EVENT, move |e| seen.lock().unwrap().push(serde_json::from_str(e.payload()).unwrap()));
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
 
-    let snapshot: Snapshot = serde_json::from_value(call(&webview, "engine:snapshot", json!({})).unwrap()).unwrap();
+    // No project yet: Codex waits, idle, until one is added.
+    let codex_state = |webview: &WebviewWindow<MockRuntime>| serde_json::from_value::<Snapshot>(call(webview, "engine:snapshot", json!({})).unwrap()).unwrap().harnesses[0].clone();
+    assert_eq!(codex_state(&webview).runtime, HarnessRuntime::Idle);
+    let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({ "path": root.join("project") })).unwrap()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut ready = matches!(snapshot.codex, CodexStatus::Ready { .. });
+    let mut ready = codex_state(&webview).runtime == HarnessRuntime::Running;
     while !ready && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
-        let snapshot: Snapshot = serde_json::from_value(call(&webview, "engine:snapshot", json!({})).unwrap()).unwrap();
-        ready = matches!(snapshot.codex, CodexStatus::Ready { .. });
+        ready = codex_state(&webview).runtime == HarnessRuntime::Running;
     }
-    assert!(ready, "Codex did not become ready with the application's tools");
-
-    let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({ "path": root.join("project") })).unwrap()).unwrap();
+    assert!(ready, "Codex did not start with the application's tools once a project was added");
     let text = call(&webview, "engine:read_file", json!({ "project": project.id, "path": "notes/brief.md" })).unwrap();
     assert_eq!(text, json!("# Brief\n"));
     let workflows: Vec<Workflow> = serde_json::from_value(call(&webview, "engine:workflows", json!({ "project": project.id })).unwrap()).unwrap();
@@ -318,8 +325,8 @@ fn existing_codex_conversation_continues_with_an_unavailable_harness() {
     drop(old_window);
     drop(original);
 
-    let harnesses = HarnessConfig { antigravity: Some(root.join("no-agy")), ..Default::default() };
-    let reopened = mock_builder().plugin(plugin_with_harnesses(move |_| Ok((config, harnesses))))
+    config.harnesses.antigravity.path_override = Some(root.join("no-agy"));
+    let reopened = mock_builder().plugin(plugin(move |_| Ok(config)))
         .invoke_handler(commands(|_| false)).build(mock_context(noop_assets())).unwrap();
     let webview = window(&reopened);
     let deadline = Instant::now() + Duration::from_secs(30);

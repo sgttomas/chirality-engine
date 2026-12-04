@@ -3,43 +3,80 @@
     "account": {
       "state": "unknown"
     },
-    "codex": {
-      "message": "cannot start /scratch/claude/missing-codex: No such file or directory (os error 2)",
-      "state": "failed"
-    },
-    "harnessCapabilities": {
-      "antigravity": [
-        "send",
-        "stop",
-        "approve",
-        "question",
-        "resume"
-      ],
-      "claudeCode": [
-        "send",
-        "stop",
-        "approve",
-        "question",
-        "resume"
-      ],
-      "codex": [
-        "send",
-        "stop",
-        "approve",
-        "question",
-        "resume",
-        "steer",
-        "attach",
-        "mention",
-        "fork",
-        "revert",
-        "rename",
-        "archive"
-      ]
-    },
     "harnesses": [
-      "antigravity",
-      "claudeCode"
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume",
+          "steer",
+          "attach",
+          "mention",
+          "fork",
+          "revert",
+          "rename",
+          "archive"
+        ],
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /scratch/claude/missing-codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      },
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume"
+        ],
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /scratch/claude/missing-agy cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      },
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume"
+        ],
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.332"
+        },
+        "managed": false,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      }
     ],
     "models": [],
     "pending": [],
@@ -80,43 +117,80 @@
     "account": {
       "state": "unknown"
     },
-    "codex": {
-      "message": "cannot start /scratch/claude/missing-codex: No such file or directory (os error 2)",
-      "state": "failed"
-    },
-    "harnessCapabilities": {
-      "antigravity": [
-        "send",
-        "stop",
-        "approve",
-        "question",
-        "resume"
-      ],
-      "claudeCode": [
-        "send",
-        "stop",
-        "approve",
-        "question",
-        "resume"
-      ],
-      "codex": [
-        "send",
-        "stop",
-        "approve",
-        "question",
-        "resume",
-        "steer",
-        "attach",
-        "mention",
-        "fork",
-        "revert",
-        "rename",
-        "archive"
-      ]
-    },
     "harnesses": [
-      "antigravity",
-      "claudeCode"
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume",
+          "steer",
+          "attach",
+          "mention",
+          "fork",
+          "revert",
+          "rename",
+          "archive"
+        ],
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /scratch/claude/missing-codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      },
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume"
+        ],
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /scratch/claude/missing-agy cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      },
+      {
+        "capabilities": [
+          "send",
+          "stop",
+          "approve",
+          "question",
+          "resume"
+        ],
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.332"
+        },
+        "managed": false,
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        }
+      }
     ],
     "models": [],
     "pending": [],

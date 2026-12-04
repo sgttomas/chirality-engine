@@ -335,7 +335,7 @@ pub async fn assignment_access(ctx: &mut Ctx) {
     assert_eq!(summary(ctx, &fork).assigned_by, None);
 
     ctx.kill_codex();
-    ctx.wait("Codex to be back", |e| matches!(e, Event::Codex { status: CodexStatus::Ready { .. } }).then_some(())).await;
+    ctx.wait("Codex to be back", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Running).then_some(())).await;
     // The engine lists the project again once Codex is back; that ends before the project is removed.
     tokio::time::sleep(Duration::from_millis(1000)).await;
     ctx.engine.remove_project(&project.id).await.unwrap();

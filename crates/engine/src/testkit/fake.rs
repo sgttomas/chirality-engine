@@ -178,7 +178,7 @@ pub async fn start_engine(name: &str, tools: Option<AppTools>) -> (Engine, mpsc:
     let root = std::env::temp_dir().join(format!("chirality-{name}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let config = EngineConfig {
-        codex_bin: "codex".into(),
+        harnesses: super::harness::harnesses(&root, None, None, None),
         codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),

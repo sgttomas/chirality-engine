@@ -9,7 +9,7 @@ mod wire;
 
 use serde_json::json;
 use std::collections::HashMap;
-use std::path::Path;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::task::{AbortHandle, JoinSet};
@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::{NativeSession, TurnOutput, invalid};
 use crate::api::*;
+use crate::harness::install::Launchable;
 use crate::mcp::Endpoint;
 use options::Options;
 use projection::{CatalogNames, Projection};
@@ -33,7 +34,7 @@ struct Session {
 }
 
 pub(super) async fn open(
-    bin: &Path,
+    launch: Launchable,
     project: &Project,
     resume: Option<&str>,
     endpoint: Option<&Endpoint>,
@@ -55,7 +56,7 @@ pub(super) async fn open(
     } else {
         Vec::new()
     };
-    let conn = Connection::start(bin, &project.path, &id, resume.is_some(), endpoint.is_some(), policy)?;
+    let conn = Connection::start(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), policy)?;
     let reply = match mcp::initialize(&conn, endpoint, policy).await {
         Ok(reply) => reply,
         Err(error) => {
