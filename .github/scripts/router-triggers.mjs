@@ -47,6 +47,9 @@ const RUST_MARKERS = [
 const JS_MARKER = /(?<![A-Za-z0-9_$])(?:it|test|describe|suite|bench|context|specify)(?:\s*\.\s*[A-Za-z_$][\w$]*)*?\s*\.\s*(skip|only|todo)\b/g;
 // Brackets opened on these lines hold new tests, not an existing one.
 const CONTAINER = { rust: /^\s*(?:(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+|impl\b)/, js: /(?<![A-Za-z0-9_$.])(?:describe|suite|context)\s*[.(]/ };
+// A line that is only an anonymous callback's body opener: the call whose
+// `(` directly encloses it, on a line above, decides what the body holds.
+const CALLBACK = /^\s*(?:async\s+)?(?:(?:\([^()]*\)|[A-Za-z_$][\w$]*)(?:\s*:[^=]*)?\s*=>|function\s*\*?\s*\([^()]*\)(?:\s*:[^{]*)?)\s*\{\s*(?:\/\/.*)?$/;
 const IMPORT_LINE = /^\s*(?:import\b|export\s*\{|(?:pub(?:\([^)]*\))?\s+)?use\s)/;
 
 const STANDING_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'SPEC.md']);
@@ -97,7 +100,7 @@ function codeOf(file, text) {
   return null;
 }
 
-// For each line (1-based), the brackets open at its start: `{ line }` of each opener.
+// For each line (1-based), the brackets open at its start: `{ line, ch }` of each opener.
 function openAt(code) {
   const at = [null, []];
   const stack = [];
@@ -107,7 +110,7 @@ function openAt(code) {
       line += 1;
       at[line] = stack.slice();
     } else if (c === '(' || c === '[' || c === '{') {
-      stack.push(line);
+      stack.push({ line, ch: c });
     } else if (c === ')' || c === ']' || c === '}') {
       stack.pop();
     }
@@ -132,7 +135,7 @@ function inside(file, text, changed, opener) {
   const at = openAt(code);
   const lines = text.split('\n');
   const touched = new Set(changed.map((l) => l.line));
-  return changed.filter((l) => (at[l.line] ?? []).some((open, k, all) => !touched.has(open) && opener(lines[open - 1] ?? '', k, all, touched)));
+  return changed.filter((l) => (at[l.line] ?? []).some((open, k, all) => !touched.has(open.line) && opener(lines[open.line - 1] ?? '', k, all, touched, lines)));
 }
 
 // (a) a test, fixture or gate weakened or deleted. `texts.base`/`texts.head`
@@ -158,9 +161,15 @@ export function triggerA(change, texts = {}) {
     const container = RUST.test(file) ? CONTAINER.rust : CONTAINER.js;
     // The innermost bracket opened on an unchanged line decides: a container
     // (or an import list) takes new tests; anything else is an existing one.
-    const innermost = (text, k, all, touched) => {
-      for (let n = all.length - 1; n > k; n -= 1) if (!touched.has(all[n])) return false;
-      return !container.test(text) && !IMPORT_LINE.test(text);
+    // A line opening only a callback's body (`() => {` alone) passed straight
+    // to a call defers one step, to that call's `(`: `describe(` above makes
+    // the body a container. It never climbs out across a `{` body.
+    const innermost = (text, k, all, touched, lines) => {
+      for (let n = all.length - 1; n > k; n -= 1) if (!touched.has(all[n].line)) return false;
+      const onlyBody = JS.test(file) && k > 0 && all[k].ch === '{' && all[k - 1].ch === '('
+        && all.filter((o) => o.line === all[k].line).length === 1 && CALLBACK.test(text);
+      const decides = onlyBody ? (lines[all[k - 1].line - 1] ?? '') : text;
+      return !container.test(decides) && !IMPORT_LINE.test(decides);
     };
     const into = inside(file, added.length > 0 ? head() : null, added, innermost);
     if (into.length > 0) {
