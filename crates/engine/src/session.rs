@@ -101,7 +101,7 @@ pub(crate) struct Inner {
     pub config: EngineConfig,
     pub(crate) connector: Arc<dyn Connector>,
     tap: Option<Tap>,
-    current: Mutex<Option<Arc<Session>>>,
+    pub(crate) current: Mutex<Option<Arc<Session>>>,
     /// The Codex being started, before it answers `initialize`: shutdown ends it.
     opening: Mutex<Option<Arc<dyn Stopper>>>,
     pub(crate) connected: Once<Result<()>>,
@@ -118,6 +118,9 @@ pub(crate) struct Inner {
     pub(crate) restarting: tokio::sync::Mutex<()>,
     /// A restart waits for Codex's work to end.
     pub(crate) restart_due: AtomicBool,
+    /// How long Codex has to confirm that nothing runs, shortened by tests.
+    #[cfg(test)]
+    pub(crate) confirm: Mutex<Option<Duration>>,
     /// One check of a changed `active.json` entry at a time.
     pub(crate) verifying: tokio::sync::Mutex<()>,
     /// The ChatGPT sign-in under way, to cancel it.
@@ -152,6 +155,8 @@ impl Inner {
             work: Default::default(),
             restarting: Default::default(),
             restart_due: AtomicBool::new(false),
+            #[cfg(test)]
+            confirm: Mutex::new(None),
             verifying: Default::default(),
             login: Mutex::new(None),
             tool_calls: Default::default(),
@@ -206,7 +211,7 @@ impl Inner {
                 // Versions no process runs any more are removed as the engine starts.
                 installs.prune(harness).await;
                 match inner.upgrade() {
-                    Some(inner) => inner.probed(harness, state, found),
+                    Some(inner) => inner.probed(harness, state, found).await,
                     None => {
                         installs.publish_found(harness, state, found);
                         installs.mark_checked(harness);
@@ -217,16 +222,27 @@ impl Inner {
         }
     }
 
-    /// A first check's result, published unless the engine has shut down:
-    /// nothing a probe found is said after that. Under the same lock as shutdown.
-    fn probed(self: &Arc<Self>, harness: Harness, state: InstallState, found: Option<crate::harness::folder::ActiveRead>) {
-        {
-            let _current = self.current.lock().unwrap();
-            if self.shutting_down.load(Ordering::SeqCst) {
-                self.installs.mark_checked(harness);
-                return;
+    /// A first check's result, published unless the engine has shut down
+    /// (nothing a probe found is said after that; under the same lock as
+    /// shutdown) or `active.json` changed since it was read (a rollback, a
+    /// promotion). Then what it names now is checked, unless a check that
+    /// read it has been published meanwhile.
+    async fn probed(self: &Arc<Self>, harness: Harness, mut state: InstallState, mut found: Option<crate::harness::folder::ActiveRead>) {
+        for _ in 0..crate::restart::PASSES {
+            {
+                let _current = self.current.lock().unwrap();
+                if self.shutting_down.load(Ordering::SeqCst) {
+                    self.installs.mark_checked(harness);
+                    return;
+                }
+                if self.installs.publish_current(harness, state, found) {
+                    break;
+                }
             }
-            self.installs.publish_found(harness, state, found);
+            if self.installs.found_read(harness).is_some_and(|read| Some(read) == self.installs.active_now(harness)) {
+                break;
+            }
+            (state, found) = self.installs.inspect_found(harness).await;
         }
         self.checked(harness);
     }
@@ -390,26 +406,6 @@ impl Inner {
                 s.runtime = runtime;
             });
         }
-    }
-
-    /// Ends the Codex process as if it had died.
-    #[cfg(test)]
-    pub fn kill_codex(&self) {
-        if let Some(session) = self.current.lock().unwrap().as_ref() {
-            session.stopper.kill();
-        }
-    }
-
-    /// Takes `old` from being the running Codex, to move to another version (its end is not a
-    /// death); `false` when it no longer runs or the engine shuts down.
-    pub(crate) fn retire(&self, old: &Arc<Session>) -> bool {
-        let mut current = self.current.lock().unwrap();
-        if self.shutting_down.load(Ordering::SeqCst) || !current.as_ref().is_some_and(|c| Arc::ptr_eq(c, old)) {
-            return false;
-        }
-        old.retired.store(true, Ordering::SeqCst);
-        current.take();
-        true
     }
 
     /// Starts Codex (`prepared`, when given) and makes it the running one. A restart

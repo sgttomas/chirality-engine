@@ -288,7 +288,8 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
             : needsSignIn ? <SignIn />
             : <Controls models={models} settings={settings} onChange={choose} />}
           <span className="composer-spacer" />
-          {running && (!steer || text.trim() === "") ? (
+          {/* While the turn runs, Stop stays unless a draft can steer it (the draft is kept either way). */}
+          {running && (!steer || !canSend || text.trim() === "") ? (
             <button className="send send--stop" aria-label="Stop" title="Stop" disabled={!supports(snapshot, harness, "stop")} onClick={stop}>
               <Icon name="stop" />
             </button>

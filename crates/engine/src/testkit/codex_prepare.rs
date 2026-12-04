@@ -32,7 +32,7 @@ struct Held {
 
 /// 0.173.0's executable, made one whose version probe waits while `gate`
 /// exists, then fails if `managed/fail` exists.
-fn gated(managed: &Path) -> (Entry, PathBuf, PathBuf) {
+pub(super) fn gated(managed: &Path) -> (Entry, PathBuf, PathBuf) {
     let (gate, waiting) = (managed.join("gate"), managed.join("waiting"));
     let source = managed.join(".tools/codex/0.173.0/gated");
     let (g, w, f) = (gate.display(), waiting.display(), managed.join("fail").display().to_string());
@@ -43,7 +43,7 @@ fn gated(managed: &Path) -> (Entry, PathBuf, PathBuf) {
     (entry("0.173.0", &version.join("bin/tool")), gate, waiting)
 }
 
-async fn appears(path: &Path) {
+pub(super) async fn appears(path: &Path) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while !path.exists() {
         assert!(tokio::time::Instant::now() < deadline, "{} does not appear", path.display());

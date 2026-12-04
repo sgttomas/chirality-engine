@@ -106,6 +106,21 @@ describe("over the real engine's data", () => {
     expect(engine.answers).toEqual([{ request: "1:0", answer: { kind: "answers", answers: [["colour", "Blue"]] } }]);
   });
 
+  it("keeps Stop, and the draft, when the person is signed out during a running turn", async () => {
+    const { engine } = await open("interrupt");
+    await playTo(engine, "turnStarted");
+    await userEvent.type(screen.getByRole("textbox"), "Use the other folder");
+    expect(screen.getByRole("button", { name: "Steer" })).toBeEnabled();
+
+    await act(async () => engine.emit({ type: "account", account: { state: "signedOut" } }));
+    await settle();
+    expect(screen.queryByRole("button", { name: "Steer" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Use the other folder");
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(engine.calls).toContain("interrupt");
+    expect(screen.getByRole("textbox")).toHaveValue("Use the other folder");
+  });
+
   it("shows Stop while the turn runs, then the turn stopped", async () => {
     const { engine } = await open("interrupt");
     await playTo(engine, "turnStarted");
@@ -210,7 +225,8 @@ describe("a running Codex whose installation would not start again", () => {
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
     await userEvent.type(screen.getByRole("textbox"), "Use the other folder");
-    expect(screen.getByRole("button", { name: "Steer" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(screen.getByRole("textbox")).toHaveValue("Use the other folder");
 
     await userEvent.click(within(ask).getByRole("button", { name: "Allow" }));
     expect(engine.answers).toEqual([{ request: "1:0", answer: { kind: "allow" } }]);

@@ -45,10 +45,10 @@ async fn a_turn_noted_while_the_target_is_looked_up_stops_nothing() {
     engine.shutdown().await;
 }
 
-/// Two account notifications arrive after Codex confirmed it is idle. The
-/// first one's account read is answered, the second's never is. The
-/// confirmation's deadline still ends Apply, which stops nothing and
-/// releases admission: Send and Stop go on.
+/// Two account notifications arrive while Codex confirms it is idle. The
+/// first one's account read is answered, the second's never is, so the
+/// drain after the confirmation never ends. The confirmation's deadline
+/// still ends Apply, which stops nothing and releases admission: Send and Stop go on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn a_notification_never_handled_after_the_confirmation_ends_it_at_its_deadline() {
     let (engine, mut wires, mut wire, connector) = promoted("decision-deadline").await;
@@ -57,9 +57,6 @@ async fn a_notification_never_handled_after_the_confirmation_ends_it_at_its_dead
     let began = tokio::time::Instant::now();
     let applying = apply(&engine);
     let listing = held_listing(&mut wire).await;
-    let found = inner.installs.hold_found();
-    answer_listing(&wire, &listing);
-    tokio::time::sleep(SETTLE).await;
 
     wire.send(json!({ "method": "account/updated", "params": {} }));
     wire.send(json!({ "method": "account/updated", "params": {} }));
@@ -67,7 +64,7 @@ async fn a_notification_never_handled_after_the_confirmation_ends_it_at_its_dead
     assert_eq!(first["method"], "account/read");
     wire.send(json!({ "id": first["id"], "result": { "account": null } }));
     assert_eq!(wire.next().await["method"], "account/read", "the second is left unanswered");
-    drop(found);
+    answer_listing(&wire, &listing);
 
     let applied = tokio::time::timeout(Duration::from_secs(14), applying).await.expect("the deadline ends apply").unwrap();
     busy(applied);

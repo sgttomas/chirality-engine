@@ -338,7 +338,10 @@ What needs nothing run (an unsupported target, no `active.json`, a missing
 `path_override`) is in the first snapshot. Each other harness is `Checking`
 until its hash and version probe, in a task of its own, finishes and is
 published as `Event::Harness`; a call for that harness waits for that check
-only. `shutdown` stops each check still running: its version probe is
+only. A first check that ends after `active.json` has changed (a rollback
+or a promotion while it probed) publishes nothing: what `active.json` names
+then is checked instead, unless a check of it was published meanwhile.
+`shutdown` stops each check still running: its version probe is
 killed and reaped before `shutdown` returns, and nothing a check found is
 published once shutdown has begun.
 - **Codex is `NotInstalled`, `Incompatible` or `Failed`:** Codex is never
@@ -416,7 +419,11 @@ version only when no Codex work is running.
 - **Restarting.** Automatic restart, `apply_harness_update(Harness::Codex)`
   and `rollback_harness(Harness::Codex)` all go through these steps:
   1. Re-read `active.json`; nothing more is done unless its entry is a
-     verified `Ready` version other than the running one.
+     verified `Ready` version other than the running one. When that entry's
+     check ends after `active.json` names another entry (its result is not
+     published), the move is decided for the newer entry instead. When the
+     folder's `.lock` cannot be taken, the installation is `Failed` and
+     `apply_harness_update` returns `Invalid`, stopping nothing.
   2. Prepare the exact release to launch: resolved, verified against its
      digest and file list, probed, leased and opened. Nothing is held while
      this runs, so Send and Stop wait on none of it; work running already
@@ -436,17 +443,23 @@ version only when no Codex work is running.
      shutdown also ends: handle every notification already received, then
      `thread/read` each thread Codex has loaded in this `app-server`
      (subagents included) and require each to answer idle or not loaded.
-     Next, `active.json`, read without waiting for `.lock`, must still name
-     the release prepared. When it names another entry, nothing is stopped
-     and the move is decided again from step 1 for that entry: none when it
-     is the running version (a rollback), the newer one when it is ready,
-     and abandoned when it is missing or unusable. After four such changes
-     in a row the restart waits for the next look. Then every notification
-     received meanwhile is handled. Last comes one decision that waits on
-     nothing, made while no notification can be noted: every notification
-     received has been handled, Codex is still quiet, and no new work
-     started since the confirmation began; Codex is then taken from being
-     the running one. Anything else is no confirmation: a thread reported
+     Then every notification received meanwhile is handled. Next,
+     `active.json`, read without waiting for `.lock` and on a thread of its
+     own (so neither the file nor a lock it waits on holds the deadline),
+     must still name the release prepared; a rollback or promotion that
+     completed while notifications were handled is seen here. When it names
+     another entry, nothing is stopped and the move is decided again from
+     step 1 for that entry: none when it is the running version (a
+     rollback), the newer one when it is ready, and abandoned when it is
+     missing or unusable. After four such changes in a row the restart
+     waits for the next look. Last comes one decision that waits on
+     nothing, made while no notification can be noted: the deadline has not
+     passed, the move is still pending in the snapshot, Codex is still
+     quiet, no new work started since the confirmation began, and every
+     frame Codex sent of its own accord has been handled. In that same step
+     the session stops taking frames: anything Codex sends after it is
+     dropped, never handled or shown. Codex is then taken from being the
+     running one. Anything else is no confirmation: a thread reported
      active or with no status, an error from Codex, the deadline passing
      (a notification whose handling waits on an unanswered request
      included), the connection closing or shutdown, or a
@@ -491,7 +504,7 @@ version only when no Codex work is running.
   `install` says. Once the person is signed out, the workspace stays while
   a running Codex has a turn under way or a request waiting on the person,
   with that turn's Stop and the request's answer; a new message waits for
-  sign-in.
+  sign-in. A draft typed meanwhile is kept, and Stop stays in place of Steer.
 - **Roll back** changes `active.json` under `.lock` whatever is running,
   since the running `app-server` keeps its lease on its own version; the
   move to the rolled-back version follows the steps above.
@@ -570,7 +583,8 @@ Windows), released by the OS when the last process holding them ends, so a
 crash never leaves one held.
 - **`.lock`**, exclusive, is held only briefly: to resolve the active
   version, to promote, to roll back and to prune. A download does not hold
-  it.
+  it. A `.lock` that cannot be opened or locked (not a file, no permission)
+  makes the installation `Failed`, whatever `active.json` says.
 - **`.staging-<random>/.owner`**, exclusive, is held by the process staging
   that folder until it promotes or abandons it. Whoever takes `.lock`
   removes each staging folder whose `.owner` it can lock without waiting

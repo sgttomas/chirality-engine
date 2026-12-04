@@ -280,7 +280,7 @@ impl Installs {
                 }
                 Unlocked::Stopped => failed(format!("{name} could not be checked.")),
                 Unlocked::Unusable => {
-                    *found = Some(ActiveRead::Unreadable);
+                    *found = Some(ActiveRead::LockFailed);
                     damaged("cannot be read")
                 }
             })?;
@@ -321,7 +321,7 @@ impl Installs {
         tokio::task::spawn_blocking(move || match folder::lock(&folder, false, &stop) {
             Ok(_lock) => Some(ActiveRead::of(&folder)),
             Err(Unlocked::Missing) => Some(ActiveRead::Absent),
-            Err(Unlocked::Unusable) => Some(ActiveRead::Unreadable),
+            Err(Unlocked::Unusable) => Some(ActiveRead::LockFailed),
             Err(Unlocked::Stopped) => None,
         })
         .await
@@ -457,16 +457,19 @@ impl Installs {
     }
 
     /// [`Installs::publish_found`], only while `active.json` still says what
-    /// the check read. A change to `active.json` is written before its own
-    /// check is published, and this reads it under the same lock as that
-    /// publication: a check that read an older `active.json` never follows it.
-    fn publish_current(&self, harness: Harness, install: InstallState, found: Option<ActiveRead>) {
+    /// the check read (`false` when it does not, publishing nothing). A change
+    /// to `active.json` is written before its own check is published, and this
+    /// reads it under the same lock as that publication: a check that read an
+    /// older `active.json` never follows it. A `.lock` that cannot be taken is
+    /// published whatever `active.json` says: nothing can use the folder.
+    pub(crate) fn publish_current(&self, harness: Harness, install: InstallState, found: Option<ActiveRead>) -> bool {
         let mut known = self.found.lock().unwrap();
-        if found.is_some() && self.active_now(harness) != found {
-            return;
+        if found.as_ref().is_some_and(|f| *f != ActiveRead::LockFailed) && self.active_now(harness) != found {
+            return false;
         }
         Self::remember(&mut known, harness, &install, found);
         self.publish(harness, install);
+        true
     }
 
     /// Removes versions other than the active and previous ones that no

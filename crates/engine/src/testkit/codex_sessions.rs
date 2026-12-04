@@ -62,6 +62,8 @@ async fn a_start_under_way_that_succeeds_is_kept_through_a_revive() {
 
 /// Retires `session` as a restart does, and stops it.
 fn retire(inner: &Inner, session: &Arc<Session>) {
+    assert!(session.client.try_freeze());
+    session.retired.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(inner.retire(session));
     session.client.close();
     session.stopper.stop();

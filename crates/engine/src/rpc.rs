@@ -58,17 +58,22 @@ pub(crate) struct RpcClient {
     pending: Arc<Mutex<HashMap<i64, Reply>>>,
     tap: Option<Tap>,
     ended: crate::transport::Ended,
-    /// How many frames Codex sent of its own accord have been queued; and how
-    /// many have been handled, with whether they no longer will be (closed).
-    routed: Arc<std::sync::atomic::AtomicU64>,
-    handled: Arc<tokio::sync::watch::Sender<Handled>>,
+    /// The frames Codex sent of its own accord, counted under one lock that
+    /// is never held while another is taken.
+    gate: Arc<Mutex<Gate>>,
+    /// Bumped after every change of `gate`, for whoever waits on it.
+    changed: Arc<tokio::sync::watch::Sender<u64>>,
 }
 
-/// Frames handled, and whether the rest will never be.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Handled {
-    count: u64,
+/// Frames Codex sent of its own accord: how many were queued and how many
+/// handled; whether the rest will never be handled (closed); and whether no
+/// more are taken (frozen: the session is being stopped).
+#[derive(Default)]
+struct Gate {
+    routed: u64,
+    handled: u64,
     closed: bool,
+    frozen: bool,
 }
 
 impl RpcClient {
@@ -78,21 +83,21 @@ impl RpcClient {
     pub fn start(connection: Connection, tap: Option<Tap>, on_end: Option<Box<dyn FnOnce() + Send>>) -> (Arc<RpcClient>, mpsc::UnboundedReceiver<Incoming>, Box<dyn crate::transport::Stopper>) {
         let Connection { outgoing, mut incoming, stopper, ended } = connection;
         let pending: Arc<Mutex<HashMap<i64, Reply>>> = Arc::default();
-        let routed: Arc<std::sync::atomic::AtomicU64> = Arc::default();
-        let handled = Arc::new(tokio::sync::watch::channel(Handled::default()).0);
-        let client = Arc::new(RpcClient { out: Mutex::new(Some(outgoing)), next_id: AtomicI64::new(1), pending: pending.clone(), tap: tap.clone(), ended: ended.clone(), routed: routed.clone(), handled: handled.clone() });
+        let (gate, changed) = (Arc::<Mutex<Gate>>::default(), Arc::new(tokio::sync::watch::channel(0).0));
+        let client = Arc::new(RpcClient { out: Mutex::new(Some(outgoing)), next_id: AtomicI64::new(1), pending: pending.clone(), tap: tap.clone(), ended: ended.clone(), gate: gate.clone(), changed: changed.clone() });
         let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let reader = client.clone();
         tokio::spawn(async move {
             while let Some(line) = incoming.recv().await {
                 if let Some(tap) = &tap {
                     tap(Direction::In, &line);
                 }
                 let Ok(frame) = serde_json::from_str::<Value>(&line) else { continue };
-                route(frame, &pending, &events_tx, &routed);
+                route(frame, &pending, &events_tx, &reader);
             }
             ended.mark();
             // The connection ended: what it delivered may still be handled, but a wait for it is not left hanging.
-            handled.send_modify(|h| h.closed = true);
+            reader.stop_handling();
             if let Some(on_end) = on_end {
                 on_end();
             }
@@ -138,35 +143,71 @@ impl RpcClient {
         self.send(json!({ "id": id, "error": { "code": code, "message": message } }))
     }
 
+    /// Changes `gate` under its lock, then wakes whoever waits on it.
+    fn change<R>(&self, change: impl FnOnce(&mut Gate) -> R) -> R {
+        let changed = change(&mut self.gate.lock().unwrap());
+        self.changed.send_modify(|n| *n = n.wrapping_add(1));
+        changed
+    }
+
+    /// A frame Codex sent of its own accord is queued: counted, unless the
+    /// session is frozen, when it is dropped (`false`) and never handled.
+    fn take(&self) -> bool {
+        self.change(|g| {
+            if !g.frozen {
+                g.routed += 1;
+            }
+            !g.frozen
+        })
+    }
+
     /// One frame Codex sent of its own accord has been handled.
     pub fn mark_handled(&self) {
-        self.handled.send_modify(|h| h.count += 1);
+        self.change(|g| g.handled += 1);
     }
 
     /// No more frames will be handled: whoever reads them has stopped (the
     /// connection closed, or its reader ended). Every wait in [`RpcClient::drained`] ends.
     pub fn stop_handling(&self) {
-        self.handled.send_modify(|h| h.closed = true);
+        self.change(|g| g.closed = true);
     }
 
     /// `true` once every frame Codex sent of its own accord before now (and so
     /// before the answer to any request already answered) has been handled;
     /// `false` as soon as they no longer will be.
     pub async fn drained(&self) -> bool {
-        let queued = self.routed.load(Ordering::SeqCst);
-        let mut handled = self.handled.subscribe();
-        match handled.wait_for(|h| h.closed || h.count >= queued).await {
-            Ok(h) => !h.closed || h.count >= queued,
-            Err(_) => false,
+        let mut changed = self.changed.subscribe();
+        let queued = self.gate.lock().unwrap().routed;
+        loop {
+            {
+                let g = self.gate.lock().unwrap();
+                if g.closed || g.handled >= queued {
+                    return g.handled >= queued;
+                }
+            }
+            if changed.changed().await.is_err() {
+                return false;
+            }
         }
     }
 
-    /// [`RpcClient::drained`] this moment, without waiting: every frame
-    /// Codex sent of its own accord and queued so far has been handled.
-    pub fn is_drained(&self) -> bool {
-        let queued = self.routed.load(Ordering::SeqCst);
-        let h = *self.handled.borrow();
-        !h.closed && h.count >= queued
+    /// When every frame Codex sent of its own accord and queued so far has
+    /// been handled (none waits, none is being handled), no more are taken
+    /// from now on, in the same step: `true`. A frame that arrives after is
+    /// dropped, never queued nor handled. `false`, changing nothing, while
+    /// one waits or is being handled, or once frames are no longer handled.
+    pub fn try_freeze(&self) -> bool {
+        self.change(|g| {
+            let quiet = !g.closed && g.handled >= g.routed;
+            g.frozen |= quiet;
+            quiet
+        })
+    }
+
+    /// Frames Codex sent of its own accord and queued so far.
+    #[cfg(test)]
+    pub fn routed(&self) -> u64 {
+        self.gate.lock().unwrap().routed
     }
 
     /// Whether the connection's source has ended, even if lines it delivered before still wait.
@@ -177,7 +218,7 @@ impl RpcClient {
     /// Whether frames are still handled: [`RpcClient::stop_handling`] has not been called.
     #[cfg(all(test, unix))]
     pub fn is_handling(&self) -> bool {
-        !self.handled.borrow().closed
+        !self.gate.lock().unwrap().closed
     }
 
     /// Closes Codex's input, which asks it to end; nothing it sent is handled after this.
@@ -207,18 +248,21 @@ impl Drop for Remove<'_> {
     }
 }
 
-fn route(mut frame: Value, pending: &Mutex<HashMap<i64, Reply>>, events: &mpsc::UnboundedSender<Incoming>, routed: &std::sync::atomic::AtomicU64) {
+fn route(mut frame: Value, pending: &Mutex<HashMap<i64, Reply>>, events: &mpsc::UnboundedSender<Incoming>, client: &RpcClient) {
     let method = frame.get("method").and_then(Value::as_str).map(str::to_string);
     let id = frame.get("id").cloned().filter(|id| !id.is_null());
     let params = frame.get_mut("params").map(Value::take).unwrap_or(Value::Null);
     match (method, id) {
+        // Of a frozen session (being stopped), nothing Codex sends of its own accord is queued.
         (Some(method), Some(id)) => {
-            routed.fetch_add(1, Ordering::SeqCst);
-            let _ = events.send(Incoming::Request { id, method, params });
+            if client.take() {
+                let _ = events.send(Incoming::Request { id, method, params });
+            }
         }
         (Some(method), None) => {
-            routed.fetch_add(1, Ordering::SeqCst);
-            let _ = events.send(Incoming::Notification { method, params });
+            if client.take() {
+                let _ = events.send(Incoming::Notification { method, params });
+            }
         }
         (None, Some(id)) => {
             let Some(id) = id.as_i64() else { return };
@@ -299,7 +343,7 @@ mod tests {
         let (client, _events, _out, inbound) = pair();
         assert!(client.drained().await, "nothing queued");
         inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed.load(Ordering::SeqCst) == 0 {
+        while client.routed() == 0 {
             tokio::task::yield_now().await;
         }
         let waiting = tokio::spawn({
@@ -315,7 +359,7 @@ mod tests {
 
         let (client, _events, _out, inbound) = pair();
         inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed.load(Ordering::SeqCst) == 0 {
+        while client.routed() == 0 {
             tokio::task::yield_now().await;
         }
         client.mark_handled();
@@ -330,7 +374,7 @@ mod tests {
     async fn drained_ends_when_the_connection_ends() {
         let (client, events, _out, inbound) = pair();
         inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed.load(Ordering::SeqCst) == 0 {
+        while client.routed() == 0 {
             tokio::task::yield_now().await;
         }
         drop(events);
@@ -344,5 +388,27 @@ mod tests {
         let drained = tokio::time::timeout(std::time::Duration::from_millis(500), waiting).await.expect("ends with the connection").unwrap();
         assert!(!drained);
         assert!(client.has_ended());
+    }
+
+    /// Once frozen with nothing unhandled, a frame Codex sends is dropped:
+    /// never queued, counted or handed on. A freeze while a frame waits fails.
+    #[tokio::test]
+    async fn a_frozen_client_takes_no_more_frames() {
+        let (client, mut events, _out, inbound) = pair();
+        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
+        while client.routed() == 0 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!client.try_freeze(), "a frame is queued and not handled");
+        events.recv().await.unwrap();
+        assert!(!client.try_freeze(), "a frame is being handled");
+        client.mark_handled();
+        assert!(client.try_freeze());
+        inbound.send(r#"{"method":"turn/started","params":{}}"#.into()).unwrap();
+        inbound.send(r#"{"id":"s2","method":"ask","params":{}}"#.into()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(client.routed(), 1, "dropped, not counted");
+        assert!(events.try_recv().is_err(), "nothing handed on");
+        assert!(client.drained().await);
     }
 }

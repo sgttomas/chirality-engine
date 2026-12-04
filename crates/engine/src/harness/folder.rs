@@ -185,12 +185,14 @@ pub(crate) fn runnable(executable: &Path) -> bool {
 }
 
 /// What `active.json` says: the entry it names, or that there is none, or
-/// that it cannot be read (not a regular file, not the expected form).
+/// that it cannot be read (not a regular file, not the expected form), or
+/// that the folder's `.lock` cannot be taken to read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ActiveRead {
     Entry(Entry),
     Absent,
     Unreadable,
+    LockFailed,
 }
 
 impl ActiveRead {

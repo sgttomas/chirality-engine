@@ -23,7 +23,7 @@ const RECHECK: Duration = Duration::from_secs(5);
 /// How long Codex has to confirm that nothing runs; longer, and the restart is abandoned.
 const CONFIRM: Duration = Duration::from_secs(10);
 /// How many times a restart decides again when `active.json` changes under it, before it waits for the next change.
-const PASSES: usize = 4;
+pub(crate) const PASSES: usize = 4;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,19 +57,24 @@ impl Inner {
     /// found unusable (failed, too old, or reporting another version) is
     /// neither checked nor restarted to again until `active.json` changes.
     pub(crate) async fn notice_codex(self: &Arc<Self>) {
-        if let (Some(_), true) = self.read_codex().await
-            && self.store.harness(Harness::Codex).pending_restart
-        {
-            self.restart_when_idle();
+        for _ in 0..PASSES {
+            match self.read_codex().await {
+                // Superseded as it was checked: what `active.json` names now is read.
+                (Some(_), None) => continue,
+                (Some(_), Some(true)) if self.store.harness(Harness::Codex).pending_restart => self.restart_when_idle(),
+                _ => {}
+            }
+            return;
         }
     }
 
     /// The entry `active.json` names now, and whether it is a version to run
-    /// ([`Inner::verify_codex`]). When it names none, or cannot be read, and
-    /// the last check read something else of it, the installation is checked
-    /// again, so its absence or damage is what the snapshot says (and no
-    /// restart is pending). An override reads no `active.json`.
-    async fn read_codex(&self) -> (Option<folder::Entry>, bool) {
+    /// ([`Inner::verify_codex`]; `None` when its check was superseded). When
+    /// it names none, or cannot be read, and the last check read something
+    /// else of it, the installation is checked again, so its absence or
+    /// damage is what the snapshot says (and no restart is pending). An
+    /// override reads no `active.json`.
+    async fn read_codex(&self) -> (Option<folder::Entry>, Option<bool>) {
         match self.installs.active_entry(Harness::Codex).await {
             Some(ActiveRead::Entry(active)) => {
                 let ready = self.verify_codex(&active).await;
@@ -80,25 +85,26 @@ impl Inner {
                     let _one = self.verifying.lock().await;
                     self.installs.refresh(Harness::Codex).await;
                 }
-                (None, false)
+                (None, Some(false))
             }
-            None => (None, false),
+            None => (None, Some(false)),
         }
     }
 
     /// Whether `active` is a version to run: known from the check that last
     /// read exactly this entry (version, executable and digest), or checked
     /// and published now. A check of a changed entry is a changed active
-    /// version, and revives a start that no longer holds.
-    async fn verify_codex(&self, active: &folder::Entry) -> bool {
+    /// version, and revives a start that no longer holds. `None` when
+    /// `active.json` named another entry before the check was published (it
+    /// was not): the move is decided for that entry instead.
+    async fn verify_codex(&self, active: &folder::Entry) -> Option<bool> {
         let _one = self.verifying.lock().await;
         if let Some(ready) = self.installs.known(Harness::Codex, active) {
-            return ready;
+            return Some(ready);
         }
         self.installs.refresh(Harness::Codex).await;
         self.revive_connection();
-        // `active.json` changed again meanwhile: not known to be ready.
-        self.installs.known(Harness::Codex, active).unwrap_or(false)
+        self.installs.known(Harness::Codex, active)
     }
 
     /// Before a connection is made: a restart or replacement under way, while
@@ -235,7 +241,13 @@ impl Inner {
         // Once a move was found due, an entry that cannot be moved to is refused, not passed over.
         let mut due = false;
         for _ in 0..PASSES {
-            let (active, ready) = self.read_codex().await;
+            // Its check was superseded by a newer entry (a promotion, a rollback): decided again for that one.
+            let (active, Some(ready)) = self.read_codex().await else { continue };
+            // A `.lock` that cannot be taken: nothing of the folder can be read, nor moved to.
+            if self.installs.found_read(Harness::Codex) == Some(ActiveRead::LockFailed) {
+                let message = unusable(Harness::Codex, &self.store.harness(Harness::Codex).install);
+                return Err(Refused::Abandoned(EngineError::Invalid { message: message.unwrap_or_else(|| "Codex's installation cannot be read.".into()) }));
+            }
             if !self.still_due(active.as_ref(), ready, due)? {
                 return Ok(());
             }
@@ -256,7 +268,7 @@ impl Inner {
                 Some(prepared) => prepared.entry.clone(),
                 None => active,
             };
-            match self.still_target(target.as_ref())? {
+            match self.still_target_off(target.as_ref()).await? {
                 Move::Make => {}
                 Move::Again => continue,
                 Move::Done => return Ok(()),
@@ -308,6 +320,21 @@ impl Inner {
         Ok(if self.still_due(Some(target), ready, true)? { Move::Make } else { Move::Done })
     }
 
+    /// [`Inner::still_target`] on a blocking thread, so a slow file or a held
+    /// lock of the installs never holds an awaiting caller past its deadline.
+    async fn still_target_off(self: &Arc<Self>, target: Option<&folder::Entry>) -> std::result::Result<Move, Refused> {
+        let (inner, target) = (self.clone(), target.cloned());
+        tokio::task::spawn_blocking(move || inner.still_target(target.as_ref())).await.unwrap_or(Err(Refused::Busy))
+    }
+
+    /// The snapshot still has the move to `target` pending: its version is
+    /// the one installed and ready, and not the one running. Takes the
+    /// store's lock only.
+    fn still_pending(&self, target: Option<&folder::Entry>) -> bool {
+        let state = self.store.harness(Harness::Codex);
+        state.pending_restart && matches!((&state.install, target), (InstallState::Ready { version, .. }, Some(target)) if *version == target.version)
+    }
+
     /// Whether the move to `active` (`ready`: verified as a version to run) is
     /// to be made: `Ok(false)` when none is pending. Refused when `active` is
     /// not a ready version to move to; before a move was found `due`, only while one is pending.
@@ -327,35 +354,74 @@ impl Inner {
 
     /// Within one [`CONFIRM`] deadline, raced with shutdown, so admission is
     /// never held longer: Codex confirms that nothing runs
-    /// ([`Inner::confirm_idle`]); `active.json` must still name `target`;
-    /// every notification received meanwhile is handled. Then one decision,
-    /// waiting on nothing (no other lock of the installs, no file): with no
-    /// notification noted meanwhile, every one received handled and no work
-    /// running or started since the confirmation began, `session` is retired.
-    /// `Make` once it is; `Busy` for anything that is not a confirmation.
-    async fn confirm_and_retire(&self, session: &Arc<Session>, target: Option<&folder::Entry>) -> std::result::Result<Move, Refused> {
+    /// ([`Inner::confirm_idle`]); every notification received meanwhile is
+    /// handled; then `active.json` must still name `target` (read after that
+    /// drain, so a rollback or promotion that completed during it is seen).
+    /// Then one decision, waiting on nothing (no lock of the installs, no
+    /// file, not the running session's lock): before the deadline, with no
+    /// work running or started since the confirmation began, the move still
+    /// pending in the snapshot, and every frame Codex sent handled, `session`
+    /// takes no more frames ([`RpcClient::try_freeze`]) and is retired. Only
+    /// then is it taken from being the running Codex. `Make` once it is;
+    /// `Busy` for anything that is not a confirmation.
+    ///
+    /// [`RpcClient::try_freeze`]: crate::rpc::RpcClient::try_freeze
+    async fn confirm_and_retire(self: &Arc<Self>, session: &Arc<Session>, target: Option<&folder::Entry>) -> std::result::Result<Move, Refused> {
         let activity = self.work.activity();
+        let deadline = tokio::time::Instant::now() + self.confirm_for();
         let confirm = async {
-            if !self.confirm_idle(session).await {
+            if !self.confirm_idle(session).await || !session.client.drained().await {
                 return Err(Refused::Busy);
             }
-            match self.still_target(target)? {
-                Move::Make => {}
-                other => return Ok(other),
-            }
-            if !session.client.drained().await {
-                return Err(Refused::Busy);
-            }
-            match self.work.while_quiet(&self.store, activity, || session.client.is_drained().then(|| self.retire(session))) {
-                Some(Some(true)) => Ok(Move::Make),
-                Some(Some(false)) => Err(Refused::Abandoned(EngineError::CodexUnavailable { message: "Codex stopped".into() })),
-                _ => Err(Refused::Busy),
-            }
+            self.still_target_off(target).await
         };
-        tokio::select! {
+        let confirmed = tokio::select! {
             biased;
             () = stopped(self.installs.stop_signal()) => Err(Refused::Busy),
-            decided = tokio::time::timeout(CONFIRM, confirm) => decided.unwrap_or(Err(Refused::Busy)),
+            decided = tokio::time::timeout_at(deadline, confirm) => decided.unwrap_or(Err(Refused::Busy)),
+        };
+        match confirmed? {
+            Move::Make => {}
+            other => return Ok(other),
+        }
+        let retiring = self.work.while_quiet(&self.store, activity, || {
+            let decided = tokio::time::Instant::now() < deadline && self.still_pending(target) && session.client.try_freeze();
+            if decided {
+                session.retired.store(true, Ordering::SeqCst);
+            }
+            decided
+        });
+        if retiring != Some(true) {
+            return Err(Refused::Busy);
+        }
+        if self.retire(session) { Ok(Move::Make) } else { Err(Refused::Abandoned(EngineError::CodexUnavailable { message: "Codex stopped".into() })) }
+    }
+
+    /// How long Codex has to confirm that nothing runs.
+    fn confirm_for(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(confirm) = *self.confirm.lock().unwrap() {
+            return confirm;
+        }
+        CONFIRM
+    }
+
+    /// Takes `old`, already retired, from being the running Codex; `false`
+    /// when it no longer is (the engine shut down and took it).
+    pub(crate) fn retire(&self, old: &Arc<Session>) -> bool {
+        let mut current = self.current.lock().unwrap();
+        if self.is_shut_down() || !current.as_ref().is_some_and(|c| Arc::ptr_eq(c, old)) {
+            return false;
+        }
+        current.take();
+        true
+    }
+
+    /// Ends the Codex process as if it had died.
+    #[cfg(test)]
+    pub fn kill_codex(&self) {
+        if let Some(session) = self.current.lock().unwrap().as_ref() {
+            session.stopper.kill();
         }
     }
 
