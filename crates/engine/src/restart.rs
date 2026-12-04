@@ -40,11 +40,19 @@ enum Refused {
 impl Inner {
     /// Re-reads Codex's `active.json`: a version other than the one installed
     /// is checked and published, which marks a restart pending while it
-    /// differs from the version running.
+    /// differs from the version running. An entry a restart abandoned is
+    /// neither checked nor restarted to again until `active.json` changes.
     pub(crate) async fn notice_codex(self: &Arc<Self>) {
-        let Some(active) = self.installs.active_version(Harness::Codex).await else { return };
+        let Some(active) = self.installs.active_entry(Harness::Codex).await else { return };
+        {
+            let mut abandoned = self.abandoned.lock().unwrap();
+            if abandoned.as_ref() == Some(&active) {
+                return;
+            }
+            abandoned.take();
+        }
         let install = self.store.harness(Harness::Codex).install;
-        if installed_version(&install) != Some(active.as_str()) {
+        if installed_version(&install) != Some(active.version.as_str()) {
             self.installs.refresh(Harness::Codex).await;
             self.revive_connection();
         }
@@ -63,8 +71,8 @@ impl Inner {
         }
         drop(self.restarting.lock().await);
         if self.session().is_err() && self.connected.ended().is_some() {
-            let active = self.installs.active_version(Harness::Codex).await;
-            if active.as_deref() != installed_version(&self.store.harness(Harness::Codex).install) {
+            let active = self.installs.active_entry(Harness::Codex).await;
+            if active.as_ref().map(|a| a.version.as_str()) != installed_version(&self.store.harness(Harness::Codex).install) {
                 self.installs.refresh(Harness::Codex).await;
                 self.revive_connection();
             }
@@ -74,13 +82,14 @@ impl Inner {
     /// Codex's active version changed: a start that failed, or one whose
     /// Codex has since stopped for good (its runtime `Failed`, nothing
     /// restarting it), no longer holds, and the next connection starts the
-    /// version active then. A start under way and a running Codex are left alone.
+    /// version active then. A running Codex is left alone; a start under way
+    /// is too, but if it fails, its failure is not kept for later callers.
     pub(crate) fn revive_connection(&self) {
         if self.is_shut_down() {
             return;
         }
         let gone = self.session().is_err() && matches!(self.store.harness(Harness::Codex).runtime, HarnessRuntime::Failed { .. });
-        self.connected.reset_if(|started| started.is_err() || gone);
+        self.connected.reset_if(move |started| started.is_err() || gone);
     }
 
     /// No Codex runs after a move to another version stopped it and its
@@ -92,19 +101,22 @@ impl Inner {
     /// `apply_harness_update(Codex)`: restarts Codex on the active version
     /// now, or is `Invalid` while Codex works, stopping nothing (the restart
     /// then follows once the work ends). The restart is the engine's own
-    /// task: a caller that stops waiting does not stop it halfway, and callers
+    /// task: a caller that stops waiting does not stop it halfway (nor the
+    /// restart that follows the work, when Codex says it works), and callers
     /// at once take turns on it, the later finding nothing left pending.
     pub(crate) async fn apply_codex(self: &Arc<Self>) -> Result<()> {
         let inner = self.clone();
-        let restarted = tokio::spawn(async move { inner.restart_codex().await }).await;
+        let restarted = tokio::spawn(async move {
+            let restarted = inner.restart_codex().await;
+            if matches!(restarted, Err(Refused::Busy)) && inner.store.harness(Harness::Codex).pending_restart {
+                inner.restart_when_idle();
+            }
+            restarted
+        })
+        .await;
         match restarted {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(Refused::Busy)) => {
-                if self.store.harness(Harness::Codex).pending_restart {
-                    self.restart_when_idle();
-                }
-                Err(EngineError::Invalid { message: BUSY.into() })
-            }
+            Ok(Err(Refused::Busy)) => Err(EngineError::Invalid { message: BUSY.into() }),
             Ok(Err(Refused::Abandoned(error))) => Err(error),
             Err(_) => Err(EngineError::CodexUnavailable { message: "Codex could not be restarted".into() }),
         }
@@ -151,21 +163,26 @@ impl Inner {
     }
 
     /// The restart's steps: re-read `active.json`, which must name a usable
-    /// version to move to; hold admission unless work runs; confirm with
-    /// Codex that none does; only then stop Codex and start it on the active version.
+    /// version to move to (one that does not is remembered as abandoned);
+    /// hold admission unless work runs; confirm with Codex that none does;
+    /// only then stop Codex and start it on the active version.
     async fn restart_codex(self: &Arc<Self>) -> std::result::Result<(), Refused> {
         let _one = self.restarting.lock().await;
-        let active = self.installs.active_version(Harness::Codex).await;
-        if active.as_deref() != installed_version(&self.store.harness(Harness::Codex).install) {
+        let active = self.installs.active_entry(Harness::Codex).await;
+        if active.as_ref().map(|a| a.version.as_str()) != installed_version(&self.store.harness(Harness::Codex).install) {
             self.installs.refresh(Harness::Codex).await;
+            self.revive_connection();
         }
         let state = self.store.harness(Harness::Codex);
         if !state.pending_restart {
             return Ok(());
         }
         match (&active, &state.install) {
-            (Some(active), InstallState::Ready { version, .. }) if active == version => {}
+            (Some(active), InstallState::Ready { version, .. }) if &active.version == version => {
+                self.abandoned.lock().unwrap().take();
+            }
             (_, install) => {
+                *self.abandoned.lock().unwrap() = active;
                 let message = unusable(Harness::Codex, install).unwrap_or_else(|| "Codex's active version cannot be read.".into());
                 return Err(Refused::Abandoned(EngineError::Invalid { message }));
             }

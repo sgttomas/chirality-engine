@@ -116,6 +116,45 @@ async fn a_release_moved_before_a_crash_is_reused_or_replaced() {
     drop(lease);
 }
 
+/// A version folder that matches the release but is a link to one, or whose
+/// `.in-use` is a link, is not reused: the update fails, `active.json` is as
+/// it was, and nothing the link points to is changed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_linked_release_or_lease_is_never_reused() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, server) = (Scratch::new("linked"), Server::start().await);
+    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    let installs = application(&dir, &server);
+    installs.install(Harness::ClaudeCode, false).await.unwrap();
+    done(&installs, Harness::ClaudeCode).await;
+    let folder = dir.managed().join("claude-code");
+    let elsewhere = Scratch::new("linked-elsewhere");
+    let other = application(&elsewhere, &server);
+    server.claude("2.1.340", &tool("2.1.340 (Claude Code)", ""), None);
+    other.install(Harness::ClaudeCode, false).await.unwrap();
+    assert!(done(&other, Harness::ClaudeCode).await.operation.is_none());
+    let release = elsewhere.managed().join("claude-code/2.1.340");
+    crate::harness::folder::unseal(&release).unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let open = mode(&release);
+    let refused = async |installs: &Arc<Installs>| {
+        installs.install(Harness::ClaudeCode, true).await.unwrap();
+        let state = done(installs, Harness::ClaudeCode).await;
+        assert!(matches!(state.operation, Some(HarnessOperation::Failed { .. })), "{state:?}");
+        assert_eq!(active(&folder), ("2.1.332".into(), None));
+    };
+
+    std::os::unix::fs::symlink(&release, folder.join("2.1.340")).unwrap();
+    refused(&installs).await;
+    assert_eq!(mode(&release), open, "the linked folder is not sealed");
+    std::fs::remove_file(folder.join("2.1.340")).unwrap();
+
+    assert!(std::process::Command::new("cp").arg("-Rp").arg(&release).arg(folder.join("2.1.340")).status().unwrap().success());
+    std::fs::remove_file(folder.join("2.1.340/.in-use")).unwrap();
+    std::os::unix::fs::symlink(release.join(".in-use"), folder.join("2.1.340/.in-use")).unwrap();
+    refused(&installs).await;
+}
+
 /// A parent that crashes leaves its child holding the inherited `.in-use`:
 /// pruning skips that version until the child has exited.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

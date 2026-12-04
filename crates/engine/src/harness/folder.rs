@@ -376,7 +376,9 @@ pub(crate) fn remove_version(dir: &Path) -> bool {
 }
 
 /// Removes each staging folder whose `.owner` can be locked without waiting
-/// (left by a crash), except `keep`. Under `.lock`.
+/// (left by a crash), except `keep`. `.owner` is opened as [`open_regular`]
+/// does, so nothing there can hold `.lock`; a folder whose `.owner` is not a
+/// regular file is left alone. Under `.lock`.
 pub(crate) fn clean_staging(folder: &Path, keep: Option<&Path>) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
@@ -385,7 +387,7 @@ pub(crate) fn clean_staging(folder: &Path, keep: Option<&Path>) {
         if !staging || Some(path.as_path()) == keep || !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        let abandoned = match File::open(path.join(".owner")) {
+        let abandoned = match open_regular(&path.join(".owner"), false) {
             Ok(owner) => owner.try_lock().is_ok(),
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         };

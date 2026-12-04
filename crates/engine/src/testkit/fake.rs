@@ -107,13 +107,13 @@ impl FakeCodex {
         self.held.lock().unwrap().insert(method.to_string());
     }
 
-    /// From now on a stopped process takes `delay` to be reaped.
+    /// From now on a stopped process takes `delay` to be reaped, on every connection.
     pub fn reap_after(&self, delay: Duration) {
         *self.reaping.lock().unwrap() = delay;
     }
 }
 
-struct Stop(Line, Duration);
+struct Stop(Line, Arc<Mutex<Duration>>);
 
 impl Stopper for Stop {
     fn stop(&self) {
@@ -123,7 +123,7 @@ impl Stopper for Stop {
         self.0.end();
     }
     fn reaped(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
-        Box::pin(tokio::time::sleep(self.1))
+        Box::pin(tokio::time::sleep(*self.1.lock().unwrap()))
     }
 }
 
@@ -163,7 +163,7 @@ impl Connector for FakeCodex {
             }
         });
         let ended = line.ended.clone();
-        let reaping = *self.reaping.lock().unwrap();
+        let reaping = self.reaping.clone();
         Box::pin(async move { Ok(Connection { outgoing: out_tx, incoming: in_rx, stopper: Box::new(Stop(line, reaping)), ended }) })
     }
 }

@@ -127,6 +127,12 @@ impl CodexWork {
         Some(Hold(self))
     }
 
+    /// A restart holds admission now.
+    #[cfg(all(test, unix))]
+    pub fn is_held(&self) -> bool {
+        self.state.lock().unwrap().held
+    }
+
     /// No work runs.
     pub fn quiet(&self, store: &Store) -> bool {
         !self.state.lock().unwrap().busy() && !threads_busy(store)

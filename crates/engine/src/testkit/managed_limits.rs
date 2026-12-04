@@ -1,7 +1,7 @@
 //! Managed installs at their limits, against a loopback release server
 //! (`docs/harnesses.md`, Install and update): a Codex release whose file list
-//! is larger than any reader accepts, and an install whose last refresh is
-//! still under way.
+//! is larger than any reader accepts, an install whose last refresh is
+//! still under way, and a rollback whose probe is.
 
 use std::path::Path;
 use std::time::Duration;
@@ -109,5 +109,62 @@ async fn an_install_holds_the_harness_until_its_refresh_is_published() {
     let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();
     assert_eq!(state.operation, None);
     assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "2.1.332"), "{state:?}");
+    engine.shutdown().await;
+}
+
+/// A rollback's probe of the previous version is held: the rollback holds
+/// the harness, so an update is refused. Once it ends, the next update shows
+/// its own progress, which nothing clears, and can be cancelled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rollback_holds_the_harness_until_its_result_is_published() {
+    let (dir, server) = (Scratch::new("rollback-held"), Server::start().await);
+    let (gate, waiting) = (dir.0.join("gate"), dir.0.join("waiting"));
+    let script = |version: &str| {
+        let body = format!(
+            "test \"$1\" = --version || exit 0\nif [ -e '{gate}' ]; then touch '{waiting}'; while [ -e '{gate}' ]; do sleep 0.05; done; fi\necho '{version} (Claude Code)'",
+            waiting = waiting.display(),
+            gate = gate.display()
+        );
+        std::fs::read(super::script_exe::script_exe(&dir.0.join(format!("tools/{version}")), &body)).unwrap()
+    };
+    server.claude("2.1.332", &script("2.1.332"), None);
+    let engine = engine(&dir, &server).await;
+    engine.install_harness(Harness::ClaudeCode).await.unwrap();
+    until(&engine, Harness::ClaudeCode, settled).await;
+    let newer = script("2.1.340");
+    server.claude("2.1.340", &newer, None);
+    engine.update_harness(Harness::ClaudeCode).await.unwrap();
+    until(&engine, Harness::ClaudeCode, |s| settled(s) && matches!(&s.install, InstallState::Ready { version, .. } if version == "2.1.340")).await;
+
+    std::fs::write(&gate, b"").unwrap();
+    let rolling = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.rollback_harness(Harness::ClaudeCode).await }
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !waiting.exists() {
+        assert!(tokio::time::Instant::now() < deadline, "the rollback's probe runs");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let update = engine.update_harness(Harness::ClaudeCode).await.unwrap_err();
+    assert!(update.to_string().contains("being rolled back"), "{update}");
+    let install = engine.install_harness(Harness::ClaudeCode).await.unwrap_err();
+    assert!(install.to_string().contains("being rolled back") || install.to_string().contains("already installed"), "{install}");
+    engine.cancel_harness_install(Harness::ClaudeCode).await.unwrap();
+    assert!(!rolling.is_finished(), "a rollback is not cancelled");
+    std::fs::remove_file(&gate).unwrap();
+    tokio::time::timeout(Duration::from_secs(20), rolling).await.expect("the rollback ends").unwrap().unwrap();
+    let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();
+    assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "2.1.332"), "{state:?}");
+
+    let platform = crate::harness::install::target(Harness::ClaudeCode).unwrap();
+    server.set(&format!("/claude/2.1.340/{platform}/claude"), Reply::Slow(newer.clone()));
+    engine.update_harness(Harness::ClaudeCode).await.unwrap();
+    until(&engine, Harness::ClaudeCode, |s| matches!(s.operation, Some(HarnessOperation::Updating { bytes, .. }) if bytes > 0)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();
+    assert!(matches!(state.operation, Some(HarnessOperation::Updating { .. })), "its progress is still shown: {state:?}");
+    engine.cancel_harness_install(Harness::ClaudeCode).await.unwrap();
+    assert_eq!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].operation, None);
     engine.shutdown().await;
 }

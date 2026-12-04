@@ -413,12 +413,21 @@ version only when no Codex work is running.
      that start fails, no Codex runs; the next start (a rollback, a
      project, sign-in) starts the version then active. The restart is the
      engine's own task: a caller that stops waiting for `apply` does not
-     stop it, and a connection asked for while it replaces Codex waits for it.
-     A start that failed is made again once the active version changes.
+     stop it, nor the restart that follows the work when Codex reports some,
+     and a connection asked for while it replaces Codex waits for it. A start
+     that failed is made again once the active version changes, including a
+     start that was under way when it changed and failed afterwards.
 
   Step 1 abandons the restart when `active.json` can no longer be read or
   names a version that is not `Ready`. An abandoned restart is not tried
-  again until `active.json` changes.
+  again, nor its entry checked again before a turn, until `active.json`
+  names a different entry.
+- **Codex dies.** Its replacement is started under the same lock as a
+  restart: a connection asked for meanwhile waits for it. If that start
+  fails, the next connection starts Codex again; once it keeps dying, a
+  connection fails rather than answering as if Codex ran. Shutdown waits
+  for a restart or replacement under way, including the reaping of the Codex
+  it stopped.
 - **`apply_harness_update(Harness::Codex)`** with nothing pending after its
   re-read does nothing.
 - **Roll back** changes `active.json` under `.lock` whatever is running,
@@ -503,7 +512,9 @@ crash never leaves one held.
 - **`.staging-<random>/.owner`**, exclusive, is held by the process staging
   that folder until it promotes or abandons it. Whoever takes `.lock`
   removes each staging folder whose `.owner` it can lock without waiting
-  (left by a crash). A staging folder in progress is left alone.
+  (left by a crash). `.owner` is opened without following a link or waiting
+  on a FIFO; a staging folder whose `.owner` is not a regular file, and one
+  in progress, are left alone.
 - **`<version>/.in-use`**, shared, is the lease. A process takes it when it
   resolves the version to launch, under `.lock`, and holds it from opening
   the `Anchor` until the child it launched has exited and been reaped. The
@@ -580,7 +591,9 @@ those two promotions and one rollback, which restores v1.
 
 **If `<version>/` already exists** (update, roll back, update again; or a
 crash after a rename), under `.lock`, it is compared with the staged release:
-- its executable has the staged release's derived executable digest, and,
+- it is a real folder, not a link, its `.in-use` and executable are regular
+  files reached through no link, its executable has the staged release's
+  derived executable digest, and,
   for Codex, every file its own `.verified.json` lists is present with the
   digest listed there and that list matches the staged one: it is reused,
   and the staging folder removed;
@@ -606,7 +619,9 @@ It then swaps `active` and `previous`. If `previous` is
 missing or fails a check, `active` is left as it was, `previous` is cleared
 (so `rollback_version` is `None`), and the rollback fails with
 `operation: Failed`. Shutdown during its probe ends the rollback with
-`active.json` left as it was, `previous` included.
+`active.json` left as it was, `previous` included. A rollback holds the
+harness as an install does until its result is published: an install or
+update asked for meanwhile is refused, and Cancel does not stop it.
 
 **Every launch** resolves the active version under `.lock`, takes its lease,
 opens it with `Anchor::open` and the recorded `sha256`, and spawns through

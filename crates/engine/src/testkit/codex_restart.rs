@@ -163,7 +163,13 @@ async fn shutdown_while_a_confirmation_waits_on_notifications_ends_promptly() {
         let engine = engine.clone();
         async move { engine.apply_harness_update(Harness::Codex).await }
     });
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Admission is held just before the confirmation waits for the notification to be handled.
+    let inner = engine.inner().clone();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !inner.work.is_held() {
+        assert!(tokio::time::Instant::now() < deadline && !applying.is_finished(), "the apply waits in its confirmation");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
     assert!(!applying.is_finished(), "the notification is not handled yet");
     tokio::time::timeout(Duration::from_secs(10), engine.shutdown()).await.expect("shutdown ends");
     let applied = tokio::time::timeout(Duration::from_secs(5), applying).await.expect("the apply ends").unwrap();

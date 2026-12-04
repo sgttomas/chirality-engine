@@ -15,6 +15,8 @@ mod claude;
 mod claude_model;
 mod claude_scratch;
 #[cfg(unix)]
+mod codex_lifecycle;
+#[cfg(unix)]
 mod codex_recovery;
 #[cfg(unix)]
 mod codex_restart;

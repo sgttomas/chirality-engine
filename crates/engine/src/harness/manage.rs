@@ -25,9 +25,11 @@ fn invalid(message: impl Into<String>) -> EngineError {
     EngineError::Invalid { message: message.into() }
 }
 
-/// An install or update in flight: which one, how to cancel it, and that it has ended.
+/// An install, update or rollback in flight: which one, how to cancel it
+/// (a rollback is not cancelled), and that it has ended.
 struct Op {
     id: u64,
+    rollback: bool,
     cancel: watch::Sender<bool>,
     done: watch::Receiver<bool>,
 }
@@ -42,10 +44,16 @@ impl Ops {
     fn busy(&self, harness: Harness) -> bool {
         self.ops.lock().unwrap().contains_key(&harness)
     }
+
+    /// What the harness is busy with, for a refusal: a rollback, or an install or update.
+    fn refusal(&self, harness: Harness) -> String {
+        let rollback = self.ops.lock().unwrap().get(&harness).is_some_and(|op| op.rollback);
+        format!("{} is {}.", harness.name(), if rollback { "being rolled back" } else { "already being installed" })
+    }
 }
 
-/// An install's place in [`Ops`], given up once, and only by the install that
-/// took it: a later install of the same harness keeps its own.
+/// An install's or rollback's place in [`Ops`], given up once, and only by the
+/// one that took it: a later one for the same harness keeps its own.
 pub(crate) struct Registered {
     installs: Arc<Installs>,
     harness: Harness,
@@ -120,9 +128,10 @@ impl Installs {
         self.change(harness, |s| s.operation = operation);
     }
 
-    /// Takes the harness's place for an install: its registration, its cancel
-    /// signal, and the sender that says it has ended; `None` while one runs.
-    pub(crate) fn register(self: &Arc<Self>, harness: Harness) -> Option<(Registered, watch::Receiver<bool>, watch::Sender<bool>)> {
+    /// Takes the harness's place for an install or a `rollback`: its
+    /// registration, its cancel signal, and the sender that says it has
+    /// ended; `None` while one runs.
+    pub(crate) fn register(self: &Arc<Self>, harness: Harness, rollback: bool) -> Option<(Registered, watch::Receiver<bool>, watch::Sender<bool>)> {
         let (cancel, cancelled) = watch::channel(false);
         let (done_tx, done) = watch::channel(false);
         let mut ops = self.ops.ops.lock().unwrap();
@@ -130,7 +139,7 @@ impl Installs {
             return None;
         }
         let id = self.ops.next.fetch_add(1, Ordering::SeqCst);
-        ops.insert(harness, Op { id, cancel, done });
+        ops.insert(harness, Op { id, rollback, cancel, done });
         Some((Registered { installs: self.clone(), harness, id: Some(id) }, cancelled, done_tx))
     }
 
@@ -162,8 +171,8 @@ impl Installs {
             (false, Some(_)) if matches!(self.store().harness(harness).install, InstallState::Ready { .. }) => return Err(invalid(format!("{name} is already installed."))),
             _ => {}
         }
-        let Some((mut registered, cancelled, done_tx)) = self.register(harness) else {
-            return Err(invalid(format!("{name} is already being installed.")));
+        let Some((mut registered, cancelled, done_tx)) = self.register(harness, false) else {
+            return Err(invalid(self.ops.refusal(harness)));
         };
         let (accepted, accept) = oneshot::channel();
         let installs = self.clone();
@@ -301,12 +310,13 @@ impl Installs {
         Ok(())
     }
 
-    /// Cancels the install or update in flight, and returns once its staging folder is gone.
+    /// Cancels the install or update in flight, and returns once its staging
+    /// folder is gone. A rollback is not cancelled: nothing is then done.
     pub async fn cancel(&self, harness: Harness) -> Result<()> {
         self.require_managed(harness)?;
         let done = {
             let ops = self.ops.ops.lock().unwrap();
-            let Some(op) = ops.get(&harness) else { return Ok(()) };
+            let Some(op) = ops.get(&harness).filter(|op| !op.rollback) else { return Ok(()) };
             op.cancel.send_replace(true);
             op.done.clone()
         };
@@ -315,7 +325,7 @@ impl Installs {
         Ok(())
     }
 
-    /// Waits for every install or update in flight to end; the engine's stop ends them.
+    /// Waits for every install, update or rollback in flight to end; the engine's stop ends them.
     pub async fn settle(&self) {
         let waiting: Vec<_> = self.ops.ops.lock().unwrap().values().map(|op| op.done.clone()).collect();
         for mut done in waiting {
@@ -323,21 +333,39 @@ impl Installs {
         }
     }
 
-    /// Rolls the harness back to its previous version, checked and probed first.
+    /// Rolls the harness back to its previous version, checked and probed
+    /// first. It holds the harness as an install does, until its result is
+    /// published, and runs as the engine's own task: a caller that stops
+    /// waiting does not stop it halfway.
     pub async fn rollback(self: &Arc<Self>, harness: Harness) -> Result<()> {
-        let name = harness.name();
         let folder = self.require_managed(harness)?;
-        if self.ops.busy(harness) {
-            return Err(invalid(format!("{name} is being installed.")));
+        if self.is_shut() {
+            return Err(invalid("The engine has shut down."));
         }
+        let Some((mut registered, _, done_tx)) = self.register(harness, true) else {
+            return Err(invalid(self.ops.refusal(harness)));
+        };
+        let installs = self.clone();
+        let rolled = tokio::spawn(async move {
+            let result = installs.roll_back(harness, &folder, &mut registered).await;
+            drop(registered);
+            done_tx.send_replace(true);
+            result
+        });
+        rolled.await.unwrap_or_else(|_| Err(invalid("The rollback could not be completed.")))
+    }
+
+    /// The rollback's work, ended by [`Registered::finish`] with its result.
+    async fn roll_back(self: &Arc<Self>, harness: Harness, folder: &std::path::Path, registered: &mut Registered) -> Result<()> {
+        let name = harness.name();
         let stop = self.stop_signal();
         let checked = {
-            let (folder, stop) = (folder.clone(), stop.clone());
+            let (folder, stop) = (folder.to_path_buf(), stop.clone());
             tokio::task::spawn_blocking(move || promote::check_previous(harness, &folder, &stop)).await.map_err(|_| invalid("The rollback could not be completed."))?
         };
         let rollback = match checked {
             Ok(rollback) => rollback,
-            Err(refused) => return Err(self.refuse_rollback(harness, &folder, *refused).await),
+            Err(refused) => return Err(self.refuse_rollback(harness, folder, *refused, registered).await),
         };
         let output = rollback.anchor.version_with(&[OsStr::new("--version")], Some(&rollback.lease), stopped(stop)).await;
         let version = match output {
@@ -351,32 +379,32 @@ impl Installs {
         let wanted = rollback.previous.version.clone();
         if version.as_deref() != Some(wanted.as_str()) || minimum(harness).is_some_and(|m| older(&wanted, m)) {
             let refused = rollback.refused(format!("{name} {wanted} can no longer be used."));
-            return Err(self.refuse_rollback(harness, &folder, refused).await);
+            return Err(self.refuse_rollback(harness, folder, refused, registered).await);
         }
         let committed = {
-            let folder = folder.clone();
+            let folder = folder.to_path_buf();
             tokio::task::spawn_blocking(move || rollback.commit(&folder)).await
         };
         if !matches!(committed, Ok(Ok(()))) {
             let message = format!("{name} could not be rolled back.");
-            self.operation(harness, Some(HarnessOperation::Failed { message: message.clone() }));
+            registered.finish(|| self.operation(harness, Some(HarnessOperation::Failed { message: message.clone() })));
             return Err(invalid(message));
         }
         self.refresh(harness).await;
-        self.operation(harness, None);
+        registered.finish(|| self.operation(harness, None));
         self.promoted(harness);
         Ok(())
     }
 
     /// A rollback that cannot be made: an unusable `previous` is no longer kept, and the failure is shown.
-    async fn refuse_rollback(self: &Arc<Self>, harness: Harness, folder: &std::path::Path, refused: Refused) -> EngineError {
+    async fn refuse_rollback(self: &Arc<Self>, harness: Harness, folder: &std::path::Path, refused: Refused, registered: &mut Registered) -> EngineError {
         if let Some(held) = refused.forget {
             let (lock, file) = *held;
             let folder = folder.to_path_buf();
             let _ = tokio::task::spawn_blocking(move || promote::forget_previous(&folder, lock, file)).await;
         }
         self.refresh(harness).await;
-        self.operation(harness, Some(HarnessOperation::Failed { message: refused.message.clone() }));
+        registered.finish(|| self.operation(harness, Some(HarnessOperation::Failed { message: refused.message.clone() })));
         invalid(refused.message)
     }
 
@@ -433,14 +461,14 @@ mod tests {
     async fn an_ended_install_never_removes_the_next_ones_registration() {
         let dir = super::super::install::tests::Scratch::new();
         let installs = Installs::alone(&HarnessesConfig { managed_dir: Some(dir.0.clone()), ..HarnessesConfig::default() });
-        let (mut first, _, _) = installs.register(Harness::ClaudeCode).unwrap();
-        assert!(installs.register(Harness::ClaudeCode).is_none(), "one at a time");
+        let (mut first, _, _) = installs.register(Harness::ClaudeCode, false).unwrap();
+        assert!(installs.register(Harness::ClaudeCode, true).is_none(), "one at a time");
         first.end();
-        let (second, _, _) = installs.register(Harness::ClaudeCode).expect("free once the first ended");
+        let (second, _, _) = installs.register(Harness::ClaudeCode, false).expect("free once the first ended");
         first.end();
         drop(first);
         assert!(installs.ops.busy(Harness::ClaudeCode), "the retry is still registered");
-        assert!(installs.register(Harness::ClaudeCode).is_none());
+        assert!(installs.register(Harness::ClaudeCode, false).is_none());
         drop(second);
         assert!(!installs.ops.busy(Harness::ClaudeCode));
     }

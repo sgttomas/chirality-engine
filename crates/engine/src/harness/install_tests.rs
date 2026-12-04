@@ -105,6 +105,34 @@ fn a_release_is_a_real_folder_with_regular_control_files() {
     assert!(started.elapsed() < std::time::Duration::from_secs(2), "nothing waited on the FIFO");
 }
 
+/// Staging cleanup, under `.lock`, never waits on an `.owner` that is a FIFO
+/// or follows one that is a link: those folders are left alone, and an
+/// abandoned one beside them is still removed.
+#[cfg(unix)]
+#[test]
+fn staging_cleanup_never_waits_on_a_fifo_or_link_owner() {
+    use super::super::folder::clean_staging;
+    let dir = Scratch::new();
+    let staging = |name: &str| {
+        let path = dir.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let fifo = staging(".staging-fifo");
+    assert!(std::process::Command::new("mkfifo").arg(fifo.join(".owner")).status().unwrap().success());
+    let linked = staging(".staging-link");
+    std::fs::write(dir.0.join("elsewhere"), b"").unwrap();
+    std::os::unix::fs::symlink(dir.0.join("elsewhere"), linked.join(".owner")).unwrap();
+    let abandoned = staging(".staging-abandoned");
+    std::fs::write(abandoned.join(".owner"), b"").unwrap();
+    let started = std::time::Instant::now();
+    clean_staging(&dir.0, None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "nothing waited on the FIFO");
+    assert!(fifo.exists() && linked.exists(), "left alone");
+    assert!(!abandoned.exists(), "an abandoned staging folder is removed");
+    assert!(dir.0.join("elsewhere").exists());
+}
+
 #[test]
 fn this_platform_is_a_supported_target_and_the_shared_folder_is_the_users() {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

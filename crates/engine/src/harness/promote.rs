@@ -93,12 +93,23 @@ fn seal_root(target: &Path) {
     let _ = target;
 }
 
-/// An existing `<version>/` is the prepared release: its executable has the
-/// derived digest, and for Codex its own file list matches the staged one and
-/// every file it lists has the digest listed there.
+/// An existing `<version>/` is the prepared release: a real folder, never a
+/// link to one, whose `.in-use` and executable are regular files reached
+/// through no link; its executable has the derived digest; and for Codex its
+/// own file list matches the staged one and every file it lists has the
+/// digest listed there.
 fn same_release(harness: Harness, target: &Path, prepared: &Prepared) -> bool {
-    let Some(executable) = relative(&prepared.entry.executable).map(|p| target.join(p)) else { return false };
-    if Anchor::open(&executable, Some(&prepared.digest)).is_err() || !target.join(".in-use").is_file() {
+    let Some(executable) = relative(&prepared.entry.executable) else { return false };
+    let mut dir = target.to_path_buf();
+    for part in executable.parent().into_iter().flat_map(Path::components) {
+        dir.push(part);
+        if !folder::real_dir(&dir) {
+            return false;
+        }
+    }
+    let executable = target.join(executable);
+    let regular = |path: &Path| folder::open_regular(path, false).is_ok();
+    if !folder::real_dir(target) || !regular(&target.join(".in-use")) || !regular(&executable) || Anchor::open(&executable, Some(&prepared.digest)).is_err() {
         return false;
     }
     if harness != Harness::Codex {

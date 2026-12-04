@@ -115,6 +115,8 @@ pub(crate) struct Inner {
     pub(crate) restarting: tokio::sync::Mutex<()>,
     /// A restart waits for Codex's work to end.
     pub(crate) restart_due: AtomicBool,
+    /// The `active.json` entry a restart abandoned, not tried again while it is unchanged.
+    pub(crate) abandoned: Mutex<Option<crate::harness::folder::Entry>>,
     /// The ChatGPT sign-in under way, to cancel it.
     pub login: Mutex<Option<String>>,
     /// The application's tool calls being answered.
@@ -148,6 +150,7 @@ impl Inner {
             retired: AtomicU64::new(0),
             restarting: Default::default(),
             restart_due: AtomicBool::new(false),
+            abandoned: Mutex::new(None),
             login: Mutex::new(None),
             tool_calls: Default::default(),
             admission: Default::default(),
@@ -257,7 +260,9 @@ impl Inner {
             tokio::spawn(inner.clone().run(incoming));
             Ok(())
         });
-        started.await.unwrap_or_else(|| Err(EngineError::CodexUnavailable { message: "the engine's start ended".into() }))
+        started.await.unwrap_or_else(|| Err(EngineError::CodexUnavailable { message: "the engine's start ended".into() }))?;
+        // A start that held once is no answer while no Codex runs (it stopped, and was not started again).
+        self.session().map(drop)
     }
 
     pub fn session(&self) -> Result<Arc<Session>> {
@@ -331,6 +336,8 @@ impl Inner {
             self.installs.mark_checked(harness);
         }
         self.harnesses.closed(slots, None).await;
+        // A restart or recovery under way sees the shutdown and ends, once the Codex it stopped is reaped.
+        drop(self.restarting.lock().await);
         let _ = self.attempts.subscribe().wait_for(|n| *n == 0).await;
         self.tool_calls.idle().await;
         for reaped in reaped {
@@ -485,6 +492,11 @@ impl Inner {
             if self.shutting_down.load(Ordering::SeqCst) || self.retired.load(Ordering::SeqCst) == generation {
                 return;
             }
+            // Its replacement is started as a restart is: a connection asked for meanwhile waits for it.
+            let recovering = self.restarting.lock().await;
+            if self.shutting_down.load(Ordering::SeqCst) || self.retired.load(Ordering::SeqCst) == generation {
+                return;
+            }
             self.current.lock().unwrap().take();
             self.work.reset();
             self.after_death(generation);
@@ -496,8 +508,13 @@ impl Inner {
             }
             match self.open().await {
                 Ok(next) => incoming = next,
-                Err(_) => return,
+                Err(_) => {
+                    // No Codex runs: the next connection starts one again.
+                    self.forget_connection();
+                    return;
+                }
             }
+            drop(recovering);
             // What Codex did while the engine could not hear it (a subagent it started, a
             // thread it ended) is in its listing, as at the start.
             for project in self.store.projects() {
@@ -524,30 +541,6 @@ impl Inner {
                 self.store.emit(Event::TurnEnded { thread: id, turn, state: TurnState::Failed { message: message.clone() } });
             }
         }
-    }
-
-    pub async fn read_account(&self) {
-        let Ok(session) = self.session() else { return };
-        match session.call::<p::AccountResponse>("account/read", serde_json::json!({})).await {
-            Ok(response) => self.store.set_account(crate::mapping::account(response.account)),
-            Err(_) => self.store.set_account(Account::Unknown),
-        }
-    }
-
-    pub async fn read_models(&self) {
-        let Ok(session) = self.session() else { return };
-        let mut models = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let params = serde_json::json!({ "cursor": cursor });
-            let Ok(page) = session.call::<p::ModelListResponse>("model/list", params).await else { break };
-            models.extend(page.data.iter().filter(|m| !m.hidden).map(crate::mapping::model));
-            match page.next_cursor {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        self.store.set_models(models);
     }
 }
 

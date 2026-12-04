@@ -239,16 +239,16 @@ impl Installs {
         Ok(Resolved { launch: Launchable { anchor, path: executable, lease: Some(lease) }, rollback: file.previous.map(|p| p.version) })
     }
 
-    /// The version `active.json` names now, read under `.lock` without
+    /// The entry `active.json` names active now, read under `.lock` without
     /// hashing or running anything; `None` when there is none or it cannot be read.
-    pub async fn active_version(self: &Arc<Self>, harness: Harness) -> Option<String> {
+    pub async fn active_entry(self: &Arc<Self>, harness: Harness) -> Option<folder::Entry> {
         if !self.managed(harness) {
             return None;
         }
         let (folder, stop) = (self.folder(harness)?, self.stop_signal());
         tokio::task::spawn_blocking(move || {
             let _lock = folder::lock(&folder, false, &stop).ok()?;
-            folder::read_active(&folder).ok()?.map(|file| file.active.version)
+            folder::read_active(&folder).ok()?.map(|file| file.active)
         })
         .await
         .ok()?

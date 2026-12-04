@@ -34,4 +34,28 @@ impl Inner {
         self.store.set_account(Account::SignedOut);
         Ok(())
     }
+
+    pub(crate) async fn read_account(&self) {
+        let Ok(session) = self.session() else { return };
+        match session.call::<p::AccountResponse>("account/read", json!({})).await {
+            Ok(response) => self.store.set_account(crate::mapping::account(response.account)),
+            Err(_) => self.store.set_account(Account::Unknown),
+        }
+    }
+
+    pub(crate) async fn read_models(&self) {
+        let Ok(session) = self.session() else { return };
+        let mut models = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let params = json!({ "cursor": cursor });
+            let Ok(page) = session.call::<p::ModelListResponse>("model/list", params).await else { break };
+            models.extend(page.data.iter().filter(|m| !m.hidden).map(crate::mapping::model));
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        self.store.set_models(models);
+    }
 }
