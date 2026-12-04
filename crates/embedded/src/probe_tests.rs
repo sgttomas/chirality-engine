@@ -142,11 +142,50 @@ async fn a_version_probe_fails_on_a_bad_exit_no_output_or_too_long() {
     let slow = dir.path("slow");
     script(&slow, &format!("echo $$ > '{}'\nexec sleep 30", pid_file.display()));
     let started = std::time::Instant::now();
-    let err = Anchor::open(&slow, None).unwrap().version_within(&os(&[]), Duration::from_millis(500)).await.unwrap_err();
+    let err = Anchor::open(&slow, None).unwrap().version_within(&os(&[]), None, Duration::from_millis(500), std::future::pending()).await.unwrap_err();
     assert_eq!(err, AnchorError::VersionTimedOut);
     assert!(started.elapsed() < Duration::from_secs(5));
     let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
     assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "killed and reaped");
+}
+
+/// A probe stopped, or dropped, while its child runs: the child is killed and reaped.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_version_probe_stopped_or_dropped_ends_its_child() {
+    let dir = Scratch::new();
+    let pid_file = dir.path("pid");
+    let slow = dir.path("slow");
+    script(&slow, &format!("echo $$ > '{}'\nexec sleep 30", pid_file.display()));
+    let anchor = Anchor::open(&slow, None).unwrap();
+    let started = async {
+        while std::fs::read_to_string(&pid_file).map_or(true, |p| p.trim().is_empty()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        std::fs::read_to_string(&pid_file).unwrap().trim().parse::<i32>().unwrap()
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let none = os(&[]);
+    let probing = anchor.version_with(&none, None, async move {
+        let _ = rx.await;
+    });
+    let (result, pid) = tokio::join!(probing, async {
+        let pid = started.await;
+        tx.send(()).unwrap();
+        pid
+    });
+    assert_eq!(result.unwrap_err(), AnchorError::VersionStopped);
+    assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "killed and reaped before it returned");
+
+    std::fs::remove_file(&pid_file).unwrap();
+    let dropped = tokio::time::timeout(Duration::from_millis(300), anchor.version(&os(&[]))).await;
+    assert!(dropped.is_err());
+    let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while unsafe { libc::kill(pid, 0) } == 0 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "a dropped probe's child is killed and reaped");
 }
 
 /// Two tiny programs, compiled here when a C compiler is present; scripts otherwise.
@@ -236,17 +275,6 @@ async fn the_child_inherits_the_lease_and_holds_it_until_it_exits() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     probe.try_lock().expect("free once the child has exited");
-}
-
-/// Windows launches only a final path naming an `.exe`: anything else is
-/// completed or interpreted by process creation, so it is not the anchored file.
-#[test]
-fn only_an_exe_is_launched_on_windows() {
-    assert!(names_an_exe(Path::new(r"\\?\Volume{0}\tools\codex.EXE")));
-    assert!(names_an_exe(Path::new("claude.exe")));
-    for other in ["codex", "run.bat", "run.cmd", "tool.exe.txt", ".exe"] {
-        assert!(!names_an_exe(Path::new(other)), "{other}");
-    }
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //!
 //! [`Anchor::open`] opens an executable once, checks it is a regular file and
 //! hashes it from that open file; nothing runs before its digest is checked.
-//! [`Anchor::version`] and [`Anchor::spawn`] execute the file the anchor holds
+//! [`Anchor::version`], [`Anchor::version_with`] and [`Anchor::spawn`] execute the file the anchor holds
 //! (by descriptor, by file identity, or through a handle that refuses writers,
 //! per platform), never a path looked up again. Where a platform cannot
 //! establish that, the call fails with an [`AnchorError`] and launches nothing.
@@ -11,8 +11,10 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -41,6 +43,8 @@ pub enum AnchorError {
     VersionFailed,
     #[error("the version probe did not finish in time")]
     VersionTimedOut,
+    #[error("the version probe was stopped")]
+    VersionStopped,
     #[error("this platform cannot launch the checked file")]
     Unsupported,
     #[error("the process could not be started ({0:?})")]
@@ -161,27 +165,51 @@ impl Anchor {
 
     /// Runs the file with `args` and no input; its output, trimmed and cut to 256 bytes.
     pub async fn version(&self, args: &[&OsStr]) -> Result<String, AnchorError> {
-        self.version_within(args, VERSION_TIMEOUT).await
+        self.version_with(args, None, std::future::pending()).await
     }
 
-    pub(crate) async fn version_within(&self, args: &[&OsStr], limit: Duration) -> Result<String, AnchorError> {
-        let spec = SpawnSpec { args, stdout: Pipe::Piped, ..SpawnSpec::default() };
-        let mut child = self.spawn(&spec)?;
-        let mut stdout = child.stdout.take().ok_or(AnchorError::VersionFailed)?;
-        let outcome = tokio::time::timeout(limit, async {
-            let mut out = Vec::with_capacity(VERSION_READ as usize);
-            let read = (&mut stdout).take(VERSION_READ).read_to_end(&mut out).await;
-            drop(stdout);
-            let status = child.wait().await;
-            (read, status, out)
-        })
-        .await;
-        let (read, status, out) = match outcome {
+    /// [`Anchor::version`], the child holding `lease` as [`SpawnSpec::lease`]
+    /// gives it. When `stop` completes first, the child is killed and reaped
+    /// before this returns [`AnchorError::VersionStopped`]. Dropped while it
+    /// runs, the child is killed and reaped in the background.
+    pub async fn version_with(&self, args: &[&OsStr], lease: Option<&File>, stop: impl Future<Output = ()>) -> Result<String, AnchorError> {
+        self.version_within(args, lease, VERSION_TIMEOUT, stop).await
+    }
+
+    pub(crate) async fn version_within(&self, args: &[&OsStr], lease: Option<&File>, limit: Duration, stop: impl Future<Output = ()>) -> Result<String, AnchorError> {
+        let spec = SpawnSpec { args, stdout: Pipe::Piped, lease, ..SpawnSpec::default() };
+        let mut child = Reaping(Some(self.spawn(&spec)?));
+        let running = child.0.as_mut().ok_or(AnchorError::VersionFailed)?;
+        let mut stdout = running.stdout.take().ok_or(AnchorError::VersionFailed)?;
+        let mut stop = pin!(stop);
+        let end = {
+            let mut work = pin!(async move {
+                let mut out = Vec::with_capacity(VERSION_READ as usize);
+                let read = (&mut stdout).take(VERSION_READ).read_to_end(&mut out).await;
+                drop(stdout);
+                let status = running.wait().await;
+                (read, status, out)
+            });
+            let mut limit = pin!(tokio::time::sleep(limit));
+            std::future::poll_fn(|cx| {
+                if let Poll::Ready(done) = work.as_mut().poll(cx) {
+                    return Poll::Ready(Ok(done));
+                }
+                if stop.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(Err(AnchorError::VersionStopped));
+                }
+                limit.as_mut().poll(cx).map(|()| Err(AnchorError::VersionTimedOut))
+            })
+            .await
+        };
+        let (read, status, out) = match end {
             Ok(done) => done,
-            Err(_) => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                return Err(AnchorError::VersionTimedOut);
+            Err(error) => {
+                if let Some(mut running) = child.0.take() {
+                    let _ = running.start_kill();
+                    let _ = running.wait().await;
+                }
+                return Err(error);
             }
         };
         if read.is_err() || !status.is_ok_and(|s| s.success()) {
@@ -225,6 +253,25 @@ impl Anchor {
         }
         command.stdin(spec.stdin.stdio()).stdout(spec.stdout.stdio()).stderr(spec.stderr.stdio()).kill_on_drop(true);
         platform::spawn(command, spec.lease)
+    }
+}
+
+/// A version probe's child: one still running when this is dropped is killed
+/// and reaped in the background, never left behind.
+struct Reaping(Option<Child>);
+
+impl Drop for Reaping {
+    fn drop(&mut self) {
+        let Some(mut child) = self.0.take() else { return };
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        let _ = child.start_kill();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = child.wait().await;
+            });
+        }
     }
 }
 
@@ -376,9 +423,10 @@ mod platform {
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, FILE_SHARE_READ, GetFinalPathNameByHandleW, VOLUME_NAME_GUID};
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
+    use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, GetCurrentProcess, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME, WaitForSingleObject};
 
     /// Shared for reading only: while the handle is held, no one can open the file
     /// to write, rename or delete it.
@@ -416,25 +464,73 @@ mod platform {
         Ok(anchor.final_path.clone())
     }
 
-    /// Nothing is made inheritable: once the child exists, a copy of the lease
-    /// handle is placed in it, so no other child created meanwhile can take one.
+    /// Nothing is made inheritable. With a lease, the child is created
+    /// suspended, a copy of the lease handle is placed in it alone, and only
+    /// then is it resumed: it runs no instruction without its lease, and no
+    /// other child created meanwhile can take one. A child that cannot be
+    /// given its lease or resumed is ended and waited for, having run nothing.
     pub fn spawn(mut command: Command, lease: Option<&File>) -> Result<Child, AnchorError> {
+        let Some(lease) = lease else {
+            return command.spawn().map_err(|e| AnchorError::Spawn(e.kind()));
+        };
+        command.creation_flags(CREATE_SUSPENDED);
         let mut child = command.spawn().map_err(|e| AnchorError::Spawn(e.kind()))?;
-        if let Some(lease) = lease {
-            let process = child.raw_handle().ok_or(AnchorError::Spawn(std::io::ErrorKind::Other))? as HANDLE;
-            let mut copy: HANDLE = std::ptr::null_mut();
-            let me = unsafe { GetCurrentProcess() };
-            let ok = unsafe { DuplicateHandle(me, lease.as_raw_handle() as HANDLE, process, &mut copy, 0, 0, DUPLICATE_SAME_ACCESS) };
-            if ok == 0 {
-                let kind = std::io::Error::last_os_error().kind();
-                // A child that has already ended holds nothing; one still running without its lease is ended.
-                if !matches!(child.try_wait(), Ok(Some(_))) {
-                    let _ = child.start_kill();
-                    return Err(AnchorError::Spawn(kind));
-                }
+        if let Err(kind) = hand_over(&child, lease).and_then(|()| resume(&child)) {
+            let _ = child.start_kill();
+            if let Some(process) = child.raw_handle() {
+                unsafe { WaitForSingleObject(process as HANDLE, 5000) };
             }
+            return Err(AnchorError::Spawn(kind));
         }
         Ok(child)
+    }
+
+    fn last_error() -> std::io::ErrorKind {
+        std::io::Error::last_os_error().kind()
+    }
+
+    /// Duplicates the lease handle into the (suspended) child, not inheritable.
+    fn hand_over(child: &Child, lease: &File) -> Result<(), std::io::ErrorKind> {
+        let process = child.raw_handle().ok_or(std::io::ErrorKind::Other)? as HANDLE;
+        let mut copy: HANDLE = std::ptr::null_mut();
+        let me = unsafe { GetCurrentProcess() };
+        let ok = unsafe { DuplicateHandle(me, lease.as_raw_handle() as HANDLE, process, &mut copy, 0, 0, DUPLICATE_SAME_ACCESS) };
+        if ok == 0 { Err(last_error()) } else { Ok(()) }
+    }
+
+    /// Resumes each thread of the child, found by its process id.
+    fn resume(child: &Child) -> Result<(), std::io::ErrorKind> {
+        let pid = child.id().ok_or(std::io::ErrorKind::Other)?;
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(last_error());
+        }
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let (mut resumed, mut failed) = (0usize, None);
+        let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+        while more {
+            if entry.th32OwnerProcessID == pid {
+                let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                if thread.is_null() {
+                    failed = Some(last_error());
+                } else {
+                    if unsafe { ResumeThread(thread) } == u32::MAX {
+                        failed = Some(last_error());
+                    } else {
+                        resumed += 1;
+                    }
+                    unsafe { CloseHandle(thread) };
+                }
+            }
+            more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+        }
+        unsafe { CloseHandle(snapshot) };
+        match failed {
+            Some(kind) => Err(kind),
+            None if resumed == 0 => Err(std::io::ErrorKind::NotFound),
+            None => Ok(()),
+        }
     }
 }
 
@@ -448,3 +544,14 @@ fn names_an_exe(path: &Path) -> bool {
 #[cfg(test)]
 #[path = "probe_tests.rs"]
 mod tests;
+
+/// Windows launches only a final path naming an `.exe`: anything else is
+/// completed or interpreted by process creation, so it is not the anchored file.
+#[test]
+fn only_an_exe_is_launched_on_windows() {
+    assert!(names_an_exe(Path::new(r"\\?\Volume{0}\tools\codex.EXE")));
+    assert!(names_an_exe(Path::new("claude.exe")));
+    for other in ["codex", "run.bat", "run.cmd", "tool.exe.txt", ".exe"] {
+        assert!(!names_an_exe(Path::new(other)), "{other}");
+    }
+}

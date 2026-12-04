@@ -135,6 +135,10 @@ pub(crate) struct Inner {
     shutting_down: AtomicBool,
     /// Connection attempts under way, which shutdown waits for.
     attempts: tokio::sync::watch::Sender<usize>,
+    /// The first checks of the harnesses' installations, which shutdown stops and waits for.
+    probes: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// True once shutdown has begun: a version probe running then is killed and reaped.
+    stop: tokio::sync::watch::Sender<bool>,
     /// The ChatGPT sign-in under way, to cancel it.
     pub login: Mutex<Option<String>>,
     /// The application's tool calls being answered.
@@ -163,6 +167,8 @@ impl Inner {
             generation: AtomicU64::new(0),
             shutting_down: AtomicBool::new(false),
             attempts: tokio::sync::watch::channel(0).0,
+            probes: Mutex::default(),
+            stop: tokio::sync::watch::channel(false).0,
             login: Mutex::new(None),
             tool_calls: Default::default(),
             admission: Default::default(),
@@ -191,16 +197,33 @@ impl Inner {
                 self.checked(harness);
                 continue;
             }
-            let (inner, installs) = (Arc::downgrade(self), self.installs.clone());
-            tokio::spawn(async move {
-                let state = installs.inspect(harness).await;
-                installs.publish(harness, state);
+            let (inner, installs, stop) = (Arc::downgrade(self), self.installs.clone(), self.stop.subscribe());
+            let probe = tokio::spawn(async move {
+                let state = installs.inspect_until(harness, stop).await;
                 match inner.upgrade() {
-                    Some(inner) => inner.checked(harness),
-                    None => installs.mark_checked(harness),
+                    Some(inner) => inner.probed(harness, state),
+                    None => {
+                        installs.publish(harness, state);
+                        installs.mark_checked(harness);
+                    }
                 }
             });
+            self.probes.lock().unwrap().push(probe);
         }
+    }
+
+    /// A first check's result, published unless the engine has shut down:
+    /// nothing a probe found is said after that. Under the same lock as shutdown.
+    fn probed(self: &Arc<Self>, harness: Harness, state: InstallState) {
+        {
+            let _current = self.current.lock().unwrap();
+            if self.shutting_down.load(Ordering::SeqCst) {
+                self.installs.mark_checked(harness);
+                return;
+            }
+            self.installs.publish(harness, state);
+        }
+        self.checked(harness);
     }
 
     /// The harness's first check has finished; Codex starts if it is due.
@@ -216,6 +239,9 @@ impl Inner {
     /// once: every caller waits for the same start.
     pub async fn connect(self: &Arc<Self>) -> Result<()> {
         self.installs.checked(Harness::Codex).await;
+        if self.is_shut_down() {
+            return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
+        }
         if let Some(message) = self.codex_unusable() {
             return Err(EngineError::CodexUnavailable { message });
         }
@@ -258,7 +284,9 @@ impl Inner {
 
     /// Stops Codex, once; every caller waits for the same shutdown. It ends
     /// the running Codex and one still starting (each has two seconds, then is
-    /// killed), and returns once no connection attempt is under way, no
+    /// killed), stops each harness's first check (killing and reaping a
+    /// version probe still running; nothing a check found is published after
+    /// this begins), and returns once no connection attempt is under way, no
     /// application tool call of any session is still running, and each Codex
     /// has been reaped (waiting at most [`REAP_TIMEOUT`] for that). Under the
     /// same lock as a session's publication and an attempt's start.
@@ -287,8 +315,19 @@ impl Inner {
             }
             self.tool_calls.close();
             self.hooks.codex_stopped();
+            self.stop.send_replace(true);
             reaped
         };
+        let probes = std::mem::take(&mut *self.probes.lock().unwrap());
+        for probe in probes {
+            let abort = probe.abort_handle();
+            if tokio::time::timeout(REAP_TIMEOUT, probe).await.is_err() {
+                abort.abort();
+            }
+        }
+        for harness in Harness::ALL {
+            self.installs.mark_checked(harness);
+        }
         self.harnesses.close(None).await;
         let _ = self.attempts.subscribe().wait_for(|n| *n == 0).await;
         self.tool_calls.idle().await;

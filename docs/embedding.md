@@ -518,13 +518,15 @@ impl Anchor {
     pub fn open(path: &Path, expected_sha256: Option<&[u8; 32]>) -> Result<Anchor, AnchorError>;
     pub fn sha256(&self) -> [u8; 32];
     pub async fn version(&self, args: &[&OsStr]) -> Result<String, AnchorError>;
+    /// `version`, the child holding `lease` (as `SpawnSpec::lease`); stopped when `stop` completes.
+    pub async fn version_with(&self, args: &[&OsStr], lease: Option<&File>, stop: impl Future<Output = ()>) -> Result<String, AnchorError>;
     pub fn spawn(&self, spec: &SpawnSpec) -> Result<tokio::process::Child, AnchorError>;
 }
 /// `Anchor::open`, then `Anchor::version`.
 pub async fn probe(path: &Path, expected_sha256: Option<&[u8; 32]>, version_args: &[&OsStr]) -> Result<Probe, AnchorError>;
 pub enum AnchorError {
     NotRegularFile, Unreadable, DigestMismatch, Changed,
-    VersionFailed, VersionTimedOut, Unsupported, Spawn(std::io::ErrorKind),
+    VersionFailed, VersionTimedOut, VersionStopped, Unsupported, Spawn(std::io::ErrorKind),
 }
 ```
 
@@ -540,7 +542,11 @@ pub enum AnchorError {
   input, at most 4 KiB of output read (256 bytes kept), and a 10-second
   limit, after which the child is killed and reaped (`VersionTimedOut`). A
   non-zero exit or no output is `VersionFailed`. So the probe and the launch
-  execute the same bytes by the same mechanism.
+  execute the same bytes by the same mechanism. `version_with` also gives
+  the child a lease (a managed version's `.in-use`), and takes a `stop`:
+  when it completes first, the child is killed and reaped before the call
+  returns `VersionStopped`. A probe dropped while its child runs kills the
+  child and reaps it in the background.
 - **`spawn` is the only way to launch.** It never hands out a `Command`, so
   nothing launched can outlive the file it checked. The `Anchor` holds the
   open file from `open` until `spawn` (and each `version`) has created its
@@ -582,9 +588,13 @@ pub enum AnchorError {
     any case); anything else is `Unsupported` before any process is
     created, since process creation would complete a name without one, or
     run a `.bat` or `.cmd` through `cmd.exe`. No handle is made
-    inheritable: once the child exists, a copy of the lease handle is
-    duplicated into that child alone, so a process another thread creates
-    meanwhile takes none (a child that cannot be given it is ended, `Spawn`).
+    inheritable. With a lease, the child is created suspended
+    (`CREATE_SUSPENDED`), a copy of the lease handle is placed in it alone
+    (`DuplicateHandle`, not inheritable), and only then are its threads
+    resumed (`ResumeThread`): it runs no instruction without its lease, and
+    a process another thread creates meanwhile takes none. A child that
+    cannot be given its lease or resumed is terminated and waited for,
+    having run nothing (`Spawn`).
 
   When the platform's guarantee cannot be established, the call returns an
   `AnchorError` and launches nothing; it never falls back to a weaker

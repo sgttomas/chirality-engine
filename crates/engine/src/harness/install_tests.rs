@@ -1,11 +1,15 @@
 use super::*;
+#[cfg(unix)]
 use crate::embedded::probe::hex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[cfg_attr(not(unix), allow(dead_code))]
 static N: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) struct Scratch(pub PathBuf);
 
+#[cfg_attr(not(unix), allow(dead_code))]
 impl Scratch {
     pub fn new() -> Scratch {
         let dir = std::env::temp_dir().join(format!("chirality-install-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
@@ -188,6 +192,59 @@ pub(crate) mod managed {
         assert!(message.contains("cannot be read"), "{message}");
         let none = HarnessesConfig { managed_dir: Some(dir.0.join("nothing-here")), ..HarnessesConfig::default() };
         assert!(matches!(Installs::alone(&none).resolve(Harness::ClaudeCode), Err(InstallState::NotInstalled)));
+    }
+
+    /// A managed version's probe runs with its lease: the probe reports its
+    /// version only when one of its open descriptors is that `.in-use`.
+    #[tokio::test]
+    async fn a_managed_version_probe_holds_the_lease() {
+        let dir = Scratch::new();
+        let exe = install(&dir.0, Harness::ClaudeCode, "2.1.332", "unused", None);
+        let in_use = dir.0.join("claude-code/2.1.332/.in-use");
+        let source = dir.0.join("leased.c");
+        std::fs::write(
+            &source,
+            format!(
+                "#include <stdio.h>\n#include <sys/stat.h>\nint main(void) {{\n  struct stat want, open;\n  if (stat(\"{}\", &want) != 0) return 2;\n  for (int fd = 3; fd < 1024; fd++)\n    if (fstat(fd, &open) == 0 && open.st_dev == want.st_dev && open.st_ino == want.st_ino) {{ puts(\"2.1.332 (Claude Code)\"); return 0; }}\n  return 3;\n}}\n",
+                in_use.display()
+            ),
+        )
+        .unwrap();
+        std::fs::remove_file(&exe).unwrap();
+        assert!(std::process::Command::new("cc").arg("-o").arg(&exe).arg(&source).status().unwrap().success());
+        let entry = Entry { version: "2.1.332".into(), executable: "bin/tool".into(), sha256: sha(&exe) };
+        std::fs::write(dir.0.join("claude-code/active.json"), serde_json::to_vec(&ActiveFile { active: entry, previous: None }).unwrap()).unwrap();
+        let state = Installs::alone(&config(&dir.0)).inspect(Harness::ClaudeCode).await;
+        assert!(matches!(&state, InstallState::Ready { version, .. } if version == "2.1.332"), "{state:?}");
+    }
+
+    /// An `active.json` that is not a file, or cannot be looked at, is a
+    /// damaged installation, not a missing one.
+    #[tokio::test]
+    async fn an_active_json_not_known_absent_is_checked_and_failed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new();
+        std::fs::create_dir_all(dir.0.join("claude-code/active.json")).unwrap();
+        let installs = Installs::alone(&config(&dir.0));
+        assert_eq!(installs.quick(Harness::ClaudeCode), None, "a folder at active.json is checked");
+        assert!(matches!(installs.inspect(Harness::ClaudeCode).await, InstallState::Failed { .. }));
+
+        install(&dir.0, Harness::Antigravity, "1.5.23", "1.5.23", None);
+        struct Restore(PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let folder = dir.0.join("antigravity");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _restore = Restore(folder.clone());
+        if std::fs::metadata(folder.join("active.json")).is_ok() {
+            return; // Permissions are not enforced here (root).
+        }
+        assert_eq!(installs.quick(Harness::Antigravity), None, "an unreadable folder is checked");
+        let state = installs.inspect(Harness::Antigravity).await;
+        assert!(matches!(state, InstallState::Failed { .. }), "{state:?}");
     }
 
     #[tokio::test]

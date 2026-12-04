@@ -262,13 +262,17 @@ impl Stopper for ProcessStopper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::testkit::script_exe::script_exe;
+    #[cfg(unix)]
     use std::process::Stdio;
 
+    #[cfg(unix)]
     fn launch() -> Launch {
         Launch { home: None, settings: Vec::new(), env: Some(vec![("PATH".into(), "/usr/bin:/bin".into())]), cwd: None }
     }
 
+    #[cfg(unix)]
     fn anchored(path: &Path) -> Launchable {
         Launchable { anchor: crate::embedded::probe::Anchor::open(path, None).unwrap(), path: path.into(), lease: None }
     }
@@ -294,6 +298,7 @@ mod tests {
 
     /// A process that writes many lines and ends: the end is marked while the
     /// lines are still waiting to be read, so nothing read after can be acted on.
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_end_is_marked_before_the_lines_still_buffered_are_read() {
         let dir = std::env::temp_dir().join(format!("chirality-transport-{}", std::process::id()));
@@ -317,6 +322,7 @@ mod tests {
 
     /// A process that takes a moment to end after it is asked to: reaped is
     /// only once it has, not when the request is made.
+    #[cfg(unix)]
     #[tokio::test]
     async fn reaped_is_once_the_process_has_ended() {
         let dir = std::env::temp_dir().join(format!("chirality-reaped-{}", std::process::id()));

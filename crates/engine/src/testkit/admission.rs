@@ -431,6 +431,7 @@ async fn a_start_shut_down_while_it_reads_is_not_started() {
 
 /// `Engine::start` given up on while Codex starts: the engine nobody holds
 /// is shut down, and its Codex with it.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_start_given_up_on_shuts_its_engine_down() {
     use std::time::Duration;

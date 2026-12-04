@@ -161,7 +161,11 @@ impl Installs {
             return Some(InstallState::Failed { message: format!("{name} is not supported on this platform.") });
         }
         let Some(folder) = self.folder(harness) else { return Some(InstallState::NotInstalled) };
-        (!folder.join("active.json").is_file()).then_some(InstallState::NotInstalled)
+        // Only an `active.json` known to be absent is quick; anything else, unreadable or not a file, is checked.
+        match std::fs::metadata(folder.join("active.json")) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(InstallState::NotInstalled),
+            _ => None,
+        }
     }
 
     /// Resolves the executable: the override, or the active version under
@@ -199,22 +203,36 @@ impl Installs {
     }
 
     /// The installation as it is now: resolved, its version probed through the
-    /// anchor unless these same bytes were probed before; with the anchor and
-    /// lease to launch when it is ready. Publishes nothing.
+    /// anchor (the child holding a managed version's lease) unless these same
+    /// bytes were probed before; with the anchor and lease to launch when it
+    /// is ready. Publishes nothing.
     pub async fn check(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<Launchable>) {
+        self.check_until(harness, watch::channel(false).1).await
+    }
+
+    /// [`Installs::check`], given up once `stop` turns true: a version probe
+    /// running then is killed and reaped before this returns.
+    pub async fn check_until(self: &Arc<Self>, harness: Harness, stop: watch::Receiver<bool>) -> (InstallState, Option<Launchable>) {
         let name = harness.name();
+        let not_checked = || (InstallState::Failed { message: format!("{name} could not be checked.") }, None);
         let installs = self.clone();
-        let resolved = match tokio::task::spawn_blocking(move || installs.resolve(harness)).await {
+        let resolving = tokio::task::spawn_blocking(move || installs.resolve(harness));
+        let resolved = tokio::select! {
+            resolved = resolving => resolved,
+            () = stopped(stop.clone()) => return not_checked(),
+        };
+        let resolved = match resolved {
             Ok(Ok(resolved)) => resolved,
             Ok(Err(state)) => return (state, None),
-            Err(_) => return (InstallState::Failed { message: format!("{name} could not be checked.") }, None),
+            Err(_) => return not_checked(),
         };
         let sha256 = resolved.launch.anchor.sha256();
         let known = self.probed.lock().unwrap().get(&harness).filter(|(digest, _)| *digest == sha256).map(|(_, version)| version.clone());
         let version = match known {
             Some(version) => version,
             None => {
-                let output = match resolved.launch.anchor.version(&[OsStr::new("--version")]).await {
+                let launch = &resolved.launch;
+                let output = match launch.anchor.version_with(&[OsStr::new("--version")], launch.lease.as_ref(), stopped(stop)).await {
                     Ok(output) => output,
                     Err(e) => return (InstallState::Failed { message: format!("{name} did not report its version: {e}.") }, None),
                 };
@@ -237,6 +255,11 @@ impl Installs {
         self.check(harness).await.0
     }
 
+    /// [`Installs::check_until`]'s state.
+    pub async fn inspect_until(self: &Arc<Self>, harness: Harness, stop: watch::Receiver<bool>) -> InstallState {
+        self.check_until(harness, stop).await.0
+    }
+
     /// [`Installs::check`]'s state, published.
     pub async fn refresh(self: &Arc<Self>, harness: Harness) -> InstallState {
         let state = self.inspect(harness).await;
@@ -254,6 +277,13 @@ impl Installs {
             (Some(launch), None) => Ok(launch),
             (_, refused) => Err(refused.unwrap_or_else(|| format!("{} could not be checked.", harness.name()))),
         }
+    }
+}
+
+/// Completes once `stop` is true; never, if its sender is gone first.
+async fn stopped(mut stop: watch::Receiver<bool>) {
+    if stop.wait_for(|stop| *stop).await.is_err() {
+        std::future::pending::<()>().await;
     }
 }
 

@@ -322,7 +322,9 @@ What needs nothing run (an unsupported target, no `active.json`, a missing
 `path_override`) is in the first snapshot. Each other harness is `Checking`
 until its hash and version probe, in a task of its own, finishes and is
 published as `Event::Harness`; a call for that harness waits for that check
-only.
+only. `shutdown` stops each check still running: its version probe is
+killed and reaped before `shutdown` returns, and nothing a check found is
+published once shutdown has begun.
 - **Codex is `NotInstalled`, `Incompatible` or `Failed`:** Codex is never
   started. Projects, Antigravity and Claude Code threads (from the routing
   index) and the snapshot are usable at once.
@@ -463,12 +465,14 @@ crash never leaves one held.
   resolves the version to launch, under `.lock`, and holds it from opening
   the `Anchor` until the child it launched has exited and been reaped. The
   engine holds one for Codex's `app-server` and one for each native session.
-  The child holds it too: `Anchor::spawn` (`SpawnSpec::lease`) passes the
-  child an inheritable
-  copy of the locked `.in-use` descriptor: without `CLOEXEC` on Unix, where
-  a `flock` lock belongs to the open file and stays held while any copy of
-  the descriptor is open; an inheritable handle, opened with
-  `FILE_SHARE_READ` only, on Windows. If the application crashes, the OS
+  The child holds it too, the version probe's included:
+  `Anchor::spawn` (`SpawnSpec::lease`) gives the child its own copy of the
+  locked `.in-use` descriptor: without `CLOEXEC` in that child on Unix,
+  where a `flock` lock belongs to the open file and stays held while any
+  copy of the descriptor is open; on Windows (the handle opened with
+  `FILE_SHARE_READ` only) the child is created suspended, the handle is
+  duplicated into it alone, and the child is resumed only then, so it runs
+  nothing without the lease. If the application crashes, the OS
   keeps the lease until the child has exited too. The child's stdin ends
   with its parent, so the supplier process exits promptly, and pruning
   waits for it. On Windows, pruning deletes `.in-use` before anything else

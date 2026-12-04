@@ -2,7 +2,7 @@
 //! engine is made, in the background when it is installed and projects exist,
 //! on first need otherwise, and never when it is not installed or unusable.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::fake::FakeCodex;
@@ -49,7 +49,7 @@ impl Drop for Root {
 }
 
 #[cfg(unix)]
-pub(super) fn script(path: &Path, body: &str) {
+pub(super) fn script(path: &std::path::Path, body: &str) {
     super::script_exe::script_exe(path, body);
 }
 
@@ -163,6 +163,40 @@ async fn a_path_override_that_cannot_be_probed_is_failed() {
     }
     assert_eq!(engine.snapshot().harnesses[Harness::Antigravity as usize].install, InstallState::NotInstalled);
     engine.shutdown().await;
+}
+
+/// Shutdown during Codex's first version probe: the probe's process is
+/// killed and reaped before `shutdown` returns, and what it would have
+/// reported is never published.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_ends_a_version_probe_and_publishes_nothing_after() {
+    let root = Root::new("probe-shutdown");
+    let (codex, pid_file) = (root.0.join("codex"), root.0.join("probe-pid"));
+    script(&codex, &format!("echo $$ > '{}'\n/bin/sleep 1.1\necho 'codex-cli 0.171.0'", pid_file.display()));
+    let engine = Engine::new(root.config(harnesses(&root.0, Some(codex), None, None))).unwrap();
+    assert_eq!(codex_state(&engine.snapshot()).install, InstallState::Checking);
+    let pid = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file).ok().filter(|p| p.ends_with('\n')) {
+                return pid.trim().to_string();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the probe started");
+    let mut events = engine.subscribe();
+    engine.shutdown().await;
+    let alive = std::process::Command::new("/bin/kill").args(["-0", &pid]).stderr(std::process::Stdio::null()).status().unwrap().success();
+    assert!(!alive, "the probe's process is killed and reaped when shutdown returns");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(codex_state(&engine.snapshot()).install, InstallState::Checking, "never Ready");
+    while let Ok(event) = events.try_recv() {
+        if let Event::Harness { state } = event.event {
+            assert!(!matches!(state.install, InstallState::Ready { .. }), "{state:?}");
+        }
+    }
 }
 
 /// The host's launch settings reach the native harness: the restricted Claude
