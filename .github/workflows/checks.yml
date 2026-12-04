@@ -248,6 +248,64 @@ jobs:
             target/
           key: ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
 
+      # Warrant: DEL-01-03 AC-005 — the gate-attack suite runs on every push and dispatch, and on a pull request that changes .github/, the product structure or a dependency manifest.
+      - name: Gate attack trigger
+        id: gate-attacks
+        shell: bash
+        run: node .github/scripts/gate-attack-trigger.mjs --event "$GITHUB_EVENT_NAME" --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Warrant: DEL-01-03 AC-004 AC-005 — the suite's trigger, environment and verdicts, tested when the gate changes.
+      - name: Gate attack tests
+        if: steps.route.outputs.gate_scripts == 'true'
+        run: node --test .github/scripts/gate-attacks.test.mjs
+
+      # Warrant: DEL-01-03 AC-001 AC-003 — the Cargo registry main's build cached, for the suite's offline builds, where this route restored none.
+      - name: Gate attack Cargo cache
+        if: steps.gate-attacks.outputs.run == 'true' && steps.route.outputs.rust != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-
+            ${{ runner.os }}-cargo-gate-
+
+      # Warrant: DEL-01-03 AC-001 AC-003 — the interface install, Rust components and locked Cargo dependencies the suite's cases run on offline, where this route has none.
+      - name: Gate attack setup
+        if: steps.gate-attacks.outputs.run == 'true'
+        shell: bash
+        env:
+          ROUTE_RUST: ${{ steps.route.outputs.rust }}
+        run: |
+          set -euo pipefail
+          if [ ! -x packages/ui/node_modules/.bin/vitest ]; then (cd packages/ui && npm ci --no-audit --no-fund); fi
+          rustup component add clippy llvm-tools-preview
+          if [ "$ROUTE_RUST" != "true" ]; then cargo fetch --locked; fi
+
+      # Warrant: DEL-01-03 AC-001 AC-003 — cargo-llvm-cov 0.9.3, pinned, for the coverage case, where this route installed none.
+      - name: Gate attack coverage tool
+        if: steps.gate-attacks.outputs.run == 'true' && steps.route.outputs.rust != 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.3
+
+      # Warrant: DEL-01-03 AC-001 AC-003 — cargo-mutants 27.1.0, pinned, for the mutation case, where this run installed none.
+      - name: Gate attack mutation tool
+        if: steps.gate-attacks.outputs.run == 'true' && !(github.event_name == 'push' && steps.route.outputs.rust == 'true' && steps.route.outputs.base != '')
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+
+      # Warrant: DEL-01-03 AC-001 AC-002 AC-003 AC-004 AC-005 — each of the six gate attacks is caught by its named step with its rule, and each step passes the unattacked change, offline, with the same verdicts at one commit.
+      - name: Gate attacks
+        if: steps.gate-attacks.outputs.run == 'true'
+        shell: bash
+        run: node .github/scripts/gate-attacks.mjs --work "$RUNNER_TEMP/gate-attacks" | tee -a "$GITHUB_STEP_SUMMARY"
+
   report-main-failure:
     name: report-main-failure
     needs: harness
