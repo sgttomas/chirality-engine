@@ -72,7 +72,7 @@ pub(super) async fn scenarios(limits: EmbeddedLimits) {
         run_turn(&s.engine, &mut s.host, "turn-2").await;
         calls_answered(limits, &mut s, "turn-2", 0).await;
         s.engine.close();
-        assert_eq!(closed(&mut s.events).await, None);
+        assert_eq!(closed(&mut s.events).await, TerminationCause::HostClosed);
         s.finish().await;
     })
     .await;
@@ -93,7 +93,7 @@ pub(super) async fn scenarios(limits: EmbeddedLimits) {
             assert!(matches!(s.events.try_recv(), Ok(EmbeddedEvent::Refused { .. })));
         }
         feed(&s.host, || request(limits.calls_per_turn)).await;
-        assert_eq!(closed(&mut s.events).await, Some(Fault::TooManyRequests));
+        assert_eq!(closed(&mut s.events).await, TerminationCause::Protocol(Fault::TooManyRequests));
         s.finish().await;
     })
     .await;

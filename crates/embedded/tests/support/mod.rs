@@ -60,6 +60,7 @@ pub fn config(lines: &[Line], transport: HostTransport) -> EmbeddedConfig {
         namespace_description: namespace["description"].as_str().unwrap().into(),
         tools: namespace["tools"].to_string(),
         limits: LIMITS,
+        policy: EmbeddedPolicy::Permissive,
     }
 }
 
@@ -208,7 +209,7 @@ pub async fn replay(lines: Vec<Line>, meter: &Meter) -> Vec<EmbeddedEvent> {
         }
     }
     engine.close();
-    assert_eq!(events.recv().await, Some(EmbeddedEvent::Closed { fault: None }));
+    assert_eq!(events.recv().await, Some(EmbeddedEvent::Closed { cause: TerminationCause::HostClosed }));
     assert_eq!(events.recv().await, None);
     engine.finished().await;
     assert_eq!(host.from_engine.recv().await, None, "nothing more was written, and close is the end of to_codex");

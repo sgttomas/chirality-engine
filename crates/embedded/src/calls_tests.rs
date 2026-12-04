@@ -125,11 +125,11 @@ async fn a_repeated_rpc_id_faults_even_outside_a_turn() {
     for _ in 0..2 {
         host.send(json!({"id": "same", "method": "item/other"})).await;
     }
-    assert_eq!(closed_with(&mut events).await, Some(Fault::RepeatedId));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::RepeatedId));
     let (engine, mut events, mut host) = opened().await;
     called(&engine, &mut events, &mut host, json!(0), "call_0").await;
     host.send(call_frame(json!(1), "call_0", |_| {})).await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::RepeatedId), "a repeated callId");
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::RepeatedId), "a repeated callId");
 }
 
 #[tokio::test]
@@ -151,7 +151,7 @@ async fn a_request_past_the_count_faults_and_a_new_turn_clears_the_record() {
         host.next().await;
     }
     host.send(json!({"id": 2, "method": "item/other"})).await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::TooManyRequests));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::TooManyRequests));
 }
 
 #[tokio::test]
@@ -204,7 +204,7 @@ async fn calls_are_retired_by_their_item_their_turn_the_thread_and_close() {
     engine.close();
     assert!(!engine.call_live(&call));
     assert_eq!(engine.answer(&call, true, "late"), Err(EmbeddedError::Invalid { reason: "the call is not live" }));
-    assert_eq!(engine.answer(&never, true, "late"), Err(EmbeddedError::Closed { fault: None }));
+    assert_eq!(engine.answer(&never, true, "late"), Err(EmbeddedError::Closed { cause: TerminationCause::HostClosed }));
     assert!(host.from_engine.try_recv().is_err(), "nothing written");
 }
 

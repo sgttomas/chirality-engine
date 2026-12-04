@@ -2,7 +2,7 @@
 //! the turn rule, and close on every path.
 
 use std::future::{Future, poll_fn};
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::task::Poll;
 
 use serde_json::{Value, json};
@@ -48,12 +48,18 @@ pub(super) fn config(transport: HostTransport) -> EmbeddedConfig {
         namespace_description: "SWBPIPE tools.".into(),
         tools: TOOLS.into(),
         limits: LIMITS,
+        policy: EmbeddedPolicy::Permissive,
     }
 }
 
 pub(super) fn host_with(capacity: usize, edit: impl FnOnce(&mut EmbeddedConfig)) -> (EmbeddedEngine, EmbeddedEvents, Host) {
-    let (to_engine, from_codex) = mpsc::channel(64);
-    let (to_codex, from_engine) = mpsc::channel(capacity);
+    host_sized(64, capacity, edit)
+}
+
+/// `input` slots from Codex to the engine, `output` from the engine to Codex.
+pub(super) fn host_sized(input: usize, output: usize, edit: impl FnOnce(&mut EmbeddedConfig)) -> (EmbeddedEngine, EmbeddedEvents, Host) {
+    let (to_engine, from_codex) = mpsc::channel(input);
+    let (to_codex, from_engine) = mpsc::channel(output);
     let mut config = config(HostTransport { from_codex, to_codex });
     edit(&mut config);
     let (engine, events) = EmbeddedEngine::new(config).unwrap();
@@ -89,7 +95,11 @@ pub(super) async fn opened() -> (EmbeddedEngine, EmbeddedEvents, Host) {
 }
 
 pub(super) async fn opened_with(edit: impl FnOnce(&mut EmbeddedConfig)) -> (EmbeddedEngine, EmbeddedEvents, Host) {
-    let (engine, mut events, mut host) = host_with(64, edit);
+    opened_sized(64, 64, edit).await
+}
+
+pub(super) async fn opened_sized(input: usize, output: usize, edit: impl FnOnce(&mut EmbeddedConfig)) -> (EmbeddedEngine, EmbeddedEvents, Host) {
+    let (engine, mut events, mut host) = host_sized(input, output, edit);
     let ((), opened) = tokio::join!(async { engine.connect().await.unwrap() }, async {
         let init = host.next().await;
         host.send(host.reply(&init["id"], json!({}))).await;
@@ -120,10 +130,10 @@ pub(super) fn note(method: &str, params: Value) -> String {
     json!({"method": method, "params": params}).to_string()
 }
 
-pub(super) async fn closed_with(events: &mut EmbeddedEvents) -> Option<Fault> {
+pub(super) async fn closed_with(events: &mut EmbeddedEvents) -> TerminationCause {
     loop {
         match events.recv().await.expect("Closed before None") {
-            EmbeddedEvent::Closed { fault } => return fault,
+            EmbeddedEvent::Closed { cause } => return cause,
             _ => continue,
         }
     }
@@ -148,14 +158,22 @@ fn events_serialize_tagged_and_camel_case() {
     let event = EmbeddedEvent::Notification {
         method: Method::ItemStarted,
         turn: Some(TurnId("t".into())),
-        item: Some(ItemRef { id: "i".into(), item_type: Some("agentMessage".into()) }),
+        item: Some(ItemRef { id: "i".into(), item_type: Some("commandExecution".into()) }),
+        activity: Some(ItemActivity::BuiltInTool(BuiltInToolKind::Command)),
         status: None,
         json: "{}".into(),
     };
-    let expected =
-        json!({"kind": "notification", "method": "itemStarted", "turn": "t", "item": {"id": "i", "itemType": "agentMessage"}, "status": null, "json": "{}"});
+    let expected = json!({"kind": "notification", "method": "itemStarted", "turn": "t", "item": {"id": "i", "itemType": "commandExecution"},
+        "activity": {"builtInTool": "command"}, "status": null, "json": "{}"});
     assert_eq!(serde_json::to_value(&event).unwrap(), expected);
-    assert_eq!(serde_json::to_value(EmbeddedEvent::Closed { fault: Some(Fault::WrongTurn) }).unwrap(), json!({"kind": "closed", "fault": "wrongTurn"}));
+    let closed = |cause| serde_json::to_value(EmbeddedEvent::Closed { cause }).unwrap();
+    assert_eq!(closed(TerminationCause::Protocol(Fault::WrongTurn)), json!({"kind": "closed", "cause": {"protocol": "wrongTurn"}}));
+    assert_eq!(closed(TerminationCause::External(7)), json!({"kind": "closed", "cause": {"external": 7}}));
+    assert_eq!(closed(TerminationCause::HostClosed), json!({"kind": "closed", "cause": "hostClosed"}));
+    let refused = PolicyViolation::Refused(RefusalReason::ForeignTool);
+    assert_eq!(closed(TerminationCause::StrictPolicy(refused)), json!({"kind": "closed", "cause": {"strictPolicy": {"refused": "foreignTool"}}}));
+    let refused = EmbeddedEvent::Refused { method: "m".into(), thread: None, reason: RefusalReason::ArgumentTooLarge, json: "{}".into() };
+    assert_eq!(serde_json::to_value(refused).unwrap()["reason"], "argumentTooLarge");
 }
 
 #[test]
@@ -326,8 +344,8 @@ async fn a_thread_start_reply_without_an_identity_faults() {
         let start = host.next().await;
         host.send(host.reply(&start["id"], json!({"thread": {"id": "a\u{1}"}}))).await;
     });
-    assert_eq!(opened, Err(EmbeddedError::Closed { fault: Some(Fault::InvalidFrame) }));
-    assert_eq!(closed_with(&mut events).await, Some(Fault::InvalidFrame));
+    assert_eq!(opened, Err(EmbeddedError::Closed { cause: TerminationCause::Protocol(Fault::InvalidFrame) }));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::InvalidFrame));
     assert_eq!(events.recv().await, None);
 }
 
@@ -370,7 +388,7 @@ async fn the_turn_rule() {
     running(&engine, &mut host, "second").await;
     // Any other turn faults.
     host.send(note("item/agentMessage/delta", json!({"threadId": THREAD, "turnId": "stray", "itemId": "i"}))).await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::WrongTurn));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::WrongTurn));
 }
 
 #[tokio::test]
@@ -378,7 +396,7 @@ async fn a_turn_completed_still_in_progress_faults() {
     let (engine, mut events, mut host) = opened().await;
     running(&engine, &mut host, "t").await;
     host.send(note("turn/completed", json!({"threadId": THREAD, "turn": {"id": "t", "status": "inProgress"}}))).await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::InvalidFrame));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::InvalidFrame));
 }
 
 #[tokio::test]
@@ -412,7 +430,7 @@ async fn the_routes_in_order() {
             EmbeddedEvent::Unmapped { method, thread, .. } => {
                 format!("unmapped {method} {thread:?}")
             }
-            EmbeddedEvent::Notification { method, turn, item, status, json } => {
+            EmbeddedEvent::Notification { method, turn, item, status, json, .. } => {
                 serde_json::from_str::<Value>(&json).unwrap();
                 format!("{method:?} {:?} {:?} {status:?}", turn.map(|t| t.0), item.map(|i| (i.id, i.item_type)))
             }
@@ -464,7 +482,15 @@ async fn requests_are_refused_and_answered_so() {
     assert_eq!(host.next().await, json!({"id": "r\"x", "error": {"code": -32601, "message": "not supported by this client"}}));
     let refused = events.recv().await.unwrap();
     assert!(matches!(&refused, EmbeddedEvent::Refused { method, thread: Some(thread), .. } if method == "item/tool/call" && thread == THREAD), "{refused:?}");
-    assert_eq!(events.recv().await, Some(EmbeddedEvent::Refused { method: "item/commandExecution/requestApproval".into(), thread: None, json: "{}".into() }));
+    assert_eq!(
+        events.recv().await,
+        Some(EmbeddedEvent::Refused {
+            method: "item/commandExecution/requestApproval".into(),
+            thread: None,
+            reason: RefusalReason::UnsupportedMethod,
+            json: "{}".into()
+        })
+    );
 }
 
 #[tokio::test]
@@ -479,8 +505,8 @@ async fn codex_errors_are_unescaped_and_bounded() {
         let start = host.next().await;
         host.send(json!({"id": start["id"], "error": {"code": 1, "message": "m".repeat(1025)}})).await;
     });
-    assert_eq!(sent, Err(EmbeddedError::Closed { fault: Some(Fault::InvalidFrame) }));
-    assert_eq!(closed_with(&mut events).await, Some(Fault::InvalidFrame));
+    assert_eq!(sent, Err(EmbeddedError::Closed { cause: TerminationCause::Protocol(Fault::InvalidFrame) }));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::InvalidFrame));
 }
 
 #[tokio::test]
@@ -518,7 +544,7 @@ async fn a_reply_waits_in_its_slot_and_a_dropped_caller_keeps_it_in_flight() {
 async fn a_response_not_in_flight_faults() {
     let (_engine, mut events, host) = opened().await;
     host.send(json!({"id": 99, "result": {}})).await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::InvalidFrame));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::InvalidFrame));
 }
 
 #[tokio::test]
@@ -528,11 +554,11 @@ async fn any_notification_naming_a_turn_follows_the_rule() {
     host.send(note("turn/plan/updated", json!({"threadId": THREAD, "turnId": "t"}))).await;
     assert!(matches!(events.recv().await, Some(EmbeddedEvent::Unmapped { .. })), "an admitted turn, unlisted");
     host.send(note("turn/plan/updated", json!({"threadId": THREAD, "turnId": "stray"}))).await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::WrongTurn));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::WrongTurn));
     let (engine, mut events, mut host) = opened().await;
     running(&engine, &mut host, "t").await;
     host.send(note("turn/diff/updated", json!({"threadId": THREAD, "turn": {"id": "stray"}}))).await;
-    assert_eq!(closed_with(&mut events).await, Some(Fault::WrongTurn));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::WrongTurn));
 }
 
 #[tokio::test]
@@ -543,8 +569,8 @@ async fn a_turn_start_reply_naming_another_turn_than_the_one_seen_faults() {
         host.send(note("turn/started", json!({"threadId": THREAD, "turn": {"id": "seen", "status": "inProgress"}}))).await;
         host.send(host.reply(&start["id"], json!({"turn": {"id": "other", "status": "inProgress"}}))).await;
     });
-    assert_eq!(sent, Err(EmbeddedError::Closed { fault: Some(Fault::WrongTurn) }));
-    assert_eq!(closed_with(&mut events).await, Some(Fault::WrongTurn));
+    assert_eq!(sent, Err(EmbeddedError::Closed { cause: TerminationCause::Protocol(Fault::WrongTurn) }));
+    assert_eq!(closed_with(&mut events).await, TerminationCause::Protocol(Fault::WrongTurn));
 }
 
 #[tokio::test]

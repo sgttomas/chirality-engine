@@ -6,8 +6,10 @@ use std::sync::Arc;
 use serde_json::value::RawValue;
 
 use super::budget::{Charge, Ledger, RECORD_ENTRY, class};
-use super::consumer::{Cx, publish, unsent};
-use super::types::{CallRef, EmbeddedError, EmbeddedEvent, Fault, RpcId, TurnId};
+use super::cause::{self, TerminationCause};
+use super::consumer::{Cx, publish};
+use super::replies::unsent;
+use super::types::{CallRef, EmbeddedError, EmbeddedEvent, Fault, RefusalReason, RpcId, TurnId};
 use super::wire::{self, IDENTITY};
 use super::{Shared, State, closed, invalid};
 
@@ -183,7 +185,7 @@ impl Shared {
 const PARAMS: [&str; 8] = ["callId", "namespace", "tool", "threadId", "turnId", "arguments", "thread", "conversationId"];
 
 /// A request from Codex: recorded, then a `Call` if admitted, else `Refused`.
-pub(super) fn request(cx: &mut Cx, id: &RawValue, method: &RawValue, params: Option<&RawValue>) -> Result<(), Fault> {
+pub(super) fn request(cx: &mut Cx, id: &RawValue, method: &RawValue, params: Option<&RawValue>) -> Result<(), TerminationCause> {
     let fields = params.and_then(|p| wire::pick(p.get(), PARAMS)).unwrap_or_default();
     let (mut rpc_buf, mut call_buf) = ([0; IDENTITY], [0; IDENTITY]);
     let rpc = match wire::integer(id) {
@@ -195,61 +197,89 @@ pub(super) fn request(cx: &mut Cx, id: &RawValue, method: &RawValue, params: Opt
     let index = cx.st.record.as_mut().ok_or(Fault::OverBudget)?.push(rpc, call_id)?;
     // 3. An admitted call.
     let (mut tool_buf, mut turn_buf) = ([0; IDENTITY], [0; IDENTITY]);
-    if let Some(call_id) = call_id
-        && let Some((tool, turn, arguments)) = admit(cx.st, method, &fields, &mut tool_buf, &mut turn_buf)
-    {
-        let parts = [rpc.text(), call_id, turn, tool, arguments];
-        // Generations never repeat in a session, so a call retired with its
-        // turn is never taken for a later one with the same ids.
-        let generation = cx.st.calls_issued;
-        cx.st.calls_issued += 1;
-        publish(cx, &parts, || EmbeddedEvent::Call {
-            call: CallRef { rpc_id: rpc.owned(), call_id: call_id.to_owned(), turn: TurnId(turn.to_owned()), generation },
-            tool: tool.to_owned(),
-            arguments: arguments.into(),
-        })?;
-        cx.st.record.as_mut().ok_or(Fault::OverBudget)?.pend(index, generation);
+    let (tool, turn, arguments) = match admit(cx.st, method, call_id, &fields, &mut tool_buf, &mut turn_buf) {
+        Ok(admitted) => admitted,
+        // 4. Any other request.
+        Err(reason) => return refuse(cx, id, method, params, &fields, reason),
+    };
+    // A drained call is classified, never dispatched.
+    if cx.classify_only {
         return Ok(());
     }
-    // 4. Any other request.
-    refuse(cx, id, method, params, &fields)
+    let call_id = call_id.unwrap_or_default();
+    let parts = [rpc.text(), call_id, turn, tool, arguments];
+    // Generations never repeat in a session, so a call retired with its
+    // turn is never taken for a later one with the same ids.
+    let generation = cx.st.calls_issued;
+    cx.st.calls_issued += 1;
+    publish(cx, &parts, || EmbeddedEvent::Call {
+        call: CallRef { rpc_id: rpc.owned(), call_id: call_id.to_owned(), turn: TurnId(turn.to_owned()), generation },
+        tool: tool.to_owned(),
+        arguments: arguments.into(),
+    })?;
+    cx.st.record.as_mut().ok_or(Fault::OverBudget)?.pend(index, generation);
+    Ok(())
 }
 
 /// The tool, turn and raw arguments of an `item/tool/call` that names the
 /// namespace and one of its tools, in the running turn on the held open
-/// thread, with arguments present (`null` too) and within bounds, while fewer than
-/// `pending_calls` are pending.
+/// thread, with arguments present (`null` too) and within bounds, while fewer
+/// than `pending_calls` are pending; else the first check, in
+/// [`RefusalReason`]'s order, that fails.
 fn admit<'a>(
     st: &State,
     method: &RawValue,
+    call_id: Option<&str>,
     fields: &[Option<&'a RawValue>; 8],
     tool_buf: &'a mut [u8; IDENTITY],
     turn_buf: &'a mut [u8; IDENTITY],
-) -> Option<(&'a str, &'a str, &'a str)> {
+) -> Result<(&'a str, &'a str, &'a str), RefusalReason> {
     let [_, namespace, tool, thread_id, turn_id, arguments, ..] = *fields;
     if wire::constant(method) != Some("item/tool/call") {
-        return None;
+        return Err(RefusalReason::UnsupportedMethod);
     }
+    call_id.ok_or(RefusalReason::InvalidCallId)?;
+    let (Some(namespace), Some(tool)) = (namespace.filter(|n| !wire::is_null(n)), tool.filter(|t| !wire::is_null(t))) else {
+        return Err(RefusalReason::MissingToolIdentity);
+    };
     let mut ns_buf = [0; IDENTITY];
-    if namespace.and_then(|n| wire::unescape(n, &mut ns_buf)) != Some(st.namespace.as_str()) {
-        return None;
+    if wire::unescape(namespace, &mut ns_buf) != Some(st.namespace.as_str()) {
+        return Err(RefusalReason::ForeignTool);
     }
-    let tool = tool.and_then(|t| wire::unescape(t, tool_buf)).filter(|t| st.tool_names.iter().any(|n| n == t))?;
-    let held = st.thread.as_ref().filter(|t| t.open)?;
+    let tool = wire::unescape(tool, tool_buf).filter(|t| st.tool_names.iter().any(|n| n == t)).ok_or(RefusalReason::ForeignTool)?;
+    let held = st.thread.as_ref().filter(|t| t.open).ok_or(RefusalReason::WrongContext)?;
     let mut thread_buf = [0; IDENTITY];
     if thread_id.and_then(|t| wire::identity(t, &mut thread_buf)) != Some(held.id.as_str()) {
-        return None;
+        return Err(RefusalReason::WrongContext);
     }
-    let running = st.turns.running.as_ref()?;
-    let turn = turn_id.and_then(|t| wire::identity(t, turn_buf)).filter(|t| *t == running.as_str())?;
+    let running = st.turns.running.as_ref().ok_or(RefusalReason::WrongContext)?;
+    let turn = turn_id.and_then(|t| wire::identity(t, turn_buf)).filter(|t| *t == running.as_str()).ok_or(RefusalReason::WrongContext)?;
     // Present, `null` too: its raw text.
-    let arguments = arguments.map(RawValue::get)?;
-    let pending = st.record.as_ref()?.pending().len();
-    (arguments.len() <= st.limits.argument_bytes as usize && pending < st.limits.pending_calls as usize).then_some((tool, turn, arguments))
+    let arguments = arguments.map(RawValue::get).ok_or(RefusalReason::MissingArguments)?;
+    if arguments.len() > st.limits.argument_bytes as usize {
+        return Err(RefusalReason::ArgumentTooLarge);
+    }
+    let pending = st.record.as_ref().map_or(usize::MAX, |r| r.pending().len());
+    if pending >= st.limits.pending_calls as usize {
+        return Err(RefusalReason::PendingLimit);
+    }
+    Ok((tool, turn, arguments))
 }
 
-/// `Refused`, then the refusal is written.
-fn refuse(cx: &mut Cx, id: &RawValue, method: &RawValue, params: Option<&RawValue>, fields: &[Option<&RawValue>; 8]) -> Result<(), Fault> {
+/// `Refused`, then the refusal is written. Under `StrictCatalogOnly` the
+/// engine closes instead, publishing and writing nothing.
+fn refuse(
+    cx: &mut Cx,
+    id: &RawValue,
+    method: &RawValue,
+    params: Option<&RawValue>,
+    fields: &[Option<&RawValue>; 8],
+    reason: RefusalReason,
+) -> Result<(), TerminationCause> {
+    cause::refused(cx.st, reason)?;
+    if cx.classify_only {
+        return Ok(());
+    }
     let mut name_buf = [0; IDENTITY];
     let name = wire::identity(method, &mut name_buf).ok_or(Fault::InvalidFrame)?;
     let json = params.map_or("{}", RawValue::get);
@@ -267,6 +297,7 @@ fn refuse(cx: &mut Cx, id: &RawValue, method: &RawValue, params: Option<&RawValu
     publish(cx, &[name, thread.unwrap_or_default(), json], || EmbeddedEvent::Refused {
         method: name.to_owned(),
         thread: thread.map(str::to_owned),
+        reason,
         json: json.to_owned(),
     })?;
     cx.out

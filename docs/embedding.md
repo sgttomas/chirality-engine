@@ -1,11 +1,10 @@
 # Embedding under containment
 
 Part of the engine's design (`SPEC.md`). Designed 2026-11-22 for SWBPIPE,
-revised after five rounds of review. Step 1 (the core) and step 2 (calls,
-`calls.rs`) are built, and everything up to step 3 describes the built
-engine. Step 3 (the shared containment and terminal-cause interface, at the
-end) is designed for v0.4.0; of it, the shared probe and launch anchor is
-built.
+revised after five rounds of review. Step 1 (the core), step 2 (calls,
+`calls.rs`) and step 3 (the shared containment and terminal-cause interface,
+at the end, for v0.4.0) are built. The types below are step 3's; where step 3
+changes what steps 1 and 2 did, its section says how.
 
 SWBPIPE runs one Codex per session, with one ephemeral thread, no built-in
 capability, and remote control off; any built-in activity ends the session.
@@ -14,12 +13,18 @@ over the host's transport.
 
 **A separate engine.** `EmbeddedEngine` lives in `crates/embedded` (crate
 `chirality-engine-embedded`, re-exported as `chirality_engine::embedded`):
-- `lib.rs`: the handle and its methods;
+- `lib.rs`: the handle, its methods and the close step;
 - `types.rs`: the public types;
 - `budget.rs`: charges, guards and `max_bytes`;
 - `wire.rs`: the pre-scan, the visitors and the writer;
-- `consumer.rs`: routes and turn rules;
-- `calls.rs`: the record, admission and answers.
+- `consumer.rs`: the consumer's poll, routes and turn rules;
+- `replies.rs`: responses and the facts they report;
+- `slots.rs`: the reply slots and a caller's wait;
+- `calls.rs`: the record, admission and answers;
+- `activity.rs`: item and turn activity (step 3);
+- `cause.rs`: the terminal cause, the strict policy and the drain (step 3);
+- `probe.rs`, with `probe_windows.rs`: the shared probe and launch anchor
+  (step 3).
 
 Each file stays under 600 lines. The engine shares none of the ordinary
 engine's structure (`Inner`, the store, `turns`, `calls`, the broadcast,
@@ -39,7 +44,9 @@ impl EmbeddedEngine { // not Clone; dropping it closes
     pub fn answer(&self, call: &CallRef, success: bool, text: &str) -> Result<(), EmbeddedError>;
     pub fn remote_control(&self) -> Option<RemoteControl>;
     pub fn finished(&self) -> Finished; // Future<Output = ()> + Clone + Send + 'static
-    pub fn close(&self);                 // idempotent; the first fault wins
+    pub fn close(&self);                 // idempotent; never lowers the cause
+    pub fn close_with_cause(&self, code: u32);                // step 3
+    pub fn terminal_cause(&self) -> Option<TerminationCause>; // step 3
 }
 impl EmbeddedEvents {
     pub async fn recv(&mut self) -> Option<EmbeddedEvent>; // None after `Closed`
@@ -52,6 +59,7 @@ pub struct EmbeddedConfig {
     pub namespace_description: String, // SWBPIPE's: "SWBPIPE tools."
     pub tools: String,                 // the namespace's `tools` array as JSON, sent as is
     pub limits: EmbeddedLimits,
+    pub policy: EmbeddedPolicy,        // step 3; `Permissive` is the engine of steps 1 and 2
 }
 pub struct HostTransport { // one message per frame, no newline
     pub from_codex: tokio::sync::mpsc::Receiver<String>,
@@ -67,9 +75,9 @@ pub struct EmbeddedLimits {   // `new` refuses values outside these ranges
 pub enum EmbeddedError {
     Invalid { reason: &'static str },     // nothing was written, and nothing changed
     Codex { code: i64, message: String }, // a message over 1 KiB faults
-    Closed { fault: Option<Fault> },
+    Closed { cause: TerminationCause },   // step 3
 }
-pub enum Fault { InvalidFrame, RepeatedId, TooManyRequests, WrongTurn, OverBudget, InputEnded, OutputClosed, OutputFull }
+pub enum Fault { InvalidFrame, RepeatedId, TooManyRequests, WrongTurn, OverBudget } // the transport's ends are `TransportEnd`
 ```
 
 `new` validates its input and keeps nothing it refuses:
@@ -218,12 +226,13 @@ an event that ends its session.
 // `kind` (`rename_all_fields = "camelCase"`), `RpcId` untagged.
 pub enum EmbeddedEvent {
     RemoteControl { status: RemoteControl },
-    Notification { method: Method, turn: Option<TurnId>, item: Option<ItemRef>, status: Option<String>, json: String },
+    Notification { method: Method, turn: Option<TurnId>, item: Option<ItemRef>,
+                   activity: Option<ItemActivity>, status: Option<String>, json: String },
     Call { call: CallRef, tool: String, arguments: Box<str> },
-    Refused { method: String, thread: Option<String>, json: String },
+    Refused { method: String, thread: Option<String>, reason: RefusalReason, json: String },
     Unheld { method: String, thread: String, json: String },
     Unmapped { method: String, thread: Option<String>, json: String },
-    Closed { fault: Option<Fault> },
+    Closed { cause: TerminationCause },
 }
 pub struct CallRef { pub rpc_id: RpcId, pub call_id: String, pub turn: TurnId, pub generation: u64 }
 pub enum RpcId { Integer(i64), Text(String) }
@@ -341,16 +350,20 @@ comes first. At the pin, `thread/archive` refuses an ephemeral thread, and
 `thread/unsubscribe` leaves it loaded.
 
 The engine has two locks, always taken writer first, then state. Close, a
-fault, or a failed `try_send` inside `answer` or the consumer, runs the same
+fault, or a failed `try_send` inside any method or the consumer, runs the same
 close step with both locks held, so it never locks re-entrantly. The close
 step, synchronous and awaiting nothing:
 - marks the engine closed, so nothing more is published or written;
 - takes `to_codex` (before `connect`, the whole `HostTransport`);
+- for a `TransportEnd`, drains the frames already ready (step 3);
+- latches the highest cause;
 - fails pending callers with `Closed`, and retires every call;
 - drops these guards: the configuration, the writer buffer, the record, the
-  unread events and the event ring;
+  unread events, the event ring and `from_codex`;
 - aborts the consumer;
-- puts `Closed { fault }` in its own slot.
+- puts `Closed { cause }` in its own slot.
+
+Once closed, the close step only raises the latched cause.
 
 Faults are fixed codes, never supplier text. A full or closed `to_codex`
 faults at the next `try_send`, so an idle loss is noticed at the next write.
@@ -365,7 +378,8 @@ faults at the next `try_send`, so an idle loss is noticed at the next write.
 - **Replies stay in their slots,** at most four of at most 4 KiB, until
   their futures take them. Close empties the slots, so an unpolled caller
   never holds `finished()`. Such a caller then gets `Closed`.
-- **Frames left in `from_codex`** are freed with the receiver.
+- **Frames left in `from_codex`** are freed with the receiver, which the
+  state owns from `connect` and the close step drops.
 - **Frames in `to_codex`** are the host's. After `Closed` it discards them,
   closes Codex's stdin, then waits for and reaps Codex. The engine's
   completion does not cover that.
@@ -482,9 +496,10 @@ no credential and left nothing running.
 
 ## Step 3 — Shared containment & terminal-cause interface
 
-Designed with the owner (2026-12-03) for v0.4.0; the probe and anchor are
-built (`chirality_engine::embedded::probe`), the rest is not. A breaking
-change to the types above, with no deprecated forms kept. It moves into the
+Designed with the owner (2026-12-03) for v0.4.0, and built: the probe and
+anchor (`chirality_engine::embedded::probe`), the typed classifications, the
+opt-in policy, the terminal cause and the drain. A breaking change to the
+types of steps 1 and 2, with no deprecated forms kept. It moves into the
 engine what each contained host would otherwise rebuild, and adds no copy of
 supplier text. The classification, policy and cause types below
 (`RefusalReason`, `ItemActivity`, `BuiltInToolKind`, `EmbeddedPolicy`,
@@ -589,12 +604,21 @@ pub enum AnchorError {
     created, since process creation would complete a name without one, or
     run a `.bat` or `.cmd` through `cmd.exe`. No handle is made
     inheritable. With a lease, the child is created suspended
-    (`CREATE_SUSPENDED`), a copy of the lease handle is placed in it alone
-    (`DuplicateHandle`, not inheritable), and only then are its threads
-    resumed (`ResumeThread`): it runs no instruction without its lease, and
-    a process another thread creates meanwhile takes none. A child that
-    cannot be given its lease or resumed is terminated and waited for,
-    having run nothing (`Spawn`).
+    (`CREATE_SUSPENDED`) and assigned (`AssignProcessToJobObject`) to an
+    anonymous job (`CreateJobObjectW`) whose limit is
+    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Then a copy of the lease handle is
+    placed in it alone (`DuplicateHandle`, not inheritable), and only then
+    are its threads resumed (`ResumeThread`): it runs no instruction without
+    its lease, and a process another thread creates meanwhile takes none.
+    Once it is resumed, the limit is cleared (`LimitFlags = 0`) and the job
+    handle closed, so the running child keeps `.in-use` until it exits. If
+    the parent dies at any moment before that, between `DuplicateHandle` and
+    `ResumeThread` included, Windows closes the job handle and ends the
+    suspended child, which releases the lease; nothing is left suspended
+    holding it. (Before the assignment the child holds no lease.) A child
+    that cannot be assigned, given its lease, resumed, or have the limit
+    cleared is terminated, its job closed with the limit still set, and
+    waited for, having run nothing (`Spawn`).
 
   When the platform's guarantee cannot be established, the call returns an
   `AnchorError` and launches nothing; it never falls back to a weaker
@@ -708,7 +732,7 @@ new diagnostic, and the refusal written is the same either way.)
   `tool` into stack buffers, compared with the configured names; nothing is
   unescaped through serde_json and nothing is allocated. It lives in its own
   module (`activity.rs`), called from `consumer.rs`, which keeps that file
-  under 600 lines.
+  under 600 lines. An item's activity is classified the same way.
 
 **Opt-in policy.**
 
@@ -807,8 +831,12 @@ up must not be hidden by the end of its output.
   and aborts the consumer.
 - **A finite set, never waiting.** The drain observes only the prefix of
   the queue that is already ready. It reads `len()` once when it starts and
-  makes at most `min(len, capacity)` polls, each
-  `poll_recv(&mut Context::from_waker(Waker::noop()))`. It does not call
+  makes at most `min(len, max_capacity)` polls, each
+  `poll_recv(&mut Context::from_waker(Waker::noop()))`. Not `capacity()`:
+  that is the free slots, 0 on a full channel. The polls run inside one
+  poll of `tokio::task::coop::unconstrained`, so Tokio's cooperative budget
+  (128 polls a task) is off for the drain: a full 256-slot channel is not
+  cut short at its 128th frame by a spurious `Pending`. It does not call
   `try_recv`: in the locked Tokio 1.54.1, `try_recv` can park the calling
   thread while a concurrent sender finishes publishing a slot it reserved,
   and `close_step` holds both engine locks. `Poll::Ready(Some(frame))` is
@@ -844,6 +872,8 @@ bytes for SWBPIPE's limits):
   frame, since a frame's route is known only once decoding begins. With the
   facts' 2,304 bytes this stays inside the 4 KiB decoding row.
 - The latch is a few bytes in the fixed row.
+- The drain charges each frame as the consumer does, one at a time, and
+  releases it before the next.
 
 The counting-allocator test adds:
 - deeply nested `turn.items` (depth 127 and 128, inside and around items),
@@ -859,6 +889,11 @@ The counting-allocator test adds:
   returning while that sender is held, and the frames before it classified;
 - each strict-policy close, with nothing written for a refused request;
 - `close_with_cause` before and after `close()`.
+
+The unit tests add a full 256-slot channel drained past Tokio's budget of
+128 (a boundary frame at the 256th place is still classified), the drain on
+every caller path and on the consumer's own output fault, and a boundary
+frame racing a caller's output fault on two threads.
 
 **What stays with the application.** The domain tool catalog, what its
 arguments mean, authorization and outcomes; OS sandboxing (Seatbelt);

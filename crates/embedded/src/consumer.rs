@@ -2,14 +2,17 @@
 //! first route that applies, and only it; with the turn rules.
 
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use serde_json::value::RawValue;
-use tokio::sync::mpsc;
 
-use super::budget::{FRAME_HAND, Ledger, NESTING, class, event_bytes};
-use super::types::{EmbeddedEvent, Fault, ItemRef, Method, OpenedThread, RemoteControl, Reported, ThreadId, TurnId};
-use super::wire::{self, CodexError, Frame, IDENTITY, LONG_TEXT};
-use super::{INITIALIZE, Output, Reply, Shared, State, THREAD_START, TURN_START, Unsent, calls};
+use super::activity::{self, Catalog, ItemActivity};
+use super::budget::{FRAME_HAND, Ledger, VALIDATION_NESTING, class, event_bytes};
+use super::cause::{self, PolicyViolation, TerminationCause, TransportEnd};
+use super::replies::{absent, respond};
+use super::types::{EmbeddedEvent, Fault, ItemRef, Method, RemoteControl, TurnId};
+use super::wire::{self, Frame, IDENTITY};
+use super::{Output, Shared, State, calls};
 
 /// An identity the engine holds, inline: the held thread and the turns.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,7 +22,7 @@ pub(super) struct Ident {
 }
 
 impl Ident {
-    fn new(id: &str) -> Ident {
+    pub(super) fn new(id: &str) -> Ident {
         let mut bytes = [0; IDENTITY];
         bytes[..id.len()].copy_from_slice(id.as_bytes());
         Ident { len: id.len() as u16, bytes }
@@ -55,7 +58,7 @@ impl Turns {
     }
 
     /// Its reply: the turn runs unless it ended, or the thread closed, first.
-    fn started(&mut self, id: Ident, thread_open: bool) -> Result<(), Fault> {
+    pub(super) fn started(&mut self, id: Ident, thread_open: bool) -> Result<(), Fault> {
         self.starting = false;
         let ended = std::mem::take(&mut self.first_new_ended);
         if self.first_new.take().is_some_and(|first| first != id) {
@@ -67,7 +70,7 @@ impl Turns {
         Ok(())
     }
 
-    fn refused(&mut self) {
+    pub(super) fn refused(&mut self) {
         self.starting = false;
         self.first_new = None;
         self.first_new_ended = false;
@@ -98,69 +101,66 @@ impl Turns {
     }
 }
 
-/// The consumer task: takes each frame and handles it before the next, never
-/// awaiting while it does.
-pub(super) async fn consume(shared: Arc<Shared>, mut input: Input) {
-    loop {
-        let Some(frame) = input.recv().await else {
-            let (mut out, mut st) = shared.lock();
-            shared.close_step(&mut out, &mut st, Some(Fault::InputEnded));
-            return;
-        };
-        if !shared.take_frame(frame) {
-            return;
-        }
+/// The consumer task: polls `from_codex`, which the state owns, under both
+/// locks, and handles each frame before it releases them; nothing is awaited
+/// while a lock is held, and no frame is held outside them. It keeps only its
+/// end signal.
+pub(super) async fn consume(shared: Arc<Shared>, end: End) {
+    std::future::poll_fn(|task| shared.poll_frames(task)).await;
+    drop(end);
+}
+
+/// The consumer's end: dropped, even by an abort before the task first runs,
+/// it signals that the consumer has ended.
+pub(super) struct End(Arc<Ledger>);
+
+impl End {
+    pub(super) fn new(ledger: Arc<Ledger>) -> End {
+        End(ledger)
     }
 }
 
-/// The consumer's input. Dropped, even by an abort before the task first
-/// runs, it frees the receiver and the frames left in it, then signals the
-/// consumer's end.
-pub(super) struct Input {
-    from_codex: Option<mpsc::Receiver<String>>,
-    ledger: Arc<Ledger>,
-}
-
-impl Input {
-    pub(super) fn new(from_codex: mpsc::Receiver<String>, ledger: Arc<Ledger>) -> Input {
-        Input { from_codex: Some(from_codex), ledger }
-    }
-
-    async fn recv(&mut self) -> Option<String> {
-        self.from_codex.as_mut()?.recv().await
-    }
-}
-
-impl Drop for Input {
+impl Drop for End {
     fn drop(&mut self) {
-        drop(self.from_codex.take());
-        self.ledger.consumer_ended();
+        self.0.consumer_ended();
     }
 }
 
 impl Shared {
-    /// Handles one frame under both locks; whether the engine is still open.
-    fn take_frame(&self, frame: String) -> bool {
-        let (mut out, mut st) = self.lock();
-        if st.closed {
-            return false;
+    /// Each frame ready, one at a time under both locks; `Ready` once closed.
+    fn poll_frames(&self, task: &mut Context<'_>) -> Poll<()> {
+        loop {
+            let (mut out, mut st) = self.lock();
+            if st.closed {
+                return Poll::Ready(());
+            }
+            let Some(from_codex) = st.from_codex.as_mut() else {
+                return Poll::Ready(());
+            };
+            let ended = match from_codex.poll_recv(task) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None) => Err(TransportEnd::InputEnded.into()),
+                Poll::Ready(Some(frame)) => self.handle(&mut out, &mut st, frame, false),
+            };
+            if let Err(cause) = ended {
+                self.close_step(&mut out, &mut st, cause);
+            }
         }
-        if let Err(fault) = self.handle(&mut out, &mut st, frame) {
-            self.close_step(&mut out, &mut st, Some(fault));
-        }
-        !st.closed
     }
 
     /// The frame is the engine's, at its capacity's class, until decoding
-    /// ends; it is freed before its charge is released.
-    fn handle(&self, out: &mut Output, st: &mut State, frame: String) -> Result<(), Fault> {
+    /// ends; it is freed before its charge is released. Both nesting stacks a
+    /// turn's scan holds at once are precharged for every frame, since its
+    /// route is known only once decoding begins. `classify_only` (the drain)
+    /// publishes, writes, dispatches and fills nothing.
+    pub(super) fn handle(&self, out: &mut Output, st: &mut State, frame: String, classify_only: bool) -> Result<(), TerminationCause> {
         let capacity = frame.capacity() as u64;
         if capacity > FRAME_HAND {
-            return Err(Fault::OverBudget);
+            return Err(Fault::OverBudget.into());
         }
         let hand = self.ledger.charge(class(capacity))?;
-        let nesting = self.ledger.charge(NESTING)?;
-        let routed = route(&mut Cx { out, st, ledger: &self.ledger }, &frame);
+        let nesting = self.ledger.charge(VALIDATION_NESTING)?;
+        let routed = route(&mut Cx { out, st, ledger: &self.ledger, classify_only }, &frame);
         drop(frame);
         drop(nesting);
         drop(hand);
@@ -172,172 +172,22 @@ pub(super) struct Cx<'a> {
     pub(super) out: &'a mut Output,
     pub(super) st: &'a mut State,
     pub(super) ledger: &'a Arc<Ledger>,
+    pub(super) classify_only: bool,
 }
 
-fn route(cx: &mut Cx, text: &str) -> Result<(), Fault> {
+impl Cx<'_> {
+    pub(super) fn catalog(&self) -> Catalog<'_> {
+        Catalog { namespace: &self.st.namespace, tools: &self.st.tool_names }
+    }
+}
+
+fn route(cx: &mut Cx, text: &str) -> Result<(), TerminationCause> {
     match wire::frame(text).ok_or(Fault::InvalidFrame)? {
         Frame::Response { id, reply } => respond(cx, id, reply),
         Frame::Request { id, method, params } => calls::request(cx, id, method, params),
         Frame::Notification { method, params } => notification(cx, method, params),
     }
 }
-
-// ---------- responses ----------
-
-fn respond(cx: &mut Cx, id: i64, reply: Result<&RawValue, CodexError>) -> Result<(), Fault> {
-    let slot = cx.st.slots.iter().position(|s| s.waits_for(id)).ok_or(Fault::InvalidFrame)?;
-    let (reply, charge) = match reply {
-        Err(error) => {
-            if slot == TURN_START {
-                cx.st.turns.refused();
-            }
-            let mut buf = [0; LONG_TEXT];
-            let message = wire::unescape(error.message, &mut buf).ok_or(Fault::InvalidFrame)?;
-            let charge = cx.ledger.charge(class(message.len() as u64))?;
-            (Reply::Codex { code: error.code, message: message.to_owned() }, Some(charge))
-        }
-        Ok(_) if slot == INITIALIZE => {
-            cx.st.initialized = true;
-            cx.out.send(cx.ledger, |w| _ = w.raw("{\"method\":\"initialized\"}")).map_err(unsent)?;
-            (Reply::Connected, None)
-        }
-        Ok(result) if slot == THREAD_START => {
-            let (opened, charge) = opened(cx, result)?;
-            (Reply::Opened(opened), Some(charge))
-        }
-        Ok(result) if slot == TURN_START => {
-            let (turn, charge) = started(cx, result)?;
-            (Reply::Started(turn), Some(charge))
-        }
-        Ok(_) => (Reply::Interrupted, None),
-    };
-    cx.st.slots[slot].fill(reply, charge);
-    Ok(())
-}
-
-pub(super) fn unsent(unsent: Unsent) -> Fault {
-    match unsent {
-        Unsent::Fault(fault) => fault,
-        Unsent::TooLong => Fault::OverBudget,
-    }
-}
-
-/// A fact as reported, still borrowed.
-enum Fact<'a> {
-    Absent,
-    Value(&'a str),
-    Other,
-}
-
-impl Fact<'_> {
-    fn bytes(&self) -> u64 {
-        match self {
-            Fact::Value(text) => class(text.len() as u64),
-            _ => 0,
-        }
-    }
-
-    fn owned(&self) -> Reported<String> {
-        match self {
-            Fact::Absent => Reported::Absent,
-            Fact::Value(text) => Reported::Value((*text).to_owned()),
-            Fact::Other => Reported::Other,
-        }
-    }
-}
-
-/// A value neither missing nor `null`.
-fn present(raw: Option<&RawValue>) -> Option<&RawValue> {
-    raw.filter(|raw| !wire::is_null(raw))
-}
-
-fn absent(raw: Option<&RawValue>) -> bool {
-    present(raw).is_none()
-}
-
-/// The policies Codex reports (0.171.0): any other, or one with an escape, is `Other`.
-const APPROVALS: [&str; 3] = ["untrusted", "on-request", "never"];
-const SANDBOXES: [&str; 4] = ["readOnly", "workspaceWrite", "dangerFullAccess", "externalSandbox"];
-
-/// One of Codex's `known` constants, taken only without escapes.
-fn constant_fact<'a>(raw: Option<&'a RawValue>, known: &[&str]) -> Fact<'a> {
-    match present(raw) {
-        Some(raw) => wire::constant(raw).filter(|c| known.contains(c)).map_or(Fact::Other, Fact::Value),
-        None => Fact::Absent,
-    }
-}
-
-/// A text fact, unescaped into `buf`.
-fn text_fact<'b>(raw: Option<&RawValue>, buf: &'b mut [u8]) -> Fact<'b> {
-    match present(raw) {
-        Some(raw) => wire::unescape(raw, buf).map_or(Fact::Other, Fact::Value),
-        None => Fact::Absent,
-    }
-}
-
-fn reported<T>(raw: Option<&RawValue>, read: impl FnOnce(&RawValue) -> Option<T>) -> Reported<T> {
-    match present(raw) {
-        Some(raw) => read(raw).map_or(Reported::Other, Reported::Value),
-        None => Reported::Absent,
-    }
-}
-
-/// The `thread/start` reply: the thread is held, and its facts are kept.
-fn opened(cx: &mut Cx, result: &RawValue) -> Result<(OpenedThread, super::Charge), Fault> {
-    let [thread, approval, sandbox, model, provider, cwd] =
-        wire::pick(result.get(), ["thread", "approvalPolicy", "sandbox", "model", "modelProvider", "cwd"]).unwrap_or_default();
-    let [id, ephemeral, environments] = thread.and_then(|t| wire::pick(t.get(), ["id", "ephemeral", "environments"])).ok_or(Fault::InvalidFrame)?;
-    let mut id_buf = [0; IDENTITY];
-    let id = id.and_then(|id| wire::identity(id, &mut id_buf)).ok_or(Fault::InvalidFrame)?;
-    let (sandbox_type, network_access) = match present(sandbox).map(|s| wire::pick(s.get(), ["type", "networkAccess"])) {
-        None => (Fact::Absent, Reported::Absent),
-        Some(Some([kind, network])) => (constant_fact(kind, &SANDBOXES), reported(network, wire::boolean)),
-        Some(None) => (Fact::Other, Reported::Other),
-    };
-    let approval = constant_fact(approval, &APPROVALS);
-    let (mut model_buf, mut provider_buf, mut cwd_buf) = ([0; IDENTITY], [0; IDENTITY], [0; LONG_TEXT]);
-    let model = text_fact(model, &mut model_buf);
-    let provider = text_fact(provider, &mut provider_buf);
-    let cwd = text_fact(cwd, &mut cwd_buf);
-    let facts = [&approval, &sandbox_type, &model, &provider, &cwd];
-    let charge = cx.ledger.charge(class(id.len() as u64) + facts.iter().map(|f| f.bytes()).sum::<u64>())?;
-    let opened = OpenedThread {
-        thread: ThreadId(id.to_owned()),
-        approval_policy: approval.owned(),
-        sandbox_type: sandbox_type.owned(),
-        network_access,
-        ephemeral: reported(ephemeral, wire::boolean),
-        environments: reported(environments, |e| wire::elements(e.get(), &mut |_| {}).and_then(|n| u32::try_from(n).ok())),
-        model: model.owned(),
-        model_provider: provider.owned(),
-        cwd: cwd.owned(),
-    };
-    cx.st.thread = Some(Held { id: Ident::new(id), open: true });
-    Ok((opened, charge))
-}
-
-/// The `turn/start` reply: an identity `turn.id` and `status: "inProgress"`.
-fn started(cx: &mut Cx, result: &RawValue) -> Result<(TurnId, super::Charge), Fault> {
-    let turn = wire::pick(result.get(), ["turn"]).and_then(|[turn]| turn).ok_or(Fault::InvalidFrame)?;
-    let [id, status] = wire::pick(turn.get(), ["id", "status"]).ok_or(Fault::InvalidFrame)?;
-    let mut buf = [0; IDENTITY];
-    let id = id.and_then(|id| wire::identity(id, &mut buf)).ok_or(Fault::InvalidFrame)?;
-    if status.and_then(wire::constant) != Some("inProgress") {
-        return Err(Fault::InvalidFrame);
-    }
-    let open = cx.st.thread.as_ref().is_some_and(|t| t.open);
-    cx.st.turns.started(Ident::new(id), open)?;
-    // A newly admitted turn starts a new record.
-    if cx.st.turns.running.is_some_and(|running| running.as_str() == id)
-        && let Some(record) = cx.st.record.as_mut()
-    {
-        record.clear();
-    }
-    let charge = cx.ledger.charge(class(id.len() as u64))?;
-    Ok((TurnId(id.to_owned()), charge))
-}
-
-// ---------- requests ----------
 
 // ---------- notifications ----------
 
@@ -383,12 +233,13 @@ struct Note<'a> {
     method: Method,
     turn: Option<&'a str>,
     item: Option<(&'a str, Option<&'a str>)>,
+    activity: Option<ItemActivity>,
     status: Option<&'a str>,
 }
 
 const PARAMS: [&str; 9] = ["threadId", "thread", "conversationId", "turnId", "turn", "item", "itemId", "status", "willRetry"];
 
-fn notification(cx: &mut Cx, method: &RawValue, params: Option<&RawValue>) -> Result<(), Fault> {
+fn notification(cx: &mut Cx, method: &RawValue, params: Option<&RawValue>) -> Result<(), TerminationCause> {
     let mut name_buf = [0; IDENTITY];
     let name = wire::identity(method, &mut name_buf).ok_or(Fault::InvalidFrame)?;
     let json = params.map_or("{}", RawValue::get);
@@ -407,6 +258,7 @@ fn notification(cx: &mut Cx, method: &RawValue, params: Option<&RawValue>) -> Re
             on_held[at] = true;
             continue;
         }
+        cause::ending(cx.st, PolicyViolation::Unheld)?;
         return publish(cx, &[name, id, json], || EmbeddedEvent::Unheld { method: name.to_owned(), thread: id.to_owned(), json: json.to_owned() });
     }
     let constant = wire::constant(method);
@@ -420,6 +272,7 @@ fn notification(cx: &mut Cx, method: &RawValue, params: Option<&RawValue>) -> Re
             Some("errored") => RemoteControl::Errored,
             _ => RemoteControl::Other,
         };
+        cause::remote_control(cx.st, status)?;
         cx.st.remote = Some(status);
         return publish(cx, &[], || EmbeddedEvent::RemoteControl { status });
     }
@@ -428,7 +281,7 @@ fn notification(cx: &mut Cx, method: &RawValue, params: Option<&RawValue>) -> Re
         let turn_dot_id = fields[4].and_then(|t| wire::pick(t.get(), ["id"])).and_then(|[id]| id);
         for raw in [fields[3], turn_dot_id].into_iter().flatten() {
             if wire::identity(raw, &mut buf).is_some_and(|id| !cx.st.turns.admits(Ident::new(id))) {
-                return Err(Fault::WrongTurn);
+                return Err(Fault::WrongTurn.into());
             }
         }
     }
@@ -440,6 +293,7 @@ fn notification(cx: &mut Cx, method: &RawValue, params: Option<&RawValue>) -> Re
     };
     let Some(note) = note else {
         // 9. Anything else.
+        cause::ending(cx.st, PolicyViolation::Unmapped)?;
         let thread = on_held.contains(&true).then_some(held).flatten();
         let thread = thread.as_ref().map(Ident::as_str);
         return publish(cx, &[name, thread.unwrap_or_default(), json], || EmbeddedEvent::Unmapped {
@@ -448,12 +302,14 @@ fn notification(cx: &mut Cx, method: &RawValue, params: Option<&RawValue>) -> Re
             json: json.to_owned(),
         });
     };
+    cause::notification(cx.st, note.method, note.status, note.activity)?;
     let (item_id, item_type) = note.item.map_or((None, None), |(id, kind)| (Some(id), kind));
     let parts = [note.turn, item_id, item_type, note.status, Some(json)].map(Option::unwrap_or_default);
     publish(cx, &parts, || EmbeddedEvent::Notification {
         method: note.method,
         turn: note.turn.map(|t| TurnId(t.to_owned())),
         item: item_id.map(|id| ItemRef { id: id.to_owned(), item_type: item_type.map(str::to_owned) }),
+        activity: note.activity,
         status: note.status.map(str::to_owned),
         json: json.to_owned(),
     })
@@ -467,9 +323,9 @@ fn decode<'a>(
     on_held: [bool; 3],
     turn_buf: &'a mut [u8; IDENTITY],
     item_buf: &'a mut [u8; IDENTITY],
-) -> Result<Option<Note<'a>>, Fault> {
+) -> Result<Option<Note<'a>>, TerminationCause> {
     let [thread_id, _, _, turn_id, turn, item, item_id, status, will_retry] = *fields;
-    let turn_fields = turn.and_then(|t| wire::pick(t.get(), ["id", "status"]));
+    let turn_fields = turn.and_then(|t| wire::pick(t.get(), ["id", "status", "items"]));
     let thread_ok = match route {
         Route::RateLimits => true,
         Route::ThreadStarted => on_held[1],
@@ -477,7 +333,7 @@ fn decode<'a>(
         _ => on_held[0],
     };
     let turn_raw = match route {
-        Route::Turn(_) => turn_fields.and_then(|[id, _]| id),
+        Route::Turn(_) => turn_fields.and_then(|[id, ..]| id),
         Route::TokenUsage | Route::Item(_) | Route::Delta(_) | Route::Error => turn_id,
         _ => None,
     };
@@ -492,7 +348,7 @@ fn decode<'a>(
     if !thread_ok || (turn_raw.is_some() && turn_name.is_none()) {
         return Ok(None);
     }
-    let mut note = Note { method: Method::RateLimits, turn: turn_name, item: None, status: None };
+    let mut note = Note { method: Method::RateLimits, turn: turn_name, item: None, activity: None, status: None };
     note.method = match route {
         Route::RateLimits => Method::RateLimits,
         Route::ThreadStarted => Method::ThreadStarted,
@@ -506,21 +362,26 @@ fn decode<'a>(
             Method::ThreadStatus
         }
         Route::Turn(method) => {
-            let Some(status) = turn_fields.and_then(|[_, status]| status).and_then(wire::constant) else {
+            let Some([_, Some(status), items]) = turn_fields else {
+                return Ok(None);
+            };
+            let Some(status) = wire::constant(status) else {
                 return Ok(None);
             };
             if method == Method::TurnCompleted && status == "inProgress" {
-                return Err(Fault::InvalidFrame);
+                return Err(Fault::InvalidFrame.into());
             }
             note.status = Some(status);
+            note.activity = activity::turn(items, cx.catalog());
             method
         }
         Route::Item(method) => {
-            let [id, kind] = item.and_then(|i| wire::pick(i.get(), ["id", "type"])).unwrap_or_default();
+            let [id, kind, namespace, tool] = item.and_then(|i| wire::pick(i.get(), ["id", "type", "namespace", "tool"])).unwrap_or_default();
             let (Some(id), Some(kind)) = (id.and_then(|id| wire::identity(id, item_buf)), kind.and_then(wire::constant)) else {
                 return Ok(None);
             };
             note.item = Some((id, Some(kind)));
+            note.activity = Some(activity::item(kind, namespace, tool, cx.catalog()));
             method
         }
         Route::Delta(method) => {
@@ -573,10 +434,13 @@ fn decode<'a>(
 
 /// Publishes an event into the ring: its strings (`parts`) charged before
 /// `make` allocates them; a full ring faults.
-pub(super) fn publish(cx: &mut Cx, parts: &[&str], make: impl FnOnce() -> EmbeddedEvent) -> Result<(), Fault> {
+pub(super) fn publish(cx: &mut Cx, parts: &[&str], make: impl FnOnce() -> EmbeddedEvent) -> Result<(), TerminationCause> {
+    if cx.classify_only {
+        return Ok(());
+    }
     let ring = cx.st.ring.as_mut().ok_or(Fault::OverBudget)?;
     if ring.is_full() {
-        return Err(Fault::OverBudget);
+        return Err(Fault::OverBudget.into());
     }
     let charge = cx.ledger.charge_event(parts.iter().map(|p| class(p.len() as u64)).sum())?;
     let event = make();

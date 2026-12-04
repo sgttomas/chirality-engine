@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use serde::Serialize;
 use tokio::sync::mpsc;
 
+use super::activity::ItemActivity;
+use super::cause::TerminationCause;
 use super::wire::{self, Writer};
 
 /// What [`super::EmbeddedEngine::new`] takes; it refuses values outside the
@@ -17,6 +19,21 @@ pub struct EmbeddedConfig {
     /// The namespace's `tools` array as JSON, sent as is.
     pub tools: String,
     pub limits: EmbeddedLimits,
+    /// `Permissive` by default.
+    pub policy: EmbeddedPolicy,
+}
+
+/// What the engine itself closes on. `Permissive` publishes every event for
+/// the host's own rule; `StrictCatalogOnly` applies SWBPIPE's rule as each
+/// frame is classified, closing at once with a typed cause and publishing or
+/// writing nothing for the violating frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmbeddedPolicy {
+    #[default]
+    Permissive,
+    StrictCatalogOnly {
+        require_remote_control_disabled: bool,
+    },
 }
 
 /// The host's transport: one message per frame, no newline.
@@ -42,16 +59,25 @@ pub struct EmbeddedLimits {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EmbeddedError {
     /// Nothing was written, and nothing changed.
-    Invalid { reason: &'static str },
-    Codex { code: i64, message: String },
-    Closed { fault: Option<Fault> },
+    Invalid {
+        reason: &'static str,
+    },
+    Codex {
+        code: i64,
+        message: String,
+    },
+    Closed {
+        cause: TerminationCause,
+    },
 }
 
 impl std::fmt::Display for EmbeddedError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             EmbeddedError::Invalid { reason } => write!(f, "invalid: {reason}"),
-            EmbeddedError::Codex { code, message } => write!(f, "Codex refused ({code}): {message}"),
+            EmbeddedError::Codex { code, message } => {
+                write!(f, "Codex refused ({code}): {message}")
+            }
             EmbeddedError::Closed { .. } => f.write_str("the embedded engine is closed"),
         }
     }
@@ -59,7 +85,7 @@ impl std::fmt::Display for EmbeddedError {
 
 impl std::error::Error for EmbeddedError {}
 
-/// Why the engine closed itself: a fixed code, never supplier text.
+/// What Codex sent that broke the protocol: a fixed code, never supplier text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Fault {
@@ -68,9 +94,27 @@ pub enum Fault {
     TooManyRequests,
     WrongTurn,
     OverBudget,
-    InputEnded,
-    OutputClosed,
-    OutputFull,
+}
+
+/// Why a request was refused: the first check, in this order, that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RefusalReason {
+    /// A request that is not `item/tool/call`.
+    UnsupportedMethod,
+    /// Its `callId` is not an identity.
+    InvalidCallId,
+    /// No `namespace` or `tool`.
+    MissingToolIdentity,
+    /// Another namespace, or a tool not in it.
+    ForeignTool,
+    /// Not the running turn on the held, open thread.
+    WrongContext,
+    MissingArguments,
+    /// Over `argument_bytes`.
+    ArgumentTooLarge,
+    /// `pending_calls` already pending.
+    PendingLimit,
 }
 
 /// What the engine tells the host. A `Call` is one the host answers
@@ -79,14 +123,46 @@ pub enum Fault {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum EmbeddedEvent {
-    RemoteControl { status: RemoteControl },
-    Notification { method: Method, turn: Option<TurnId>, item: Option<ItemRef>, status: Option<String>, json: String },
-    Call { call: CallRef, tool: String, arguments: Box<str> },
-    Refused { method: String, thread: Option<String>, json: String },
-    Unheld { method: String, thread: String, json: String },
-    Unmapped { method: String, thread: Option<String>, json: String },
-    Closed { fault: Option<Fault> },
+    RemoteControl {
+        status: RemoteControl,
+    },
+    /// `activity` is the item's on `item/started` and `item/completed`, the
+    /// highest of `turn.items` on `turn/started` and `turn/completed`.
+    Notification {
+        method: Method,
+        turn: Option<TurnId>,
+        item: Option<ItemRef>,
+        activity: Option<ItemActivity>,
+        status: Option<String>,
+        json: String,
+    },
+    Call {
+        call: CallRef,
+        tool: String,
+        arguments: Box<str>,
+    },
+    Refused {
+        method: String,
+        thread: Option<String>,
+        reason: RefusalReason,
+        json: String,
+    },
+    Unheld {
+        method: String,
+        thread: String,
+        json: String,
+    },
+    Unmapped {
+        method: String,
+        thread: Option<String>,
+        json: String,
+    },
+    Closed {
+        cause: TerminationCause,
+    },
 }
+
+const _: () = assert!(std::mem::size_of::<EmbeddedEvent>() <= super::budget::RING_SLOT as usize);
 
 /// A call, as the host names it to answer it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

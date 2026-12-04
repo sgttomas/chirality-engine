@@ -11,6 +11,8 @@
 
 #[path = "memory/calls.rs"]
 mod calls;
+#[path = "memory/step3.rs"]
+mod step3;
 mod support;
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -176,15 +178,19 @@ const THREAD: &str = "thread-1";
 /// A session whose tools are large, so configuration kept past `open_thread`
 /// or close would show at `finished`.
 fn session(limits: EmbeddedLimits) -> Session {
+    session_as(limits, EmbeddedPolicy::Permissive)
+}
+
+fn session_as(limits: EmbeddedLimits, policy: EmbeddedPolicy) -> Session {
     let tools = host(|| {
         format!(r#"[{{"type":"function","name":"swbpipe_solve","description":"{}","inputSchema":{{"type":"object"}}}}]"#, "d".repeat(100_000))
             .into_boxed_str()
             .into_string()
     });
-    session_with(limits, tools)
+    session_with(limits, tools, policy)
 }
 
-fn session_with(limits: EmbeddedLimits, tools: String) -> Session {
+fn session_with(limits: EmbeddedLimits, tools: String, policy: EmbeddedPolicy) -> Session {
     let (transport, host_side) = host(support::transport);
     let config = host(|| EmbeddedConfig {
         transport,
@@ -193,6 +199,7 @@ fn session_with(limits: EmbeddedLimits, tools: String) -> Session {
         namespace_description: "SWBPIPE tools.".into(),
         tools,
         limits,
+        policy,
     });
     METER.adopt_config(&config);
     let (engine, events) = EmbeddedEngine::new(config).unwrap();
@@ -228,10 +235,10 @@ fn drain(events: &mut EmbeddedEvents) -> usize {
     n
 }
 
-async fn closed(events: &mut EmbeddedEvents) -> Option<Fault> {
+async fn closed(events: &mut EmbeddedEvents) -> TerminationCause {
     loop {
-        if let EmbeddedEvent::Closed { fault } = events.recv().await.unwrap() {
-            return fault;
+        if let EmbeddedEvent::Closed { cause } = events.recv().await.unwrap() {
+            return cause;
         }
     }
 }
@@ -247,7 +254,11 @@ async fn run_turn(engine: &EmbeddedEngine, host: &mut Host, turn: &'static str) 
 impl Session {
     /// Connected, remote control `Disabled`, the thread held.
     async fn open(limits: EmbeddedLimits) -> Session {
-        let mut s = session(limits);
+        Session::open_as(limits, EmbeddedPolicy::Permissive).await
+    }
+
+    async fn open_as(limits: EmbeddedLimits, policy: EmbeddedPolicy) -> Session {
+        let mut s = session_as(limits, policy);
         {
             let mut connect = pin!(s.engine.connect());
             assert!(poll_once(connect.as_mut()).await.is_pending());
@@ -314,6 +325,7 @@ async fn validation_peak() {
             namespace_description: String::new(),
             tools,
             limits: LIMITS,
+            policy: EmbeddedPolicy::Permissive,
         });
         let start = LIVE.with(Cell::get);
         PEAK.with(|p| p.set(start));
@@ -342,6 +354,7 @@ async fn the_engine_stays_within_its_maximum() {
         MEASURED.with(|m| m.set(measured));
         scenarios(LIMITS).await;
         calls::scenarios(LIMITS).await;
+        step3::scenarios(LIMITS).await;
     }
     MEASURED.with(|m| m.set(false));
 }
@@ -361,7 +374,7 @@ async fn scenarios(limits: EmbeddedLimits) {
 
     scenario("tools at depth 123", &limits, || async {
         let tools = host(|| deep_tools("b"));
-        let s = session_with(limits, tools);
+        let s = session_with(limits, tools, EmbeddedPolicy::Permissive);
         s.engine.close();
         s.finish().await;
     })
@@ -381,7 +394,7 @@ async fn scenarios(limits: EmbeddedLimits) {
         feed(&s.host, || format!("{{\"method\":\"x/deep\",\"params\":{}}}", nested(126))).await;
         assert!(matches!(s.events.try_recv(), Ok(EmbeddedEvent::Unmapped { .. })));
         feed(&s.host, || format!("{{\"method\":\"x/deep\",\"params\":{}}}", nested(127))).await;
-        assert_eq!(closed(&mut s.events).await, Some(Fault::InvalidFrame));
+        assert_eq!(closed(&mut s.events).await, TerminationCause::Protocol(Fault::InvalidFrame));
         s.finish().await;
     })
     .await;
@@ -409,7 +422,7 @@ async fn scenarios(limits: EmbeddedLimits) {
         let kinds: Vec<_> = host(|| std::iter::from_fn(|| s.events.try_recv().ok()).map(|e| support::name(&e)).collect());
         assert_eq!(kinds, ["ItemStarted agentMessage", "Unmapped", "Unmapped", "ThreadStatus idle", "Refused"]);
         feed(&s.host, || r#"{"m~u0065thod":"turn/started"}"#.replace('~', "\\")).await;
-        assert_eq!(closed(&mut s.events).await, Some(Fault::InvalidFrame));
+        assert_eq!(closed(&mut s.events).await, TerminationCause::Protocol(Fault::InvalidFrame));
         s.finish().await;
     })
     .await;
@@ -434,7 +447,7 @@ async fn scenarios(limits: EmbeddedLimits) {
             reply(&mut s.host, "{}").await;
         }
         s.engine.close();
-        assert_eq!(closed(&mut s.events).await, None);
+        assert_eq!(closed(&mut s.events).await, TerminationCause::HostClosed);
         s.finish().await;
     })
     .await;
@@ -457,7 +470,7 @@ async fn scenarios(limits: EmbeddedLimits) {
         for n in 0..=slots {
             note(&s.host, "account/rateLimits/updated", || json!({"n": n})).await;
         }
-        assert_eq!(closed(&mut s.events).await, Some(Fault::OverBudget));
+        assert_eq!(closed(&mut s.events).await, TerminationCause::Protocol(Fault::OverBudget));
         s.finish().await;
     })
     .await;
@@ -470,9 +483,9 @@ async fn scenarios(limits: EmbeddedLimits) {
             let mut stop = pin!(s.engine.interrupt());
             assert!(poll_once(stop.as_mut()).await.is_pending());
             s.engine.close();
-            assert_eq!(stop.await, Err(EmbeddedError::Closed { fault: None }));
+            assert_eq!(stop.await, Err(EmbeddedError::Closed { cause: TerminationCause::HostClosed }));
         }
-        assert_eq!(closed(&mut s.events).await, None);
+        assert_eq!(closed(&mut s.events).await, TerminationCause::HostClosed);
         s.finish().await;
     })
     .await;
@@ -482,7 +495,7 @@ async fn scenarios(limits: EmbeddedLimits) {
         run_turn(&s.engine, &mut s.host, "turn-1").await;
         let (closed_to_engine, _) = host(|| tokio::sync::mpsc::channel(1));
         drop(std::mem::replace(&mut s.host.to_engine, closed_to_engine));
-        assert_eq!(closed(&mut s.events).await, Some(Fault::InputEnded));
+        assert_eq!(closed(&mut s.events).await, TerminationCause::Transport(TransportEnd::InputEnded));
         s.finish().await;
     })
     .await;
@@ -491,7 +504,7 @@ async fn scenarios(limits: EmbeddedLimits) {
         let mut s = Session::open(limits).await;
         let (_, gone) = host(|| tokio::sync::mpsc::channel(1));
         drop(std::mem::replace(&mut s.host.from_engine, gone));
-        assert_eq!(s.engine.send_text("hi").await, Err(EmbeddedError::Closed { fault: Some(Fault::OutputClosed) }));
+        assert_eq!(s.engine.send_text("hi").await, Err(EmbeddedError::Closed { cause: TerminationCause::Transport(TransportEnd::OutputClosed) }));
         s.finish().await;
     })
     .await;

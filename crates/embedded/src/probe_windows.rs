@@ -1,0 +1,193 @@
+//! Windows: open with `FILE_SHARE_READ` only, launch the final path, and hand
+//! a lease to a suspended child inside a job that ends it if the parent dies
+//! before the child is resumed (`docs/embedding.md`, Step 3).
+
+use super::*;
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
+use windows_sys::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
+use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, FILE_SHARE_READ, GetFinalPathNameByHandleW, VOLUME_NAME_GUID};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject,
+};
+use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, GetCurrentProcess, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME, WaitForSingleObject};
+
+/// How long a child that failed its handoff is waited for once ended.
+const END_WAIT_MS: u32 = 5000;
+
+/// Shared for reading only: while the handle is held, no one can open the file
+/// to write, rename or delete it.
+pub fn open(path: &Path) -> Result<File, AnchorError> {
+    std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path).map_err(|_| match std::fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => AnchorError::NotRegularFile,
+        _ => AnchorError::Unreadable,
+    })
+}
+
+/// The final path in the volume GUID namespace, resolved once, so a drive
+/// letter mapped again later changes nothing.
+pub fn final_path(file: &File) -> Result<PathBuf, AnchorError> {
+    let handle = file.as_raw_handle() as HANDLE;
+    let mut buf = vec![0u16; 512];
+    loop {
+        let n = unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, FILE_NAME_NORMALIZED | VOLUME_NAME_GUID) } as usize;
+        if n == 0 {
+            return Err(AnchorError::Unsupported);
+        }
+        if n < buf.len() {
+            return Ok(PathBuf::from(OsString::from_wide(&buf[..n])));
+        }
+        buf.resize(n + 1, 0);
+    }
+}
+
+/// The final path, only when it names an `.exe`: Rust's process creation
+/// completes a name without one and runs a batch file through `cmd.exe`,
+/// either of which would run something other than the anchored file.
+pub fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
+    if !names_an_exe(&anchor.final_path) {
+        return Err(AnchorError::Unsupported);
+    }
+    Ok(anchor.final_path.clone())
+}
+
+/// Nothing is made inheritable. With a lease, the child is created
+/// suspended and placed in a job that ends every process in it when its last
+/// handle closes, so a parent that dies at any moment before the child runs
+/// (between the copy of the lease and the resume too) takes the child, and
+/// with it the lease, down with it. A copy of the lease handle is then placed
+/// in the child alone, its threads are resumed, and only then is the job's
+/// kill-on-close cleared before the job handle is closed: the running child
+/// keeps its lease until it exits. A child that cannot be placed in the job,
+/// given its lease or resumed, or whose job cannot be cleared, is ended and
+/// waited for, having run nothing (`Spawn`).
+pub fn spawn(mut command: Command, lease: Option<&File>) -> Result<Child, AnchorError> {
+    let Some(lease) = lease else {
+        return command.spawn().map_err(|e| AnchorError::Spawn(e.kind()));
+    };
+    let job = Job::new().map_err(AnchorError::Spawn)?;
+    command.creation_flags(CREATE_SUSPENDED);
+    let mut child = command.spawn().map_err(|e| AnchorError::Spawn(e.kind()))?;
+    let handed = job.assign(&child).and_then(|()| hand_over(&child, lease)).and_then(|()| resume(&child)).and_then(|()| job.release());
+    match handed {
+        Ok(()) => {
+            // Kill-on-close is cleared: closing the job leaves the child running.
+            drop(job);
+            Ok(child)
+        }
+        Err(kind) => {
+            if !end(&mut child, job) {
+                // Not seen to end: its handle's `kill_on_drop` ends it again as it drops.
+                drop(child);
+            }
+            Err(AnchorError::Spawn(kind))
+        }
+    }
+}
+
+/// Ends a child that failed its handoff: terminated, its job closed with
+/// kill-on-close still set (which ends it too, once assigned), and waited
+/// for, unless neither could end it. Whether it was seen to end.
+fn end(child: &mut Child, job: Job) -> bool {
+    let terminated = child.start_kill().is_ok();
+    let closed = job.close().is_ok();
+    (terminated || closed) && child.raw_handle().is_some_and(|process| unsafe { WaitForSingleObject(process as HANDLE, END_WAIT_MS) } == WAIT_OBJECT_0)
+}
+
+fn last_error() -> std::io::ErrorKind {
+    std::io::Error::last_os_error().kind()
+}
+
+/// An anonymous job whose processes end when its last handle closes, until
+/// [`Job::release`] clears that.
+struct Job(HANDLE);
+
+impl Job {
+    fn new() -> Result<Job, std::io::ErrorKind> {
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return Err(last_error());
+        }
+        let job = Job(handle);
+        job.limit(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
+        Ok(job)
+    }
+
+    fn limit(&self, flags: u32) -> Result<(), std::io::ErrorKind> {
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = flags;
+        let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+        let ok = unsafe { SetInformationJobObject(self.0, JobObjectExtendedLimitInformation, std::ptr::from_ref(&info).cast(), size) };
+        if ok == 0 { Err(last_error()) } else { Ok(()) }
+    }
+
+    fn assign(&self, child: &Child) -> Result<(), std::io::ErrorKind> {
+        let process = child.raw_handle().ok_or(std::io::ErrorKind::Other)? as HANDLE;
+        if unsafe { AssignProcessToJobObject(self.0, process) } == 0 { Err(last_error()) } else { Ok(()) }
+    }
+
+    /// Clears kill-on-close, so closing the job leaves the running child alone.
+    fn release(&self) -> Result<(), std::io::ErrorKind> {
+        self.limit(0)
+    }
+
+    fn close(self) -> Result<(), std::io::ErrorKind> {
+        let handle = self.0;
+        std::mem::forget(self);
+        if unsafe { CloseHandle(handle) } == 0 { Err(last_error()) } else { Ok(()) }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Duplicates the lease handle into the (suspended) child, not inheritable.
+fn hand_over(child: &Child, lease: &File) -> Result<(), std::io::ErrorKind> {
+    let process = child.raw_handle().ok_or(std::io::ErrorKind::Other)? as HANDLE;
+    let mut copy: HANDLE = std::ptr::null_mut();
+    let me = unsafe { GetCurrentProcess() };
+    let ok = unsafe { DuplicateHandle(me, lease.as_raw_handle() as HANDLE, process, &mut copy, 0, 0, DUPLICATE_SAME_ACCESS) };
+    if ok == 0 { Err(last_error()) } else { Ok(()) }
+}
+
+/// Resumes each thread of the child, found by its process id.
+fn resume(child: &Child) -> Result<(), std::io::ErrorKind> {
+    let pid = child.id().ok_or(std::io::ErrorKind::Other)?;
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(last_error());
+    }
+    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+    let (mut resumed, mut failed) = (0usize, None);
+    let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+    while more {
+        if entry.th32OwnerProcessID == pid {
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            if thread.is_null() {
+                failed = Some(last_error());
+            } else {
+                if unsafe { ResumeThread(thread) } == u32::MAX {
+                    failed = Some(last_error());
+                } else {
+                    resumed += 1;
+                }
+                unsafe { CloseHandle(thread) };
+            }
+        }
+        more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+    }
+    unsafe { CloseHandle(snapshot) };
+    match failed {
+        Some(kind) => Err(kind),
+        None if resumed == 0 => Err(std::io::ErrorKind::NotFound),
+        None => Ok(()),
+    }
+}

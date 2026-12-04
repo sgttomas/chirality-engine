@@ -276,6 +276,7 @@ async fn a_fresh_request_offers_what_was_recorded() {
         namespace_description: "SWBPIPE tools.".into(),
         tools: stand_ins(&offer),
         limits: tests::LIMITS,
+        policy: EmbeddedPolicy::StrictCatalogOnly { require_remote_control_disabled: true },
     };
     let (engine, mut events) = EmbeddedEngine::new(config).unwrap();
     let options = ThreadOptions {
