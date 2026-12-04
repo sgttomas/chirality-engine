@@ -123,3 +123,86 @@ async fn work_codex_reports_when_asked_abandons_the_restart() {
     assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.171.0"), true));
     engine.shutdown().await;
 }
+
+/// A confirmation Codex fails (here a `thread/read` error) is no
+/// confirmation: nothing is stopped, and admission is released.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_confirmation_stops_nothing_and_releases_admission() {
+    let (engine, _wires, mut wire, _connector) = promoted("restart-read-error").await;
+    let applying = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.apply_harness_update(Harness::Codex).await }
+    });
+    wire.answer("thread/loaded/list", json!({ "data": ["t"], "nextCursor": null })).await;
+    let read = wire.next().await;
+    assert_eq!(read["method"], "thread/read");
+    wire.send(json!({ "id": read["id"], "error": { "code": -32603, "message": "internal error" } }));
+    busy(applying.await.unwrap());
+    // Tried again on its own; this time the listing fails.
+    let list = wire.next().await;
+    assert_eq!(list["method"], "thread/loaded/list");
+    wire.send(json!({ "id": list["id"], "error": { "code": -32603, "message": "internal error" } }));
+    wire.quiet().await;
+    assert!(!wire.is_ended(), "nothing was stopped");
+    let inner = engine.inner();
+    assert!(inner.work.hold(&inner.store).is_some(), "admission is released");
+    let state = codex_state(&engine.snapshot()).clone();
+    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.171.0"), true));
+    engine.shutdown().await;
+}
+
+/// Shutdown while a confirmation waits for a notification to be handled
+/// (its account read unanswered): neither the apply nor shutdown waits for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_while_a_confirmation_waits_on_notifications_ends_promptly() {
+    let (engine, _wires, mut wire, connector) = promoted("restart-drain").await;
+    connector.hold("account/read");
+    wire.send(json!({ "method": "account/updated", "params": {} }));
+    assert_eq!(wire.next().await["method"], "account/read");
+    let applying = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.apply_harness_update(Harness::Codex).await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!applying.is_finished(), "the notification is not handled yet");
+    tokio::time::timeout(Duration::from_secs(10), engine.shutdown()).await.expect("shutdown ends");
+    let applied = tokio::time::timeout(Duration::from_secs(5), applying).await.expect("the apply ends").unwrap();
+    assert!(applied.is_err(), "{applied:?}");
+}
+
+/// The replacement Codex fails its handshake, so none runs; rolling back
+/// to the version before and connecting starts that version.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rollback_after_a_failed_replacement_starts_the_restored_codex() {
+    use crate::harness::install::tests::managed::sha;
+    use crate::harness::install::tests::{ActiveFile, Entry};
+    let (engine, mut wires, mut wire, connector, project) = start_engine("restart-rollback", None).await;
+    let managed = project.parent().unwrap().join("managed-harnesses");
+    let before = install(&managed, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
+    let after = install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+    let entry = |version: &str, exe: &std::path::Path| Entry { version: version.into(), executable: "bin/tool".into(), sha256: sha(exe) };
+    let file = ActiveFile { active: entry("0.173.0", &after), previous: Some(entry("0.171.0", &before)) };
+    std::fs::write(managed.join("codex/active.json"), serde_json::to_vec(&file).unwrap()).unwrap();
+    connector.hold("initialize");
+    let applying = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.apply_harness_update(Harness::Codex).await }
+    });
+    wire.answer("thread/loaded/list", json!({ "data": [], "nextCursor": null })).await;
+    let mut replacement = tokio::time::timeout(Duration::from_secs(10), wires.recv()).await.expect("a replacement is started").unwrap();
+    let initialize = replacement.next().await;
+    replacement.send(json!({ "id": initialize["id"], "error": { "code": -32603, "message": "broken" } }));
+    assert!(applying.await.unwrap().is_err());
+    assert!(engine.inner().session().is_err(), "no Codex runs");
+
+    engine.rollback_harness(Harness::Codex).await.unwrap();
+    let connecting = tokio::spawn({
+        let inner = engine.inner().clone();
+        async move { inner.connect().await }
+    });
+    let _restored = restarted(&mut wires, "0.171.0").await;
+    tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
+    running(&engine, "0.171.0").await;
+    assert!(engine.inner().session().is_ok());
+    engine.shutdown().await;
+}

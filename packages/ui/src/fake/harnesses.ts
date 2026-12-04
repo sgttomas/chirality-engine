@@ -105,9 +105,10 @@ export class FakeHarnessOps {
     const state = this.state(harness);
     const install = state.install;
     if (!state.managed) return invalid(`${harnessNames[harness]} is not managed by this application.`);
-    if (install.state !== "ready" || !install.rollbackVersion) return invalid(`${harnessNames[harness]} has no version to roll back to.`);
+    if ((install.state !== "ready" && install.state !== "incompatible") || !install.rollbackVersion) return invalid(`${harnessNames[harness]} has no version to roll back to.`);
     const version = install.rollbackVersion;
-    this.change(harness, { install: { ...install, version, path: `/harnesses/${harness}/${version}`, rollbackVersion: install.version, updateAvailable: offered[harness] === version ? null : offered[harness] }, operation: null });
+    const updateAvailable = offered[harness] === version ? null : offered[harness];
+    this.change(harness, { install: { state: "ready", version, path: `/harnesses/${harness}/${version}`, rollbackVersion: install.version, updateAvailable }, operation: null });
   }
 
   async apply(harness: Harness) {

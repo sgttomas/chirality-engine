@@ -89,7 +89,8 @@ async fn a_path_override_replaced_after_startup_is_checked_again_before_it_runs(
 async fn a_managed_codex_changed_after_startup_is_refused_at_launch() {
     use std::io::Write;
     let root = Root::new("tampered");
-    let exe = crate::harness::install::tests::managed::install(&root.0.join("managed-harnesses"), Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
+    let managed = root.0.join("managed-harnesses");
+    let exe = crate::harness::install::tests::managed::install(&managed, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
     let engine = Engine::new(root.config(harnesses(&root.0, None, None, None))).unwrap();
     engine.checked().await;
     assert!(matches!(install(&engine, Harness::Codex), InstallState::Ready { .. }));
@@ -98,7 +99,7 @@ async fn a_managed_codex_changed_after_startup_is_refused_at_launch() {
     assert!(matches!(&error, EngineError::CodexUnavailable { message } if message.contains("does not match")), "{error:?}");
     let InstallState::Failed { message } = install(&engine, Harness::Codex) else { panic!("not failed") };
     assert!(message.contains("does not match"), "{message}");
-    assert!(!exe.parent().unwrap().parent().unwrap().join("started").exists(), "nothing ran");
+    assert!(!crate::harness::install::tests::managed::started(&managed, Harness::Codex, "0.171.0").exists(), "nothing ran");
     engine.shutdown().await;
 }
 

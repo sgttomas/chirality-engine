@@ -15,6 +15,8 @@ function engineWith(harnesses: HarnessState[], options: { project?: boolean; acc
   const engine = fakeEngine({ bare: true });
   if (options.project) engine.seedProject(bridge);
   if (options.account) engine.seedAccount(options.account);
+  // The fake's own harnesses too, so what its update check publishes matches.
+  (engine as unknown as { snap: { harnesses: HarnessState[] } }).snap.harnesses = harnesses;
   const snapshot = engine.snapshot.bind(engine);
   engine.snapshot = async () => ({ ...(await snapshot()), harnesses });
   return engine;

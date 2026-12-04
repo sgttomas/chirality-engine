@@ -19,6 +19,8 @@ mod codex_restart;
 #[cfg(unix)]
 mod managed;
 #[cfg(unix)]
+mod managed_recovery;
+#[cfg(unix)]
 mod promotion;
 #[cfg(unix)]
 mod releases;

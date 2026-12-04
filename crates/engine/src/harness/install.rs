@@ -234,7 +234,7 @@ impl Installs {
         let digest = parse_sha256(&file.active.sha256).ok_or_else(|| damaged("cannot be read"))?;
         let anchor = Anchor::open(&executable, Some(&digest)).map_err(|e| damaged(&format!("cannot be used: {e}")))?;
         if harness == Harness::Codex {
-            folder::verify_files(&version_dir, &file.active, &digest, &executable).map_err(|e| damaged(&format!("cannot be used: {e}")))?;
+            folder::verify_files(&version_dir, &file.active, &digest).map_err(|e| damaged(&format!("cannot be used: {e}")))?;
         }
         Ok(Resolved { launch: Launchable { anchor, path: executable, lease: Some(lease) }, rollback: file.previous.map(|p| p.version) })
     }
@@ -337,17 +337,21 @@ impl Installs {
     }
 
     /// Removes versions other than the active and previous ones that no
-    /// process leases, and abandoned staging folders; best effort.
+    /// process leases, and abandoned staging folders; best effort. With no
+    /// `active.json`, every version no process leases is what a crashed first
+    /// install left; with one that cannot be read, only staging is cleaned.
     pub async fn prune(self: &Arc<Self>, harness: Harness) {
         let (Some(folder), stop) = (self.folder(harness).filter(|_| self.managed(harness)), self.stop_signal()) else { return };
         let _ = tokio::task::spawn_blocking(move || {
             let Ok(_lock) = folder::lock(&folder, false, &stop) else { return };
-            let Ok(Some(file)) = folder::read_active(&folder) else {
-                folder::clean_staging(&folder, None);
-                return;
-            };
-            let previous = file.previous.as_ref().map(|p| p.version.as_str());
-            folder::prune(&folder, &[file.active.version.as_str(), previous.unwrap_or_default()]);
+            match folder::read_active(&folder) {
+                Ok(Some(file)) => {
+                    let previous = file.previous.as_ref().map(|p| p.version.as_str());
+                    folder::prune(&folder, &[file.active.version.as_str(), previous.unwrap_or_default()]);
+                }
+                Ok(None) => folder::prune(&folder, &[]),
+                Err(()) => folder::clean_staging(&folder, None),
+            }
         })
         .await;
     }

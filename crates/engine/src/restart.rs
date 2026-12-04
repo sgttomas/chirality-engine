@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::*;
-use crate::harness::install::installed_version;
+use crate::harness::install::{installed_version, stopped, unusable};
 use crate::session::{Inner, Session};
 
 /// What an explicit apply says while Codex works.
@@ -19,6 +19,8 @@ const BUSY: &str = "Codex is working. The update is applied once it finishes.";
 const REAP: Duration = Duration::from_secs(5);
 /// How often a pending restart looks again even when no change was heard.
 const RECHECK: Duration = Duration::from_secs(5);
+/// How long Codex has to confirm that nothing runs; longer, and the restart is abandoned.
+const CONFIRM: Duration = Duration::from_secs(10);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,8 +29,12 @@ struct Loaded {
     next_cursor: Option<String>,
 }
 
-fn busy() -> EngineError {
-    EngineError::Invalid { message: BUSY.into() }
+/// Why a restart was not made.
+enum Refused {
+    /// Codex works, or could not confirm that it does not: tried again once the work changes.
+    Busy,
+    /// The active version is not one to move to: not tried again until it changes.
+    Abandoned(EngineError),
 }
 
 impl Inner {
@@ -50,11 +56,16 @@ impl Inner {
     /// now, or is `Invalid` while Codex works, stopping nothing (the restart
     /// then follows once the work ends).
     pub(crate) async fn apply_codex(self: &Arc<Self>) -> Result<()> {
-        let applied = self.restart_codex().await;
-        if applied.is_err() && self.store.harness(Harness::Codex).pending_restart {
-            self.restart_when_idle();
+        match self.restart_codex().await {
+            Ok(()) => Ok(()),
+            Err(Refused::Busy) => {
+                if self.store.harness(Harness::Codex).pending_restart {
+                    self.restart_when_idle();
+                }
+                Err(EngineError::Invalid { message: BUSY.into() })
+            }
+            Err(Refused::Abandoned(error)) => Err(error),
         }
-        applied
     }
 
     /// Restarts Codex once its work has ended, while a restart is pending.
@@ -64,20 +75,20 @@ impl Inner {
         }
         let inner = self.clone();
         tokio::spawn(async move {
-            let mut changed = inner.work.subscribe();
+            let (mut changed, stop) = (inner.work.subscribe(), inner.installs.stop_signal());
             loop {
                 if inner.is_shut_down() || !inner.store.harness(Harness::Codex).pending_restart {
                     break;
                 }
-                if inner.work.quiet(&inner.store) {
-                    match inner.restart_codex().await {
-                        Err(EngineError::Invalid { .. }) => {}
-                        _ => break,
-                    }
-                }
-                // Tried again on the next change of Codex's work, not on the attempt's own.
+                // Seen before the work is looked at, so a change from here on wakes the wait below.
                 changed.borrow_and_update();
-                let _ = tokio::time::timeout(RECHECK, changed.changed()).await;
+                if inner.work.quiet(&inner.store) && !matches!(inner.restart_codex().await, Err(Refused::Busy)) {
+                    break;
+                }
+                tokio::select! {
+                    () = stopped(stop.clone()) => break,
+                    _ = tokio::time::timeout(RECHECK, changed.changed()) => {}
+                }
             }
             inner.restart_due.store(false, Ordering::SeqCst);
             // A restart that became pending as this one ended is not missed.
@@ -87,29 +98,36 @@ impl Inner {
         });
     }
 
-    /// The restart's steps: re-read `active.json`; hold admission unless work
-    /// runs; confirm with Codex that none does; only then stop Codex and
-    /// start it on the active version. `Invalid` while work runs.
-    async fn restart_codex(self: &Arc<Self>) -> Result<()> {
+    /// The restart's steps: re-read `active.json`, which must name a usable
+    /// version to move to; hold admission unless work runs; confirm with
+    /// Codex that none does; only then stop Codex and start it on the active version.
+    async fn restart_codex(self: &Arc<Self>) -> std::result::Result<(), Refused> {
         let _one = self.restarting.lock().await;
-        if let Some(active) = self.installs.active_version(Harness::Codex).await
-            && installed_version(&self.store.harness(Harness::Codex).install) != Some(active.as_str())
-        {
+        let active = self.installs.active_version(Harness::Codex).await;
+        if active.as_deref() != installed_version(&self.store.harness(Harness::Codex).install) {
             self.installs.refresh(Harness::Codex).await;
         }
-        if !self.store.harness(Harness::Codex).pending_restart {
+        let state = self.store.harness(Harness::Codex);
+        if !state.pending_restart {
             return Ok(());
+        }
+        match (&active, &state.install) {
+            (Some(active), InstallState::Ready { version, .. }) if active == version => {}
+            (_, install) => {
+                let message = unusable(Harness::Codex, install).unwrap_or_else(|| "Codex's active version cannot be read.".into());
+                return Err(Refused::Abandoned(EngineError::Invalid { message }));
+            }
         }
         // Not running: its next start runs the active version.
         let Ok(session) = self.session() else { return Ok(()) };
-        let hold = self.work.hold(&self.store).ok_or_else(busy)?;
+        let hold = self.work.hold(&self.store).ok_or(Refused::Busy)?;
         let activity = self.work.activity();
         let confirmed = self.confirm_idle(&session).await;
         if !confirmed || self.work.activity() != activity || !self.work.quiet(&self.store) {
-            return Err(busy());
+            return Err(Refused::Busy);
         }
         if !self.retire(&session) {
-            return Err(EngineError::CodexUnavailable { message: "Codex stopped".into() });
+            return Err(Refused::Abandoned(EngineError::CodexUnavailable { message: "Codex stopped".into() }));
         }
         session.client.close();
         session.stopper.stop();
@@ -117,7 +135,14 @@ impl Inner {
         self.store.resolve(|p| p.generation == session.generation);
         self.tool_calls.close_session(session.generation);
         self.work.reset();
-        let incoming = self.open().await?;
+        let incoming = match self.open().await {
+            Ok(incoming) => incoming,
+            Err(error) => {
+                // No Codex runs now: the next connection starts one, on whatever is active then.
+                self.forget_connection();
+                return Err(Refused::Abandoned(error));
+            }
+        };
         tokio::spawn(self.clone().run(incoming));
         drop(hold);
         // Its threads are listed again, as after any restart.
@@ -128,32 +153,36 @@ impl Inner {
     }
 
     /// Every notification already received is handled, then each thread
-    /// Codex has loaded is read and must be idle or not loaded; then the
-    /// notifications that came meanwhile are handled too.
+    /// Codex has loaded is read and must say it is idle or not loaded; then
+    /// the notifications that came meanwhile are handled too. Anything else
+    /// (an error, no answer within [`CONFIRM`], shutdown) is not a confirmation.
     async fn confirm_idle(&self, session: &Session) -> bool {
-        session.client.drained().await;
-        if !self.work.quiet(&self.store) {
-            return false;
-        }
-        let mut threads = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let Ok(page) = session.call::<Loaded>("thread/loaded/list", json!({ "cursor": cursor })).await else { return false };
-            threads.extend(page.data);
-            match page.next_cursor {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        for thread in threads {
-            // A thread that cannot be read is no longer loaded.
-            if let Ok(read) = session.call_value("thread/read", json!({ "threadId": thread, "includeTurns": false })).await
-                && read.pointer("/thread/status/type").and_then(Value::as_str) == Some("active")
-            {
+        let confirm = async {
+            if !session.client.drained().await || !self.work.quiet(&self.store) {
                 return false;
             }
+            let mut threads = Vec::new();
+            let mut cursor: Option<String> = None;
+            loop {
+                let Ok(page) = session.call::<Loaded>("thread/loaded/list", json!({ "cursor": cursor })).await else { return false };
+                threads.extend(page.data);
+                match page.next_cursor {
+                    Some(next) => cursor = Some(next),
+                    None => break,
+                }
+            }
+            for thread in threads {
+                let Ok(read) = session.call_value("thread/read", json!({ "threadId": thread, "includeTurns": false })).await else { return false };
+                if !matches!(read.pointer("/thread/status/type").and_then(Value::as_str), Some("idle" | "notLoaded")) {
+                    return false;
+                }
+            }
+            session.client.drained().await
+        };
+        tokio::select! {
+            biased;
+            () = stopped(self.installs.stop_signal()) => false,
+            confirmed = tokio::time::timeout(CONFIRM, confirm) => confirmed.unwrap_or(false),
         }
-        session.client.drained().await;
-        true
     }
 }

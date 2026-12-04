@@ -16,6 +16,7 @@ pub mod mcp;
 mod hooks;
 mod mapping;
 mod marker;
+mod once;
 mod projects;
 mod protocol;
 mod restart;

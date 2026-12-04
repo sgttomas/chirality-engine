@@ -36,7 +36,7 @@ pub(super) fn settled(state: &HarnessState) -> bool {
     state.operation.is_none() && matches!(state.install, InstallState::Ready { .. })
 }
 
-fn failed(state: &HarnessState) -> Option<&str> {
+pub(super) fn failed(state: &HarnessState) -> Option<&str> {
     match &state.operation {
         Some(HarnessOperation::Failed { message }) => Some(message),
         _ => None,
@@ -47,7 +47,7 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-fn no_staging(folder: &Path) {
+pub(super) fn no_staging(folder: &Path) {
     assert!(names(folder).iter().all(|n| !n.starts_with(".staging-")), "{:?}", names(folder));
 }
 

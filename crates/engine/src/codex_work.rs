@@ -42,21 +42,27 @@ impl State {
         self.requests > 0 || !self.active.is_empty() || !self.turns.is_empty() || !self.items.is_empty() || !self.announced.is_empty()
     }
 
-    fn settle(&mut self, thread: &str) {
+    /// The thread has ended or is no longer loaded: nothing of it runs.
+    fn forget(&mut self, thread: &str) {
         self.active.remove(thread);
         self.turns.retain(|(t, _)| t != thread);
+        self.items.retain(|(t, _)| t != thread);
+        self.announced.remove(thread);
     }
 }
 
 pub(crate) struct CodexWork {
     state: Mutex<State>,
-    /// Bumped on every change, for whoever waits for work to end or admission to open.
+    /// Bumped on every change of the work itself, for whoever waits for it to end.
     changed: watch::Sender<u64>,
+    /// Bumped when admission opens, for the requests waiting on it. A restart's
+    /// own hold is not a change of the work, so it never wakes the restart again.
+    admitted: watch::Sender<u64>,
 }
 
 impl Default for CodexWork {
     fn default() -> Self {
-        CodexWork { state: Mutex::default(), changed: watch::channel(0).0 }
+        CodexWork { state: Mutex::default(), changed: watch::channel(0).0, admitted: watch::channel(0).0 }
     }
 }
 
@@ -76,7 +82,7 @@ pub(crate) struct Hold<'a>(&'a CodexWork);
 impl Drop for Hold<'_> {
     fn drop(&mut self) {
         self.0.state.lock().unwrap().held = false;
-        self.0.bump();
+        self.0.admitted.send_modify(|n| *n = n.wrapping_add(1));
     }
 }
 
@@ -92,7 +98,7 @@ impl CodexWork {
 
     /// Waits while a restart holds admission, then counts a request until the guard is dropped.
     pub async fn request(&self) -> Request<'_> {
-        let mut changed = self.subscribe();
+        let mut admitted = self.admitted.subscribe();
         loop {
             {
                 let mut state = self.state.lock().unwrap();
@@ -101,7 +107,7 @@ impl CodexWork {
                     break;
                 }
             }
-            if changed.changed().await.is_err() {
+            if admitted.changed().await.is_err() {
                 // The sender lives as long as `self`.
                 unreachable!("the work tracker outlives its requests");
             }
@@ -118,8 +124,6 @@ impl CodexWork {
             return None;
         }
         state.held = true;
-        drop(state);
-        self.bump();
         Some(Hold(self))
     }
 
@@ -161,11 +165,13 @@ impl CodexWork {
                 let Some(thread) = text("/threadId") else { return };
                 match text("/status/type").as_deref() {
                     Some("active") => started |= state.active.insert(thread),
-                    Some("idle") => state.settle(&thread),
-                    _ => {
-                        state.settle(&thread);
-                        state.announced.remove(&thread);
+                    // At the pin, idle mostly comes before the turn's own
+                    // `turn/completed`: the turn runs until that arrives.
+                    Some("idle") => {
+                        state.active.remove(&thread);
                     }
+                    // `notLoaded`, `systemError`: nothing of the thread runs any more.
+                    _ => state.forget(&thread),
                 }
             }
             "turn/started" => {
@@ -181,8 +187,7 @@ impl CodexWork {
             }
             "thread/closed" | "thread/archived" | "thread/deleted" => {
                 if let Some(thread) = text("/threadId") {
-                    state.settle(&thread);
-                    state.announced.remove(&thread);
+                    state.forget(&thread);
                 }
             }
             "item/started" | "item/completed" => {
@@ -196,8 +201,10 @@ impl CodexWork {
                 } else {
                     state.items.remove(&(thread, item));
                 }
-                // A subagent's start announces its thread before it has a status or a turn.
-                if kind.as_deref() == Some("subAgentActivity")
+                // A subagent's start announces its thread before it has a status or a turn;
+                // its completion does not, since the subagent may already have run its first turn.
+                if method == "item/started"
+                    && kind.as_deref() == Some("subAgentActivity")
                     && text("/item/kind").as_deref() == Some("started")
                     && let Some(child) = text("/item/agentThreadId")
                 {
@@ -253,6 +260,60 @@ mod tests {
         assert!(!work.quiet(&store));
         work.note("item/completed", &wait);
         assert!(work.quiet(&store));
+    }
+
+    /// At the pin `thread/status/changed` to idle mostly comes before the
+    /// turn's `turn/completed`: the turn still runs until its completion.
+    #[test]
+    fn a_turn_runs_until_its_completion_even_after_idle() {
+        let (work, store) = (CodexWork::default(), Store::new());
+        work.note("thread/status/changed", &json!({ "threadId": "p", "status": { "type": "active", "activeFlags": [] } }));
+        work.note("turn/started", &json!({ "threadId": "p", "turn": { "id": "t1" } }));
+        work.note("thread/status/changed", &json!({ "threadId": "p", "status": { "type": "idle" } }));
+        assert!(!work.quiet(&store), "turn/completed has not arrived");
+        work.note("turn/completed", &json!({ "threadId": "p", "turn": { "id": "t1" } }));
+        assert!(work.quiet(&store));
+        work.note("turn/started", &json!({ "threadId": "p", "turn": { "id": "t2" } }));
+        work.note("thread/status/changed", &json!({ "threadId": "p", "status": { "type": "notLoaded" } }));
+        assert!(work.quiet(&store), "an unloaded thread runs nothing");
+    }
+
+    /// A subagent that ran its first turn before its parent's spawn item
+    /// completed is not announced again by that completion.
+    #[test]
+    fn a_fast_subagent_is_not_announced_again_by_its_spawns_completion() {
+        let (work, store) = (CodexWork::default(), Store::new());
+        let spawn = json!({ "threadId": "p", "turnId": "t", "item": { "type": "subAgentActivity", "id": "call_spawn", "kind": "started", "agentThreadId": "c" } });
+        work.note("item/started", &spawn);
+        work.note("turn/started", &json!({ "threadId": "c", "turn": { "id": "c1" } }));
+        work.note("turn/completed", &json!({ "threadId": "c", "turn": { "id": "c1" } }));
+        work.note("item/completed", &spawn);
+        assert!(work.quiet(&store), "the subagent's first turn is over");
+    }
+
+    /// A closed thread's open items, turns and announcement end with it.
+    #[test]
+    fn a_closed_thread_leaves_no_work_behind() {
+        let (work, store) = (CodexWork::default(), Store::new());
+        let wait = json!({ "threadId": "p", "turnId": "t", "item": { "type": "collabAgentToolCall", "id": "call_wait" } });
+        work.note("item/started", &wait);
+        work.note("turn/started", &json!({ "threadId": "p", "turn": { "id": "t" } }));
+        work.note("thread/started", &json!({ "thread": { "id": "c", "source": { "subAgent": {} } } }));
+        assert!(!work.quiet(&store));
+        work.note("thread/closed", &json!({ "threadId": "p" }));
+        work.note("thread/archived", &json!({ "threadId": "c" }));
+        assert!(work.quiet(&store));
+    }
+
+    /// A hold and its release open admission without counting as a change of the work.
+    #[tokio::test]
+    async fn a_hold_is_not_a_change_of_the_work() {
+        let (work, store) = (CodexWork::default(), Store::new());
+        let changed = work.subscribe();
+        drop(work.hold(&store).expect("nothing runs"));
+        assert!(!changed.has_changed().unwrap());
+        drop(work.request().await);
+        assert!(changed.has_changed().unwrap());
     }
 
     #[tokio::test]

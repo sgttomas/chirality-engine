@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use crate::api::*;
 use crate::harness::install::Installs;
 use crate::hooks::EngineHooks;
+use crate::once::Once;
 use crate::protocol as p;
 use crate::rpc::{Incoming, RpcClient, RpcError, Tap};
 use crate::store::Store;
@@ -27,37 +28,6 @@ const MAX_DEATHS: usize = 3;
 const DEATH_WINDOW: Duration = Duration::from_secs(60);
 /// The engine's status, and what it says to every request, once it has shut down.
 const SHUT_DOWN: &str = "the engine has shut down";
-
-/// Work the engine does once, as its own task; every caller waits for the same result.
-pub(crate) struct Once<T>(Mutex<Option<tokio::sync::watch::Receiver<Option<T>>>>);
-
-impl<T> Default for Once<T> {
-    fn default() -> Self {
-        Once(Mutex::new(None))
-    }
-}
-
-impl<T: Clone + Send + Sync + 'static> Once<T> {
-    /// The result of `work`, begun by the first caller; `None` if its task ended without one.
-    pub async fn run<F: Future<Output = T> + Send + 'static>(&self, work: impl FnOnce() -> F) -> Option<T> {
-        let mut done = {
-            let mut slot = self.0.lock().unwrap();
-            match &*slot {
-                Some(done) => done.clone(),
-                None => {
-                    let (tx, done) = tokio::sync::watch::channel(None);
-                    let work = work();
-                    tokio::spawn(async move {
-                        let _ = tx.send(Some(work.await));
-                    });
-                    *slot = Some(done.clone());
-                    done
-                }
-            }
-        };
-        done.wait_for(Option::is_some).await.ok().and_then(|v| v.clone())
-    }
-}
 
 /// One connection to one Codex process.
 pub(crate) struct Session {
@@ -212,6 +182,11 @@ impl Inner {
                 s.install = known.clone().unwrap_or(InstallState::Checking);
             });
             if known.is_some() {
+                // No `active.json`, yet a folder: what a first install that crashed left is removed.
+                if known == Some(InstallState::NotInstalled) && managed && self.installs.folder(harness).is_some_and(|f| f.is_dir()) {
+                    let installs = self.installs.clone();
+                    self.probes.lock().unwrap().push(tokio::spawn(async move { installs.prune(harness).await }));
+                }
                 self.checked(harness);
                 continue;
             }
@@ -281,6 +256,12 @@ impl Inner {
             Ok(())
         });
         started.await.unwrap_or_else(|| Err(EngineError::CodexUnavailable { message: "the engine's start ended".into() }))
+    }
+
+    /// Codex is no longer running after a move to another version failed to
+    /// start the replacement: the next [`Inner::connect`] starts it again.
+    pub(crate) fn forget_connection(&self) {
+        self.connected.reset();
     }
 
     pub fn session(&self) -> Result<Arc<Session>> {
@@ -485,6 +466,9 @@ impl Inner {
         let mut deaths: Vec<Instant> = Vec::new();
         loop {
             let generation = self.generation.load(Ordering::SeqCst);
+            // This generation's client counts what is handled, even once it is no
+            // longer current; it hears when nothing more will be.
+            let client = self.current.lock().unwrap().as_ref().filter(|s| s.generation == generation).map(|s| s.client.clone());
             while let Some(message) = incoming.recv().await {
                 // A Codex stopped to move to another version, confirmed idle first: what it still sends is not acted on.
                 if self.retired.load(Ordering::SeqCst) == generation {
@@ -494,9 +478,12 @@ impl Inner {
                     Incoming::Notification { method, params } => self.on_notification(&method, params).await,
                     Incoming::Request { id, method, params } => self.on_request(generation, id, &method, params),
                 }
-                if let Some(session) = self.current.lock().unwrap().as_ref().filter(|s| s.generation == generation) {
-                    session.client.mark_handled();
+                if let Some(client) = &client {
+                    client.mark_handled();
                 }
+            }
+            if let Some(client) = &client {
+                client.stop_handling();
             }
             // Shut down, or stopped to move to another version: not a death.
             if self.shutting_down.load(Ordering::SeqCst) || self.retired.load(Ordering::SeqCst) == generation {

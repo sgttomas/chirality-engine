@@ -6,37 +6,84 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{oneshot, watch};
 
 use super::channel::{self, Release};
+use super::extract::Unpack;
 use super::folder;
 use super::http::Http;
 use super::install::{Installs, installed_version, minimum, older, parse_version, stopped};
 use super::promote::{self, Refused};
 use super::stage::{self, Staging};
 use crate::api::*;
-use crate::embedded::probe::Anchor;
+use crate::embedded::probe::{Anchor, AnchorError};
 
 fn invalid(message: impl Into<String>) -> EngineError {
     EngineError::Invalid { message: message.into() }
 }
 
-/// An install or update in flight: how to cancel it, and that it has ended.
+/// An install or update in flight: which one, how to cancel it, and that it has ended.
 struct Op {
+    id: u64,
     cancel: watch::Sender<bool>,
     done: watch::Receiver<bool>,
 }
 
 #[derive(Default)]
-pub(crate) struct Ops(Mutex<HashMap<Harness, Op>>);
+pub(crate) struct Ops {
+    ops: Mutex<HashMap<Harness, Op>>,
+    next: AtomicU64,
+}
+
+impl Ops {
+    fn busy(&self, harness: Harness) -> bool {
+        self.ops.lock().unwrap().contains_key(&harness)
+    }
+}
+
+/// An install's place in [`Ops`], given up once, and only by the install that
+/// took it: a later install of the same harness keeps its own.
+pub(crate) struct Registered {
+    installs: Arc<Installs>,
+    harness: Harness,
+    id: Option<u64>,
+}
+
+impl Registered {
+    /// Frees the harness for the next install.
+    fn end(&mut self) {
+        if let Some(id) = self.id.take() {
+            let mut ops = self.installs.ops.ops.lock().unwrap();
+            if ops.get(&self.harness).is_some_and(|op| op.id == id) {
+                ops.remove(&self.harness);
+            }
+        }
+    }
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
 
 /// How an install or update ended short of promotion.
 enum Stopped {
     /// Cancelled, or the engine shut down: nothing to report.
     Halted,
     Failed(String),
+}
+
+impl From<Unpack> for Stopped {
+    fn from(unpack: Unpack) -> Self {
+        match unpack {
+            Unpack::Halted => Stopped::Halted,
+            Unpack::Failed(message) => Stopped::Failed(message),
+        }
+    }
 }
 
 /// Completes once the operation is cancelled or the engine shuts down.
@@ -65,6 +112,26 @@ impl Installs {
         self.change(harness, |s| s.operation = operation);
     }
 
+    /// Takes the harness's place for an install: its registration, its cancel
+    /// signal, and the sender that says it has ended; `None` while one runs.
+    pub(crate) fn register(self: &Arc<Self>, harness: Harness) -> Option<(Registered, watch::Receiver<bool>, watch::Sender<bool>)> {
+        let (cancel, cancelled) = watch::channel(false);
+        let (done_tx, done) = watch::channel(false);
+        let mut ops = self.ops.ops.lock().unwrap();
+        if ops.contains_key(&harness) {
+            return None;
+        }
+        let id = self.ops.next.fetch_add(1, Ordering::SeqCst);
+        ops.insert(harness, Op { id, cancel, done });
+        Some((Registered { installs: self.clone(), harness, id: Some(id) }, cancelled, done_tx))
+    }
+
+    /// True once the install is cancelled or the engine shuts down; for blocking work to look at.
+    fn halt_check(&self, cancelled: &watch::Receiver<bool>) -> impl Fn() -> bool + Send + Clone + 'static {
+        let (cancelled, stop) = (cancelled.clone(), self.stop_signal());
+        move || *cancelled.borrow() || *stop.borrow()
+    }
+
     /// Tells whoever follows promotions that the harness's active version changed.
     fn promoted(&self, harness: Harness) {
         if let Some(promoted) = &*self.promoted.lock().unwrap() {
@@ -87,31 +154,23 @@ impl Installs {
             (false, Some(_)) if matches!(self.store().harness(harness).install, InstallState::Ready { .. }) => return Err(invalid(format!("{name} is already installed."))),
             _ => {}
         }
-        let (cancel, cancelled) = watch::channel(false);
-        let (done_tx, done) = watch::channel(false);
-        {
-            let mut ops = self.ops.0.lock().unwrap();
-            if ops.contains_key(&harness) {
-                return Err(invalid(format!("{name} is already being installed.")));
-            }
-            ops.insert(harness, Op { cancel, done });
-        }
+        let Some((mut registered, cancelled, done_tx)) = self.register(harness) else {
+            return Err(invalid(format!("{name} is already being installed.")));
+        };
         let (accepted, accept) = oneshot::channel();
         let installs = self.clone();
         tokio::spawn(async move {
-            installs.run(harness, update.then_some(installed).flatten(), cancelled, accepted).await;
-            installs.ops.0.lock().unwrap().remove(&harness);
+            installs.run(harness, update.then_some(installed).flatten(), &mut registered, cancelled, accepted).await;
+            drop(registered);
             done_tx.send_replace(true);
         });
         accept.await.unwrap_or_else(|_| Err(invalid("The install could not be started.")))
     }
 
-    async fn run(self: &Arc<Self>, harness: Harness, updating: Option<String>, cancelled: watch::Receiver<bool>, accepted: oneshot::Sender<Result<()>>) {
+    async fn run(self: &Arc<Self>, harness: Harness, updating: Option<String>, registered: &mut Registered, cancelled: watch::Receiver<bool>, accepted: oneshot::Sender<Result<()>>) {
         let halt = || halted(cancelled.clone(), self.stop_signal());
         // The harness is free for the next install before its result is published.
-        let end = || {
-            self.ops.0.lock().unwrap().remove(&harness);
-        };
+        let mut end = || registered.end();
         let read = async {
             let http = Http::new()?;
             let channels = self.channels.lock().unwrap().clone();
@@ -174,9 +233,10 @@ impl Installs {
     async fn stage_and_promote(self: &Arc<Self>, harness: Harness, http: &Http, release: &Release, cancelled: &watch::Receiver<bool>, mut progress: Box<dyn FnMut(u64, Option<u64>) + Send>) -> std::result::Result<(), Stopped> {
         let folder = self.folder(harness).ok_or(Stopped::Halted)?;
         let halt = || halted(cancelled.clone(), self.stop_signal());
+        let is_halted = self.halt_check(cancelled);
         let staging = {
-            let folder = folder.clone();
-            blocking(move || Staging::create(&folder)).await?.map_err(Stopped::Failed)?
+            let (folder, is_halted) = (folder.clone(), is_halted.clone());
+            blocking(move || Staging::create(&folder, &is_halted)).await??
         };
         let download = staging.download();
         let downloaded = tokio::select! {
@@ -188,26 +248,27 @@ impl Installs {
             blocking(move || staging.discard()).await?;
             return Err(stopped);
         }
-        let release_copy = release.clone();
+        let (release_copy, preparing) = (release.clone(), is_halted.clone());
         let (staging, prepared) = blocking(move || {
-            let prepared = stage::prepare(harness, &staging, &release_copy);
+            let prepared = stage::prepare(harness, &staging, &release_copy, &preparing);
             (staging, prepared)
         })
         .await?;
         let probed = match prepared {
-            Ok(prepared) => self.probe_staged(harness, &staging.dir, release, &prepared, halt()).await.map(|()| prepared),
-            Err(message) => Err(Stopped::Failed(message)),
+            Ok(prepared) => self.probe_staged(harness, &staging.release(), release, &prepared, halt()).await.map(|()| prepared),
+            Err(unpack) => Err(unpack.into()),
         };
         let prepared = match probed {
-            Ok(prepared) if !*cancelled.borrow() && !*self.stop_signal().borrow() => prepared,
+            Ok(prepared) if !is_halted() => prepared,
             result => {
                 blocking(move || staging.discard()).await?;
-                return Err(result.err().unwrap_or(Stopped::Halted));
+                return Err(if is_halted() { Stopped::Halted } else { result.err().unwrap_or(Stopped::Halted) });
             }
         };
-        let stop = self.stop_signal();
-        let promoted = blocking(move || promote::promote(harness, &folder, staging, &prepared, &stop)).await?;
-        promoted.map_err(|message| if *self.stop_signal().borrow() { Stopped::Halted } else { Stopped::Failed(message) })
+        // Cancel is honoured up to the moment the promotion holds `.lock` and begins to change the folder.
+        let promoting = is_halted.clone();
+        let promoted = blocking(move || promote::promote(harness, &folder, staging, &prepared, &promoting)).await?;
+        promoted.map_err(|unpack| if is_halted() { Stopped::Halted } else { unpack.into() })
     }
 
     /// Opens the staged executable with its derived digest, and probes its
@@ -237,7 +298,7 @@ impl Installs {
     pub async fn cancel(&self, harness: Harness) -> Result<()> {
         self.require_managed(harness)?;
         let done = {
-            let ops = self.ops.0.lock().unwrap();
+            let ops = self.ops.ops.lock().unwrap();
             let Some(op) = ops.get(&harness) else { return Ok(()) };
             op.cancel.send_replace(true);
             op.done.clone()
@@ -249,7 +310,7 @@ impl Installs {
 
     /// Waits for every install or update in flight to end; the engine's stop ends them.
     pub async fn settle(&self) {
-        let waiting: Vec<_> = self.ops.0.lock().unwrap().values().map(|op| op.done.clone()).collect();
+        let waiting: Vec<_> = self.ops.ops.lock().unwrap().values().map(|op| op.done.clone()).collect();
         for mut done in waiting {
             let _ = done.wait_for(|done| *done).await;
         }
@@ -259,7 +320,7 @@ impl Installs {
     pub async fn rollback(self: &Arc<Self>, harness: Harness) -> Result<()> {
         let name = harness.name();
         let folder = self.require_managed(harness)?;
-        if self.ops.0.lock().unwrap().contains_key(&harness) {
+        if self.ops.busy(harness) {
             return Err(invalid(format!("{name} is being installed.")));
         }
         let stop = self.stop_signal();
@@ -272,7 +333,14 @@ impl Installs {
             Err(refused) => return Err(self.refuse_rollback(harness, &folder, *refused).await),
         };
         let output = rollback.anchor.version_with(&[OsStr::new("--version")], Some(&rollback.lease), stopped(stop)).await;
-        let version = output.ok().as_deref().and_then(parse_version);
+        let version = match output {
+            // Shut down while `previous` was probed: nothing is known against it, so it is kept as it is.
+            Err(AnchorError::VersionStopped) => {
+                drop(rollback);
+                return Err(invalid("The engine has shut down."));
+            }
+            output => output.ok().as_deref().and_then(parse_version),
+        };
         let wanted = rollback.previous.version.clone();
         if version.as_deref() != Some(wanted.as_str()) || minimum(harness).is_some_and(|m| older(&wanted, m)) {
             let refused = rollback.refused(format!("{name} {wanted} can no longer be used."));
@@ -319,7 +387,7 @@ impl Installs {
             async move {
                 self.checked(harness).await;
                 let before = installed_version(&self.store().harness(harness).install).map(str::to_string);
-                let install = if self.ops.0.lock().unwrap().contains_key(&harness) { self.store().harness(harness).install } else { self.refresh(harness).await };
+                let install = if self.ops.busy(harness) { self.store().harness(harness).install } else { self.refresh(harness).await };
                 let Some(installed) = installed_version(&install).map(str::to_string) else { return };
                 if before.as_deref() != Some(installed.as_str()) {
                     self.promoted(harness);
@@ -345,5 +413,28 @@ impl Installs {
     #[cfg(all(test, unix))]
     pub fn use_channels(&self, channels: channel::Channels) {
         *self.channels.lock().unwrap() = channels;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An install that has freed the harness, then ends, leaves alone the
+    /// registration of an install started right after it.
+    #[tokio::test]
+    async fn an_ended_install_never_removes_the_next_ones_registration() {
+        let dir = super::super::install::tests::Scratch::new();
+        let installs = Installs::alone(&HarnessesConfig { managed_dir: Some(dir.0.clone()), ..HarnessesConfig::default() });
+        let (mut first, _, _) = installs.register(Harness::ClaudeCode).unwrap();
+        assert!(installs.register(Harness::ClaudeCode).is_none(), "one at a time");
+        first.end();
+        let (second, _, _) = installs.register(Harness::ClaudeCode).expect("free once the first ended");
+        first.end();
+        drop(first);
+        assert!(installs.ops.busy(Harness::ClaudeCode), "the retry is still registered");
+        assert!(installs.register(Harness::ClaudeCode).is_none());
+        drop(second);
+        assert!(!installs.ops.busy(Harness::ClaudeCode));
     }
 }

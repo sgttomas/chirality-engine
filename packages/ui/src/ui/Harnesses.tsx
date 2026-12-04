@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { HarnessState } from "../engine/types";
 import { harnessNames, installText } from "../state/harness";
@@ -27,12 +27,16 @@ export function Harnesses() {
   );
 }
 
+/** A managed harness has a version installed, usable or too old. */
+const managedInstalled = (h: HarnessState) => h.managed && (h.install.state === "ready" || h.install.state === "incompatible");
+
 /** A harness needs the person: an update is available, or Codex runs another version than the one installed. */
 export function needsAttention(harnesses: HarnessState[]) {
   return harnesses.some((h) => (h.managed && "updateAvailable" in h.install && h.install.updateAvailable) || h.pendingRestart);
 }
 
-/** What can be done with one harness now. `installOnly`: Install and its progress, as first use offers. */
+/** What can be done with one harness now. `installOnly`: Install and its progress, as first use offers;
+ * a managed version too old to use is updated or installed again there as well. */
 export function HarnessActions({ state, installOnly = false }: { state: HarnessState; installOnly?: boolean }) {
   const store = useStoreHandle();
   const { harness, install, operation } = state;
@@ -52,15 +56,16 @@ export function HarnessActions({ state, installOnly = false }: { state: HarnessS
     );
   }
   const installed = install.state === "ready" || install.state === "incompatible" ? install : null;
+  const tooOld = install.state === "incompatible";
   const buttons = [];
-  if (state.managed && !installed && install.state !== "checking") {
+  if (state.managed && (!installed || (tooOld && !installed.updateAvailable)) && install.state !== "checking") {
     buttons.push(
       <button key="install" className="primary" aria-label={`Install ${name}`} onClick={act(() => engine.installHarness(harness))}>
         Install
       </button>,
     );
   }
-  if (!installOnly && state.managed && installed?.updateAvailable) {
+  if ((!installOnly || tooOld) && state.managed && installed?.updateAvailable) {
     buttons.push(
       <button key="update" aria-label={`Update ${name}`} onClick={act(() => engine.updateHarness(harness))}>
         Update to {installed.updateAvailable}
@@ -99,16 +104,25 @@ function progress(bytes: number, total: number | null) {
 
 /** The navigator's quiet way to the harnesses: marked when one needs the person. */
 export function HarnessesButton() {
+  const store = useStoreHandle();
   const attention = useStore((s) => needsAttention(s.model!.snapshot.harnesses));
+  const installed = useStore((s) => s.model!.snapshot.harnesses.some(managedInstalled));
   const [open, setOpen] = useState(false);
+  const checked = useRef(false);
+  useEffect(() => {
+    if (!installed || checked.current) return;
+    checked.current = true;
+    // Once as the workspace opens, so the mark shows an update. Turned off, or offline: nothing to show.
+    store.engine.checkHarnessUpdates().catch(() => {});
+  }, [installed, store]);
   return (
-    <div className="nav-harnesses">
+    <div className="nav-harnesses" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
       <button className="quiet nav-harnesses-button" aria-expanded={open} onClick={() => setOpen(!open)}>
         Harnesses
         {attention && <span className="mark mark--finished" aria-label="Update available" />}
       </button>
       {open && (
-        <div className="menu nav-harnesses-menu" role="dialog" aria-label="Manage harnesses" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+        <div className="menu nav-harnesses-menu" role="dialog" aria-label="Manage harnesses">
           <Harnesses />
         </div>
       )}

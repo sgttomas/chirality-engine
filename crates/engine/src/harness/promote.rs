@@ -7,6 +7,7 @@ use std::path::Path;
 
 use tokio::sync::watch;
 
+use super::extract::Unpack;
 use super::folder::{self, ActiveFile, Entry, Unlocked, relative};
 use super::stage::{Prepared, Staging};
 use crate::api::Harness;
@@ -20,15 +21,22 @@ fn unlocked(name: &str, e: Unlocked) -> String {
 }
 
 /// Moves the prepared release into `<version>/` and makes it active, keeping
-/// `previous` distinct from `active`; then prunes. The staging folder is
-/// gone afterwards, whatever happens.
-pub(crate) fn promote(harness: Harness, folder: &Path, mut staging: Staging, prepared: &Prepared, stop: &watch::Receiver<bool>) -> Result<(), String> {
+/// `previous` distinct from `active`; then prunes. `.lock` is waited for until
+/// `halted` (shutdown or Cancel), which is looked at once more under it: a
+/// halt before anything changes leaves everything as it was. The staging
+/// folder is gone afterwards, whatever happens.
+pub(crate) fn promote(harness: Harness, folder: &Path, staging: Staging, prepared: &Prepared, halted: &dyn Fn() -> bool) -> Result<(), Unpack> {
     let name = harness.name();
-    let _lock = match folder::lock(folder, true, stop) {
-        Ok(lock) => lock,
+    let lock = folder::lock_unless(folder, true, halted);
+    let _lock = match lock {
+        Ok(lock) if !halted() => lock,
+        Ok(_) | Err(Unlocked::Stopped) => {
+            staging.discard();
+            return Err(Unpack::Halted);
+        }
         Err(e) => {
             staging.discard();
-            return Err(unlocked(name, e));
+            return Err(Unpack::Failed(unlocked(name, e)));
         }
     };
     folder::clean_staging(folder, Some(&staging.dir));
@@ -42,23 +50,20 @@ pub(crate) fn promote(harness: Harness, folder: &Path, mut staging: Staging, pre
         Ok(_) if folder::remove_version(&target) => false,
         Ok(_) => {
             staging.discard();
-            return Err(format!("{name} {} is in use by another application.", entry.version));
+            return Err(Unpack::Failed(format!("{name} {} is in use by another application.", entry.version)));
         }
         Err(_) => {
             staging.discard();
-            return Err(format!("The {name} folder cannot be used."));
+            return Err(Unpack::Failed(format!("The {name} folder cannot be used.")));
         }
     };
-    if reused {
+    if !reused && std::fs::rename(staging.release(), &target).is_err() {
         staging.discard();
-    } else {
-        staging.release_owner();
-        if std::fs::rename(&staging.dir, &target).is_err() {
-            staging.discard();
-            return Err(format!("{name} {} could not be installed.", entry.version));
-        }
-        seal_root(&target);
+        return Err(Unpack::Failed(format!("{name} {} could not be installed.", entry.version)));
     }
+    staging.discard();
+    // Read-only whether moved now or by an application that crashed before sealing it.
+    seal_root(&target);
     let next = match current {
         // Already active: `previous` is kept, never replaced by `active`.
         Some(current) if current.active.version == entry.version => (!reused || current.active != *entry).then(|| ActiveFile { active: entry.clone(), previous: current.previous }),
@@ -67,7 +72,7 @@ pub(crate) fn promote(harness: Harness, folder: &Path, mut staging: Staging, pre
     };
     let kept = match next {
         Some(next) => {
-            folder::write_active(folder, &next).map_err(|_| format!("{name} {} could not be made active.", entry.version))?;
+            folder::write_active(folder, &next).map_err(|_| Unpack::Failed(format!("{name} {} could not be made active.", entry.version)))?;
             next
         }
         None => ActiveFile { active: entry.clone(), previous: folder::read_active(folder).ok().flatten().and_then(|f| f.previous) },
@@ -101,7 +106,7 @@ fn same_release(harness: Harness, target: &Path, prepared: &Prepared) -> bool {
     }
     let (Ok(mut theirs), Some(ours)) = (folder::read_verified(target), &prepared.verified) else { return false };
     theirs.files.sort();
-    theirs == *ours && folder::verify_files(target, &prepared.entry, &prepared.digest, &executable).is_ok()
+    theirs == *ours && folder::verify_files(target, &prepared.entry, &prepared.digest).is_ok()
 }
 
 /// `previous`, checked and leased under `.lock`, ready for its probe.
@@ -138,7 +143,7 @@ pub(crate) fn check_previous(harness: Harness, folder: &Path, stop: &watch::Rece
         let digest = parse_sha256(&previous.sha256)?;
         let anchor = Anchor::open(&executable, Some(&digest)).ok()?;
         if harness == Harness::Codex {
-            folder::verify_files(&dir, &previous, &digest, &executable).ok()?;
+            folder::verify_files(&dir, &previous, &digest).ok()?;
         }
         Some((anchor, folder::lease(&dir)?))
     })();

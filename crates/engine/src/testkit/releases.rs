@@ -123,9 +123,34 @@ impl Server {
     }
 }
 
-/// A synthetic executable: a shell script that prints `version` for `--version`, and otherwise runs `rest`.
+/// A synthetic executable, compiled natively so every Unix's anchor launches
+/// it (Linux refuses a `#!` script): it prints `version` for `--version` and
+/// otherwise exits. `rest` is carried in it as data, so different `rest`
+/// gives different bytes (a changed or padded executable). Compiled once
+/// per `version` and `rest`, with the C compiler Rust links with.
 pub fn tool(version: &str, rest: &str) -> Vec<u8> {
-    format!("#!/bin/sh\ntest \"$1\" = --version && {{ echo '{version}'; exit 0; }}\n{rest}\n").into_bytes()
+    static BUILT: std::sync::OnceLock<Mutex<HashMap<(String, String), Vec<u8>>>> = std::sync::OnceLock::new();
+    let built = BUILT.get_or_init(Mutex::default);
+    let key = (version.to_string(), rest.to_string());
+    if let Some(bytes) = built.lock().unwrap().get(&key) {
+        return bytes.clone();
+    }
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("chirality-tool-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let literal = |text: &str| text.bytes().map(|b| format!("\\x{b:02x}")).collect::<String>();
+    let source = format!(
+        "#include <stdio.h>\n#include <string.h>\nstatic const char rest[] = \"{}\";\nint main(int argc, char **argv) {{\n  const char *volatile keep = rest;\n  if (argc > 1 && strcmp(argv[1], \"--version\") == 0) {{ puts(\"{}\"); return 0; }}\n  return keep[0] == 1;\n}}\n",
+        literal(rest),
+        literal(version)
+    );
+    std::fs::write(dir.join("tool.c"), source).unwrap();
+    let compiled = std::process::Command::new("cc").arg("-o").arg(dir.join("tool")).arg(dir.join("tool.c")).status();
+    assert!(compiled.is_ok_and(|s| s.success()), "cc could not build the test executable");
+    let bytes = std::fs::read(dir.join("tool")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    built.lock().unwrap().insert(key, bytes.clone());
+    bytes
 }
 
 /// One archive entry.

@@ -58,9 +58,17 @@ pub(crate) struct RpcClient {
     pending: Arc<Mutex<HashMap<i64, Reply>>>,
     tap: Option<Tap>,
     ended: crate::transport::Ended,
-    /// How many frames Codex sent of its own accord have been queued, and handled.
+    /// How many frames Codex sent of its own accord have been queued; and how
+    /// many have been handled, with whether they no longer will be (closed).
     routed: Arc<std::sync::atomic::AtomicU64>,
-    handled: tokio::sync::watch::Sender<u64>,
+    handled: tokio::sync::watch::Sender<Handled>,
+}
+
+/// Frames handled, and whether the rest will never be.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Handled {
+    count: u64,
+    closed: bool,
 }
 
 impl RpcClient {
@@ -71,7 +79,7 @@ impl RpcClient {
         let Connection { outgoing, mut incoming, stopper, ended } = connection;
         let pending: Arc<Mutex<HashMap<i64, Reply>>> = Arc::default();
         let routed: Arc<std::sync::atomic::AtomicU64> = Arc::default();
-        let client = Arc::new(RpcClient { out: Mutex::new(Some(outgoing)), next_id: AtomicI64::new(1), pending: pending.clone(), tap: tap.clone(), ended: ended.clone(), routed: routed.clone(), handled: tokio::sync::watch::channel(0).0 });
+        let client = Arc::new(RpcClient { out: Mutex::new(Some(outgoing)), next_id: AtomicI64::new(1), pending: pending.clone(), tap: tap.clone(), ended: ended.clone(), routed: routed.clone(), handled: tokio::sync::watch::channel(Handled::default()).0 });
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             while let Some(line) = incoming.recv().await {
@@ -125,14 +133,25 @@ impl RpcClient {
 
     /// One frame Codex sent of its own accord has been handled.
     pub fn mark_handled(&self) {
-        self.handled.send_modify(|n| *n += 1);
+        self.handled.send_modify(|h| h.count += 1);
     }
 
-    /// Returns once every frame Codex sent of its own accord before now (and so
-    /// before the answer to any request already answered) has been handled.
-    pub async fn drained(&self) {
+    /// No more frames will be handled: whoever reads them has stopped (the
+    /// connection closed, or its reader ended). Every wait in [`RpcClient::drained`] ends.
+    pub fn stop_handling(&self) {
+        self.handled.send_modify(|h| h.closed = true);
+    }
+
+    /// `true` once every frame Codex sent of its own accord before now (and so
+    /// before the answer to any request already answered) has been handled;
+    /// `false` as soon as they no longer will be.
+    pub async fn drained(&self) -> bool {
         let queued = self.routed.load(Ordering::SeqCst);
-        let _ = self.handled.subscribe().wait_for(|handled| *handled >= queued).await;
+        let mut handled = self.handled.subscribe();
+        match handled.wait_for(|h| h.closed || h.count >= queued).await {
+            Ok(h) => !h.closed || h.count >= queued,
+            Err(_) => false,
+        }
     }
 
     /// Whether the connection's source has ended, even if lines it delivered before still wait.
@@ -140,9 +159,10 @@ impl RpcClient {
         self.ended.is_set()
     }
 
-    /// Closes Codex's input, which asks it to end.
+    /// Closes Codex's input, which asks it to end; nothing it sent is handled after this.
     pub fn close(&self) {
         self.out.lock().unwrap().take();
+        self.stop_handling();
     }
 
     fn send(&self, frame: Value) -> Result<(), RpcError> {
@@ -247,5 +267,37 @@ mod tests {
         out.recv().await.unwrap();
         drop(inbound);
         assert_eq!(second.await.unwrap(), Err(RpcError::Closed));
+    }
+
+    /// A wait for frames to be handled ends once they never will be: the
+    /// connection closed, or its reader stopped, with frames still queued.
+    #[tokio::test]
+    async fn drained_ends_when_frames_will_never_be_handled() {
+        let (client, _events, _out, inbound) = pair();
+        assert!(client.drained().await, "nothing queued");
+        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
+        while client.routed.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let waiting = tokio::spawn({
+            let client = client.clone();
+            async move { client.drained().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "a frame is queued and not handled");
+        client.close();
+        let drained = tokio::time::timeout(std::time::Duration::from_secs(2), waiting).await.expect("not left waiting").unwrap();
+        assert!(!drained);
+        assert!(!client.drained().await, "closed: never drained again");
+
+        let (client, _events, _out, inbound) = pair();
+        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
+        while client.routed.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        client.mark_handled();
+        assert!(client.drained().await);
+        client.stop_handling();
+        assert!(client.drained().await, "everything queued was handled before it stopped");
     }
 }

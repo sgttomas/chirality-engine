@@ -71,12 +71,22 @@ pub(crate) mod managed {
         hex(&sha2::Sha256::digest(std::fs::read(path).unwrap()))
     }
 
+    /// Where the executable [`install`] makes for `harness` `version` marks that it ran.
+    pub fn started(dir: &Path, harness: Harness, version: &str) -> PathBuf {
+        dir.join(".tools").join(folder_name(harness)).join(version).join("started")
+    }
+
     /// A managed version of `harness` in `<dir>/<harness>/<version>/`, active, with `previous` named;
-    /// Codex's with its `.verified.json`.
+    /// Codex's with its `.verified.json`. The version folder holds only the
+    /// executable, `.in-use` and that list: the script it runs, and its
+    /// [`started`] mark, are kept outside it.
     pub fn install(dir: &Path, harness: Harness, version: &str, prints: &str, previous: Option<&str>) -> PathBuf {
         let folder = dir.join(folder_name(harness));
         let exe = folder.join(version).join("bin/tool");
-        script(&exe, &format!("test \"$1\" = --version && {{ echo '{prints}'; exit 0; }}\ntouch '{}'", folder.join(version).join("started").display()));
+        let source = dir.join(".tools").join(folder_name(harness)).join(version).join("tool");
+        script(&source, &format!("test \"$1\" = --version && {{ echo '{prints}'; exit 0; }}\ntouch '{}'", started(dir, harness, version).display()));
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::copy(&source, &exe).unwrap();
         std::fs::write(folder.join(version).join(".in-use"), b"").unwrap();
         let entry = |v: &str| Entry { version: v.into(), executable: "bin/tool".into(), sha256: sha(&exe) };
         let file = ActiveFile { active: entry(version), previous: previous.map(entry) };
