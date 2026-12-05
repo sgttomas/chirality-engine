@@ -140,6 +140,25 @@ fn a_group_whose_leader_someone_else_reaped_is_not_signalled() {
     until_gone(pids[1]);
 }
 
+/// A supplier never handed to a supervisor, which other code has reaped, is
+/// let go of as it is: dropped while it is still taken for this process's
+/// own, it sends the group it left no signal, and waits on nothing.
+#[test]
+fn a_supplier_someone_else_reaped_is_dropped_without_a_signal() {
+    let (mut leader, pids) = leader("sleep 30 >/dev/null 2>&1 & echo $$ $!; read line");
+    drop(leader.child.stdin.take());
+    let mut status = 0;
+    // SAFETY: `status` is a valid place to write. This takes the reap the drop would have made.
+    assert_eq!(unsafe { libc::waitpid(pids[0], &mut status, 0) }, pids[0]);
+    assert!(leader.held, "nothing has told it that it is no longer its own");
+    at_once(move || drop(leader));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(exists(pids[1]), "the member it left was sent no signal");
+    // SAFETY: a signal to the one process this test started and still knows to be its own.
+    unsafe { libc::kill(pids[1], libc::SIGKILL) };
+    until_gone(pids[1]);
+}
+
 #[test]
 fn a_descriptor_is_kept_across_exec_only_once_asked() {
     let file = File::open("/bin/sh").unwrap();
