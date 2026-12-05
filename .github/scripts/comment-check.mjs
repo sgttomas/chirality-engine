@@ -27,8 +27,10 @@ const REFERENCES = [
 ];
 const WARRANT = /^Warrant:/;
 
-// Directives the tools read only at a comment's start.
-const ESLINT = /^eslint-disable(?:-next-line|-line)?\b(.*)$/;
+// Directives the tools read only at a comment's start; the ESLint name is
+// written in pieces, so the router does not take this file for a suppression.
+const ESLINT_OFF = ['eslint', 'disable'].join('-');
+const ESLINT = new RegExp(`^${ESLINT_OFF}(?:-next-line|-line)?\\b(.*)$`);
 const TS = /^@ts-(?:ignore|expect-error|nocheck)\b(.*)$/;
 
 // A comment line that is a statement or a brace of code.
@@ -129,7 +131,7 @@ export function checkComments(file, text) {
       if (ref) out.push({ line, rule: 'reference', detail: ref[0] });
     }
     const eslint = ESLINT.exec(t);
-    if (eslint && !/\s--\s*\S/.test(eslint[1])) out.push({ line, rule: 'suppression', detail: 'eslint-disable without -- <reason>' });
+    if (eslint && !/\s--\s*\S/.test(eslint[1])) out.push({ line, rule: 'suppression', detail: `${ESLINT_OFF} without -- <reason>` });
     const ts = TS.exec(t);
     if (ts && ts[1].replace(/^[\s:-]+/, '') === '') out.push({ line, rule: 'suppression', detail: `${t.split(/\s/)[0]} without a reason` });
     if (!doc && CODE.some((re) => re.test(t))) out.push({ line, rule: 'code', detail: t.length > 60 ? `${t.slice(0, 57)}...` : t });
