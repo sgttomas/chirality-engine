@@ -23,7 +23,7 @@ import { disarmAll, client } from './disarm-armed-prs.mjs';
 import { parseStructure } from './product-structure.mjs';
 import { activeLines, stepFields } from './gate-attack-wiring.mjs';
 
-const CRATES = ['chirality-engine-embedded', 'chirality-engine', 'chirality-engine-tauri'];
+const CRATES = ['chirality-engine-anchor', 'chirality-engine-embedded', 'chirality-engine', 'chirality-engine-tauri'];
 let repo;
 let baseSha;
 
@@ -77,12 +77,13 @@ describe('REQ-002 routes', () => {
 
   test('REQ-003 the Rust packages follow the Cargo build graph', () => {
     const ws = workspaceAt((f) => (fs.existsSync(path.join(REPO, f)) ? read(REPO, f) : null));
-    assert.deepEqual(ws.map((c) => [c.name, c.deps]), [[CRATES[0], []], [CRATES[1], [CRATES[0]]], [CRATES[2], [CRATES[1]]]]);
-    assert.deepEqual(rustPackagesFor(ws, ['crates/embedded/src/budget.rs']), CRATES);
-    assert.deepEqual(rustPackagesFor(ws, ['crates/engine/src/marker.rs']), CRATES.slice(1));
-    assert.deepEqual(rustPackagesFor(ws, ['crates/tauri/src/lib.rs']), CRATES.slice(2));
-    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/commands.ts']), CRATES.slice(2));
-    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/bindings/Event.ts']), CRATES.slice(1));
+    assert.deepEqual(ws.map((c) => [c.name, c.deps]), [[CRATES[0], []], [CRATES[1], [CRATES[0]]], [CRATES[2], [CRATES[0], CRATES[1]]], [CRATES[3], [CRATES[2]]]]);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/anchor/src/lib.rs']), CRATES);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/embedded/src/budget.rs']), CRATES.slice(1));
+    assert.deepEqual(rustPackagesFor(ws, ['crates/engine/src/marker.rs']), CRATES.slice(2));
+    assert.deepEqual(rustPackagesFor(ws, ['crates/tauri/src/lib.rs']), CRATES.slice(3));
+    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/commands.ts']), CRATES.slice(3));
+    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/bindings/Event.ts']), CRATES.slice(2));
     for (const f of ['Cargo.toml', 'Cargo.lock', '.github/workflows/checks.yml', 'packages/ui/package.json']) assert.deepEqual(rustPackagesFor(ws, [f]), CRATES, f);
   });
 
@@ -111,7 +112,7 @@ describe('REQ-002 routes', () => {
       assert.equal(r.route, 'engine');
       assert.equal(r.bindings, true);
     }
-    assert.deepEqual([embedded.rustPackages, engine.rustPackages, tauri.rustPackages], [CRATES, CRATES.slice(1), CRATES.slice(2)]);
+    assert.deepEqual([embedded.rustPackages, engine.rustPackages, tauri.rustPackages], [CRATES.slice(1), CRATES.slice(2), CRATES.slice(3)]);
     assert.deepEqual([embedded.bindings, engine.bindings, tauri.bindings], [true, true, false]);
     for (const r of [embedded, engine, tauri]) {
       assert.equal(r.thinPath, 'all');
@@ -363,7 +364,7 @@ describe('Round 1 defects', () => {
       'crates/engine/Cargo.toml': (t) => t.replace('chirality-engine-embedded = { path = "../embedded" }', 'chirality-engine-embedded = { workspace = true }'),
     });
     const r = classify({ root: repo, base: moved, head: change({ 'crates/embedded/src/budget.rs': '\n' }, moved) });
-    assert.deepEqual([r.rustPackages, r.bindings], [CRATES, true]);
+    assert.deepEqual([r.rustPackages, r.bindings], [CRATES.slice(1), true]);
     const tables = { 'Cargo.toml': '[workspace]\nmembers = ["crates/a/", "crates/b"]\n\n[workspace.dependencies.a] # shared\npath = "crates/a/"\n', 'crates/a/Cargo.toml': '[package]\nname = "a"\n', 'crates/b/Cargo.toml': '[package]\nname = "b"\n\n[dependencies]\na.workspace = true\n' };
     assert.deepEqual(workspaceAt((f) => tables[f] ?? null).map((c) => [c.name, c.deps]), [['a', []], ['b', ['a']]]);
   });
@@ -508,7 +509,7 @@ describe('REQ-008 the cached Rust build is reused', () => {
 
   test('the thin path builds with the packages the tests built', () => {
     assert.deepEqual(rustArgs([]), ['test', '--locked', '-p', 'chirality-engine-tauri', '--test', 'thin_path']);
-    assert.deepEqual(rustArgs(CRATES).filter((a) => a !== '-p').slice(2, 5), CRATES);
+    assert.deepEqual(rustArgs(CRATES).filter((a) => a !== '-p').slice(2, 6), CRATES);
   });
 });
 
