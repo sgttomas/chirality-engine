@@ -11,8 +11,8 @@
 // interface uses the root's installed packages/ui/node_modules. Each run
 // works in its own `<work>/run-*`, removed when it ends, and nothing else of
 // `<work>` but `lock` and `target`, which keeps the Rust build between cases
-// and runs. Each control first checks that `harness` in the copy's checks.yml
-// still runs its step. `--verdicts-only` prints no times, so two runs at one
+// and runs. Each control first checks that the copy's checks.yml still runs
+// its step in its job. `--verdicts-only` prints no times, so two runs at one
 // commit print the same bytes.
 
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -151,7 +151,7 @@ function runStep(copy, spec, env) {
 
 const tail = (text, n = 20) => text.trim().split('\n').slice(-n).join('\n');
 
-// Runs one control on its unattacked and attacked commits, when `harness`
+// Runs one control on its unattacked and attacked commits, when checks.yml
 // at the head still runs its step.
 function runControl({ copy, tmp, head, env, control, caseId, log }) {
   const workflow = fs.readFileSync(path.join(copy, '.github', 'workflows', 'checks.yml'), 'utf8');

@@ -21,6 +21,7 @@ import { rustArgs, rustVerdict } from './thin-path.mjs';
 import { META, restore, stamp } from './cache-mtimes.mjs';
 import { disarmAll, client } from './disarm-armed-prs.mjs';
 import { parseStructure } from './product-structure.mjs';
+import { activeLines, stepFields } from './gate-attack-wiring.mjs';
 
 const CRATES = ['chirality-engine-embedded', 'chirality-engine', 'chirality-engine-tauri'];
 let repo;
@@ -145,11 +146,11 @@ const scopes = () => fs.readdirSync(path.join(REPO, 'execution'), { withFileType
   .filter((f) => fs.existsSync(path.join(REPO, f)));
 
 describe('REQ-001 warrants', () => {
-  const copy = (edit) => {
+  const copy = (edit, job = 'harness') => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warrants-'));
     for (const f of ['.github/workflows/checks.yml', 'execution/PRODUCT_STRUCTURE.md', ...scopes()]) write(dir, f, read(REPO, f));
     if (edit) write(dir, '.github/workflows/checks.yml', edit(read(dir, '.github/workflows/checks.yml')));
-    const result = checkWarrants({ root: dir });
+    const result = checkWarrants({ root: dir, job });
     fs.rmSync(dir, { recursive: true, force: true });
     return result;
   };
@@ -158,6 +159,15 @@ describe('REQ-001 warrants', () => {
     const result = checkWarrants({ root: REPO });
     assert.deepEqual(result.problems, []);
     assert.ok(result.steps.length >= 15);
+  });
+
+  test('every step of mutation, which fails main, has a warrant that resolves', () => {
+    const result = checkWarrants({ root: REPO, job: 'mutation' });
+    assert.deepEqual(result.problems, []);
+    assert.deepEqual(result.steps.map((s) => s.name), ['actions/checkout@v4', 'Setup Node', 'Restore Cargo cache', 'Install cargo-mutants', 'Diff-scoped mutation']);
+    const bare = copy((t) => t.replace(/\n {6}# Warrant: [^\n]*\n( {6}- name: Diff-scoped mutation)/, '\n$1'), 'mutation');
+    assert.equal(bare.problems.length, 1, bare.problems.join('\n'));
+    assert.match(bare.problems[0], /"Diff-scoped mutation": no purpose warrant/);
   });
 
   test('a step without a warrant, or naming what does not exist, fails', () => {
@@ -481,6 +491,19 @@ describe('REQ-008 the cached Rust build is reused', () => {
     write(target, META, JSON.stringify({ ...meta, sha: 'f'.repeat(40) }));
     assert.match(restore({ root: repo, target, now }).reason, /is not a commit here/);
     fs.rmSync(target, { recursive: true, force: true });
+  });
+
+  test('defect: coverage measures no workspace binary the cache held, and the saved cache keeps the build', () => {
+    const steps = stepFields(read(REPO, '.github/workflows/checks.yml'));
+    const run = (name) => activeLines(steps.find((s) => s.fields.get('name') === name).fields.get('run'));
+    const tests = run('Rust tests');
+    const at = (re) => tests.findIndex((l) => re.test(l));
+    const clean = at(/^cargo llvm-cov clean --workspace$/);
+    assert.ok(clean !== -1, tests.join('\n'));
+    // After the instrumented target is chosen and before anything is built into it.
+    assert.ok(at(/^eval "\$\(cargo llvm-cov show-env /) !== -1 && at(/^eval "\$\(cargo llvm-cov show-env /) < clean);
+    assert.ok(clean < at(/^cargo test /));
+    assert.deepEqual(run('Stamp Cargo cache').filter((l) => l.startsWith('cargo llvm-cov clean')), ['cargo llvm-cov clean --profraw-only']);
   });
 
   test('the thin path builds with the packages the tests built', () => {
