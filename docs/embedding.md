@@ -22,9 +22,11 @@ over the host's transport.
 - `slots.rs`: the reply slots and a caller's wait;
 - `calls.rs`: the record, admission and answers;
 - `activity.rs`: item and turn activity (step 3);
-- `cause.rs`: the terminal cause, the strict policy and the drain (step 3);
-- `probe.rs`, with `probe_windows.rs`: the shared probe and launch anchor
-  (step 3).
+- `cause.rs`: the terminal cause, the strict policy and the drain (step 3).
+
+The shared probe, launch anchor and supervisor (step 3) are a crate of their
+own, `crates/anchor` (`chirality-engine-anchor`), which a host depends on
+directly.
 
 Each file stays under 600 lines. The engine shares none of the ordinary
 engine's structure (`Inner`, the store, `turns`, `calls`, the broadcast,
@@ -497,7 +499,7 @@ no credential and left nothing running.
 ## Step 3 — Shared containment & terminal-cause interface
 
 Designed with the owner (2026-12-03) for v0.4.0, and built: the probe and
-anchor (`chirality_engine::embedded::probe`), the typed classifications, the
+anchor (`chirality_engine_anchor`), the typed classifications, the
 opt-in policy, the terminal cause and the drain. A breaking change to the
 types of steps 1 and 2, with no deprecated forms kept. It moves into the
 engine what each contained host would otherwise rebuild, and adds no copy of
@@ -507,10 +509,15 @@ supplier text. The classification, policy and cause types below
 codes only. `Probe` and `Anchor` are not: they own a path, a string and an
 open file.
 
-**Shared probe and launch anchor.** A module of its own (`probe.rs`) in
-`crates/embedded`, which the ordinary engine already depends on, so contained
-hosts and the managed harnesses (`docs/harnesses.md`) use the same code.
-Nothing in it is specific to Codex.
+**Shared probe, launch anchor and supervisor.** A crate of its own,
+`crates/anchor` (`chirality-engine-anchor`), which the ordinary engine and
+`crates/embedded` depend on, so contained hosts and the managed harnesses
+(`docs/harnesses.md`) use the same code. Nothing in it is specific to a
+harness. Its modules: `probe.rs` (the anchor and the version probe), with
+`probe_unix.rs` and `probe_windows.rs` (anchoring on each platform);
+`supervisor.rs` (the supervised child and its supervisor), with
+`group_unix.rs` and `group_windows.rs` (process groups on each platform); and
+`double.rs` (the test double).
 
 ```rust
 pub struct Anchor { /* the open file, shared (`Arc<File>`); its (dev, ino, size, mode, mtime, ctime); its SHA-256; on Windows, its final path */ }
@@ -535,8 +542,22 @@ impl Anchor {
     pub async fn version(&self, args: &[&OsStr]) -> Result<String, AnchorError>;
     /// `version`, the child holding `lease` (as `SpawnSpec::lease`); stopped when `stop` completes.
     pub async fn version_with(&self, args: &[&OsStr], lease: Option<&File>, stop: impl Future<Output = ()>) -> Result<String, AnchorError>;
-    pub fn spawn(&self, spec: &SpawnSpec) -> Result<tokio::process::Child, AnchorError>;
+    pub fn spawn(&self, spec: &SpawnSpec) -> Result<SupervisedChild, AnchorError>;
 }
+/// Only `Anchor::spawn` makes one; it cannot be built, waited on, killed or reaped by a caller.
+pub struct SupervisedChild {
+    pub stdin: Option<tokio::process::ChildStdin>,
+    pub stdout: Option<tokio::process::ChildStdout>,
+    pub stderr: Option<tokio::process::ChildStderr>,
+    /* its supervisor's handle */
+}
+impl SupervisedChild { pub fn stop_handle(&self) -> Stop; }
+impl Stop { // Clone
+    pub fn stop(&self);                                 // ends the supplier's whole process group, now
+    pub fn exited(&self) -> impl Future<Output = Exit>; // once the group has been ended and the supplier reaped
+    pub fn exit(&self) -> Option<Exit>;
+}
+pub struct Exit { pub code: Option<i32> } // on Unix `None` when a signal ended it, a Stop's included
 /// `Anchor::open`, then `Anchor::version`.
 pub async fn probe(path: &Path, expected_sha256: Option<&[u8; 32]>, version_args: &[&OsStr]) -> Result<Probe, AnchorError>;
 pub enum AnchorError {
@@ -555,15 +576,17 @@ pub enum AnchorError {
   nothing.
 - **`version`** runs the file through `spawn` with the given arguments, no
   input, at most 4 KiB of output read (256 bytes kept), and a 10-second
-  limit, after which the child is killed and reaped (`VersionTimedOut`). A
+  limit, after which the child is stopped and reaped (`VersionTimedOut`). A
   non-zero exit or no output is `VersionFailed`. So the probe and the launch
   execute the same bytes by the same mechanism. `version_with` also gives
   the child a lease (a managed version's `.in-use`), and takes a `stop`:
-  when it completes first, the child is killed and reaped before the call
-  returns `VersionStopped`. A probe dropped while its child runs kills the
-  child and reaps it in the background.
-- **`spawn` is the only way to launch.** It never hands out a `Command`, so
-  nothing launched can outlive the file it checked. The `Anchor` holds the
+  when it completes first, the child is stopped and reaped before the call
+  returns `VersionStopped`. A probe dropped while its child runs leaves the
+  child to its supervisor, which stops and reaps it.
+- **`spawn` is the only way to launch**, the launcher seam. It never hands
+  out a `Command` or the process, only a `SupervisedChild`: the supplier's
+  pipes and a `Stop`. So nothing launched can outlive the file it checked,
+  and no caller waits on, kills or reaps it. The `Anchor` holds the
   open file from `open` until `spawn` (and each `version`) has created its
   child. Immediately before creating it, `spawn` checks the held file's
   identity again (`fstat` on Unix: `dev`, `ino`, size, mode, mtime and
@@ -603,14 +626,14 @@ pub enum AnchorError {
     any case); anything else is `Unsupported` before any process is
     created, since process creation would complete a name without one, or
     run a `.bat` or `.cmd` through `cmd.exe`. No handle is made
-    inheritable. With a lease, the child is created suspended
+    inheritable. Every child is created suspended
     (`CREATE_SUSPENDED`) and assigned (`AssignProcessToJobObject`) to an
     anonymous job (`CreateJobObjectW`) whose limit is
-    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Then a copy of the lease handle is
-    placed in it alone (`DuplicateHandle`, not inheritable), and only then
-    are its threads resumed (`ResumeThread`, repeated for each thread until
-    its previous suspend count is 0 or 1). Every thread is listed from one
-    snapshot, and the snapshot closed, then each is opened
+    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. With a lease, a copy of the lease
+    handle is then placed in it alone (`DuplicateHandle`, not inheritable).
+    Only then are its threads resumed (`ResumeThread`, repeated for each
+    thread until its previous suspend count is 0 or 1). Every thread is
+    listed from one snapshot, and the snapshot closed, then each is opened
     (`OpenThread` with `THREAD_SUSPEND_RESUME` and
     `THREAD_QUERY_LIMITED_INFORMATION`) and checked to belong to the child
     (`GetProcessIdOfThread` equals its process id), all before the first is
@@ -619,19 +642,18 @@ pub enum AnchorError {
     handle names that thread alone, and its id cannot be reused while it is
     held. A walk that ends on any error but
     `ERROR_NO_MORE_FILES`, no thread found, or a thread not opened or not
-    the child's fails with nothing resumed. It runs no instruction without
-    its lease, and a process another thread creates meanwhile takes none.
-    Once it is resumed, the limit is cleared (`LimitFlags = 0`) and the job
-    handle closed, so the running child keeps `.in-use` until it exits. If
-    the parent dies at any moment before that, between `DuplicateHandle` and
-    `ResumeThread` included, Windows closes the job handle and ends the
-    suspended child, which releases the lease; nothing is left suspended
-    holding it. (Before the assignment the child holds no lease.) A child
-    that cannot be assigned, given its lease, or have its threads listed,
-    opened and checked is ended before any of its code runs. Once its first
-    thread is resumed, a child that fails after (a later thread not resumed,
-    or its limit not cleared) may already have begun to run. Either way it is
-    terminated (`start_kill`, which calls `TerminateProcess`), its job closed
+    the child's fails with nothing resumed. It runs no instruction outside
+    its job or without its lease, and a process another thread creates
+    meanwhile takes neither. The job stays, held by the child's supervisor
+    with its limit set, for as long as the child is supervised: it is the
+    child's process group. If the parent dies at any moment, before the
+    child is resumed too, Windows closes the job handle and ends the child
+    and everything it started, which releases the lease; nothing is left
+    suspended or running holding it. A child that cannot be assigned, given
+    its lease, or have its threads listed, opened and checked is ended
+    before any of its code runs. Once its first thread is resumed, a child
+    that fails after (a later thread not resumed) may already have begun to
+    run. Either way it is terminated (`TerminateProcess`), its job closed
     with the limit still set, and waited for up to 5 seconds (`Spawn`). If
     that wait times out, its end has been requested both ways, but neither
     its exit nor the lease's release is confirmed when the call returns.
@@ -639,6 +661,42 @@ pub enum AnchorError {
   When the platform's guarantee cannot be established, the call returns an
   `AnchorError` and launches nothing; it never falls back to a weaker
   launch.
+- **One supervisor.** Each launched child has a supervisor, a thread of its
+  own that needs no async runtime, and nothing else waits on, kills or reaps
+  the child. It starts the child in a process group of its own (`setpgid` on
+  Unix; the job above on Windows), so what the child starts is in that group
+  too. When a `Stop` is asked for, when the child ends on its own, and when
+  the `SupervisedChild` and every `Stop` taken from it have been dropped, the
+  supervisor ends the whole group while the child is still unreaped, only
+  then reaps it, and tells its end only once it holds nothing more of it:
+  - **Unix:** it waits with `waitid(P_PID, …, WEXITED | WNOWAIT)`, which
+    leaves the ended child unreaped, so its pid, and with it the group's id,
+    cannot name anything else. It sends the group `SIGKILL` (`killpg`),
+    again for as long as a member is alive (a member a racing `fork` added
+    included), then reaps the child with `waitpid`. A `Stop` signals the
+    group under a lock the reap is made under, and every signal, a `Stop`'s
+    and the supervisor's own, is sent only once a `waitid` that does not
+    wait (`WNOHANG`) has said the child is still this process's own, running
+    or unreaped. So no signal reaches an id that is free again.
+  - **Windows:** it waits on the process handle and ends the job
+    (`TerminateJobObject`; where that is refused it closes the job, which
+    ends what is in it), then lets the process and the job handles go before
+    it tells the child's end.
+  - **What the operating system does not allow.** On Unix a process that
+    has left the group (a session or a process group of its own) is not
+    ended. A member still alive two seconds after it was killed is left to
+    the system. If other code in the process has already reaped the child
+    (a `waitpid` for any child, or `SIGCHLD` ignored), neither the child nor
+    its group is touched again, by the supervisor or by a `Stop`, and its
+    exit code is unknown. Only a reap by other code between that `waitid`
+    and the signal after it, two system calls apart, is not seen.
+- **The test double.** With the Cargo feature `test-double`,
+  `SupervisedChild::double()` gives a `SupervisedChild` with no process
+  behind it, under the same supervisor, and a `Double` holding the other
+  ends of its pipes, which can end it as if it had exited. The feature is
+  for tests: a release build (Cargo's release profile or one that inherits
+  from it, whatever its debug assertions), and any build without debug
+  assertions, does not compile with it on.
 - **The boundary.** On macOS and Linux an unprivileged process cannot stop
   another process from writing a file it may write. A process with write
   permission (the same user changing the mode first, or root), or one that

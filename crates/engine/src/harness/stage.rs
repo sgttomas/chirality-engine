@@ -13,7 +13,7 @@ use super::channel::{Package, Release};
 use super::extract::{Halting, RELEASE, Unpack, unpack};
 use super::folder::{self, Entry, Unlocked, Verified, VerifiedFile, remove, seal};
 use crate::api::Harness;
-use crate::embedded::probe::hex;
+use chirality_engine_anchor::hex;
 
 const UNPACKED: &str = "The download could not be unpacked.";
 /// A release whose file list is larger than every reader accepts.

@@ -156,6 +156,27 @@ async fn a_cancelled_install_leaves_nothing_behind() {
     engine.shutdown().await;
 }
 
+/// A cancel while the staged release's version is being probed stops that
+/// probe (its process is ended and reaped) and leaves nothing behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_while_the_staged_version_is_probed_ends_the_probe() {
+    use super::processes::{pid_in, running};
+    let (dir, server) = (Scratch::new("cancel-probe"), Server::start().await);
+    let marker = dir.managed().join("probing");
+    std::fs::create_dir_all(dir.managed()).unwrap();
+    server.claude("2.1.332", &super::releases::stalling_tool(&marker), None);
+    let engine = engine(&dir, &server).await;
+    engine.install_harness(Harness::ClaudeCode).await.unwrap();
+    let probe = pid_in(&marker).await;
+    assert!(running(&probe), "the staged executable is answering its version probe");
+    tokio::time::timeout(Duration::from_secs(5), engine.cancel_harness_install(Harness::ClaudeCode)).await.expect("the cancel does not wait for the probe").unwrap();
+    assert!(!running(&probe), "the probe was ended");
+    let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();
+    assert_eq!((state.operation, state.install), (None, InstallState::NotInstalled));
+    no_staging(&dir.managed().join("claude-code"));
+    engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_download_that_does_not_match_its_checksum_changes_nothing() {
     let (dir, server) = (Scratch::new("checksum"), Server::start().await);

@@ -57,6 +57,8 @@ async fn serve(mut stream: TcpStream, scratch: &Path) {
     let is_agent = body.get("tools").is_some();
     let part = if !is_agent {
         json!({"text":"Local workflow check"})
+    } else if last_request.contains("STUB[hello]") {
+        json!({"text":"Hello from the stub."})
     } else if last_request.contains("Measure application") {
         measure(&body, last_request, last_parts.and_then(|parts| parts.iter().find_map(|p| p.get("functionResponse"))))
     } else if last_request.contains("Pause for Stop") {

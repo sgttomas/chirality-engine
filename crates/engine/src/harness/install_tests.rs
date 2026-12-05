@@ -2,7 +2,7 @@ use super::*;
 #[cfg(unix)]
 pub(crate) use super::super::folder::{ActiveFile, Entry, Verified, VerifiedFile};
 #[cfg(unix)]
-use crate::embedded::probe::hex;
+use chirality_engine_anchor::hex;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -251,8 +251,8 @@ pub(crate) mod managed {
 
         install(&dir.0, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
         let exe = installs.launch(Harness::Codex).await.unwrap();
-        let spec = crate::embedded::probe::SpawnSpec { lease: exe.lease.as_ref(), ..Default::default() };
-        assert!(exe.anchor.spawn(&spec).unwrap().wait().await.unwrap().success());
+        let spec = chirality_engine_anchor::SpawnSpec { lease: exe.lease.as_ref(), ..Default::default() };
+        assert!(exe.anchor.spawn(&spec).unwrap().stop_handle().exited().await.success());
         assert!(started(&dir.0, Harness::Codex, "0.174.0").exists());
         engine.shutdown().await;
     }

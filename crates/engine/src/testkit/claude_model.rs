@@ -70,6 +70,8 @@ async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
             .any(|m| m["role"] == "assistant" && m["content"].to_string().contains("The approved command finished."))
     {
         json!({"type":"text","text":"The original conversation resumed."})
+    } else if text.contains("STUB[hello]") {
+        json!({"type":"text","text":"Hello from the stub."})
     } else if text.contains("HOLD") && !text.contains("CONTINUE") {
         // After an interrupt, Claude can group the earlier HOLD and new CONTINUE in one user message.
         json!({"type":"text","text":"Waiting for Stop"})

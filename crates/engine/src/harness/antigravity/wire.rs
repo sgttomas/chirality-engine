@@ -8,14 +8,13 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::ChildStdin;
-use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
+use tokio::sync::mpsc;
 
 use super::invalid;
 use crate::api::{EngineError, Result};
-use crate::embedded::probe::{Pipe, SpawnSpec};
+use crate::frames::{self, FrameError, FrameSink, FrameSource, Frames, Supplier};
 use crate::harness::install::Launchable;
+use chirality_engine_anchor::{Pipe, SpawnSpec};
 
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 pub(super) const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -44,16 +43,15 @@ struct Dispatch {
 }
 
 #[derive(Clone)]
-pub(super) struct Writer(Arc<AsyncMutex<Option<ChildStdin>>>);
+pub(super) struct Writer(Arc<dyn FrameSink>);
 
 impl Writer {
     pub async fn send(&self, frame: Value) -> Result<()> {
-        let mut bytes = serde_json::to_vec(&frame).map_err(|e| invalid(e.to_string()))?;
-        bytes.push(b'\n');
-        let mut out = self.0.lock().await;
-        let out = out.as_mut().ok_or_else(|| invalid("Antigravity stopped"))?;
-        out.write_all(&bytes).await.map_err(|e| invalid(e.to_string()))?;
-        out.flush().await.map_err(|e| invalid(e.to_string()))
+        let bytes = serde_json::to_vec(&frame).map_err(|e| invalid(e.to_string()))?;
+        self.0.send(&bytes).await.map_err(|error| match error {
+            FrameError::Io(error) => invalid(error.to_string()),
+            _ => invalid("Antigravity stopped"),
+        })
     }
     pub async fn cancelled(&self, id: Value) -> Result<()> {
         self.reply(id, json!({"outcome":{"outcome":"cancelled"}})).await
@@ -68,48 +66,31 @@ impl Writer {
 }
 
 pub(super) struct Connection {
-    stop: watch::Sender<bool>,
-    reaped: watch::Receiver<bool>,
+    supplier: Supplier,
     pub writer: Writer,
     state: Arc<Mutex<Dispatch>>,
     next: AtomicU64,
 }
 
+/// Launches `agy acp`, and gives its frames.
+pub(in crate::harness) fn launch(launch: Launchable, cwd: &Path, agent: Option<&str>) -> Result<Frames> {
+    let mut args = vec![OsStr::new("acp")];
+    if let Some(name) = agent {
+        args.extend([OsStr::new("--agent"), OsStr::new(name)]);
+    }
+    let spec = SpawnSpec { args: &args, current_dir: Some(cwd), stdin: Pipe::Piped, stdout: Pipe::Piped, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
+    let child = launch.anchor.spawn(&spec).map_err(|e| invalid(format!("Cannot start {}: {e}", launch.path.display())))?;
+    Ok(frames::piped(child, launch.lease, MAX_FRAME))
+}
+
 impl Connection {
-    pub fn start(launch: Launchable, cwd: &Path, agent: Option<&str>) -> Result<Self> {
-        let mut args = vec![OsStr::new("acp")];
-        if let Some(name) = agent {
-            args.extend([OsStr::new("--agent"), OsStr::new(name)]);
-        }
-        let spec = SpawnSpec { args: &args, current_dir: Some(cwd), stdin: Pipe::Piped, stdout: Pipe::Piped, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
-        let mut child = launch.anchor.spawn(&spec).map_err(|e| invalid(format!("Cannot start {}: {e}", launch.path.display())))?;
-        // The lease is held until the child is reaped.
-        let lease = launch.lease;
-        let stdout = child.stdout.take().expect("piped stdout");
-        let writer = Writer(Arc::new(AsyncMutex::new(child.stdin.take())));
+    /// A connection over Antigravity's frames.
+    pub fn over(frames: Frames) -> Self {
+        let Frames { source, sink, supplier } = frames;
+        let writer = Writer(sink);
         let state = Arc::new(Mutex::new(Dispatch::default()));
-        tokio::spawn(read(BufReader::new(stdout), state.clone(), writer.clone()));
-        let (stop, mut stopping) = watch::channel(false);
-        let (finished, reaped) = watch::channel(false);
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = child.wait() => {},
-                // The last sender also closes when setup is cancelled or times out.
-                _ = stopping.changed() => {
-                    let _ = child.start_kill();
-                    let _ = child.wait().await;
-                }
-            }
-            drop(lease);
-            finished.send_replace(true);
-        });
-        Ok(Self {
-            stop,
-            reaped,
-            writer,
-            state,
-            next: AtomicU64::new(1),
-        })
+        tokio::spawn(read(source, state.clone(), writer.clone()));
+        Self { supplier, writer, state, next: AtomicU64::new(1) }
     }
 
     /// The engine admits one configuration change, replay or prompt on this
@@ -169,28 +150,17 @@ impl Connection {
 
     /// Resolves once the child has been reaped.
     pub fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
-        let mut reaped = self.reaped.clone();
-        Box::pin(async move {
-            let _ = reaped.wait_for(|done| *done).await;
-        })
+        self.supplier.reaped()
     }
 
     pub fn alive(&self) -> bool {
         self.state.lock().unwrap().ended.is_none()
     }
 
+    /// Gives the agent the end of its input to flush its session. If its
+    /// input is blocked or it does not exit, its supervisor ends and reaps it.
     pub async fn close(&self) {
-        // Give the agent EOF to flush its session. If its input is blocked
-        // or it does not exit, the supervisor kills and reaps it.
-        let mut reaped = self.reaped.clone();
-        let eof = async {
-            self.writer.0.lock().await.take();
-            let _ = reaped.wait_for(|done| *done).await;
-        };
-        if tokio::time::timeout(Duration::from_secs(2), eof).await.is_err() {
-            self.stop.send_replace(true);
-            let _ = reaped.wait_for(|done| *done).await;
-        }
+        self.supplier.end(self.writer.0.close()).await;
     }
 }
 
@@ -204,9 +174,9 @@ impl Drop for Active<'_> {
     }
 }
 
-async fn read(mut reader: impl AsyncBufRead + Unpin, state: Arc<Mutex<Dispatch>>, writer: Writer) {
+async fn read(mut source: Box<dyn FrameSource>, state: Arc<Mutex<Dispatch>>, writer: Writer) {
     let error = loop {
-        let frame = match next_frame(&mut reader).await {
+        let frame = match next_frame(source.as_mut()).await {
             Ok(f) => f,
             Err(e) => break e,
         };
@@ -255,29 +225,19 @@ async fn read(mut reader: impl AsyncBufRead + Unpin, state: Arc<Mutex<Dispatch>>
     }
 }
 
-async fn next_frame(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Frame> {
-    let mut bytes = Vec::new();
-    loop {
-        let available = reader.fill_buf().await.map_err(|e| invalid(e.to_string()))?;
-        if available.is_empty() {
-            return Err(invalid("Antigravity stopped"));
-        }
-        let newline = available.iter().position(|b| *b == b'\n');
-        let n = newline.unwrap_or(available.len());
-        if bytes.len() + n > MAX_FRAME {
-            return Err(invalid("Antigravity sent an oversized ACP frame"));
-        }
-        bytes.extend_from_slice(&available[..n]);
-        reader.consume(n + usize::from(newline.is_some()));
-        if newline.is_some() {
-            if bytes.iter().all(u8::is_ascii_whitespace) {
-                bytes.clear();
-                continue;
-            }
-            if bytes.starts_with(b"Open the following link to authenticate the ACP server:") {
-                return Err(invalid("Sign in with agy acp --login in a terminal, then try again."));
-            }
-            return serde_json::from_slice(&bytes).map_err(|_| invalid("Antigravity sent an invalid ACP frame"));
-        }
+async fn next_frame(source: &mut dyn FrameSource) -> Result<Frame> {
+    let bytes = match source.next().await {
+        Ok(bytes) => bytes,
+        Err(FrameError::Ended) => return Err(invalid("Antigravity stopped")),
+        Err(FrameError::TooLong) => return Err(invalid("Antigravity sent an oversized ACP frame")),
+        Err(FrameError::Io(e)) => return Err(invalid(e.to_string())),
+    };
+    if bytes.starts_with(b"Open the following link to authenticate the ACP server:") {
+        return Err(invalid("Sign in with agy acp --login in a terminal, then try again."));
     }
+    serde_json::from_slice(&bytes).map_err(|_| invalid("Antigravity sent an invalid ACP frame"))
 }
+
+#[cfg(all(test, unix))]
+#[path = "wire_tests.rs"]
+mod tests;

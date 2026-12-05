@@ -270,8 +270,8 @@ async fn live_codex_is_probed_and_launched_through_its_anchor() {
     let installs = crate::harness::install::Installs::alone(&config.harnesses);
     let InstallState::Ready { version, path, .. } = installs.inspect(Harness::Codex).await else { panic!("the pinned Codex is not ready") };
     assert_eq!((version.as_str(), path), ("0.174.0", codex.clone()));
-    let probed = crate::embedded::probe::probe(&codex, None, &[std::ffi::OsStr::new("--version")]).await.unwrap();
-    eprintln!("pinned Codex: version {:?}, sha256 {}", probed.version, crate::embedded::probe::hex(&probed.sha256));
+    let probed = chirality_engine_anchor::probe(&codex, None, &[std::ffi::OsStr::new("--version")]).await.unwrap();
+    eprintln!("pinned Codex: version {:?}, sha256 {}", probed.version, chirality_engine_anchor::hex(&probed.sha256));
     let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("HOME".to_string(), root.0.join("home").display().to_string())];
     let launch = Launch { home: Some(root.0.join("home")), settings: vec!["analytics.enabled=false".into()], env: Some(env), cwd: Some(root.0.join("project")) };
     let connection = ProcessConnector { launch, installs }.connect(None).await.unwrap();

@@ -22,25 +22,36 @@ pub enum Entry {
     RuntimeExit,
 }
 
+/// Where a supplier's recording of `scenario` is kept: `codex`, `claude` or `antigravity`.
+pub fn fixture_of(supplier: &str, scenario: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(supplier).join(format!("{scenario}.ndjson"))
+}
+
 pub fn fixture_path(scenario: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join("codex").join(format!("{scenario}.ndjson"))
+    fixture_of("codex", scenario)
 }
 
 pub fn read(scenario: &str) -> Vec<Entry> {
-    let path = fixture_path(scenario);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    read_at(&fixture_path(scenario))
+}
+
+pub fn read_at(path: &Path) -> Vec<Entry> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{}: {e}: {l}", path.display()))).collect()
 }
 
 pub fn write(scenario: &str, entries: &[Entry]) {
-    let path = fixture_path(scenario);
+    write_at(&fixture_path(scenario), entries);
+}
+
+pub fn write_at(path: &Path, entries: &[Entry]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut text = String::new();
     for entry in entries {
         text.push_str(&serde_json::to_string(entry).unwrap());
         text.push('\n');
     }
-    std::fs::write(&path, text).unwrap();
+    std::fs::write(path, text).unwrap();
 }
 
 /// Swaps a run's real paths for placeholders and back.

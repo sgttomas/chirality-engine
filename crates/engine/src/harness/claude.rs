@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::{NativeSession, TurnOutput, invalid};
 use crate::api::*;
+use crate::frames::Frames;
 use crate::harness::install::Launchable;
 use crate::mcp::Endpoint;
 use options::Options;
@@ -33,6 +34,9 @@ struct Session {
     interrupted: Arc<AtomicBool>,
 }
 
+#[cfg(test)]
+pub(super) use wire::launch;
+
 pub(super) async fn open(
     launch: Launchable,
     project: &Project,
@@ -47,7 +51,7 @@ pub(super) async fn open(
             .to_string(),
         None => Uuid::new_v4().to_string(),
     };
-    let mut history = if resume.is_some() {
+    let history = if resume.is_some() {
         let path = project.path.clone();
         let id = id.clone();
         tokio::task::spawn_blocking(move || history::read(&path, &id))
@@ -56,7 +60,21 @@ pub(super) async fn open(
     } else {
         Vec::new()
     };
-    let conn = Connection::start(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), policy)?;
+    let frames = wire::launch(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), policy)?;
+    over(frames, id, history, resume.is_none(), endpoint, policy).await
+}
+
+/// The session `id` over Claude Code's frames, with the `history` it had
+/// before; `fresh` when Claude Code has not yet begun it.
+pub(super) async fn over(
+    frames: Frames,
+    id: String,
+    mut history: Vec<Turn>,
+    fresh: bool,
+    endpoint: Option<&Endpoint>,
+    policy: ClaudeToolPolicy,
+) -> Result<Arc<dyn NativeSession>> {
+    let conn = Connection::over(frames, &id);
     let reply = match mcp::initialize(&conn, endpoint, policy).await {
         Ok(reply) => reply,
         Err(error) => {
@@ -76,7 +94,7 @@ pub(super) async fn open(
         conn,
         catalog_names,
         history: Mutex::new(history),
-        awaiting_first_init: AtomicBool::new(resume.is_none()),
+        awaiting_first_init: AtomicBool::new(fresh),
         interrupted: Arc::new(AtomicBool::new(false)),
     }))
 }

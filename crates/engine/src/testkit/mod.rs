@@ -14,6 +14,7 @@ mod antigravity;
 mod claude;
 mod claude_model;
 mod claude_scratch;
+pub(crate) mod frames;
 #[cfg(unix)]
 mod codex_decision;
 #[cfg(unix)]
@@ -58,16 +59,20 @@ mod launch_checks;
 mod history;
 mod history_live;
 mod peers;
+#[cfg(unix)]
+pub(crate) mod processes;
 mod unkept;
 mod tool_calls;
 pub(crate) mod harness;
 mod record;
+mod replay_runs;
 mod scenarios;
+mod shared_app_server;
 #[cfg(unix)]
 pub(crate) mod script_exe;
 mod subagents;
 pub(crate) mod stub;
-mod transcript;
+pub(crate) mod transcript;
 
 use harness::{Ctx, codex_present, library};
 
@@ -78,9 +83,7 @@ macro_rules! scenarios {
             $(
                 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
                 async fn $name() {
-                    let mut ctx = Ctx::replay(stringify!($name)).await;
-                    scenarios::$name(&mut ctx).await;
-                    ctx.finish(stringify!($name)).await;
+                    harness::replayed(stringify!($name), async |ctx| scenarios::$name(ctx).await).await;
                 }
             )*
         }
@@ -103,22 +106,20 @@ macro_rules! scenarios {
 
 scenarios!(start_and_models, text_turn, workflow_turn, command_approved, command_declined, file_change, question, interrupt, fork, revert, restart, app_tool, app_tool_kept, app_tool_cancelled, unkept_thread, subagent, subagent_stop, subagent_message, subagent_tools, assignment, assignment_waits, assignment_exchange, assignment_projects, assignment_person, assignment_access, assignment_untooled, assignment_read, thread_refs);
 
-#[test]
-fn protocol_schema_matches_the_pinned_codex() {
+#[tokio::test]
+async fn protocol_schema_matches_the_pinned_codex() {
+    use chirality_engine_anchor::{Anchor, SpawnSpec};
+    use std::ffi::OsStr;
     let Some(codex) = harness::codex() else { return };
     let run = harness::Run::new(&harness::scratch(), "schema");
     let output = run.root.join("schema");
-    let status = std::process::Command::new(codex)
-        .args(["app-server", "generate-json-schema", "--experimental", "--out"])
-        .arg(&output)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", run.root.join("userhome"))
-        .env("CODEX_HOME", run.root.join("home"))
-        .current_dir(run.project())
-        .status()
-        .unwrap();
-    assert!(status.success());
+    let args = [OsStr::new("app-server"), OsStr::new("generate-json-schema"), OsStr::new("--experimental"), OsStr::new("--out"), output.as_os_str()];
+    let (home, codex_home) = (run.root.join("userhome"), run.root.join("home"));
+    let env = [("PATH", OsStr::new("/usr/bin:/bin")), ("HOME", home.as_os_str()), ("CODEX_HOME", codex_home.as_os_str())].map(|(name, value)| (OsStr::new(name), Some(value)));
+    let project = run.project();
+    let spec = SpawnSpec { args: &args, env: &env, env_clear: true, current_dir: Some(&project), ..SpawnSpec::default() };
+    let generated = Anchor::open(&codex, None).unwrap().spawn(&spec).unwrap().stop_handle().exited().await;
+    assert!(generated.success());
     let schema = std::fs::read(output.join("codex_app_server_protocol.schemas.json")).unwrap();
     assert!(schema == include_bytes!("../protocol/codex_app_server_protocol.schemas.json").as_slice(), "the Codex protocol schema differs");
     std::fs::remove_dir_all(run.root).unwrap();

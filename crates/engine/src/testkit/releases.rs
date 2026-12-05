@@ -11,7 +11,7 @@ use sha2::Digest;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::api::Harness;
-use crate::embedded::probe::hex;
+use chirality_engine_anchor::hex;
 use crate::harness::channel::Channels;
 use crate::harness::install::target;
 
@@ -150,6 +150,23 @@ pub fn tool(version: &str, rest: &str) -> Vec<u8> {
     let bytes = std::fs::read(dir.join("tool")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     built.lock().unwrap().insert(key, bytes.clone());
+    bytes
+}
+
+/// A synthetic executable that never answers: it writes its pid to `marker`
+/// and stays, whatever it is asked.
+pub fn stalling_tool(marker: &Path) -> Vec<u8> {
+    let dir = marker.parent().unwrap().join("stalling-tool");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = marker.to_str().unwrap().replace('\\', "\\\\").replace('"', "\\\"");
+    let source = format!(
+        "#include <stdio.h>\n#include <unistd.h>\nint main(void) {{\n  FILE *marker = fopen(\"{path}\", \"w\");\n  if (marker) {{ fprintf(marker, \"%d\", (int)getpid()); fclose(marker); }}\n  sleep(600);\n  return 0;\n}}\n"
+    );
+    std::fs::write(dir.join("tool.c"), source).unwrap();
+    let compiled = std::process::Command::new("cc").arg("-o").arg(dir.join("tool")).arg(dir.join("tool.c")).status();
+    assert!(compiled.is_ok_and(|s| s.success()), "cc could not build the test executable");
+    let bytes = std::fs::read(dir.join("tool")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
     bytes
 }
 

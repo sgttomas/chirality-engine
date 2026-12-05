@@ -361,6 +361,7 @@ name = "chirality-engine"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chirality-engine-anchor",
  "chirality-engine-embedded",
  "flate2",
  "futures-util",
@@ -385,18 +386,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "chirality-engine-embedded"
+name = "chirality-engine-anchor"
 version = "0.1.0"
 dependencies = [
+ "chirality-engine-anchor",
  "libc",
- "pin-project-lite",
- "proptest",
- "serde",
- "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "chirality-engine-embedded"
+version = "0.1.0"
+dependencies = [
+ "chirality-engine-anchor",
+ "pin-project-lite",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::embedded::probe::{Anchor, parse_sha256};
+use chirality_engine_anchor::{Anchor, parse_sha256};
 
 /// `active.json`: the active version and the previous one, kept for rollback.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

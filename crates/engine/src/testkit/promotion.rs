@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use super::managed::{engine, settled, until};
 use super::releases::{Scratch, Server, names, tool};
-use crate::embedded::probe::{Anchor, Pipe, SpawnSpec};
+use chirality_engine_anchor::{Anchor, Pipe, SpawnSpec};
 use crate::harness::install::Installs;
 use crate::*;
 
@@ -202,15 +202,16 @@ async fn a_lease_a_crashed_parents_child_holds_defers_pruning() {
     let sleeper = Anchor::open(Path::new("/bin/sleep"), None).unwrap();
     let args = [OsStr::new("30")];
     let spec = SpawnSpec { args: &args, stdin: Pipe::Null, stdout: Pipe::Null, stderr: Pipe::Null, lease: Some(&parent_lease), ..SpawnSpec::default() };
-    let mut child = sleeper.spawn(&spec).unwrap();
+    let child = sleeper.spawn(&spec).unwrap();
     drop(parent_lease);
     server.claude("2.1.340", &tool("2.1.340 (Claude Code)", ""), None);
     installs.install(Harness::ClaudeCode, true).await.unwrap();
     assert_eq!(done(&installs, Harness::ClaudeCode).await.operation, None);
     assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.332".into())));
     assert!(folder.join("2.1.330").exists(), "the child still runs it: not pruned");
-    child.start_kill().unwrap();
-    child.wait().await.unwrap();
+    let supplier = child.stop_handle();
+    supplier.stop();
+    supplier.exited().await;
     installs.prune(Harness::ClaudeCode).await;
     assert_eq!(names(&folder), [".lock", "2.1.332", "2.1.340", "active.json"], "pruned once the child has exited");
 }

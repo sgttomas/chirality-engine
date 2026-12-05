@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use chirality_engine_anchor::{Anchor, Pipe, SpawnSpec};
 use tokio::sync::broadcast;
 
 use super::apptools::{self, TestTools};
@@ -13,7 +14,7 @@ use super::record::{Recorder, Replay};
 use super::stub::{Script, Stub};
 use super::transcript::{self, Places};
 use crate::api::*;
-use crate::transport::{Launch, ProcessConnector};
+use crate::transport::{Connector, Launch, ProcessConnector};
 use crate::Engine;
 
 /// The pinned Codex, named by `CHIRALITY_TEST_CODEX`; the tests that run it
@@ -81,7 +82,7 @@ impl Run {
 
     /// `codex` names the executable a live run launches; a replay names none, so
     /// what it produces is the same with `CHIRALITY_TEST_CODEX` set or not.
-    fn config(&self, tools: Option<&Arc<TestTools>>, codex: Option<PathBuf>) -> EngineConfig {
+    pub(super) fn config(&self, tools: Option<&Arc<TestTools>>, codex: Option<PathBuf>) -> EngineConfig {
         EngineConfig {
             harnesses: harnesses(&self.root, codex, None, None),
             codex_home: Some(self.root.join("home")),
@@ -92,7 +93,7 @@ impl Run {
         }
     }
 
-    fn places(&self, stub_port: u16) -> Places {
+    pub(super) fn places(&self, stub_port: u16) -> Places {
         let path = |p: PathBuf| p.display().to_string();
         let mut pairs = vec![
             ("<project>".to_string(), path(self.project())),
@@ -196,13 +197,12 @@ impl Ctx {
         Ctx { engine, events, run, tape: None, tools, mode: Mode::Live { stub, recorder }, places }
     }
 
-    /// The recorded transcript for `name`, played through the real client.
-    pub async fn replay(name: &str) -> Ctx {
-        let run = Run::new(&std::env::temp_dir().join("chirality-engine-replay"), name);
+    /// The engine over `replay`, the recorded transcript for `name`, which
+    /// `connector` connects it to.
+    async fn over(name: &str, run: Run, replay: Arc<Replay>, connector: Arc<dyn Connector>) -> Ctx {
         let places = run.places(0);
-        let replay = Replay::new(transcript::read(name), places.clone());
         let tools = apptools::for_scenario(name);
-        let engine = match Engine::start_with(run.config(tools.as_ref(), None), replay.clone(), None).await {
+        let engine = match Engine::start_with(run.config(tools.as_ref(), None), connector, None).await {
             Ok(engine) => engine,
             Err(e) => panic!("the engine did not start: {e}; {:?}", replay.failure()),
         };
@@ -233,9 +233,13 @@ impl Ctx {
         }
     }
 
-    /// Ends Codex as if it had died (in a replay, the transcript does).
+    /// Ends Codex as if it had died. In a replay the transcript does, where
+    /// Codex was recorded ending, so nothing is asked of the Codex running
+    /// by then, which may already be its replacement.
     pub fn kill_codex(&self) {
-        self.engine.inner().kill_codex();
+        if self.is_live() {
+            self.engine.inner().kill_codex();
+        }
     }
 
     /// The next event `pick` accepts, skipping others.
@@ -308,6 +312,42 @@ impl Ctx {
     }
 }
 
+/// How long a scenario over its recording may take, from the engine's start to its shutdown.
+const REPLAY_LIMIT: Duration = Duration::from_secs(60);
+
+/// Runs `scenario` over the recorded transcript for `name`, played through
+/// the real client, from the engine's start to its shutdown.
+pub async fn replayed<T>(name: &str, scenario: impl AsyncFnOnce(&mut Ctx) -> T) -> T {
+    replayed_through(name, REPLAY_LIMIT, |replay| replay, scenario).await
+}
+
+/// [`replayed`], within `limit` and over the connection `connector` makes of
+/// the recording. It fails at once, saying what differed, when the engine
+/// sends what the recording does not have: the recording answers nothing
+/// after that, and a call the scenario waits on would wait without end. One
+/// still running at `limit` fails saying where its recording stands.
+pub(super) async fn replayed_through<T>(name: &str, limit: Duration, connector: impl FnOnce(Arc<Replay>) -> Arc<dyn Connector>, scenario: impl AsyncFnOnce(&mut Ctx) -> T) -> T {
+    let run = Run::new(&std::env::temp_dir().join("chirality-engine-replay"), name);
+    let root = run.root.clone();
+    let replay = Replay::new(transcript::read(name), run.places(0));
+    let whole = async {
+        let mut ctx = Ctx::over(name, run, replay.clone(), connector(replay.clone())).await;
+        let done = scenario(&mut ctx).await;
+        ctx.finish(name).await;
+        done
+    };
+    let failure = tokio::select! {
+        biased;
+        failure = replay.failed() => format!("replay: {failure}"),
+        ended = tokio::time::timeout(limit, whole) => match ended {
+            Ok(done) => return done,
+            Err(_) => format!("the replay of {name} has not ended in {limit:?}: {}", replay.stands()),
+        },
+    };
+    let _ = std::fs::remove_dir_all(root);
+    panic!("{failure}");
+}
+
 /// The settings scenarios run with; the stub accepts any model.
 pub fn settings(access: Access) -> TurnSettings {
     TurnSettings { model: "gpt-6.2-sol".into(), effort: Some(Effort("low".into())), access }
@@ -317,26 +357,43 @@ pub fn text(text: &str) -> Message {
     Message { text: text.into(), attachments: Vec::new(), workflow: None, threads: Vec::new() }
 }
 
-/// On macOS the child can use its scratch profile and loopback; the account's
-/// real home, system keychains and external network are inaccessible.
+/// Runs this test executable again for `case` alone, apart from the person's
+/// account, with `env` as its whole environment and `scratch` as its folder;
+/// `true` when it passed within `limit`. It is launched as a harness is,
+/// through the anchor, so its supervisor ends everything it started. On macOS
+/// it can use its scratch profile and loopback; the account's real home,
+/// system keychains and external network are out of its reach.
+pub(super) async fn run_isolated(binary: &Path, scratch: &Path, case: &str, env: &[(&str, std::ffi::OsString)], limit: Duration) -> bool {
+    use std::ffi::OsStr;
+    let (program, mut args) = isolated(binary, scratch);
+    args.extend(["--ignored", "--exact", case, "--nocapture"].map(Into::into));
+    let args: Vec<&OsStr> = args.iter().map(|arg| arg.as_os_str()).collect();
+    let env: Vec<(&OsStr, Option<&OsStr>)> = env.iter().map(|(name, value)| (OsStr::new(name), Some(value.as_os_str()))).collect();
+    let spec = SpawnSpec { args: &args, env: &env, env_clear: true, current_dir: Some(scratch), stdout: Pipe::Inherit, stderr: Pipe::Inherit, ..SpawnSpec::default() };
+    let test = Anchor::open(&program, None).expect("the test executable").spawn(&spec).expect("the isolated test starts").stop_handle();
+    match tokio::time::timeout(limit, test.exited()).await {
+        Ok(exit) => exit.success(),
+        Err(_) => {
+            test.stop();
+            test.exited().await;
+            false
+        }
+    }
+}
+
+/// The program and first arguments that run this test executable in isolation.
 #[cfg(target_os = "macos")]
-pub(super) fn isolated_command(binary: &Path, scratch: &Path) -> tokio::process::Command {
-    use tokio::process::Command;
+fn isolated(binary: &Path, scratch: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
     let test = std::env::current_exe().unwrap();
     // A supplier may resolve macOS accounts independently of HOME.
-    let mut sandbox = Command::new("/usr/bin/sandbox-exec");
-    sandbox
-        .arg("-D")
-        .arg(format!("PERSON_HOME={}", std::env::var("HOME").unwrap()))
-        .arg("-D")
-        .arg(format!("HARNESS={}", binary.display()))
-        .arg("-D")
-        .arg(format!("TEST_EXE={}", test.display()))
-        .arg("-D")
-        .arg(format!("SCRATCH={}", scratch.display()))
-        .arg("-p")
-        .arg(
-            r##"(version 1)
+    let define = |name: &str, value: &dyn std::fmt::Display| ["-D".to_string(), format!("{name}={value}")];
+    let mut args: Vec<String> = [define("PERSON_HOME", &std::env::var("HOME").unwrap()), define("HARNESS", &binary.display()), define("TEST_EXE", &test.display()), define("SCRATCH", &scratch.display())]
+        .into_iter()
+        .flatten()
+        .collect();
+    args.push("-p".into());
+    args.push(
+        r##"(version 1)
 (allow default)
 (deny file-read* file-write* (subpath (param "PERSON_HOME")))
 (allow file-read-metadata (path-ancestors (param "SCRATCH")))
@@ -349,13 +406,15 @@ pub(super) fn isolated_command(binary: &Path, scratch: &Path) -> tokio::process:
 (allow network* (local unix-socket))
 (allow network-outbound (remote ip "localhost:*"))
 (allow network-inbound (local ip "localhost:*"))
-"##,
-        )
-        .arg(test);
-    sandbox
+"##
+        .into(),
+    );
+    let mut args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    args.push(test.into());
+    ("/usr/bin/sandbox-exec".into(), args)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn isolated_command(_: &Path, _: &Path) -> tokio::process::Command {
-    tokio::process::Command::new(std::env::current_exe().unwrap())
+fn isolated(_: &Path, _: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
+    (std::env::current_exe().unwrap(), Vec::new())
 }

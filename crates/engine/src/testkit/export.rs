@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::api::{Event, ThreadId, ThreadSummary, ThreadView};
 
-use super::harness::{Ctx, Tape};
+use super::harness::{Tape, replayed};
 use super::scenarios;
 
 fn out_dir() -> PathBuf {
@@ -111,48 +111,50 @@ fn number(value: &mut Value) {
 
 async fn capture(name: &str) -> Value {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 - 5;
-    let mut ctx = Ctx::replay(name).await;
-    let before = ctx.engine.snapshot();
-    ctx.tape = Some(Mutex::new(Tape { rx: ctx.engine.subscribe(), events: Vec::new(), reads: Vec::new() }));
-    match name {
-        "text_turn" => scenarios::text_turn(&mut ctx).await,
-        "workflow_turn" => scenarios::workflow_turn(&mut ctx).await,
-        "command_approved" => scenarios::command_approved(&mut ctx).await,
-        "file_change" => scenarios::file_change(&mut ctx).await,
-        "question" => scenarios::question(&mut ctx).await,
-        "interrupt" => scenarios::interrupt(&mut ctx).await,
-        "fork" => scenarios::fork(&mut ctx).await,
-        "app_tool" => scenarios::app_tool(&mut ctx).await,
-        "subagent" => scenarios::subagent(&mut ctx).await,
-        "assignment" => scenarios::assignment(&mut ctx).await,
-        "thread_refs" => scenarios::thread_refs(&mut ctx).await,
-        "assignment_read" => scenarios::assignment_read(&mut ctx).await,
-        other => panic!("no scenario {other}"),
-    }
-    let after = ctx.engine.snapshot();
-    let mut tape = ctx.tape.take().unwrap().into_inner().unwrap();
-    tape.drain();
-    let (mut events, reads) = collapse(tape.events, tape.reads, since);
-    order_removals(&mut events, &reads);
-    let reads: Vec<Value> = reads.iter().map(|(at, view)| json!({ "afterEvents": at, "view": view })).collect();
-    let root = ctx.run.root.display().to_string();
-    // Project ids are derived from the run's folder; name them by position instead.
-    let projects: Vec<String> = after.projects.iter().map(|p| p.id.0.clone()).collect();
-    let mut workflows = Vec::new();
-    let mut instructions = serde_json::Map::new();
-    for project in &after.projects {
-        // The project's own, not a Library edition a run may name.
-        for workflow in ctx.engine.workflows(&project.id).await.unwrap().into_iter().filter(|w| w.source == "project") {
-            // The listed workflow and the text are what one read returns, so the interface's replay
-            // builds each `WorkflowDocument` from them.
-            let doc = ctx.engine.read_workflow(&project.id, &workflow.id).await.unwrap();
-            assert_eq!(doc.workflow, workflow);
-            instructions.insert(workflow.id.0.clone(), json!(doc.body));
-            workflows.push(workflow);
+    let (data, root, projects) = replayed(name, async |ctx| {
+        let before = ctx.engine.snapshot();
+        ctx.tape = Some(Mutex::new(Tape { rx: ctx.engine.subscribe(), events: Vec::new(), reads: Vec::new() }));
+        match name {
+            "text_turn" => scenarios::text_turn(ctx).await,
+            "workflow_turn" => scenarios::workflow_turn(ctx).await,
+            "command_approved" => scenarios::command_approved(ctx).await,
+            "file_change" => scenarios::file_change(ctx).await,
+            "question" => scenarios::question(ctx).await,
+            "interrupt" => scenarios::interrupt(ctx).await,
+            "fork" => scenarios::fork(ctx).await,
+            "app_tool" => scenarios::app_tool(ctx).await,
+            "subagent" => scenarios::subagent(ctx).await,
+            "assignment" => scenarios::assignment(ctx).await,
+            "thread_refs" => scenarios::thread_refs(ctx).await,
+            "assignment_read" => scenarios::assignment_read(ctx).await,
+            other => panic!("no scenario {other}"),
         }
-    }
-    ctx.finish(name).await;
-    let data = json!({ "before": before, "events": events, "after": after, "reads": reads, "workflows": workflows, "instructions": instructions });
+        let after = ctx.engine.snapshot();
+        let mut tape = ctx.tape.take().unwrap().into_inner().unwrap();
+        tape.drain();
+        let (mut events, reads) = collapse(tape.events, tape.reads, since);
+        order_removals(&mut events, &reads);
+        let reads: Vec<Value> = reads.iter().map(|(at, view)| json!({ "afterEvents": at, "view": view })).collect();
+        let root = ctx.run.root.display().to_string();
+        // Project ids are derived from the run's folder; name them by position instead.
+        let projects: Vec<String> = after.projects.iter().map(|p| p.id.0.clone()).collect();
+        let mut workflows = Vec::new();
+        let mut instructions = serde_json::Map::new();
+        for project in &after.projects {
+            // The project's own, not a Library edition a run may name.
+            for workflow in ctx.engine.workflows(&project.id).await.unwrap().into_iter().filter(|w| w.source == "project") {
+                // The listed workflow and the text are what one read returns, so the interface's replay
+                // builds each `WorkflowDocument` from them.
+                let doc = ctx.engine.read_workflow(&project.id, &workflow.id).await.unwrap();
+                assert_eq!(doc.workflow, workflow);
+                instructions.insert(workflow.id.0.clone(), json!(doc.body));
+                workflows.push(workflow);
+            }
+        }
+        let data = json!({ "before": before, "events": events, "after": after, "reads": reads, "workflows": workflows, "instructions": instructions });
+        (data, root, projects)
+    })
+    .await;
     // The run's temporary folder becomes a fixed one, so the files are stable.
     let mut text = serde_json::to_string(&data).unwrap().replace(&root, "/work/run");
     for (i, id) in projects.iter().enumerate() {

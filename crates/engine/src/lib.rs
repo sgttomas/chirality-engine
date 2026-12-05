@@ -11,6 +11,7 @@ mod assignment;
 mod calls;
 mod codex_work;
 mod events;
+mod frames;
 mod harness;
 pub mod mcp;
 mod hooks;

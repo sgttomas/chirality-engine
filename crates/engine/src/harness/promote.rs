@@ -11,7 +11,7 @@ use super::extract::Unpack;
 use super::folder::{self, ActiveFile, Entry, Unlocked, relative};
 use super::stage::{Prepared, Staging};
 use crate::api::Harness;
-use crate::embedded::probe::{Anchor, parse_sha256};
+use chirality_engine_anchor::{Anchor, parse_sha256};
 
 fn unlocked(name: &str, e: Unlocked) -> String {
     match e {

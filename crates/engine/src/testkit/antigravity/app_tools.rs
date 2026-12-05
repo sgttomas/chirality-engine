@@ -92,12 +92,9 @@ async fn isolated_app_tools() {
     };
     // agy 1.5.13 omits eager MCP tool output from both its live updates and its replay.
     // The actual model response below must still prove receipt on either runtime.
-    let version = std::process::Command::new(std::env::var_os("CHIRALITY_TEST_AGY").unwrap())
-        .arg("--version")
-        .output()
-        .unwrap();
-    assert!(version.status.success());
-    let reports_output = String::from_utf8(version.stdout).unwrap().trim() != "1.5.13";
+    let agy = PathBuf::from(std::env::var_os("CHIRALITY_TEST_AGY").unwrap());
+    let version = chirality_engine_anchor::probe(&agy, None, &[std::ffi::OsStr::new("--version")]).await.unwrap().version;
+    let reports_output = version != "1.5.13";
     let first_value = format!("measurement-{}", uuid::Uuid::new_v4());
     let (tools, mut calls) = measurement_tools(first_value.clone());
     let engine = engine_with(&root, Some(tools), NativeHarnessOptions::default());

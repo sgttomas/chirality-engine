@@ -8,15 +8,13 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Child;
+use chirality_engine_anchor::{Pipe, SpawnSpec};
+use tokio::sync::mpsc;
 
 use crate::api::Harness;
-use crate::embedded::probe::{Pipe, SpawnSpec};
+use crate::frames::{self, Frames, Supplier};
 use crate::harness::install::{Installs, Launchable, package_tools};
-use tokio::sync::{mpsc, oneshot};
 
 /// One live connection: lines out, lines in. `incoming` ends when Codex ends.
 pub(crate) struct Connection {
@@ -181,97 +179,59 @@ fn spawn(launch: &Launch, exe: Launchable) -> Result<Connection, String> {
         stderr: Pipe::Piped,
         lease: exe.lease.as_ref(),
     };
-    let mut child = exe.anchor.spawn(&spec).map_err(|e| format!("cannot start {}: {e}", exe.path.display()))?;
-    let lease = exe.lease;
-    let stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
-    let stderr = child.stderr.take().expect("piped stderr");
+    let child = exe.anchor.spawn(&spec).map_err(|e| format!("cannot start {}: {e}", exe.path.display()))?;
+    Ok(Connection::over(frames::piped(child, exe.lease, usize::MAX)))
+}
 
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
-    let (in_tx, in_rx) = mpsc::unbounded_channel::<String>();
-    let (stop_tx, stop_rx) = oneshot::channel::<bool>();
-
-    // Writer: lines to stdin; dropping the sender closes stdin, which ends Codex.
-    tokio::spawn(async move {
-        let mut stdin = stdin;
-        while let Some(line) = out_rx.recv().await {
-            let mut bytes = line.into_bytes();
-            bytes.push(b'\n');
-            if stdin.write_all(&bytes).await.is_err() || stdin.flush().await.is_err() {
-                break;
-            }
-        }
-    });
-    // Reader: lines from stdout until it ends, which it marks before the
-    // lines already read are handled.
-    let ended = Ended::default();
-    tokio::spawn({
-        let ended = ended.clone();
-        async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let line = line.trim_end_matches('\r');
-                if !line.is_empty() && in_tx.send(line.to_string()).is_err() {
+impl Connection {
+    /// A connection over Codex's frames. Its input closes when `outgoing` is
+    /// dropped, which ends Codex; its end is marked the moment its frames
+    /// end, before the lines already read are handled.
+    pub fn over(frames: Frames) -> Connection {
+        let Frames { mut source, sink, supplier } = frames;
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+        let (in_tx, in_rx) = mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Some(line) = out_rx.recv().await {
+                if sink.send(line.as_bytes()).await.is_err() {
                     break;
                 }
             }
-            ended.mark();
-            drop(in_tx);
-        }
-    });
-    // Stderr is drained so Codex never blocks on it; its tail is not kept.
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(_)) = lines.next_line().await {}
-    });
-    let (reaped_tx, reaped) = tokio::sync::watch::channel(false);
-    tokio::spawn(async move {
-        supervise(child, stop_rx).await;
-        // The version's lease is held until Codex is reaped.
-        drop(lease);
-        let _ = reaped_tx.send(true);
-    });
-    let stopper = ProcessStopper { stop: Arc::new(std::sync::Mutex::new(Some(stop_tx))), reaped };
-    Ok(Connection { outgoing: out_tx, incoming: in_rx, stopper: Box::new(stopper), ended })
-}
-
-/// Waits for the child; on a stop request, gives it two seconds after its
-/// input closes, then kills it.
-async fn supervise(mut child: Child, stop: oneshot::Receiver<bool>) {
-    tokio::select! {
-        _ = child.wait() => {}
-        request = stop => {
-            let gentle = request.unwrap_or(true);
-            if gentle && tokio::time::timeout(Duration::from_secs(2), child.wait()).await.is_ok() {
-                return;
+            sink.close().await;
+        });
+        let ended = Ended::default();
+        tokio::spawn({
+            let ended = ended.clone();
+            async move {
+                while let Ok(frame) = source.next().await {
+                    let Ok(line) = String::from_utf8(frame) else { break };
+                    if in_tx.send(line).is_err() {
+                        break;
+                    }
+                }
+                ended.mark();
+                drop(in_tx);
             }
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-        }
+        });
+        Connection { outgoing: out_tx, incoming: in_rx, stopper: Box::new(ProcessStopper { supplier }), ended }
     }
 }
 
+/// Codex's process, through its supervisor.
 struct ProcessStopper {
-    stop: Arc<std::sync::Mutex<Option<oneshot::Sender<bool>>>>,
-    reaped: tokio::sync::watch::Receiver<bool>,
+    supplier: Supplier,
 }
 
 impl Stopper for ProcessStopper {
     fn stop(&self) {
-        if let Some(tx) = self.stop.lock().unwrap().take() {
-            let _ = tx.send(true);
-        }
+        let supplier = self.supplier.clone();
+        tokio::spawn(async move { supplier.end(std::future::ready(())).await });
     }
     fn kill(&self) {
-        if let Some(tx) = self.stop.lock().unwrap().take() {
-            let _ = tx.send(false);
-        }
+        self.supplier.stop();
     }
     fn reaped(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
-        let mut reaped = self.reaped.clone();
-        Box::pin(async move {
-            let _ = reaped.wait_for(|done| *done).await;
-        })
+        self.supplier.reaped()
     }
 }
 
@@ -280,6 +240,8 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use crate::testkit::script_exe::script_exe;
+    #[cfg(unix)]
+    use std::time::Duration;
     #[cfg(unix)]
     use std::process::Stdio;
 
@@ -290,7 +252,7 @@ mod tests {
 
     #[cfg(unix)]
     fn anchored(path: &Path) -> Launchable {
-        Launchable { anchor: crate::embedded::probe::Anchor::open(path, None).unwrap(), path: path.into(), lease: None, entry: None }
+        Launchable { anchor: chirality_engine_anchor::Anchor::open(path, None).unwrap(), path: path.into(), lease: None, entry: None }
     }
 
     /// The subagent limits come before the application's settings, so a setting of its own
@@ -320,7 +282,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("chirality-transport-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = script_exe(&dir.join("lines"), "i=0\nwhile [ $i -lt 512 ]; do echo \"{\\\"n\\\":$i}\"; i=$((i+1)); done");
-        let Connection { mut incoming, ended, .. } = spawn(&launch(), anchored(&script)).unwrap();
+        // Its stopper is kept, as a session keeps it: dropping it would stop the process.
+        let Connection { mut incoming, ended, stopper: _stopper, .. } = spawn(&launch(), anchored(&script)).unwrap();
         for _ in 0..500 {
             if ended.is_set() {
                 break;
@@ -362,5 +325,128 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(500), "reaped only after it ended");
         assert!(!alive(), "gone once reaped");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stand-in for Codex that starts a grandchild and stays: until its
+    /// input ends, or (`stays`) whatever its input does.
+    #[cfg(unix)]
+    async fn codex_with_a_grandchild(name: &str, stays: bool) -> (Connection, String, String, std::path::PathBuf) {
+        use crate::testkit::processes::pid_in;
+        let dir = std::env::temp_dir().join(format!("chirality-transport-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let end = if stays { "exec sleep 30" } else { "cat > /dev/null" };
+        let script = script_exe(&dir.join("codex"), &format!("echo $$ > {0}/pid\nsleep 30 >/dev/null 2>&1 &\necho $! > {0}/grandchild\n{end}", dir.display()));
+        let connection = spawn(&launch(), anchored(&script)).unwrap();
+        let (pid, grandchild) = (pid_in(&dir.join("pid")).await, pid_in(&dir.join("grandchild")).await);
+        (connection, pid, grandchild, dir)
+    }
+
+    /// Codex ends once its input closes, within the grace a stop gives it,
+    /// and what it started ends with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stop_lets_codex_end_with_its_input_and_ends_what_it_started() {
+        use crate::testkit::processes::running;
+        let (Connection { outgoing, stopper, .. }, pid, grandchild, dir) = codex_with_a_grandchild("stop", false).await;
+        drop(outgoing);
+        stopper.stop();
+        tokio::time::timeout(Duration::from_secs(1), stopper.reaped()).await.expect("ended with its input, well within its grace");
+        assert!(!running(&pid) && !running(&grandchild), "Codex and what it started have ended");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Codex that stays when it is stopped is ended, with what it started,
+    /// once its grace is over.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stop_ends_a_codex_that_stays_once_its_grace_is_over() {
+        use crate::frames::GRACE;
+        use crate::testkit::processes::running;
+        let (connection, pid, grandchild, dir) = codex_with_a_grandchild("stays", true).await;
+        let started = std::time::Instant::now();
+        connection.stopper.stop();
+        tokio::time::timeout(GRACE + Duration::from_secs(5), connection.stopper.reaped()).await.expect("stopped once its grace was over");
+        assert!(started.elapsed() >= GRACE, "given its grace first");
+        assert!(!running(&pid) && !running(&grandchild), "Codex and what it started have ended");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A kill waits for nothing: Codex and what it started end at once.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_kill_ends_codex_and_what_it_started_at_once() {
+        use crate::testkit::processes::running;
+        let (connection, pid, grandchild, dir) = codex_with_a_grandchild("kill", true).await;
+        assert!(running(&pid) && running(&grandchild));
+        connection.stopper.kill();
+        tokio::time::timeout(Duration::from_secs(1), connection.stopper.reaped()).await.expect("ended without its grace");
+        assert!(!running(&pid) && !running(&grandchild), "Codex and what it started have ended");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Frames in are lines in, and lines out are frames out; the connection
+    /// ends at the first frame that is not text, and its input closes when
+    /// `outgoing` is dropped.
+    #[tokio::test]
+    async fn a_connection_carries_lines_over_frames_until_they_end() {
+        let (frames, mut codex) = crate::testkit::frames::stand_in();
+        let Connection { outgoing, mut incoming, ended, stopper: _stopper } = Connection::over(frames);
+        outgoing.send("{\"id\":1}".into()).unwrap();
+        assert_eq!(codex.next().await, Some(serde_json::json!({"id": 1})));
+        codex.says.send(b"{\"id\":1,\"result\":{}}".to_vec()).unwrap();
+        assert_eq!(incoming.recv().await.as_deref(), Some("{\"id\":1,\"result\":{}}"));
+        assert!(!ended.is_set());
+        codex.says.send(vec![0xff, 0xfe]).unwrap();
+        codex.says.send(b"{\"after\":true}".to_vec()).unwrap();
+        assert_eq!(incoming.recv().await, None, "nothing after a frame that is not text");
+        assert!(ended.is_set());
+        drop(outgoing);
+        assert_eq!(codex.next().await, None, "its input closes with the last sender");
+
+        let (frames, codex) = crate::testkit::frames::stand_in();
+        let Connection { incoming, ended, stopper: _stopper, .. } = Connection::over(frames);
+        drop(incoming);
+        codex.says.send(b"{}".to_vec()).unwrap();
+        for _ in 0..500 {
+            if ended.is_set() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(ended.is_set(), "with no one to read its lines, the connection has ended");
+    }
+
+    /// A line Codex's input does not take ends the writing, and closes that input.
+    #[tokio::test]
+    async fn a_line_that_cannot_be_written_closes_codex_s_input() {
+        use crate::frames::{FrameError, FrameSink};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Default)]
+        struct Refuses(AtomicBool);
+
+        #[async_trait::async_trait]
+        impl FrameSink for Refuses {
+            async fn send(&self, _: &[u8]) -> Result<(), FrameError> {
+                Err(FrameError::Ended)
+            }
+            async fn close(&self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let (mut frames, _codex) = crate::testkit::frames::stand_in();
+        let sink = Arc::new(Refuses::default());
+        frames.sink = sink.clone();
+        let connection = Connection::over(frames);
+        connection.outgoing.send("refused".into()).unwrap();
+        for _ in 0..500 {
+            if sink.0.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(sink.0.load(Ordering::SeqCst), "closed, with the sender still held");
     }
 }

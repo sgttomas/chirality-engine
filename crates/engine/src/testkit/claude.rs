@@ -51,6 +51,20 @@ async fn live_claude_workflow() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Records one text turn of the installed Claude Code's frames, from a scratch
+/// profile against the loopback model: `fixtures/claude/text_turn.ndjson`.
+#[tokio::test]
+#[ignore = "runs the installed Claude Code to record its frames"]
+async fn record_claude_code_frames() {
+    let binary = PathBuf::from(std::env::var_os("CHIRALITY_TEST_CLAUDE").expect("CHIRALITY_TEST_CLAUDE names the installed claude"));
+    let root = Run::new(&scratch(), "claude-frames").root;
+    std::fs::create_dir_all(root.join("profile")).unwrap();
+    let url = super::claude_model::start().await;
+    super::claude_scratch::run(&binary, &root, &url, "harness::recorded_tests::isolated_claude_code_recording", true).await;
+    super::frames::keep(&root, "claude", &binary);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn engine(root: &Path, binary: &Path) -> Engine {
     let config = EngineConfig {
         harnesses: super::harness::harnesses(root, Some(root.join("missing-codex")), Some(root.join("missing-agy")), Some(binary.into())),

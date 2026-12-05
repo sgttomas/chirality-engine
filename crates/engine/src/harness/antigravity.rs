@@ -14,6 +14,7 @@ use tokio::task::JoinSet;
 
 use super::{NativeSession, TurnOutput};
 use crate::api::*;
+use crate::frames::Frames;
 use crate::harness::install::Launchable;
 use crate::mcp::Endpoint;
 use options::OptionSpec;
@@ -33,6 +34,9 @@ struct Session {
     history: Mutex<Vec<Turn>>,
 }
 
+#[cfg(test)]
+pub(super) use wire::launch;
+
 pub(super) async fn open(
     launch: Launchable,
     project: &Project,
@@ -43,7 +47,12 @@ pub(super) async fn open(
     if let Some(name) = agent {
         check_agent_definition(&project.path, name)?;
     }
-    let conn = Connection::start(launch, &project.path, agent)?;
+    over(wire::launch(launch, &project.path, agent)?, project, resume, endpoint).await
+}
+
+/// A session in `project` over Antigravity's frames: a new one, or `resume` loaded.
+pub(super) async fn over(frames: Frames, project: &Project, resume: Option<&str>, endpoint: Option<&Endpoint>) -> Result<Arc<dyn NativeSession>> {
+    let conn = Connection::over(frames);
     let initialized = conn
         .setup(
             "initialize",
