@@ -3,9 +3,10 @@
 //! where each supplier keeps its own. The engine's process runs with a small
 //! library (`fixtures/conformance/opens.c`) that notes every file it opens
 //! with that process's id; suppliers, which the engine starts, are other
-//! processes and are told apart by their ids (each runs hardened, so the
-//! library is not loaded into them). The engine must open none of the planted
-//! files, and no planted value may appear in anything the engine wrote.
+//! processes, and any note of theirs carries their own id (on macOS each
+//! runs hardened, and the library is not loaded into them at all). The engine
+//! must open none of the planted files, and no planted value may appear in
+//! anything the engine wrote.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

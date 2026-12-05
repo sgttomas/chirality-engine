@@ -427,6 +427,7 @@ impl Runner {
         tokio::time::sleep(Duration::from_millis(300)).await;
         match &self.supply {
             Supply::CodexLive { recorder, .. } => {
+                assert_eq!(version.as_deref(), Some(crate::testkit::transcript::VERSION), "Codex ran another version");
                 let entries = recorder.finish(name, self.places.clone());
                 self.write(Recording { sessions: vec![entries], files: Vec::new() });
             }

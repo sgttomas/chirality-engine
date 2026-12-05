@@ -61,8 +61,8 @@ pub async fn start(harness: Harness, scripts: BTreeMap<String, Script>) -> (Stri
             }
             (stub.base_url(), Some(stub))
         }
-        Harness::ClaudeCode => (serve(Arc::new(scripts), messages).await, None),
-        Harness::Antigravity => (serve(Arc::new(scripts), gemini).await, None),
+        Harness::ClaudeCode => (serve(Arc::new(scripts), Api::Messages).await, None),
+        Harness::Antigravity => (serve(Arc::new(scripts), Api::Gemini).await, None),
     }
 }
 
@@ -85,32 +85,38 @@ fn codex(key: &str, script: &Script, request: &stub::Request) -> Reply {
     }
 }
 
-type Handler = fn(&Arc<BTreeMap<String, Script>>, &str, &Value) -> Option<(Act, Option<String>)>;
+/// A model API served on loopback: what it does with a request, and how it says it.
+#[derive(Clone, Copy)]
+enum Api {
+    Messages,
+    Gemini,
+}
 
-/// Serves `handler`'s model on loopback until the process ends.
-async fn serve(scripts: Arc<BTreeMap<String, Script>>, handler: Handler) -> String {
+/// Serves `api`'s model on loopback until the process ends.
+async fn serve(scripts: Arc<BTreeMap<String, Script>>, api: Api) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let scripts = scripts.clone();
-            tokio::spawn(async move { respond(stream, &scripts, handler).await });
+            tokio::spawn(async move { respond(stream, &scripts, api).await });
         }
     });
     url
 }
 
-async fn respond(mut stream: TcpStream, scripts: &Arc<BTreeMap<String, Script>>, handler: Handler) {
+async fn respond(mut stream: TcpStream, scripts: &BTreeMap<String, Script>, api: Api) {
     let Some((head, bytes)) = stub::read_request(&mut stream).await else { return };
     let line = head.lines().next().unwrap_or_default().to_string();
-    let Ok(body) = serde_json::from_slice::<Value>(&bytes) else {
-        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
-        return;
+    let body = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+    let acted = match api {
+        Api::Messages => messages(scripts, &line, &body),
+        Api::Gemini => gemini(scripts, &line, &body),
     };
-    match handler(scripts, &line, &body) {
-        Some((act, model)) if line.contains("/v1/messages") => messages_reply(&mut stream, act, model).await,
-        Some((act, _)) => gemini_reply(&mut stream, act).await,
-        None => {
+    match (acted, api) {
+        (Some((act, model)), Api::Messages) => messages_reply(&mut stream, act, model).await,
+        (Some((act, _)), Api::Gemini) => gemini_reply(&mut stream, act).await,
+        (None, _) => {
             let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         }
     }
@@ -118,7 +124,7 @@ async fn respond(mut stream: TcpStream, scripts: &Arc<BTreeMap<String, Script>>,
 
 // ---------- Claude Code: the Messages API ----------
 
-fn messages(scripts: &Arc<BTreeMap<String, Script>>, line: &str, body: &Value) -> Option<(Act, Option<String>)> {
+fn messages(scripts: &BTreeMap<String, Script>, line: &str, body: &Value) -> Option<(Act, Option<String>)> {
     if !(line.starts_with("POST /v1/messages?") || line.starts_with("POST /v1/messages ")) {
         return None;
     }
@@ -194,7 +200,7 @@ async fn event(stream: &mut TcpStream, body: Value) -> std::io::Result<()> {
 
 // ---------- Antigravity: the Gemini API ----------
 
-fn gemini(scripts: &Arc<BTreeMap<String, Script>>, line: &str, body: &Value) -> Option<(Act, Option<String>)> {
+fn gemini(scripts: &BTreeMap<String, Script>, line: &str, body: &Value) -> Option<(Act, Option<String>)> {
     if !line.contains(":streamGenerateContent") {
         return None;
     }
