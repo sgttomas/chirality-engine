@@ -41,7 +41,7 @@ It serves SOW-027, SOW-030, SOW-038 and SOW-039 under OBJ-006 and OBJ-007
 - *Unavoidable built-in.* A tool the supplier still offers after every restriction. On Codex `0.174.0` with features disabled: `request_user_input` and the three MCP-resource stubs `list_mcp_resources`, `list_mcp_resource_templates` and `read_mcp_resource`, which `mcp::Bridge` refuses with `-32601`.
 - *`TerminationCause`.* The one terminal cause, latched once, replaced only by a cause of higher rank in a fixed precedence in which the host's own cause ranks highest, and readable after close for as long as the handle lives.
 - *Memory bound.* The bytes a contained session may hold, computable from its limits before it starts, reserved at start and never grown; channels, the event sink and MCP encoding buffers count in it.
-- *Frame transport.* The host-supplied byte transport to and from the supplier, through the seam of IF-01, on which the host can see each raw frame before the engine parses it.
+- *Frame transport.* The host-supplied byte transport to and from the supplier, through `MOD-09`'s frame transport seam (established by `DEL-03-03`; `IF-01` supplies verified launch), on which the host can see each raw frame before the engine parses it.
 
 **Boundary.**
 
@@ -72,7 +72,7 @@ It serves SOW-027, SOW-030, SOW-038 and SOW-039 under OBJ-006 and OBJ-007
 
 ### Acceptance criteria
 
-- **AC-001** — The ported memory checks pass on the shared stack: peak counted bytes across every thread stay within the bound IF-14 computes, through exhaustion, close and final drop, and nothing the session allocated remains after final drop.
+- **AC-001** — The ported memory checks pass on the shared stack: session-owned reservations are recorded at the end of startup and show zero subsequent capacity growth across worker threads during calls, peak counted bytes across every thread stay within the bound IF-14 computes, memory exhaustion latches the typed memory-exhaustion `TerminationCause`, and nothing the session allocated remains after final drop.
 - **AC-002** — On Codex, a contained session ends with the expected cause when an out-of-catalog tool is called, when a bridge refusal occurs, and when `request_user_input` and a resource stub are each invoked; in each case a host cause of higher rank raised afterwards still wins, and the cause is readable after close.
 - **AC-003** — A test host using only IF-14 builds with neither `crates/install` nor `crates/engine` in its dependency graph, runs a Codex contained session with no `Store` constructed, is offered no `chirality` tool, and emits no numbered event.
 - **AC-004** — The `thread/start` a Codex contained session sends names only the contained bridge in `config.mcp_servers` and carries no `dynamicTools`.
@@ -92,7 +92,7 @@ It serves SOW-027, SOW-030, SOW-038 and SOW-039 under OBJ-006 and OBJ-007
 
 **How each criterion is examined.**
 
-- **VER-001** — AC-001, executable check (observes peak and retained bytes from a `#[global_allocator]` counting every thread, against the bound IF-14 computes from the test's limits, through exhaustion, close and final drop): fails an implementation that grows a channel, sink or encoding buffer past its reservation, leaks after drop, or a measurement that counts only the calling thread and misses runtime worker and listener threads.
+- **VER-001** — AC-001, executable check (records session-owned reservations at the end of startup and observes post-startup capacity growth, peak and retained bytes from a `#[global_allocator]` counting every thread against the bound IF-14 computes from the test's limits, and the latched memory-exhaustion `TerminationCause` through exhaustion, close and final drop): fails an implementation that lazily allocates a channel or grows a buffer after startup even below the aggregate bound, grows a channel, sink or encoding buffer past its reservation, fails to latch the typed memory-exhaustion cause, leaks after drop, or counts only the calling thread and misses runtime worker and listener threads.
 - **VER-002** — AC-002, executable check (observes the latched cause for each trigger on recorded Codex `0.174.0` frames, then after a later host cause, then after close): fails an implementation that answers a built-in or a refused call and continues, lets a lower cause replace a higher one, or loses the cause at close.
 - **VER-003** — AC-003, executable check (observes the test host's dependency graph from `cargo metadata`, that the session runs without a `Store`, and the offered tool list and emitted events): fails an implementation that routes contained events through the core's `Store` or numbering, or that needs the assembly or install crate to build.
 - **VER-004** — AC-004, executable check (observes the recorded contained `thread/start` frame's `config.mcp_servers` and `dynamicTools`): fails an implementation that carries an application's external server or a dynamic tool into a contained session.
@@ -111,7 +111,7 @@ It serves SOW-027, SOW-030, SOW-038 and SOW-039 under OBJ-006 and OBJ-007
 
 | Output | Objective refs | Requirement/claim refs | Acceptance refs | Verification refs | Evidence expectation |
 |---|---|---|---|---|---|
-| OUT-003 | SOW-038 OBJ-007 | REQ-006 REQ-007 | AC-001 | VER-001 | Peak counted bytes within the computed bound; nothing retained after drop |
+| OUT-003 | SOW-038 OBJ-007 | REQ-006 REQ-007 | AC-001 | VER-001 | Startup reservation fixed with zero post-startup capacity growth, peak within bound, memory-exhaustion cause latched, zero retained after drop |
 | OUT-002 | SOW-038 OBJ-007 | REQ-003 REQ-004 REQ-005 | AC-002 | VER-002 | The expected cause for each trigger; a later higher host cause wins; readable after close |
 | OUT-004 | SOW-038 OBJ-007 | REQ-004 | AC-002 | VER-002 | A bridge refusal reaches the one cause owner |
 | OUT-001 | SOW-039 OBJ-007 | REQ-001 REQ-002 | AC-003 | VER-003 | A host on IF-14 alone builds without install or assembly and runs with no `Store` |

@@ -58,7 +58,7 @@ stack.
 
 ### Acceptance criteria
 
-- **AC-001** — On macOS, a held test executable runs through `sandbox-exec` under a deny-by-default profile that allows only its exposed canonical path, and its output shows the held file ran.
+- **AC-001** — On macOS, a held test executable runs through `sandbox-exec` under a deny-by-default profile that allows only its exposed canonical path: its output shows the held file ran, and a harmless operation the profile forbids succeeds in an unwrapped control run and is denied in the wrapped run.
 - **AC-002** — With the held file moved and a decoy placed at the original pathname, the wrapped launch still runs the held file, and executing the decoy under the same profile is denied.
 - **AC-003** — The wrapped-launch branch for targets without a held-file name returns the typed error before any process is started, and compiles for a Linux and a Windows target.
 - **AC-004** — A wrapped stand-in that starts a grandchild leaves none running after a requested Stop and after it exits on its own.
@@ -74,7 +74,7 @@ stack.
 
 **How each criterion is examined.**
 
-- **VER-001** — Executable check (observes the output of a held test executable launched through `sandbox-exec` with a profile allowing only the exposed canonical path, on macOS): an implementation that exposes the wrong path is denied, and one that skips the wrapper runs outside the profile.
+- **VER-001** — Executable check (launches the held test executable unwrapped as a control and wrapped through `sandbox-exec` with a deny-by-default profile allowing only the exposed canonical path, having the executable attempt a harmless operation forbidden by the profile, on macOS): an implementation that exposes the wrong path fails to exec, and one that skips or ignores the wrapper allows the forbidden operation instead of denying it.
 - **VER-002** — Executable check (observes which executable runs after the held file is moved and a decoy placed at the original pathname, and the profile's denial of the decoy): an implementation that passes the original pathname to the wrapper runs, or is denied, the decoy.
 - **VER-003** — Executable check (`cargo check` of the crate for a Linux and a Windows target) with judgment by the independent reviewer reading the non-macOS branch, since only macOS runs tests: a branch that falls back to the original pathname, or starts a process before failing, fails.
 - **VER-004** — Executable check (observes the process table for the stand-in's grandchild after Stop and after spontaneous exit, under a wrapper): an implementation that puts the wrapper outside the supervised group leaves the grandchild running.
@@ -90,7 +90,7 @@ stack.
 
 | Output | Objective refs | Requirement/claim refs | Acceptance refs | Verification refs | Evidence expectation |
 |---|---|---|---|---|---|
-| OUT-001 | SOW-023 OBJ-007 | REQ-001 REQ-002 REQ-003 | AC-001 | VER-001 | The held executable runs inside the deny-by-default profile |
+| OUT-001 | SOW-023 OBJ-007 | REQ-001 REQ-002 REQ-003 | AC-001 | VER-001 | The held executable runs inside the deny-by-default profile and a profile-forbidden operation is denied while succeeding unwrapped |
 | OUT-002 | SOW-023 OBJ-007 | REQ-002 REQ-003 | AC-002 | VER-002 | The held file runs; the decoy is denied |
 | OUT-001 | SOW-049 OBJ-010 | REQ-004 | AC-003 | VER-003 | Typed error and no process where no held-file name exists |
 | OUT-001 | SOW-023 OBJ-007 | REQ-005 | AC-004 | VER-004 | No grandchild after Stop or exit under a wrapper |

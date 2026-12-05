@@ -69,7 +69,7 @@ harnesses are equal.
 - **AC-002** — In replay, every scenario passes on all three harnesses with no supplier process started, inside the existing Rust tests of the pull request gate.
 - **AC-003** — A scenario file added to the folder runs on all three harnesses with no other file changed.
 - **AC-004** — Changing an adapter so that its output from the recorded frames differs from the committed replay data makes `interface_data` fail for that harness, on each of the three; with current data it passes.
-- **AC-005** — With planted credential values in each harness's scratch profile, no planted value appears in any engine output or file the run writes.
+- **AC-005** — With synthetic credential fixture files planted in each harness's scratch profile, an engine-attributed file-access observation distinguishes engine access from supplier access and records zero reads by the engine process, and no planted value appears in any engine output or file the run writes.
 - **AC-006** — The suite's population covers the shared baseline: each baseline behaviour named in the Ontology maps to at least one scenario that passes on every harness.
 - **AC-007** — The delivering diff contains no credential, real-account profile, Codex home or session record, and no change owned by another deliverable in CLM-001.
 
@@ -80,7 +80,7 @@ harnesses are equal.
 - Replay runs as ordinary Rust tests, so the existing gate carries it with no new step.
 - The runner reads scenario files and holds no list of scenarios, so adding one edits no shared file.
 - Stub models extend the existing loopback models in the engine's testkit, one per supplier model API.
-- A credential is checked by a planted value, because a value the engine never holds cannot appear in what it writes; this observes a proxy for "never reads", which REQ-007 states.
+- Credential isolation is checked both directly — by an engine-attributed file-access observation against a synthetic scratch credential fixture that distinguishes engine-process opens from supplier-process opens — and by an output disclosure scan searching every engine output and written file for the planted values.
 
 **How each criterion is examined.**
 
@@ -88,7 +88,7 @@ harnesses are equal.
 - **VER-002** — AC-002, executable check: observes the replay test result at the head commit with no supplier executable present; a scenario that needs a live process, or an adapter that cannot take recorded frames, fails.
 - **VER-003** — AC-003, executable check: observes the runner's result after a synthetic scenario file is added to a scratch copy; a runner holding its own scenario list does not run it.
 - **VER-004** — AC-004, executable check: observes `interface_data` on a scratch copy where one adapter's output is altered, once per harness; a comparison that skips a harness passes when it should fail.
-- **VER-005** — AC-005, executable check (observes a proxy for "never reads"): searches every engine output and written file of each harness's run for the planted values; an engine that copies a supplier credential anywhere it writes fails.
+- **VER-005** — AC-005, executable check: runs an engine-attributed file-access observation against a synthetic scratch credential fixture per harness (distinguishing engine-process access from supplier-process access) and searches every engine output and written file of each harness's run for the planted values; an engine that reads and discards a credential file, or copies a supplier credential anywhere it writes, fails.
 - **VER-006** — AC-006, judgment by the independent reviewer: reads the scenario files against the shared baseline in the Ontology and the live tests in `docs/harnesses.md`; a baseline behaviour with no scenario, or a scenario skipped on one harness, fails.
 - **VER-007** — AC-007, executable check plus judgment by the independent reviewer: the safety scan observes forbidden files and secrets in the diff, and the reviewer reads the diff against CLM-001; a committed real profile, or a change to the frame transport seam, fails.
 
@@ -105,6 +105,6 @@ harnesses are equal.
 | OUT-002 | SOW-044 OBJ-009 | REQ-005 | AC-002 | VER-002 | Replay test pass with no supplier executable present |
 | OUT-001 | SOW-044 OBJ-009 | REQ-001 | AC-003 | VER-003 | A synthetic scenario runs on all three with no other edit |
 | OUT-003 | SOW-044 OBJ-009 | REQ-006 | AC-004 | VER-004 | `interface_data` fails per harness on altered output and passes on current data |
-| OUT-004 | SOW-024 OBJ-005 | REQ-007 | AC-005 | VER-005 | No planted value in any engine output or file, per harness |
+| OUT-004 | SOW-024 OBJ-005 | REQ-007 | AC-005 | VER-005 | Zero engine-attributed opens of synthetic scratch credential fixtures and no planted value in any engine output or file, per harness |
 | OUT-001 | SOW-044 OBJ-009 | REQ-003 | AC-006 | VER-006 | Each baseline behaviour mapped to a scenario passing on every harness |
 | OUT-002 | SOW-024 SOW-044 OBJ-005 OBJ-009 | REQ-008 REQ-009 CLM-001 | AC-007 | VER-007 | Safety scan pass and the diff read against CLM-001 |

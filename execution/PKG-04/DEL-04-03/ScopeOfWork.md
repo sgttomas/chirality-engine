@@ -58,7 +58,7 @@ It serves SOW-009 under OBJ-004 (`execution/_Decomposition/DECOMPOSITION.md`
 - **REQ-009** — The move is API-preserving: the generated TypeScript bindings equal the pre-move bytes and a fresh generation.
 - **REQ-010** — The recorded Codex replays, the assignment replays (`testkit::replay::assignment_access` and the other recorded assignment tests) and the `crates/embedded` tests pass unchanged, with no test or recorded file edited by the move.
 - **REQ-011** — Every module the move writes stays within about 600 lines and does one job.
-- **REQ-012** — This deliverable shall perform no act owned by another deliverable: the ports, crates, Claude Code and Antigravity adapters and assembly (`DEL-02-01`), the routing index (`DEL-02-02`), capability flags (`DEL-02-03`), harness-neutral naming (`DEL-02-05`), removal of `MOD-03` and `IF-05` (`DEL-02-04`), the access ceiling (`DEL-04-04`), Codex tools on MCP (`DEL-05-02`), Codex contained mode (`DEL-06-01`) and the transport and launcher seams (`DEL-03-03`) are each cited to its owner in CLM-001.
+- **REQ-012** — This deliverable shall perform no act owned by another deliverable outside the coupled core: the ports, crates, Claude Code and Antigravity adapters and assembly belong to coupled-core partner `DEL-02-01` (examined under the union of both scopes when integrated together); the routing index (`DEL-02-02`), capability flags (`DEL-02-03`), harness-neutral naming (`DEL-02-05`), removal of `MOD-03` and `IF-05` (`DEL-02-04`), the access ceiling (`DEL-04-04`), Codex tools on MCP (`DEL-05-02`), Codex contained mode (`DEL-06-01`) and the transport and launcher seams (`DEL-03-03`) are each cited to its owner in CLM-001.
 
 ### Acceptance criteria
 
@@ -70,7 +70,7 @@ It serves SOW-009 under OBJ-004 (`execution/_Decomposition/DECOMPOSITION.md`
 - **AC-006** — A Codex approval and a Codex question reach the person through the port, and the person's answers reach Codex unaltered, in recorded replay.
 - **AC-007** — The Codex adapter names `MOD-03` only through `IF-05`, the assembly wires `IF-05` in exactly one place, and the live `execution/PRODUCT_STRUCTURE.md` records the staged edge and departure and passes the boundary check.
 - **AC-008** — The independent review of the coupled core finds the move preserves the shape of `IF-06` (`assign`, `message`, `threads`, `read`, `close`) and its `MustHold` on Codex.
-- **AC-009** — No module the move writes exceeds about 600 lines, and the delivering diff makes no change owned by another deliverable in CLM-001.
+- **AC-009** — No module the move writes exceeds about 600 lines, and on a joint integration PR of the coupled core {`DEL-02-01`, `DEL-04-03`}, the diff performs no act outside the union of both scopes (each member's CLM-001 exclusions apply to its own contribution and never reject its coupled partner's required half).
 
 ## Production and Verification Method — Praxeology
 
@@ -90,7 +90,7 @@ It serves SOW-009 under OBJ-004 (`execution/_Decomposition/DECOMPOSITION.md`
 - **VER-006** — AC-006, executable check: observes the requests and answers in recorded approval and question replays at the port; an answer altered or answered by the adapter fails.
 - **VER-007** — AC-007, executable check: the boundary check observes the live structure file and the dependencies it records; a second path from the Codex adapter to `MOD-03` fails it.
 - **VER-008** — AC-008, judgment by the independent reviewer of the coupled core: reads the moved `MOD-03` and its replays against `IF-06`'s `MustHold`; an assigned Codex thread able to start above its assigner's access fails.
-- **VER-009** — AC-009, executable check plus judgment by the independent reviewer: the module-size check observes line counts, and the reviewer reads the diff against CLM-001; an oversized module or a change to the Claude Code adapter's behaviour fails.
+- **VER-009** — AC-009, executable check plus judgment by the independent reviewer: the module-size check observes line counts, and the reviewer reads the joint coupled-core diff against the union of `DEL-02-01` and `DEL-04-03` scopes (applying each member's CLM-001 exclusions to its own contribution without rejecting its partner's half); an oversized module or an act outside the coupled core (such as changing Claude Code's behaviour beyond moving it onto `IF-13`) fails.
 
 ## Governing Values and Decisions — Axiology
 

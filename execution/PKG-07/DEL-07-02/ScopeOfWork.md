@@ -54,8 +54,12 @@ It serves SOW-042 under OBJ-005 (`execution/_Decomposition/DECOMPOSITION.md`
 - **REQ-006** — An update, rollback or Apply of a harness leaves every running turn of every thread shown as it was; the parts close, reset or hide no thread because its harness changed version.
 - **REQ-007** — The person can sign in through the supplier of an installed harness that needs it, and add a project, from first use. The interface takes no credential.
 - **REQ-008** — After the application quits and starts again, every thread is shown under its project and harness where it was.
-- **REQ-009** — The interface tests that examine REQ-002 to REQ-008 replay engine-produced data for each of the three harnesses. Where the engine-produced data for install, Cancel, update, rollback and Apply comes from is not yet settled: if producing it needs engine code beyond the existing export, that change lies outside this deliverable's Module and goes to the integrator before this deliverable lands.
+- **REQ-009** — The interface tests that examine REQ-002 to REQ-008 replay engine-produced data for each of the three harnesses. Where the engine-produced data for install, Cancel, update, rollback and Apply comes from is open (TBD-001): the producer must be named before this deliverable starts, and if producing it needs engine code beyond the existing export, that change lies outside `MOD-05` and goes to the integrator before this deliverable lands.
 - **REQ-010** — This deliverable shall perform no act owned by another deliverable: engine install behaviour (`DEL-03-02`), version fields (`DEL-03-01`), the harness-neutral API (`DEL-02-05`), the IPC commands (`DEL-07-01`), capability-gated conversation parts (`DEL-07-03`) and the engine data comparison (`DEL-04-02`) are each cited to its owner in CLM-001.
+
+**Open.**
+
+- **TBD-001** — Provenance of engine-produced lifecycle replay data (install, Cancel, update, rollback, Apply) for all three harnesses: the producing deliverable or export extension must be named by the integrator before this deliverable starts.
 
 ### Acceptance criteria
 
@@ -67,7 +71,7 @@ It serves SOW-042 under OBJ-005 (`execution/_Decomposition/DECOMPOSITION.md`
 - **AC-006** — On engine-produced data from a fresh engine after a restart, every thread of each harness is listed under its project as it was before.
 - **AC-007** — The data every test above replays equals what the engine's export produces from the engine's own runs.
 - **AC-008** — At release, the owner walks `docs/PRD.md` §5 scenario 1 on each harness with their own sign-in, from no harness installed to update, roll back, Apply and restart, and finds it holds.
-- **AC-009** — The delivering diff touches only `MOD-05` and performs none of the acts REQ-010 excludes.
+- **AC-009** — The delivering diff changes no Module other than `MOD-05` (tests and scripts under `packages/ui` sit outside the product partition) and performs none of the acts REQ-010 excludes.
 
 ## Production and Verification Method — Praxeology
 
@@ -87,7 +91,7 @@ It serves SOW-042 under OBJ-005 (`execution/_Decomposition/DECOMPOSITION.md`
 - **VER-005** — AC-006, executable check: observes the thread list built from a fresh engine's snapshot after restart against the list before it; a missing or misplaced thread fails it.
 - **VER-006** — AC-007, comparison with a named reference: the engine's export (`crates/engine/src/testkit/export.rs`) run by the `interface_data` comparison; replay data that differs from it fails.
 - **VER-007** — AC-008, judgment by the owner at release: walks scenario 1 on each harness with their own sign-in and judges whether it holds.
-- **VER-008** — AC-009, judgment by the independent reviewer of the delivering pull request: reads the diff for files outside `MOD-05` and against CLM-001 for any act REQ-010 excludes.
+- **VER-008** — AC-009, judgment by the independent reviewer of the delivering pull request: reads the diff to confirm it changes no Module other than `MOD-05` (with tests and scripts permitted under `packages/ui`'s outside roots) and reads it against CLM-001 for any act REQ-010 excludes.
 
 ## Governing Values and Decisions — Axiology
 
@@ -104,6 +108,6 @@ It serves SOW-042 under OBJ-005 (`execution/_Decomposition/DECOMPOSITION.md`
 | OUT-001 | SOW-042 OBJ-005 | REQ-005 | AC-004 | VER-003 | Apply shown and completed on Codex data; absent on the others |
 | OUT-001 | SOW-042 OBJ-005 | REQ-006 | AC-005 | VER-004 | A running turn stays shown through an update and a rollback |
 | OUT-001 | SOW-042 OBJ-005 | REQ-008 | AC-006 | VER-005 | Threads after restart match threads before it, per harness |
-| OUT-002 | SOW-042 OBJ-005 | REQ-009 | AC-007 | VER-006 | The `interface_data` comparison passes for the data these tests replay |
+| OUT-002 | SOW-042 OBJ-005 | REQ-009 TBD-001 | AC-007 | VER-006 | The `interface_data` comparison passes for the data these tests replay |
 | OUT-001 | SOW-042 OBJ-005 | REQ-002 REQ-003 REQ-005 REQ-007 REQ-008 | AC-008 | VER-007 | The owner's record of the live walk on each harness at release |
 | OUT-001 | SOW-042 OBJ-005 | REQ-010 CLM-001 | AC-009 | VER-008 | The delivering diff, read against CLM-001 |

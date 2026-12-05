@@ -9,12 +9,14 @@ Method: `workflows/software-decomp` and `workflows/project-setup` of
 The live tables in §§1–2 describe the Modules and Interfaces that exist in the
 tracked tree today (`MOD-01`–`MOD-06`, `IF-01`–`IF-12`, `IF-15`, `IF-16`) so
 that `.github/scripts/boundary-check.mjs` validates real tracked files and
-definer paths. The target `v0.5.0` Modules (`MOD-07`–`MOD-10`) and proposed
-Interfaces (`IF-13`, `IF-14`, `IF-17`) are defined in
-`execution/_Decomposition/DECOMPOSITION.md` §§11–12; each carving or
-Module-changing Deliverable adds or updates its live rows in the change that
-creates its crate or defining files. Completed `v0.1`–`v0.4` work is not
-backfilled into Packages or Deliverables.
+definer paths. The ratified target `v0.5.0` Modules (`MOD-07`–`MOD-10`),
+staged exceptions, and proposed Interfaces (`IF-13`, `IF-14`, `IF-17`) with
+their full `MustHold` contracts are carried in §4 below (outside the tables
+`.github/scripts/product-structure.mjs` parses, mirroring
+`execution/_Decomposition/DECOMPOSITION.md` §§11–12); each carving or
+Module-changing Deliverable adds or updates its live rows in §§1–2 in the
+change that creates its crate or defining files. Completed `v0.1`–`v0.4` work
+is not backfilled into Packages or Deliverables.
 
 ## 1. Product Structure
 
@@ -120,8 +122,8 @@ Grouped by provider. No consuming Deliverable is named.
 | InterfaceID | ProviderModuleID | Kind | Offers | MustHold | DefinedBy | ChangeRule | Standing | Notes |
 |---|---|---|---|---|---|---|---|---|
 | IF-09 | MOD-06 | process | Codex app-server JSON-RPC over stdio | The engine speaks only what the Tested Version offers; recorded transcripts agree with it | `external:codex-0.171.0` | in step | exists | Protocol types are generated with `codex app-server generate-json-schema`. `DEL-04-01` moves Tested Version to `0.174.0` |
-| IF-11 | MOD-06 | process | Antigravity `agy acp`: the Agent Client Protocol over stdio | The engine speaks only what the Tested Version offers | `external:agy-1.5.22` | in step | exists | Follows the Tested Version in `docs/harnesses.md` §Reference versions (observed at `1.5.22`) |
-| IF-12 | MOD-06 | process | Claude Code `claude`: the streaming CLI's JSON stream over stdio | The engine speaks only what the Tested Version offers | `external:claude-code-2.1.337` | in step | exists | Follows the Tested Version in `docs/harnesses.md` §Reference versions (observed at `2.1.337`) |
+| IF-11 | MOD-06 | process | Antigravity `agy acp`: the Agent Client Protocol over stdio | The engine speaks only what the Tested Version offers | `external:agy-1.5.22` | in step | exists | Observed at `1.5.22` in decomposition probes; `DEL-03-01` records Tested and Minimum Versions in `docs/harnesses.md` §Reference versions |
+| IF-12 | MOD-06 | process | Claude Code `claude`: the streaming CLI's JSON stream over stdio | The engine speaks only what the Tested Version offers | `external:claude-code-2.1.337` | in step | exists | Observed at `2.1.337` in decomposition probes; `DEL-03-01` records Tested and Minimum Versions in `docs/harnesses.md` §Reference versions |
 | IF-15 | MOD-06 | stored format | Claude Code's project-keyed JSONL session history under the supplier's profile | The engine reads it and never writes it. The layout read is the one at the Tested Version | `external:claude-code-2.1.337` | in step | exists | Read by the Claude Code adapter |
 | IF-16 | MOD-06 | network | Each supplier's official release channel: release manifest, download, published digest, and the installed binary's `--version` output | A release is accepted only when its digest matches the channel's and its version probe answers the expected version | `docs/harnesses.md` §Release channels | in step | exists | Read by managed-install code (presently in `MOD-02`; moves to `MOD-08` in `DEL-03-02`) |
 | IF-01 | MOD-01 | cross-repository | `probe` and `Anchor`: digest an executable, then run exactly the file that was hashed | Nothing runs before its digest is checked; launch goes through the held descriptor or inode (Unix) or a handle that refuses writers, `.exe` only, with a leased child assigned to a kill-on-close Job Object before it resumes (Windows), never a path looked up again; where a platform cannot establish this, the launch fails with a typed error | `crates/embedded/src/probe.rs` | versioned | exists | Used by every managed harness launch in `MOD-02` and by contained hosts at a pinned engine revision (`docs/embedding.md` step 3; `docs/PRD.md` §4 REQ-004, REQ-017). `DEL-03-03` adds the launcher seam and supervisor in `crates/anchor`; `DEL-03-04` adds the host launch wrapper |
@@ -136,10 +138,11 @@ Grouped by provider. No consuming Deliverable is named.
 
 Proposed `v0.5.0` Interfaces — `IF-13` (Harness ports in `MOD-02`), `IF-14`
 (Contained session contract in `MOD-09`, replacing `IF-02`), and `IF-17`
-(Desktop Assembly constructors and re-exports in `MOD-10`) — are defined in
-`execution/_Decomposition/DECOMPOSITION.md` §12 and enter this live register in
-the Deliverables that create their defining files (`DEL-02-01` for `IF-13` and
-`IF-17`; `DEL-06-01` for `IF-14`).
+(Desktop Assembly constructors and re-exports in `MOD-10`) — and their full
+ratified `MustHold` contracts are carried in §4 below (mirroring
+`execution/_Decomposition/DECOMPOSITION.md` §12) and enter this live register
+in the Deliverables that create their defining files (`DEL-02-01` for `IF-13`
+and `IF-17`; `DEL-06-01` for `IF-14`).
 
 ## 3. Allocation
 
@@ -297,5 +300,55 @@ in `execution/_Decomposition/ScopeLedger.csv` and `DECOMPOSITION.md` §§3–4).
 - **Depth.** Each Rust Module becomes its own crate so Cargo's dependency graph
   enforces the boundaries (`SOW-048`), allowing `DEL-01-04` to replace the
   JavaScript source parsers with native build-graph checks. Staged exceptions
-  and second implementations kept until their end condition are recorded in
-  `execution/_Decomposition/DECOMPOSITION.md` §11.
+  and second implementations kept until their end condition are recorded in §4
+  below and in `execution/_Decomposition/DECOMPOSITION.md` §11.
+
+## 4. Ratified `v0.5.0` Target Structure & Proposed Interfaces
+
+Non-parsed ratified target contracts carried directly from
+`execution/_Decomposition/DECOMPOSITION.md` §§11–12 so reviewers can examine
+every `v0.5.0` Module boundary, staged exception, and Interface `MustHold` in
+this file without breaking `.github/scripts/boundary-check.mjs` before the
+carving Deliverables create the underlying crates and files.
+
+### Target Modules (`MOD-07`–`MOD-10`) and dependency order
+
+Target order (dependencies point inward through ports `IF-13`; `MOD-02`
+depends on no adapter, tool-plane, install or assembly crate):
+`MOD-06 -> MOD-01 -> MOD-02 -> MOD-07 -> MOD-09 -> MOD-03 (retiring) -> MOD-08 -> MOD-10 -> MOD-04 -> MOD-05`.
+
+| TargetModule | Name | Responsibility | Hides | StewardPackageID | TargetDependsOn | Runtime | HighConsequence | TargetLocation | Carving Deliverable & Notes |
+|---|---|---|---|---|---|---|---|---|---|
+| MOD-07 | MCP Tool Plane | Serves tool namespaces to a supplier process over loopback stateless Streamable HTTP MCP, admitting each call only under its caller's turn lease | MCP protocol handling, the bearer, per-caller leases and attribution, bounds, request-ID reuse | PKG-05 | MOD-02 | Rust library (loopback listener) | yes | `crates/mcp` (`mcp` inside `crates/adapters` during phase 2) | `DEL-02-01` moves `mcp` into `crates/adapters` as interim home with no behaviour change; `DEL-05-01` carves `crates/mcp` |
+| MOD-09 | Harness Adapters | Speaks each supplier's wire as an equal adapter beneath the core's ports, in standard and contained mode | Each supplier's wire, the frame transport and replay seam, history loading, subagent projection, access mapping, contained mode (`contained/`) | PKG-04 | MOD-01, MOD-02, MOD-06, MOD-07 | Rust library | yes | `crates/adapters` (`codex/`, `claude/`, `antigravity/`, `contained/`) | Carved in `DEL-02-01` + `DEL-04-03`. Does not depend on `MOD-08`; contained hosts compile `MOD-09` without download/archive deps |
+| MOD-08 | Managed Installs | Installs, verifies, promotes, rolls back and leases each harness's releases in the shared folder, with Minimum and Tested Versions | The shared folder, release channels, checksum and version probe, staging and promotion, leases | PKG-03 | MOD-01, MOD-02, MOD-06 | Rust library | yes | `crates/install` | Carved in `DEL-03-02` behind `IF-13` `HarnessInstalls`; depends on `crates/anchor` from birth |
+| MOD-10 | Desktop Assembly | Wires the core, managed installs and adapters into an engine for desktop applications, and implements the `IF-01` launcher seam from `MOD-08` and `MOD-01` for standard sessions | Which adapters and install provider a desktop engine has, and how a managed (leased) or `path_override` (unleased) launch is composed | PKG-02 | MOD-01, MOD-02, MOD-08, MOD-09 | Rust library (host process) | yes | `crates/engine` (crate `chirality-engine`) | Created in `DEL-02-01` with plain constructors `chirality_engine::new` and `start` and re-export of `IF-03` (`IF-17`); wires `MOD-03` through `IF-05` during phases 2–3 |
+
+### Staged exceptions and second implementations
+
+| From | To | Where | What | Ends with |
+|---|---|---|---|---|
+| MOD-02 | MOD-03 | `crates/engine/src/lib.rs` | Present wiring of `assignment::Assignments` as `EngineHooks` (live `Recorded departures` row) | The coupled core `{DEL-02-01, DEL-04-03}`, when wiring moves to `MOD-10` |
+| MOD-03 | MOD-02 | One temporary `pub` store module in `crates/core` | During phases 2–3, `MOD-03` beside Codex reads `store::ThreadEntry` and `store::is_idle`. Recorded in live `Recorded departures` at the coupled core; no workaround comment in code | `DEL-02-04` deletes the module |
+| MOD-10 | MOD-03 | `crates/engine` (assembly) | During phases 2–3 the assembly wires `assignment::Assignments` into the Codex adapter through `IF-05` (live `Recorded departures` row at the coupled core; `IF-05` provider becomes `MOD-09`) | `DEL-02-04` removes `MOD-03`, `IF-05`, and the edge |
+| MOD-02 | `IF-03` naming | `IF-03` `Notes` (not `Recorded departures`, which parses `MOD-NN` edges) | After the coupled core, `codex_home`, `codex_settings`, single `account`/`models`, and dual `ThreadSummary` settings stay in `IF-03` | `DEL-02-05` removes the Codex-specific names and drops the note |
+
+Second implementations kept on purpose until their end condition:
+
+- **Codex `chirality` on `dynamicTools` (`MOD-03`, `IF-05`) beside application tools on MCP (after `DEL-05-02`):** parity held by `testkit::replay::assignment_access` and recorded assignment tests passing unchanged; ended by `DEL-02-04`.
+- **`assignment/delivery.rs` beside `DEL-02-03`'s shared turn-delivery queue:** parity held by the same assignment replays; ended when `DEL-02-04` adopts the shared queue.
+- **Codex contained engine (`crates/embedded`, `IF-02`) beside contained mode on the unified stack:** parity held by `crates/embedded/tests` passing unchanged; ended when `DEL-06-01` ports and passes the memory checks on the shared stack and deletes `crates/embedded`.
+
+### Proposed Interfaces (`IF-13`, `IF-14`, `IF-17`) and Target `MustHold` Contracts
+
+| TargetInterface | TargetProvider | Kind | Offers | Target `MustHold` | Defining / Evolving Deliverable | ChangeRule | TargetStanding |
+|---|---|---|---|---|---|---|---|
+| IF-13 | MOD-02 | extension point | Harness ports: `HarnessAdapter` (open, prompt, steer, interrupt, fork, close, history, supplier requests and answers, capability flags, access ceiling, subagent caller, standard or contained mode, typed event sink) and `HarnessInstalls` (install state and lifecycle operations only) | The core reaches a harness only through these ports. Adapters emit through the sink and hold no direct `Store` handle, Codex included. The sink is bounded in both modes: in standard mode it waits so no event is dropped and no session ends; in contained mode exhaustion goes to `TerminationCause`. No sequence-number callback is needed because the core reads its own sequence before requesting history. An adapter declares only what its supplier offers. A supplier request reaches the person and its answer reaches the supplier unaltered. Launches come from the `IF-01` launcher seam wired by `MOD-10`, never from `HarnessInstalls` | `DEL-02-01` | free | proposed |
+| IF-14 | MOD-09 | cross-repository | Contained session on any harness over the host's launch and `MOD-09`'s frame transport: limits, a computable memory bound, catalog policy, typed refusals and item classes, `TerminationCause`, and per-harness guarantees | Shares the types, `IF-13`, `IF-01`, `IF-10` and the adapters, and bypasses the desktop store, snapshot, numbered events and `chirality`. Memory is reserved at start and never grown; channels, the event sink and MCP encoding buffers count in it. The frame transport lets a host prescan frames. Anything outside the catalog ends the session, including an unavoidable supplier built-in when invoked, and a bridge refusal reaches the one cause owner. There is one terminal cause with fixed precedence so a host cause of higher priority still wins, readable after close. There are no external MCP servers. Per-harness guarantees state supplier facts such as Antigravity's `0o600` live-session database | `DEL-06-01` (`DEL-06-02` adds Claude Code & Antigravity) | versioned | proposed (replaces `IF-02`) |
+| IF-17 | MOD-10 | cross-repository | Crate `chirality-engine`: plain constructors `chirality_engine::new` and `start`, and re-export of `IF-03` | A desktop application gets a complete engine from one crate at one revision. The constructors are plain functions | `DEL-02-01` | versioned | proposed |
+| IF-01 (target) | MOD-01 | cross-repository | `probe`, `Anchor`, sealed `SupervisedChild` launcher seam (test double behind Cargo feature verified off in release builds), optional host launch wrapper, and pre-spawn canonical inode path | Nothing runs before its digest is checked, and the file hashed is the file run, also inside a wrapper. On macOS `/.vol/<dev>/<ino>` runs the held inode and a deny-by-default profile allows its canonical path; the wrapper binary is trusted by the host outside the digest claim. Where a platform cannot establish this, launch fails with a typed error. One supervisor ends the process group before reaping the child on Stop and on spontaneous death, and nothing else waits on the child. A turn-level Stop on the shared Codex app-server leaves other threads running | `DEL-03-03`, `DEL-03-04` | versioned | exists (evolving) |
+| IF-03 (target) | MOD-02 | cross-repository | Public Rust API and generated TypeScript bindings, including single operation declaration, capability flags, harness-neutral access type, `0..N` tool namespaces and external-server auth callback | Typed at every boundary with no hand-built JSON. Bindings equal a fresh `npm run bindings`. After `DEL-02-05`, the API names no harness-specific behaviour beyond what a capability flag declares (keeping `Harness` and `Harness::ALL`) | `DEL-02-01`, `DEL-02-03`, `DEL-02-05`, `DEL-03-01`, `DEL-05-01`–`03`, `DEL-07-01` | versioned | exists (evolving) |
+| IF-06 (target) | MOD-02 | process | `chirality` namespace (`assign`, `message`, `threads`, `read`, `close`) on every harness | An assigned thread never starts above its assigner's access (starting only at a demonstrated subset of assigner grants or refusing with no child started) and rises only through the harness's own request. A nested `assign` from an identified subagent is refused. No transcript is stored | `DEL-04-04`, `DEL-02-04` | free | exists (provider moves from `MOD-03`) |
+| IF-10 (target) | MOD-07 | process | `mcp::Bridge`: loopback stateless MCP per Codex app-server or native session, `0..N` namespaces, per-caller `begin` (`TurnLease`), `deactivate`, `close`, `start_raw` | Loopback only; bearer private, compared in constant time, kept out of formatting, logs and engine persistence; a persisted supplier bearer grants nothing after close. Discovery allowed before first prompt; endpoint lives as long as its supplier process or session. Shared-process endpoints resolve caller from `_meta.threadId` and refuse missing/unknown callers (never falling back); session-bound endpoints use session lease and attribute unidentified subagents to parent. Calls refused after Stop (including late bodies crossing into the next turn). Typed thread, turn and project on every call; raw arguments kept as sent. Request-ID reuse refused per `(caller, id)`. Encoding buffers bounded with stated reservation; contained refusals reach `TerminationCause`. Revocation drops pending bridge handler futures so `close` returns promptly once every bridge-held future is dropped, while separately admitted application domain work retains custody and finishes independently | `DEL-05-01`, `DEL-05-02`, `DEL-06-01` | versioned | exists (provider moves from `MOD-02`) |
+| IF-07 (target) | MOD-04 | cross-repository | One `engine:<method>` command per IPC-callable operation, event channel with marks, `allow-engine` permission set | Registered Tauri commands, `COMMANDS`, `engine.toml` permission set and interface client command list are generated from the single operation declaration in `IF-03`, with nothing kept by hand | `DEL-07-01` | versioned | exists (evolving) |
+

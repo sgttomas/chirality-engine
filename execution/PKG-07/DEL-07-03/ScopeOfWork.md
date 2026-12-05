@@ -73,7 +73,7 @@ It serves SOW-041 and SOW-043 under OBJ-006 and OBJ-008
 - **AC-007** — `StandardLayout` composes the same parts, and its interface tests pass.
 - **AC-008** — No part calls the host transport except through `EngineClient`, and only the generated client names an `engine:` command.
 - **AC-009** — The data every test above replays equals what the engine's export produces from the engine's own runs.
-- **AC-010** — The delivering diff touches only `MOD-05` and performs none of the acts REQ-010 excludes.
+- **AC-010** — The delivering diff changes no Module other than `MOD-05` (tests and `packages/ui/scripts` sit outside the product partition) and performs none of the acts REQ-010 excludes.
 
 ## Production and Verification Method — Praxeology
 
@@ -95,7 +95,7 @@ It serves SOW-041 and SOW-043 under OBJ-006 and OBJ-008
 - **VER-007** — AC-007, executable check: observes the `StandardLayout` interface tests; a part changed so that `StandardLayout` no longer composes it fails them.
 - **VER-008** — AC-008, executable check plus judgment by the independent reviewer of the delivering pull request: the boundary check's rule that only the generated client names an `engine:` command (`DEL-01-01/REQ-005`) observes the imports, and the reviewer examines the parts against IF-08's `MustHold` that they use nothing the engine does not expose; a part that calls the transport directly fails either.
 - **VER-009** — AC-009, comparison with a named reference: the engine's export (`crates/engine/src/testkit/export.rs`) run by the `interface_data` comparison; replay data that differs from it fails.
-- **VER-010** — AC-010, judgment by the independent reviewer of the delivering pull request: reads the diff for files outside `MOD-05` and against CLM-001 for any act REQ-010 excludes.
+- **VER-010** — AC-010, judgment by the independent reviewer of the delivering pull request: reads the diff to confirm it changes no Module other than `MOD-05` (with tests and `packages/ui/scripts` permitted under outside roots) and reads it against CLM-001 for any act REQ-010 excludes.
 
 ## Governing Values and Decisions — Axiology
 

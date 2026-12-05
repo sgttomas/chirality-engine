@@ -63,9 +63,9 @@ with generated types) and §7 (no hand-shaped data). It lands in
 
 ### Acceptance criteria
 
-- **AC-001** — At the delivering commit, the registered Tauri commands, `COMMANDS`, the permissions in `engine.toml` and the interface client's command list each equal the operation declaration's set, one to one, and `subscribe` appears in none of them.
+- **AC-001** — At the delivering commit, the operation declaration matches the pre-change IPC-callable API set (or generates the callable API directly from the declaration so no existing operation can be omitted silently), the registered Tauri commands, `COMMANDS`, the permissions in `engine.toml` and the interface client's command list each equal the operation declaration's set, one to one, and `subscribe` appears in none of them.
 - **AC-002** — Each generated output equals a fresh generation, and a hand edit to any one of them fails the zero-drift check.
-- **AC-003** — A synthetic second operation added to the declaration alone is invoked end to end through the typed `EngineClient` and the permission set in `engine.toml`, and a command outside that permission set is refused.
+- **AC-003** — A synthetic second operation added to the declaration alone is invoked end to end through the typed `EngineClient` with the `allow-engine` ACL grant in `engine.toml` and succeeds, and invoking that same registered synthetic operation without the ACL grant returns Tauri's permission-denied error.
 - **AC-004** — The thin path, run with `--stage all`, starts its thread through Tauri IPC, observes one application tool call admitted during the turn, and the interface stage reduces the numbered events the adapter carried to the completed thread.
 - **AC-005** — The delivering diff leaves no hand-kept command, permission or client list in `crates/tauri/src/commands.rs`, `crates/tauri/src/lib.rs`, `crates/tauri/permissions/engine.toml` or `packages/ui/src/engine/commands.ts`, and what IF-07 and IF-03 say `MustHold` holds at that commit.
 - **AC-006** — The delivering diff performs none of the acts REQ-008 excludes.
@@ -82,9 +82,9 @@ with generated types) and §7 (no hand-shaped data). It lands in
 
 **How each criterion is examined.**
 
-- **VER-001** — AC-001, executable check: observes the four generated sets and the declaration's set at the delivering commit and fails on any member present in one and absent in another; a broken implementation with a hand-added or missing command fails it.
+- **VER-001** — AC-001, comparison with a named reference plus executable check: compares the single operation declaration against the pre-change IPC-callable API set (unless the callable API itself is generated from the declaration) and observes the four generated sets against the declaration at the delivering commit, failing on any omitted existing operation or any member present in one list and absent in another; an implementation that drops an operation from the declaration and all four lists alike, or leaves a hand-added or missing command, fails it.
 - **VER-002** — AC-002, comparison with a named reference: a fresh generation by `npm run bindings` in `packages/ui`; a committed output that differs from it, including a hand edit, fails.
-- **VER-003** — AC-003, executable check: observes a synthetic operation added only to the declaration being called through `EngineClient` over Tauri IPC and answered, and a command outside the permission set being refused; an implementation that needs a second hand edit for the new operation fails it.
+- **VER-003** — AC-003, executable check: adds a synthetic operation only to the declaration and invokes that same registered operation over Tauri IPC both with the `allow-engine` ACL grant (observing the typed answer through `EngineClient`) and without the ACL grant (following `crates/tauri/tests/headless.rs`, asserting Tauri's permission-denied error); an implementation that needs a second hand edit, skips ACL registration, or leaves the command unguarded fails it.
 - **VER-004** — AC-004, executable check: observes `node .github/scripts/thin-path.mjs --stage all` reporting each stage, the Tauri IPC start, the admitted application tool call and the reduced thread; a thin path that calls the engine directly or sees no tool call fails it.
 - **VER-005** — AC-005, judgment by the independent reviewer of the delivering pull request: reads the diff for any list kept by hand and examines the change against IF-07's and IF-03's `MustHold`, running VER-001 and VER-003 themselves at the reviewed commit because the change is to a generated Tauri IPC contract.
 - **VER-006** — AC-006, judgment by the independent reviewer of the delivering pull request: reads the diff against CLM-001 for any act REQ-008 excludes.
@@ -99,9 +99,9 @@ with generated types) and §7 (no hand-shaped data). It lands in
 
 | Output | Objective refs | Requirement/claim refs | Acceptance refs | Verification refs | Evidence expectation |
 |---|---|---|---|---|---|
-| OUT-002 | SOW-040 SOW-047 OBJ-010 | REQ-001 REQ-002 REQ-003 | AC-001 | VER-001 | The four generated sets equal the declaration's set, one to one, without `subscribe` |
+| OUT-002 | SOW-040 SOW-047 OBJ-010 | REQ-001 REQ-002 REQ-003 | AC-001 | VER-001 | Declaration matches pre-change callable API (or generates it) and all four generated sets equal it, one to one, without `subscribe` |
 | OUT-002 | SOW-047 OBJ-010 | REQ-002 REQ-007 | AC-002 | VER-002 | Committed outputs equal a fresh `npm run bindings`; a hand edit fails |
-| OUT-001 | SOW-040 SOW-047 OBJ-010 | REQ-001 REQ-004 REQ-005 | AC-003 | VER-003 | A synthetic operation added in one place is called through `EngineClient` and the ACL; an unpermitted command is refused |
+| OUT-001 | SOW-040 SOW-047 OBJ-010 | REQ-001 REQ-004 REQ-005 | AC-003 | VER-003 | Same registered synthetic operation succeeds with `allow-engine` and returns Tauri permission-denied without the ACL grant |
 | OUT-003 | SOW-040 OBJ-010 | REQ-003 REQ-006 | AC-004 | VER-004 | `thin-path.mjs --stage all` output showing the IPC start, the application tool call and the reduced thread |
 | OUT-002 | SOW-047 OBJ-010 | REQ-002 | AC-005 | VER-005 | The reviewer's reading of the diff against IF-07 and IF-03 `MustHold`, with VER-001 and VER-003 rerun at the reviewed commit |
 | OUT-001 | SOW-047 OBJ-010 | REQ-008 CLM-001 | AC-006 | VER-006 | The delivering diff, read against CLM-001 |

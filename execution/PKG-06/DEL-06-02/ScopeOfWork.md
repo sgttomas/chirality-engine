@@ -62,7 +62,7 @@ OBJ-007's check of §5 scenario 3 on each harness.
 - **AC-002** — On Antigravity, a catalog call through `call_mcp_tool` is admitted, and the session ends with the expected cause when `call_mcp_tool` names a tool outside the catalog, when each of `list_resources`, `read_resource` and `manage_task` is invoked, and when a bridge refusal occurs; a later host cause of higher rank still wins; and the cause is readable after close.
 - **AC-003** — The tools each harness offers its model in a contained session at its Tested Version agree with IF-14's per-harness guarantees.
 - **AC-004** — After an Antigravity contained session is closed, the header recorded in its live-session database is refused by every live bridge endpoint.
-- **AC-005** — The ported counting-allocator checks pass on Claude Code and Antigravity contained sessions within IF-14's computed bound, through exhaustion, close and final drop.
+- **AC-005** — The ported counting-allocator checks pass on Claude Code and Antigravity contained sessions: session-owned reservations recorded at the end of startup show zero subsequent capacity growth across worker threads, peak counted bytes stay within IF-14's computed bound, memory exhaustion latches the typed memory-exhaustion `TerminationCause`, and nothing remains allocated after final drop.
 - **AC-006** — The supplier configuration of a contained session on either harness names only the contained bridge.
 - **AC-007** — The contained scenario passes on Codex, Claude Code and Antigravity, and the recorded frames of each replay in pull requests.
 - **AC-008** — The change adds nothing that decides `DEL-06-01/TBD-001` to `DEL-06-01/TBD-004`.
@@ -82,7 +82,7 @@ OBJ-007's check of §5 scenario 3 on each harness.
 - **VER-002** — AC-002, executable check (observes admission of a catalog call and the latched cause for each out-of-catalog trigger on recorded Antigravity `1.5.22` frames): fails an implementation that treats `call_mcp_tool` as always in the catalog, or lets a remaining built-in run.
 - **VER-003** — AC-003, comparison with a named reference: IF-14's per-harness guarantees against the tool offers each restricted runtime sends to a loopback stub model at its Tested Version; fails a guarantee that omits an offered tool or an adapter whose restriction offers more than IF-14 states.
 - **VER-004** — AC-004, executable check (observes the response when the header read from the closed session's scratch live-session database is presented to every live bridge endpoint): fails an implementation that reuses a bearer across sessions or leaves the closed session's endpoint admitting.
-- **VER-005** — AC-005, executable check (observes peak and retained bytes from a global counting allocator across every thread against IF-14's computed bound, for each harness): fails an implementation whose adapter buffers a supplier frame or event outside the reservation.
+- **VER-005** — AC-005, executable check (records session-owned reservations at the end of startup and observes post-startup capacity growth, peak and retained bytes from a global counting allocator across every thread against IF-14's computed bound, and the latched memory-exhaustion `TerminationCause`, for each harness): fails an implementation whose adapter lazily allocates a channel or grows a buffer after startup even below the aggregate bound, buffers a supplier frame or event outside the reservation, fails to latch the typed memory-exhaustion cause, or leaks after drop.
 - **VER-006** — AC-006, executable check (observes the MCP configuration each harness is launched with in a contained session): fails an implementation that passes an application's external server or any second server into a contained session.
 - **VER-007** — AC-007, executable check (observes the contained scenario's outcome on each harness's recorded frames in pull requests and on each real runtime locally): fails an implementation where any harness misses the catalog policy, the cause, or the memory bound.
 - **VER-008** — AC-008, judgment by the independent reviewer of the delivering pull request: reads the diff for any engine-side frame prescan, in-sandbox endpoint, tool-offer inspection, or launch-proof requirement.
@@ -101,7 +101,7 @@ OBJ-007's check of §5 scenario 3 on each harness.
 | OUT-002 | SOW-038 OBJ-007 | REQ-002 | AC-002 | VER-002 | Catalog call admitted; each built-in and non-catalog call ends the Antigravity session |
 | OUT-003 | SOW-038 OBJ-007 | REQ-003 | AC-003 | VER-003 | Recorded offers agree with IF-14's guarantees |
 | OUT-003 | SOW-038 OBJ-007 | REQ-004 | AC-004 | VER-004 | The kept header is refused after close |
-| OUT-004 | SOW-038 OBJ-007 | REQ-005 | AC-005 | VER-005 | Peak counted bytes within the bound on both harnesses |
+| OUT-004 | SOW-038 OBJ-007 | REQ-005 | AC-005 | VER-005 | Startup reservation fixed with zero post-startup capacity growth, peak within bound, memory-exhaustion cause latched on both harnesses |
 | OUT-004 | SOW-030 OBJ-006 | REQ-006 | AC-006 | VER-006 | Only the contained bridge in each contained session's configuration |
 | OUT-004 | SOW-038 OBJ-007 | REQ-007 | AC-007 | VER-007 | §5 scenario 3 on all three harnesses |
 | OUT-003 | SOW-038 OBJ-007 | REQ-008 | AC-008 | VER-008 | Nothing in the diff decides an open hold |

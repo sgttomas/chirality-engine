@@ -60,14 +60,14 @@ It changes `MOD-01`, which defines `IF-01` from here on, and the adapters of
 - **REQ-007** — A turn-level Stop on Codex's shared app-server ends that turn only; the app-server and its other threads keep running.
 - **REQ-008** — The platform seams stay clean: the crate's per-platform anchoring and process-group code compiles for a Linux and a Windows target named in `docs/harnesses.md` §Supported targets.
 - **REQ-009** — In the same change, the live `execution/PRODUCT_STRUCTURE.md` gives `MOD-01` its Locations at `crates/anchor` and `IF-01` its definer path, `docs/embedding.md` names the new crate, and the workspace members gain `crates/anchor`.
-- **REQ-010** — Which recorded Claude Code and Antigravity frames the replay of REQ-006 uses before the conformance suite's capture lands is open: either this deliverable commits a minimal capture taken from each real runtime as a named reference-data change, or that replay check lands with the capture. The integrator of `PKG-03` settles it before this deliverable starts.
+- **REQ-010** — Which fixture source supplies the recorded Claude Code and Antigravity frames for REQ-006 before the full conformance suite lands is open (for example a minimal capture taken from each real runtime as a named reference-data change); the integrator of `PKG-03` settles the source before this deliverable starts, and at least one recorded Claude Code frame and one recorded Antigravity frame must replay through the frame transport seam before this deliverable is accepted.
 - **REQ-011** — This deliverable shall perform no act owned by another deliverable: the host launch wrapper (`DEL-03-04`), removing the Codex contained engine (`DEL-06-01`), composing managed and `path_override` launches (`DEL-03-02`), the cross-harness capture and conformance suite (`DEL-04-02`), and moving adapters onto the core's ports (`DEL-02-01`, `DEL-04-03`) are each cited to its owner in CLM-001.
 
 ### Acceptance criteria
 
 - **AC-001** — The `Anchor` tests pass in `crates/anchor`, including a digest mismatch that runs nothing and a file swapped at its path after `open` that is not the file run.
 - **AC-002** — The contained engine's tests in `crates/embedded/tests` pass unchanged.
-- **AC-003** — A supplier stand-in that starts a grandchild leaves no grandchild running after a requested Stop, and none after the stand-in exits on its own, on macOS.
+- **AC-003** — A supplier stand-in that starts a grandchild leaves no grandchild running after a requested Stop and none after the stand-in exits on its own, on macOS, and the supervisor ends the process group before reaping the leader in both cases.
 - **AC-004** — Only the supervisor waits on or reaps a launched child, and no public path builds a `SupervisedChild` other than `Anchor::spawn`.
 - **AC-005** — A release build with the test-double feature on fails, and one with it off succeeds.
 - **AC-006** — Recorded Claude Code and Antigravity frames replay through the frame transport seam, and the recorded Codex tests pass through it.
@@ -87,7 +87,7 @@ It changes `MOD-01`, which defines `IF-01` from here on, and the adapters of
 
 - **VER-001** — Executable check (observes `Anchor` opening, digest checking and launching, with a mismatch and with a file swapped at its path after `open`): an implementation that re-resolves the path runs the swapped file.
 - **VER-002** — Comparison with a named reference (`crates/embedded/tests` as they stand at the parent commit): a contained-engine test changed or failing differs.
-- **VER-003** — Executable check (observes the process table for the stand-in's grandchild after a requested Stop and after the stand-in exits on its own): an implementation that kills only the supplier, or reaps before ending the group, leaves the grandchild running.
+- **VER-003** — Executable check (observes both the ordering of group termination relative to leader reap and the process table for the stand-in's grandchild on requested Stop and on spontaneous exit): an implementation that kills only the supplier, or reaps the leader before signaling and ending the process group, fails even if the grandchild later exits.
 - **VER-004** — Judgment by the independent reviewer of the delivering pull request, who runs the lifecycle tests themselves: reads the public API of `crates/anchor` and every wait or kill on a child process in the workspace against `IF-01`'s `MustHold`; a second waiter or a public constructor fails.
 - **VER-005** — Executable check (builds the crate in release with the test-double feature on and off): a release build that compiles with the feature on fails the check.
 - **VER-006** — Executable check (replays recorded frames for all three harnesses through the frame transport seam): an adapter still reading its pipe directly cannot be fed the recording.

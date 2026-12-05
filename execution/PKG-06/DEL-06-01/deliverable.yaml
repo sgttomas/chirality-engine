@@ -12,6 +12,12 @@ needs:
     crates/anchor (MOD-01), IF-01 launcher seam, supervisor, and MOD-09 frame transport seam
     over which IF-14 contained sessions run (DEL-06-01/CLM-001).
   when: Before defining IF-14 over the frame transport.
+- from: DEL-02-01
+  condition: >-
+    IF-13 harness ports and bounded event sink in crates/core (MOD-02), specifically the
+    contained-mode rule that bounded sink exhaustion is surfaced to TerminationCause rather
+    than waiting or dropping silently.
+  when: Before wiring IF-14 contained sessions over IF-13 and verifying memory/sink exhaustion.
 - from: DEL-05-01
   condition: >-
     crates/mcp (MOD-07) bounded encoding buffers with stated reservation, per-caller leases,

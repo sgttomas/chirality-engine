@@ -52,7 +52,7 @@ OBJ-004, OBJ-006 and OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md` §8,
 ### Requirements
 
 - **REQ-001** — On `thread/start`, `thread/resume` in a fresh process and `thread/fork`, the Codex adapter names the app-server's endpoint in `config.mcp_servers` with its bearer in `http_headers`, and the application's tools are discovered and called over MCP after each.
-- **REQ-002** — A Codex subagent inherits the servers, and MOD-07 reads the caller from the `_meta.threadId` Codex sends at its Tested Version, so a subagent's call is attributed to the subagent's own thread and admitted under its own lease. This identification is what lets a nested `assign` be refused on Codex.
+- **REQ-002** — Native subagents keep the application's domain tools on every harness: on Codex, a subagent inherits `config.mcp_servers` and MOD-07 reads the caller from the `_meta.threadId` Codex sends at its Tested Version (which also lets a nested `assign` be refused on Codex); on Claude Code and Antigravity, a subagent's domain-tool call reaches the session-bound endpoint under accepted parent-thread attribution where child identity is absent (`DEL-05-01/AC-004`).
 - **REQ-003** — `AppTool` carries a per-tool approval field in IF-03, and IF-13 carries the per-tool pre-approval capability flag. A pre-approved tool runs with no prompt on Codex and Claude Code through the settings the Ontology names. Each adapter declares the flag as its harness's Tested Version offers it; Antigravity's declaration rests on this deliverable's examination of `1.5.22`.
 - **REQ-004** — For a tool that is not pre-approved, under an approval policy that asks, Codex's elicitation reaches the person through the API as the harness's own request, and the person's answer reaches Codex unaltered. The engine never answers a prompt itself.
 - **REQ-005** — After start, resume, fork and close on Codex and Claude Code, no file in the scratch profile, the project folder or the system temporary folder contains the bridge bearer.
@@ -66,7 +66,7 @@ OBJ-004, OBJ-006 and OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md` §8,
 ### Acceptance criteria
 
 - **AC-001** — Codex calls an application tool over MCP after `thread/start`, after `thread/resume` in a fresh app-server, and after `thread/fork`, with each call admitted under the calling thread's lease.
-- **AC-002** — A Codex subagent calls an application tool, and the handler receives the subagent's own thread, not its parent's.
+- **AC-002** — A native subagent calls an application domain tool on all three harnesses: on Codex, the handler receives the subagent's own thread (not its parent's); on Claude Code and Antigravity, the subagent's domain-tool call is admitted and reaches the handler under the session's parent-thread attribution (`DEL-05-01/AC-004`).
 - **AC-003** — A pre-approved tool runs with no prompt on Codex and on Claude Code; a tool that is not pre-approved still prompts on each; and each adapter's snapshot declares the per-tool pre-approval flag that matches its harness.
 - **AC-004** — On Codex under `approvalPolicy="on-request"`, a call to a tool that is not pre-approved raises an elicitation that reaches the person, Codex receives exactly the person's answer, and no elicitation is answered without one.
 - **AC-005** — No file written under the scratch profile, the project folder or the temporary folder during start, resume, fork and close on Codex and on Claude Code contains the bearer bytes.
@@ -87,7 +87,7 @@ OBJ-004, OBJ-006 and OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md` §8,
 **How each criterion is examined.**
 
 - **VER-001** — AC-001, executable check (observes MCP calls and their admitting lease after start, fresh-process resume and fork, on recorded Codex `0.174.0` frames and locally on the real runtime): fails an implementation that omits `config.mcp_servers` on any of the three requests or still serves application tools through `dynamicTools`.
-- **VER-002** — AC-002, executable check (observes the thread the handler receives for a Codex subagent's call): fails an implementation that drops `_meta.threadId` and attributes the call to the parent or to a default thread.
+- **VER-002** — AC-002, executable check (observes the handler's received call and caller thread for a domain-tool call originating from a native subagent on Codex, Claude Code and Antigravity): fails an implementation that drops `_meta.threadId` on Codex and attributes to the parent or a default thread, or that fails to expose or admit a native subagent's domain-tool call on Claude Code or Antigravity under `DEL-05-01/AC-004` parent attribution.
 - **VER-003** — AC-003, executable check (observes whether a prompt is raised for pre-approved and other tools on Codex and Claude Code, and each adapter's declared flag): fails an implementation that pre-approves at server level on Codex, which still prompts, that answers the prompt itself, or that declares a flag its harness does not honour.
 - **VER-004** — AC-004, executable check (observes the elicitation event reaching the API and the exact answer frame written to Codex): fails an implementation that auto-accepts, alters the answer, or swallows the request.
 - **VER-005** — AC-005, executable check (observes every file under the scratch profile, project and temporary folders after each step, searched for the bearer bytes): fails an implementation that writes `http_headers` into the Codex home or a Claude Code MCP configuration file.
@@ -108,7 +108,7 @@ OBJ-004, OBJ-006 and OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md` §8,
 | Output | Objective refs | Requirement/claim refs | Acceptance refs | Verification refs | Evidence expectation |
 |---|---|---|---|---|---|
 | OUT-001 | SOW-027 OBJ-004 OBJ-006 | REQ-001 | AC-001 | VER-001 | Calls admitted after start, fresh-process resume and fork |
-| OUT-001 | SOW-032 SOW-036 OBJ-006 OBJ-008 | REQ-002 | AC-002 | VER-002 | A subagent's call reaches the handler as its own thread |
+| OUT-001 | SOW-032 SOW-036 OBJ-006 OBJ-008 | REQ-002 | AC-002 | VER-002 | Native subagent domain-tool calls work on all three harnesses (subagent thread on Codex; parent attribution on Claude Code and Antigravity) |
 | OUT-002 | SOW-067 OBJ-004 OBJ-006 | REQ-003 | AC-003 | VER-003 | No prompt for pre-approved tools on Codex and Claude Code; flags match each harness |
 | OUT-003 | SOW-015 SOW-067 OBJ-008 | REQ-004 | AC-004 | VER-004 | The elicitation reaches the person and the answer reaches Codex unaltered |
 | OUT-004 | SOW-066 OBJ-006 | REQ-005 | AC-005 | VER-005 | No bearer bytes in any file the run wrote on Codex or Claude Code |

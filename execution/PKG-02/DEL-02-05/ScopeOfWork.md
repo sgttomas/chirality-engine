@@ -26,7 +26,7 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 - **OUT-001** — `IF-03` with no Codex-specific names: `codex_home`, `codex_settings`, the single `account` and `models`, the two sets of settings on `ThreadSummary`, and the separate Codex and native start and send operations removed or replaced by forms that apply to any harness.
 - **OUT-002** — A harness-neutral access type in `IF-03`, accepted when a thread starts on any harness.
 - **OUT-003** — Regenerated bindings, and `crates/tauri`, `packages/ui`'s client and parts, the adapters and the assembly updated to the new API.
-- **OUT-004** — The live `execution/PRODUCT_STRUCTURE.md` with the staged `IF-03` naming departure removed, and the documents that describe the API updated.
+- **OUT-004** — The live `execution/PRODUCT_STRUCTURE.md` with the staged `IF-03` naming exception removed from `IF-03`'s `Notes`, and the documents that describe the API updated.
 
 ## Deliverable Definition — Ontology
 
@@ -34,7 +34,7 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 
 - *Harness-specific name.* A public type, field, variant or operation of `IF-03` whose name or meaning applies to one harness. The `Harness` enum's variants and the values of a harness's capability declaration are not harness-specific names: they are how a harness is named and how its differences are declared.
 - *Harness-neutral access type.* One `IF-03` type for the access a thread runs with, able to express each harness's access levels, to say that a level is unknown, and to be compared so that a thread's access can be checked against its assigner's.
-- *Staged `IF-03` naming exception.* The recorded departure under which `codex_home`, `codex_settings`, the single `account` and `models`, and the two sets of `ThreadSummary` settings stay in `IF-03` after the coupled core.
+- *Staged `IF-03` naming exception.* The staged exception recorded in `IF-03`'s `Notes` (not in the `Recorded departures` table, which parses `MOD-NN` edges) under which `codex_home`, `codex_settings`, the single `account` and `models`, and the two sets of `ThreadSummary` settings stay in `IF-03` after the coupled core.
 
 **Boundary.**
 
@@ -52,7 +52,7 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 - **REQ-005** — The public `Harness` enum and `Harness::ALL` remain in `IF-03`.
 - **REQ-006** — Nothing crosses between engine and interface as hand-built JSON: the bindings are regenerated with `npm run bindings`, and the interface's client and parts use only what the regenerated bindings expose.
 - **REQ-007** — The Tauri commands, `COMMANDS`, the permission set in `crates/tauri/permissions/engine.toml` and `packages/ui/src/engine/commands.ts` keep naming the same set of operations, one to one, after the change.
-- **REQ-008** — The change removes the staged `IF-03` naming departure from the live `execution/PRODUCT_STRUCTURE.md` and updates `docs/harnesses.md` and `docs/PRD.md` where they name a removed form.
+- **REQ-008** — The change removes the staged `IF-03` naming exception from `IF-03`'s `Notes` in the live `execution/PRODUCT_STRUCTURE.md` and updates `docs/harnesses.md` and `docs/PRD.md` where they name a removed form.
 - **REQ-009** — This deliverable shall perform no act owned by another deliverable: access mapping and the ceiling per adapter (`DEL-04-04`), the generated command lists (`DEL-07-01`), the interface's actions by capability (`DEL-07-03`) and its lifecycle views (`DEL-07-02`), capability flags (`DEL-02-03`), and version fields (`DEL-03-01`) are each cited to its owner in CLM-001.
 
 ### Acceptance criteria
@@ -63,7 +63,7 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 - **AC-004** — `Harness` and `Harness::ALL` are public in `IF-03`.
 - **AC-005** — The bindings equal a fresh `npm run bindings`, the interface typechecks, and `npm run consumer` passes.
 - **AC-006** — The four command lists of `IF-07` name the same set, and the thin path passes.
-- **AC-007** — The boundary check passes on the corrected `execution/PRODUCT_STRUCTURE.md`, which no longer records the `IF-03` naming departure.
+- **AC-007** — The boundary check passes on the corrected `execution/PRODUCT_STRUCTURE.md`, whose `IF-03` `Notes` no longer record the staged naming exception.
 - **AC-008** — The delivering change performs none of the acts CLM-001 assigns elsewhere, keeps no alias of a removed name, and keeps the `MustHold` of `IF-03`.
 
 ## Production and Verification Method — Praxeology
@@ -82,7 +82,7 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 - **VER-004** — AC-004, executable check (compiles a use of `Harness::ALL` against `IF-03`): fails when the enum or its list is no longer public.
 - **VER-005** — AC-005, executable check (bindings zero-drift, `npm run typecheck` and `npm run consumer` in `packages/ui`): fails when the bindings drift, the interface uses a removed name, or a clean consumer cannot build the package.
 - **VER-006** — AC-006, executable check (the existing `IF-07` command-set check and `thin-path.mjs --stage all`): fails when one command list disagrees with another or the path from engine to interface breaks.
-- **VER-007** — AC-007, executable check (the boundary check of `DEL-01-01` on the corrected structure file): fails when the departure is still recorded or the structure disagrees with the tree.
+- **VER-007** — AC-007, executable check (the boundary check of `DEL-01-01` on the corrected structure file) plus judgment reading `IF-03`'s `Notes`: fails when the staged naming exception is still recorded or the structure disagrees with the tree.
 - **VER-008** — AC-008, judgment by the independent reviewer of the delivering pull request: reads the diff against CLM-001, looks for kept aliases, and examines the change against the `MustHold` of `IF-03` in `execution/_Decomposition/DECOMPOSITION.md` §12; fails when the diff does another deliverable's act, keeps a removed name in another form, or breaks the `MustHold`.
 
 ## Governing Values and Decisions — Axiology
@@ -100,5 +100,5 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 | OUT-001 | SOW-009 OBJ-004 | REQ-005 | AC-004 | VER-004 | `Harness::ALL` compiles against the public API |
 | OUT-003 | SOW-010 OBJ-010 | REQ-006 | AC-005 | VER-005 | Bindings without drift; typecheck and consumer check pass |
 | OUT-003 | SOW-010 OBJ-010 | REQ-007 | AC-006 | VER-006 | The four command lists agree and the thin path passes |
-| OUT-004 | SOW-010 OBJ-010 | REQ-008 | AC-007 | VER-007 | Boundary check passes with the naming departure gone |
+| OUT-004 | SOW-010 OBJ-010 | REQ-008 | AC-007 | VER-007 | Boundary check passes with the staged naming exception gone from `IF-03` `Notes` |
 | OUT-004 | SOW-009 OBJ-004 | REQ-009 CLM-001 | AC-008 | VER-008 | The delivering diff, read against CLM-001 and the `MustHold` of IF-03 |

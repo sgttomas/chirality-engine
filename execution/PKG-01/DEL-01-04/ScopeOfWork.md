@@ -35,7 +35,7 @@ in no Module.
 - *Native data.* `cargo metadata` for the workspace (its members, their manifest paths and their dependencies), and `packages/ui/package.json` with the files the package packs.
 - *Crate dependency.* A non-dev dependency (`[dependencies]` or `[build-dependencies]`) of one workspace crate on another. A dev-dependency is test code and is not a Module dependency.
 - *Product source file.* A tracked `.rs`, `.ts` or `.tsx` file whose home is a Module. Unit tests beside their code (`*_tests.rs`, `tests.rs`) are included; files under an outside root are not.
-- *Limit.* 600 lines, the figure `docs/PRD.md` §7 and `AGENTS.md` give for a module. A file over it is split; there is no list of exempt files.
+- *Limit.* 600 lines — the concrete mechanical threshold fixed by this scope to enforce the "about 600 lines" figure of `docs/PRD.md` §7 and `AGENTS.md`. A file over 600 lines is split; there is no list of exempt files.
 - *Replaced parsers.* `.github/scripts/rust-modules.mjs`; the Locations parsing in `product-structure.mjs` and `boundary-check.mjs`; the core-layering part of `safety-scan.mjs`; and any script those removals leave with no caller.
 - *One job.* SOW-046's other half: each module does one job. It is a judgment, not a count.
 
@@ -55,7 +55,7 @@ in no Module.
 - **REQ-005** — `changed-lines.mjs` selects the same changed product lines as before, including its exclusion of test code beside product code, and is moved onto the native data before `rust-modules.mjs` is deleted.
 - **REQ-006** — The replaced parsers are deleted, and no remaining script or workflow step uses them. Checks not named as replaced, such as the TypeScript import rules and the safety scan's other parts, stay.
 - **REQ-007** — Each new or changed step in `checks.yml` carries a warrant naming the criterion of this scope it holds.
-- **REQ-008** — The delivering change amends or retires, through the project's scope-change route, each earlier criterion it supersedes: DEL-01-01/REQ-001, DEL-01-01/REQ-002, DEL-01-01/REQ-004 and DEL-01-01/AC-005 where they rest on parsed Locations, Rust paths or the core-layering scan. In the same change it corrects `AGENTS.md`'s account of the safety scan and the "Reading the tables" text of `execution/PRODUCT_STRUCTURE.md` to what the checks now hold.
+- **REQ-008** — In the same pull request, the delivering change amends or retires each earlier criterion it supersedes: DEL-01-01/REQ-001, DEL-01-01/REQ-002, DEL-01-01/REQ-004 and DEL-01-01/AC-005 where they rest on parsed Locations, Rust paths or the core-layering scan, and corrects `AGENTS.md`'s account of the safety scan and the "Reading the tables" text of `execution/PRODUCT_STRUCTURE.md` to what the checks now hold.
 - **REQ-009** — This deliverable shall perform no act owned by another deliverable: carving Modules into crates (`DEL-03-03`, `DEL-02-01`, `DEL-03-02`, `DEL-05-01`), removing `MOD-03` (`DEL-02-04`) and removing `crates/embedded` (`DEL-06-01`) are each cited to its owner in CLM-001.
 
 ### Acceptance criteria
