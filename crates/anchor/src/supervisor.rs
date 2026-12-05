@@ -15,7 +15,8 @@ use crate::probe::AnchorError;
 
 /// A supplier's process group, as a Stop reaches it.
 pub(crate) trait Group: Send + Sync + 'static {
-    /// Signals every member of the group to end, now.
+    /// Signals every member of the group to end, now. Nothing is signalled
+    /// once the group is no longer the supplier's own.
     fn end(&self);
 }
 
@@ -27,7 +28,9 @@ pub(crate) trait Leader: Send + 'static {
     /// on: then neither it nor its group is touched again.
     fn wait_unreaped(&mut self) -> bool;
     /// Ends every member of the group, and returns once none is left alive.
-    fn end_group(&mut self);
+    /// `false` when the supplier is no longer this process's own: then it is
+    /// not reaped here, and nothing more is signalled.
+    fn end_group(&mut self) -> bool;
     fn reap(&mut self) -> Exit;
 }
 
@@ -123,16 +126,15 @@ impl Shared {
 
     /// The supervisor's whole work, on a thread of its own.
     fn run(&self, mut leader: impl Leader) {
-        let held = leader.wait_unreaped();
-        if held {
-            leader.end_group();
-        }
+        let held = leader.wait_unreaped() && leader.end_group();
         let exit = {
             // Reaped under the lock, so no Stop signals a group whose id is free again.
             let mut group = self.group.lock().unwrap();
             group.take();
             if held { leader.reap() } else { Exit::default() }
         };
+        // Whatever the leader still holds of the supplier is let go before its end is told.
+        drop(leader);
         self.exit.send_replace(Some(exit));
     }
 }

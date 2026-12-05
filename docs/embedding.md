@@ -667,29 +667,36 @@ pub enum AnchorError {
   Unix; the job above on Windows), so what the child starts is in that group
   too. When a `Stop` is asked for, when the child ends on its own, and when
   the `SupervisedChild` and every `Stop` taken from it have been dropped, the
-  supervisor ends the whole group while the child is still unreaped, and
-  only then reaps it:
+  supervisor ends the whole group while the child is still unreaped, only
+  then reaps it, and tells its end only once it holds nothing more of it:
   - **Unix:** it waits with `waitid(P_PID, …, WEXITED | WNOWAIT)`, which
     leaves the ended child unreaped, so its pid, and with it the group's id,
     cannot name anything else. It sends the group `SIGKILL` (`killpg`),
     again for as long as a member is alive (a member a racing `fork` added
     included), then reaps the child with `waitpid`. A `Stop` signals the
-    group under a lock the reap is made under, so no signal reaches an id
-    that is free again.
-  - **Windows:** it waits on the process handle, ends the job
-    (`TerminateJobObject`), and then lets the handle go.
+    group under a lock the reap is made under, and every signal, a `Stop`'s
+    and the supervisor's own, is sent only once a `waitid` that does not
+    wait (`WNOHANG`) has said the child is still this process's own, running
+    or unreaped. So no signal reaches an id that is free again.
+  - **Windows:** it waits on the process handle and ends the job
+    (`TerminateJobObject`; where that is refused it closes the job, which
+    ends what is in it), then lets the process and the job handles go before
+    it tells the child's end.
   - **What the operating system does not allow.** On Unix a process that
     has left the group (a session or a process group of its own) is not
     ended. A member still alive two seconds after it was killed is left to
     the system. If other code in the process has already reaped the child
     (a `waitpid` for any child, or `SIGCHLD` ignored), neither the child nor
-    its group is touched again, and its exit code is unknown.
+    its group is touched again, by the supervisor or by a `Stop`, and its
+    exit code is unknown. Only a reap by other code between that `waitid`
+    and the signal after it, two system calls apart, is not seen.
 - **The test double.** With the Cargo feature `test-double`,
   `SupervisedChild::double()` gives a `SupervisedChild` with no process
   behind it, under the same supervisor, and a `Double` holding the other
   ends of its pipes, which can end it as if it had exited. The feature is
-  for tests: a build without debug assertions, as a release build is, does
-  not compile with it on.
+  for tests: a release build (Cargo's release profile or one that inherits
+  from it, whatever its debug assertions), and any build without debug
+  assertions, does not compile with it on.
 - **The boundary.** On macOS and Linux an unprivileged process cannot stop
   another process from writing a file it may write. A process with write
   permission (the same user changing the mode first, or root), or one that

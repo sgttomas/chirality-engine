@@ -7,7 +7,7 @@ use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_NO_MORE_FILES, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
@@ -70,7 +70,8 @@ fn end(child: &mut Child, job: Job) {
 }
 
 /// The supplier and the job it started in. Its process handle keeps its id
-/// its own until this is dropped, which is all that reaping means here.
+/// its own until this is dropped, which is all that reaping means here; and
+/// dropping it closes the job, so nothing in the job outlives it.
 pub(crate) struct Leader {
     child: Child,
     job: Arc<Job>,
@@ -91,8 +92,9 @@ impl supervisor::Leader for Leader {
         self.child.wait().is_ok()
     }
 
-    fn end_group(&mut self) {
+    fn end_group(&mut self) -> bool {
         self.job.terminate();
+        true
     }
 
     fn reap(&mut self) -> Exit {
@@ -110,8 +112,9 @@ fn last_error() -> std::io::ErrorKind {
     std::io::Error::last_os_error().kind()
 }
 
-/// An anonymous job whose processes end when its last handle closes.
-struct Job(HANDLE);
+/// An anonymous job whose processes end when its last handle closes. That
+/// handle is this one alone, and null once it has been closed.
+struct Job(Mutex<HANDLE>);
 
 // SAFETY: a job handle names a kernel object, and may be used from any thread.
 unsafe impl Send for Job {}
@@ -124,33 +127,43 @@ impl Job {
         if handle.is_null() {
             return Err(last_error());
         }
-        let job = Job(handle);
+        let job = Job(Mutex::new(handle));
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
-        let ok = unsafe { SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, std::ptr::from_ref(&info).cast(), size) };
+        let ok = unsafe { SetInformationJobObject(handle, JobObjectExtendedLimitInformation, std::ptr::from_ref(&info).cast(), size) };
         if ok == 0 { Err(last_error()) } else { Ok(job) }
     }
 
     fn assign(&self, child: &Child) -> Result<(), std::io::ErrorKind> {
-        if unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) } == 0 { Err(last_error()) } else { Ok(()) }
+        let handle = self.0.lock().unwrap();
+        if unsafe { AssignProcessToJobObject(*handle, child.as_raw_handle() as HANDLE) } == 0 { Err(last_error()) } else { Ok(()) }
     }
 
-    /// Ends every process in the job.
+    /// Ends every process in the job: terminated or, where Windows refuses
+    /// that, by closing the job, which ends them as its last handle goes.
     fn terminate(&self) {
-        unsafe { TerminateJobObject(self.0, ENDED) };
+        let terminated = {
+            let handle = self.0.lock().unwrap();
+            // SAFETY: under this lock the handle is null or this job's own, still open.
+            !handle.is_null() && unsafe { TerminateJobObject(*handle, ENDED) } != 0
+        };
+        if !terminated {
+            let _ = self.close();
+        }
     }
 
-    fn close(self) -> Result<(), std::io::ErrorKind> {
-        let handle = self.0;
-        std::mem::forget(self);
-        if unsafe { CloseHandle(handle) } == 0 { Err(last_error()) } else { Ok(()) }
+    /// Closes the job, which ends every process still in it; nothing once it is closed.
+    fn close(&self) -> Result<(), std::io::ErrorKind> {
+        let open = std::mem::replace(&mut *self.0.lock().unwrap(), std::ptr::null_mut());
+        // SAFETY: `open` was this job's open handle, taken under its lock, so it is closed here alone.
+        if open.is_null() || unsafe { CloseHandle(open) } != 0 { Ok(()) } else { Err(last_error()) }
     }
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
-        unsafe { CloseHandle(self.0) };
+        let _ = self.close();
     }
 }
 

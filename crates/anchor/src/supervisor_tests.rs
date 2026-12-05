@@ -132,8 +132,8 @@ impl Leader for Watched {
     fn wait_unreaped(&mut self) -> bool {
         self.leader.wait_unreaped()
     }
-    fn end_group(&mut self) {
-        self.leader.end_group();
+    fn end_group(&mut self) -> bool {
+        self.leader.end_group()
     }
     fn reap(&mut self) -> Exit {
         *self.seen.lock().unwrap() = Some(AtReap { leader: state(self.pids.0), grandchild: state(self.pids.1) });
@@ -193,6 +193,104 @@ async fn when_the_supplier_ends_on_its_own_the_group_is_ended_before_it_is_reape
     ended_before_the_reap(&stand_in.seen);
     assert_eq!(state(stand_in.leader), None, "reaped");
     assert!(!running(stand_in.grandchild));
+}
+
+/// A real supplier whose supervisor is kept from noticing anything of it
+/// until the test says, and which says when the supervisor lets go of it.
+struct Unnoticed {
+    leader: group::Leader,
+    notice: std::sync::mpsc::Receiver<()>,
+    let_go: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Leader for Unnoticed {
+    fn group(&self) -> Box<dyn Group> {
+        self.leader.group()
+    }
+    fn wait_unreaped(&mut self) -> bool {
+        let _ = self.notice.recv();
+        self.leader.wait_unreaped()
+    }
+    fn end_group(&mut self) -> bool {
+        self.leader.end_group()
+    }
+    fn reap(&mut self) -> Exit {
+        self.leader.reap()
+    }
+}
+
+/// Letting go takes a moment, so an end told before it is seen to be.
+impl Drop for Unnoticed {
+    fn drop(&mut self) {
+        std::thread::sleep(Duration::from_millis(200));
+        self.let_go.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The stand-in under a supervisor that notices nothing until told to: its
+/// handle, its input, its pid and its grandchild's, the telling, and whether
+/// the supervisor has let go of it.
+fn unnoticed(script: &str) -> (SupervisedChild, std::process::ChildStdin, (i32, i32), std::sync::mpsc::Sender<()>, Arc<std::sync::atomic::AtomicBool>) {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", script]).stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut leader = group::spawn(command, None).unwrap();
+    let (stdin, stdout, _) = leader.pipes();
+    let mut line = String::new();
+    std::io::BufReader::new(stdout.unwrap()).read_line(&mut line).unwrap();
+    let (notice, held_back) = std::sync::mpsc::channel();
+    let let_go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let child = supervise(Unnoticed { leader, notice: held_back, let_go: let_go.clone() }, Pipes { stdin: None, stdout: None, stderr: None }).unwrap();
+    (child, stdin.unwrap(), pids(&line), notice, let_go)
+}
+
+/// Other code in the process reaps the supplier, and a Stop comes before its
+/// supervisor has noticed. The group's id is no longer the supplier's own, so
+/// nothing is signalled: the member it left goes on running.
+#[tokio::test]
+async fn a_stop_after_other_code_reaped_the_supplier_signals_nothing() {
+    let (child, stdin, (leader, grandchild), notice, _) = unnoticed(&format!("{GRANDCHILD}; read line"));
+    let supplier = child.stop_handle();
+    drop(stdin);
+    let mut status = 0;
+    // SAFETY: `status` is a valid place to write. This takes the reap the supervisor would have made.
+    assert_eq!(unsafe { libc::waitpid(leader, &mut status, 0) }, leader);
+    // Asked on a thread of its own, so a Stop that never returns fails here rather than holding the test.
+    let asked = std::thread::spawn({
+        let supplier = supplier.clone();
+        move || supplier.stop()
+    });
+    let deadline = std::time::Instant::now() + SOON;
+    while !asked.is_finished() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(asked.is_finished(), "the Stop returned at once");
+    drop(child);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(running(grandchild), "the Stop sent its group no signal");
+    notice.send(()).unwrap();
+    let exit = tokio::time::timeout(SOON, supplier.exited()).await.expect("ended in time");
+    assert_eq!(exit, Exit::default(), "nothing is known of how it ended");
+    drop(supplier);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(running(grandchild), "nor did its supervisor, or the last handle dropped");
+    // SAFETY: a signal to the one process this test started and still knows to be its own.
+    unsafe { libc::kill(grandchild, libc::SIGKILL) };
+    gone(grandchild).await;
+}
+
+/// The supplier's end is told only once its supervisor has reaped it and let
+/// go of all it held of it.
+#[tokio::test]
+async fn a_supplier_s_end_is_told_only_once_its_supervisor_has_let_go_of_it() {
+    let (child, stdin, (leader, grandchild), notice, let_go) = unnoticed(&format!("{GRANDCHILD}; read line; exit 3"));
+    let supplier = child.stop_handle();
+    drop(stdin);
+    notice.send(()).unwrap();
+    let exit = tokio::time::timeout(SOON, supplier.exited()).await.expect("ended in time");
+    assert!(let_go.load(std::sync::atomic::Ordering::SeqCst), "let go of before its end was told");
+    assert_eq!(exit, Exit { code: Some(3) });
+    assert_eq!(state(leader), None, "reaped");
+    assert!(!running(grandchild));
 }
 
 #[tokio::test]

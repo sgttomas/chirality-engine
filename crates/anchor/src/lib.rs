@@ -23,7 +23,8 @@ mod group;
 #[path = "group_windows.rs"]
 mod group;
 
-#[cfg(all(feature = "test-double", not(debug_assertions)))]
+// `anchor_release` is set by `build.rs` for a release build, with or without debug assertions.
+#[cfg(all(feature = "test-double", any(anchor_release, not(debug_assertions))))]
 compile_error!("the `test-double` feature builds a `SupervisedChild` without a launch: it is for tests, and never for a release build");
 
 #[cfg(feature = "test-double")]

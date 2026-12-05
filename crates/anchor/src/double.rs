@@ -88,7 +88,9 @@ impl Leader for NoProcess {
         true
     }
 
-    fn end_group(&mut self) {}
+    fn end_group(&mut self) -> bool {
+        true
+    }
 
     fn reap(&mut self) -> Exit {
         self.0.exit.lock().unwrap().unwrap_or_default()

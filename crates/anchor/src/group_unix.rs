@@ -70,9 +70,10 @@ impl supervisor::Leader for Leader {
         self.held
     }
 
-    fn end_group(&mut self) {
+    fn end_group(&mut self) -> bool {
         let group = self.id();
-        end_until(|| group.kill(), || group.has_live_member(), END_LIMIT);
+        self.held = end_until(|| group.kill(), || group.has_live_member(), END_LIMIT);
+        self.held
     }
 
     fn reap(&mut self) -> Exit {
@@ -84,8 +85,10 @@ impl supervisor::Leader for Leader {
 /// A supplier never handed to a supervisor is ended and reaped here.
 impl Drop for Leader {
     fn drop(&mut self) {
-        if self.held {
-            supervisor::Leader::end_group(self);
+        if !self.held {
+            return;
+        }
+        if supervisor::Leader::end_group(self) {
             supervisor::Leader::reap(self);
         }
     }
@@ -102,19 +105,37 @@ impl supervisor::Group for ProcessGroup {
 }
 
 impl ProcessGroup {
-    fn kill(self) {
-        // SAFETY: `killpg` takes numbers only. The id is the group's own while its leader is unreaped.
-        unsafe { libc::killpg(self.0, libc::SIGKILL) };
+    /// Kills every member, while the group is still the supplier's own.
+    /// `false` when it is not, and then no signal is sent.
+    fn kill(self) -> bool {
+        let owned = self.owned();
+        if owned {
+            // SAFETY: `killpg` takes numbers only. The id is the group's own while its leader is this process's unreaped child.
+            unsafe { libc::killpg(self.0, libc::SIGKILL) };
+        }
+        owned
     }
 
     /// Blocks until the leader has ended, leaving it unreaped. `false` when
     /// the leader is not this process's child to wait on.
     fn leader_ended(self) -> bool {
+        self.waited(0)
+    }
+
+    /// Whether the leader is still this process's child, running or ended
+    /// and unreaped: only then is the group's id its own. Never blocks.
+    fn owned(self) -> bool {
+        self.waited(libc::WNOHANG)
+    }
+
+    /// Waits on the leader with `options` too, never reaping it. `false`
+    /// when it is not this process's child to wait on.
+    fn waited(self, options: libc::c_int) -> bool {
         loop {
             // SAFETY: `siginfo_t` is plain data, valid when zeroed, and `waitid` writes only into it.
             let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
             // SAFETY: `info` is a valid place to write; the other arguments are numbers.
-            match unsafe { libc::waitid(libc::P_PID, self.0 as libc::id_t, &mut info, libc::WEXITED.bitor(libc::WNOWAIT)) } {
+            match unsafe { libc::waitid(libc::P_PID, self.0 as libc::id_t, &mut info, libc::WEXITED.bitor(libc::WNOWAIT).bitor(options)) } {
                 0 => return true,
                 // A signal interrupted the wait: it is made again.
                 -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
@@ -154,13 +175,17 @@ fn is_live_member(stat: &str, group: libc::pid_t) -> bool {
     fields.nth(1).and_then(|id| id.parse().ok()) == Some(group) && !ended
 }
 
-/// Calls `end`, and again for as long as `alive` holds, until `limit` has passed.
-fn end_until(mut end: impl FnMut(), mut alive: impl FnMut() -> bool, limit: Duration) {
+/// Calls `end`, and again for as long as `alive` holds, until `limit` has
+/// passed. `false`, at once, when `end` says there is nothing left of its own
+/// to end.
+fn end_until(mut end: impl FnMut() -> bool, mut alive: impl FnMut() -> bool, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     loop {
-        end();
+        if !end() {
+            return false;
+        }
         if !alive() || Instant::now() >= deadline {
-            return;
+            return true;
         }
         std::thread::sleep(END_POLL);
     }

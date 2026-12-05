@@ -23,6 +23,17 @@ fn exists(pid: libc::pid_t) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+/// What `asks` gives, on a thread of its own: asked without waiting, or the test fails here.
+fn at_once<T: Send + 'static>(asks: impl FnOnce() -> T + Send + 'static) -> T {
+    let asked = std::thread::spawn(asks);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !asked.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(asked.is_finished(), "answered at once");
+    asked.join().unwrap()
+}
+
 fn until_gone(pid: libc::pid_t) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while exists(pid) && Instant::now() < deadline {
@@ -39,7 +50,7 @@ fn a_group_has_a_live_member_until_all_have_ended() {
     assert!(group.has_live_member());
     group.end();
     assert!(leader.wait_unreaped(), "ended, and still this process's to reap");
-    leader.end_group();
+    assert!(leader.end_group(), "and its group still its own to end");
     assert!(!group.has_live_member(), "the unreaped supplier is not a live member");
     assert!(exists(pids[0]), "unreaped, so its pid is still its own");
     assert_eq!(leader.reap(), Exit { code: None });
@@ -62,15 +73,8 @@ async fn a_supplier_reaped_by_someone_else_is_left_alone() {
     // SAFETY: `status` is a valid place to write. This takes the reap the supervisor would have made.
     assert_eq!(unsafe { libc::waitpid(pids[0], &mut status, 0) }, pids[0]);
     let group = leader.id();
-    let waited = std::thread::spawn(move || group.leader_ended());
-    for _ in 0..500 {
-        if waited.is_finished() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(waited.is_finished(), "the wait fails at once");
-    assert!(!waited.join().unwrap(), "no longer this process's child");
+    let (ended, leader) = at_once(move || (group.leader_ended(), leader));
+    assert!(!ended, "no longer this process's child");
     let child = supervise(leader, Pipes { stdin: None, stdout: None, stderr: None }).unwrap();
     let exit = tokio::time::timeout(Duration::from_secs(5), child.stop_handle().exited()).await.expect("ended in time");
     assert_eq!(exit, Exit::default(), "nothing is known of how it ended");
@@ -104,8 +108,36 @@ fn a_wait_a_signal_interrupts_is_made_again() {
     assert!(!waited.is_finished(), "interrupted, and still waiting for the supplier to end");
     group.end();
     assert!(waited.join().unwrap(), "and its end is still told");
-    leader.end_group();
+    assert!(leader.end_group());
     leader.reap();
+}
+
+/// A group is signalled only while its leader is this process's child,
+/// running or ended and unreaped. Once other code has reaped the leader, the
+/// group's id is no longer its own: a member it left is not signalled, by a
+/// Stop or by the supervisor's own ending of the group.
+#[test]
+fn a_group_whose_leader_someone_else_reaped_is_not_signalled() {
+    let (mut leader, pids) = leader("sleep 30 >/dev/null 2>&1 & echo $$ $!; read line");
+    let group = leader.id();
+    assert!(group.owned(), "running, and this process's child");
+    drop(leader.child.stdin.take());
+    assert!(leader.wait_unreaped(), "ended on its own, and unreaped");
+    assert!(group.owned(), "still its own while it is unreaped");
+    let mut status = 0;
+    // SAFETY: `status` is a valid place to write. This takes the reap the supervisor would have made.
+    assert_eq!(unsafe { libc::waitpid(pids[0], &mut status, 0) }, pids[0]);
+    let (owned, mut leader) = at_once(move || (group.owned(), leader));
+    assert!(!owned, "reaped by other code: no longer its own");
+    assert!(!group.kill(), "so a Stop signals nothing");
+    assert!(!leader.end_group(), "nor does the supervisor's ending of the group");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(exists(pids[1]), "the member it left was sent no signal");
+    drop(leader);
+    assert!(exists(pids[1]), "nor when the leader is let go of");
+    // SAFETY: a signal to the one process this test started and still knows to be its own.
+    unsafe { libc::kill(pids[1], libc::SIGKILL) };
+    until_gone(pids[1]);
 }
 
 #[test]
@@ -122,24 +154,36 @@ fn a_descriptor_is_kept_across_exec_only_once_asked() {
 #[test]
 fn the_group_is_ended_again_until_no_member_is_alive() {
     let ends = Cell::new(0);
-    let end = || ends.set(ends.get() + 1);
-    end_until(end, || ends.get() < 4, Duration::from_secs(5));
+    let end = || {
+        ends.set(ends.get() + 1);
+        true
+    };
+    assert!(end_until(end, || ends.get() < 4, Duration::from_secs(5)));
     assert_eq!(ends.get(), 4, "once, and again for each time a member was still alive");
 
     ends.set(0);
-    end_until(end, || false, Duration::from_secs(5));
+    assert!(end_until(end, || false, Duration::from_secs(5)));
     assert_eq!(ends.get(), 1, "once when none is alive after it");
 
     ends.set(0);
     let started = Instant::now();
-    end_until(end, || true, Duration::from_millis(50));
+    assert!(end_until(end, || true, Duration::from_millis(50)));
     assert!(ends.get() > 1, "again while one is alive");
     assert!(started.elapsed() >= Duration::from_millis(50), "until the limit");
     assert!(started.elapsed() < Duration::from_secs(2), "and no longer");
 
     ends.set(0);
-    end_until(end, || true, Duration::ZERO);
+    assert!(end_until(end, || true, Duration::ZERO));
     assert_eq!(ends.get(), 1, "once even with no time left");
+
+    ends.set(0);
+    let its_own_twice = || {
+        ends.set(ends.get() + 1);
+        ends.get() < 3
+    };
+    assert!(!end_until(its_own_twice, || true, Duration::from_secs(5)), "no longer its own to end");
+    assert_eq!(ends.get(), 3, "and not tried again");
+    assert!(!end_until(|| false, || unreachable!("nothing was ended, so nothing is asked"), Duration::from_secs(5)));
 }
 
 #[test]
