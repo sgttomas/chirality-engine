@@ -52,7 +52,7 @@ async fn next_turn(ctx: &mut Ctx, thread: &ThreadId, key: &str, reply: &str) -> 
 pub async fn start_and_models(ctx: &mut Ctx) {
     let snapshot = ctx.engine.snapshot();
     let codex = super::harness::codex_state(&snapshot);
-    assert_eq!((&codex.runtime, codex.running_version.as_deref(), codex.pending_restart), (&HarnessRuntime::Running, Some("0.171.0"), false));
+    assert_eq!((&codex.runtime, codex.running_version.as_deref(), codex.pending_restart), (&HarnessRuntime::Running, Some("0.174.0"), false));
     assert_eq!(snapshot.account, Account::SignedOut);
     let default = snapshot.models.iter().find(|m| m.is_default).expect("a default model");
     assert!(!default.efforts.is_empty());

@@ -338,7 +338,7 @@ async fn shutdowns_overlapping_a_restart_end_its_codex_and_both_return() {
     .await
     .expect("both shutdowns return");
     assert!(next.is_ended(), "the Codex started during shutdown was ended");
-    next.send(json!({"id": init["id"], "result": {"userAgent": "chirality/0.171.0 (fake)"}}));
+    next.send(json!({"id": init["id"], "result": {"userAgent": "chirality/0.174.0 (fake)"}}));
     assert!(engine.inner().session().is_err(), "no session after shutdown");
 }
 

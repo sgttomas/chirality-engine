@@ -30,7 +30,7 @@ pub fn recording(scenario: &str) -> Vec<Line> {
         match (entry["type"].as_str(), line) {
             (Some("outbound"), Some(line)) => lines.push(Line::Outbound(line)),
             (Some("inbound"), Some(line)) => lines.push(Line::Inbound(line)),
-            (Some("transcript_start"), _) => assert_eq!(entry["version"], "0.171.0"),
+            (Some("transcript_start"), _) => assert_eq!(entry["version"], "0.174.0"),
             (Some("runtime_exit"), _) => assert_eq!(entry["code"], 0),
             _ => panic!("{entry}"),
         }

@@ -20,7 +20,7 @@ pub(crate) use super::folder::ActiveRead;
 use super::folder::{self, ActiveFile, Unlocked, component, relative};
 
 /// Codex's minimum: the pin, at which its protocol types are generated.
-pub(crate) const CODEX_MINIMUM: &str = "0.171.0";
+pub(crate) const CODEX_MINIMUM: &str = "0.174.0";
 
 /// An executable ready to launch: anchored, with its lease while managed.
 pub(crate) struct Launchable {

@@ -430,7 +430,7 @@ It counts the engine's allocations at classes, old plus new, and fails above
 `max_bytes`. Another test checks that an event is at most 128 bytes (so a call's
 `arguments` are a `Box<str>`).
 
-**Established at the pin (0.171.0).** These runs used scratch homes, plugins
+**Established at the original pin (0.171.0).** These runs used scratch homes, plugins
 off, a loopback stub provider, `timeout` and a dummy relay variable. They used
 no credential and left nothing running.
 
@@ -463,9 +463,9 @@ no credential and left nothing running.
   - SWBPIPE's file as it is warns that `[features].multi_agent` is
     deprecated.
 
-  This is recorded in
+  The namespace offer was recorded again at `0.174.0` in
   `crates/embedded/fixtures/codex/swbpipe-namespace-offer.json` (sha256
-  `d35430e127d172f9daf2f0b600d1930bccaac39b65fb2f9e5b90c4d896b32868`), with
+  `8aa988e336a7172f42914cc1b342ea81f354eff94e8e06efba34184194e876ac`), with
   `builtIns: []` and `warnings: []`. The relay compares a request's other
   tools with `builtIns`, and the namespace's names and descriptions with its
   catalogue.
@@ -651,7 +651,7 @@ pub enum AnchorError {
   change of mode. Windows enforces the guarantee for as long as the handle
   is held.
 
-**Codex's wire at the pin (0.171.0).** Recorded and reviewed in
+**Codex's wire at the pin (0.174.0).** Recorded in
 `crates/embedded/fixtures/codex/`:
 - `item/started` and `item/completed` of a `dynamicToolCall` carry
   `item.namespace` (nullable) and `item.tool`. The request
@@ -711,7 +711,7 @@ new diagnostic, and the refusal written is the same either way.)
 
 **Items.** Every type at the pin is classified deliberately:
 
-| `item.type` at 0.171.0 | `ItemActivity` |
+| `item.type` at 0.174.0 | `ItemActivity` |
 | --- | --- |
 | `userMessage`, `agentMessage`, `reasoning` | `Conversation` |
 | `dynamicToolCall` with the configured `namespace` and one of its tools | `CatalogToolCall` |

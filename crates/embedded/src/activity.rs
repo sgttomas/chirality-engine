@@ -8,7 +8,7 @@ use serde_json::value::RawValue;
 
 use super::wire::{self, IDENTITY};
 
-/// What an item is, by its `type` at Codex 0.171.0.
+/// What an item is, by its `type` at Codex 0.174.0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ItemActivity {
@@ -19,7 +19,7 @@ pub enum ItemActivity {
     /// A `dynamicToolCall` naming another or no namespace, or another tool.
     ForeignToolCall,
     BuiltInTool(BuiltInToolKind),
-    /// A type Codex 0.171.0 does not have, or a malformed one.
+    /// A type Codex 0.174.0 does not have, or a malformed one.
     UnrecognizedToolCall,
     /// `plan`, `contextCompaction`, `sleep`, `hookPrompt`, `enteredReviewMode`, `exitedReviewMode`.
     Other,

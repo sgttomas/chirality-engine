@@ -25,12 +25,12 @@
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "0.171.0"
+          "version": "0.174.0"
         },
         "managed": true,
         "operation": null,
         "pendingRestart": false,
-        "runningVersion": "0.171.0",
+        "runningVersion": "0.174.0",
         "runtime": {
           "state": "running"
         }
@@ -270,7 +270,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Ptolemy",
+          "nickname": "Hubble",
           "parent": "00000000-0000-0000-0000-000000000002",
           "path": "/root/worker"
         },
@@ -292,7 +292,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Gibbs",
+          "nickname": "Boole",
           "parent": "00000000-0000-0000-0000-000000000005",
           "path": "/root/worker/inner"
         },
@@ -328,12 +328,12 @@
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "0.171.0"
+          "version": "0.174.0"
         },
         "managed": true,
         "operation": null,
         "pendingRestart": false,
-        "runningVersion": "0.171.0",
+        "runningVersion": "0.174.0",
         "runtime": {
           "state": "running"
         }
@@ -1233,7 +1233,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Ptolemy",
+          "nickname": "Hubble",
           "parent": "00000000-0000-0000-0000-000000000002",
           "path": "/root/worker"
         },
@@ -1305,7 +1305,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Gibbs",
+          "nickname": "Boole",
           "parent": "00000000-0000-0000-0000-000000000005",
           "path": "/root/worker/inner"
         },
@@ -1330,7 +1330,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Ptolemy",
+          "nickname": "Hubble",
           "parent": "00000000-0000-0000-0000-000000000002",
           "path": "/root/worker"
         },
@@ -1446,7 +1446,7 @@
             "state": "idle"
           },
           "subagent": {
-            "nickname": "Ptolemy",
+            "nickname": "Hubble",
             "parent": "00000000-0000-0000-0000-000000000002",
             "path": "/root/worker"
           },

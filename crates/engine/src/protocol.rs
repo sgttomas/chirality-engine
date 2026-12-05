@@ -1,4 +1,4 @@
-//! The part of the Codex app-server protocol (0.171.0) the engine uses, as
+//! The part of the Codex app-server protocol (0.174.0) the engine uses, as
 //! serde types of our own. Fields we do not use are left out; incoming types
 //! accept what Codex adds.
 

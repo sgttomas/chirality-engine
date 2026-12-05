@@ -22,10 +22,10 @@ use crate::*;
 async fn a_start_retried_and_failed_before_a_rollback_is_made_again() {
     let (engine, mut wires, mut wire, connector, project) = start_engine("restart-retry", None).await;
     let managed = project.parent().unwrap().join("managed-harnesses");
-    let before = install(&managed, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
-    let after = install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+    let before = install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+    let after = install(&managed, Harness::Codex, "0.174.2", "codex-cli 0.174.2", None);
     let entry = |version: &str, exe: &std::path::Path| Entry { version: version.into(), executable: "bin/tool".into(), sha256: sha(exe) };
-    let file = ActiveFile { active: entry("0.173.0", &after), previous: Some(entry("0.171.0", &before)) };
+    let file = ActiveFile { active: entry("0.174.2", &after), previous: Some(entry("0.174.0", &before)) };
     std::fs::write(managed.join("codex/active.json"), serde_json::to_vec(&file).unwrap()).unwrap();
     connector.hold("initialize");
     let fail_next = async |wires: &mut tokio::sync::mpsc::UnboundedReceiver<super::fake::Wire>| {
@@ -46,7 +46,7 @@ async fn a_start_retried_and_failed_before_a_rollback_is_made_again() {
         async move { inner.connect().await }
     });
     fail_next(&mut wires).await;
-    assert!(retry.await.unwrap().is_err(), "0.173.0 fails again");
+    assert!(retry.await.unwrap().is_err(), "0.174.2 fails again");
     assert!(engine.inner().session().is_err());
 
     engine.rollback_harness(Harness::Codex).await.unwrap();
@@ -54,9 +54,9 @@ async fn a_start_retried_and_failed_before_a_rollback_is_made_again() {
         let inner = engine.inner().clone();
         async move { inner.connect().await }
     });
-    let _restored = restarted(&mut wires, "0.171.0").await;
+    let _restored = restarted(&mut wires, "0.174.0").await;
     tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
-    running(&engine, "0.171.0").await;
+    running(&engine, "0.174.0").await;
     assert!(engine.inner().session().is_ok());
     engine.shutdown().await;
 }
@@ -84,26 +84,26 @@ async fn an_apply_dropped_during_the_replacements_start_still_completes() {
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!connecting.is_finished(), "waits for the replacement");
-    replacement.send(json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.173.0 (fake)" } }));
+    replacement.send(json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.174.2 (fake)" } }));
     tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
-    running(&engine, "0.173.0").await;
+    running(&engine, "0.174.2").await;
     assert!(engine.inner().session().is_ok());
     assert!(wires.try_recv().is_err(), "no other Codex was started");
     engine.shutdown().await;
 }
 
 /// Another application makes active a version below the minimum while
-/// 0.171.0 runs: no restart is pending, so none is tried, nor tried again
+/// 0.174.0 runs: no restart is pending, so none is tried, nor tried again
 /// and again; Codex keeps running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_incompatible_active_version_is_never_restarted_to() {
     let (engine, _wires, wire, _connector, project) = start_engine("restart-incompatible", None).await;
-    install(&project.parent().unwrap().join("managed-harnesses"), Harness::Codex, "0.170.0", "codex-cli 0.170.0", None);
+    install(&project.parent().unwrap().join("managed-harnesses"), Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
     let inner = engine.inner();
     inner.notice_codex().await;
     let state = codex_state(&engine.snapshot()).clone();
-    assert!(matches!(&state.install, InstallState::Incompatible { version, .. } if version == "0.170.0"), "{state:?}");
-    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.171.0"), false));
+    assert!(matches!(&state.install, InstallState::Incompatible { version, .. } if version == "0.173.0"), "{state:?}");
+    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.174.0"), false));
     // Even asked to, the restart ends at once instead of trying again.
     inner.restart_when_idle();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -137,14 +137,14 @@ async fn a_thread_closed_mid_turn_no_longer_holds_the_restart() {
         assert!(tokio::time::Instant::now() < deadline, "the turn is shown running");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    install(&folder.parent().unwrap().join("managed-harnesses"), Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+    install(&folder.parent().unwrap().join("managed-harnesses"), Harness::Codex, "0.174.2", "codex-cli 0.174.2", None);
     connector.hold("initialize");
     busy(engine.apply_harness_update(Harness::Codex).await);
 
     wire.send(json!({ "method": "thread/closed", "params": { "threadId": "t1" } }));
     wire.answer("thread/loaded/list", json!({ "data": [], "nextCursor": null })).await;
-    let _next = restarted(&mut wires, "0.173.0").await;
-    running(&engine, "0.173.0").await;
+    let _next = restarted(&mut wires, "0.174.2").await;
+    running(&engine, "0.174.2").await;
     assert!(!working(&engine), "closed: not working");
     let inner = engine.inner();
     assert!(inner.work.quiet(&inner.store));

@@ -103,6 +103,27 @@ macro_rules! scenarios {
 
 scenarios!(start_and_models, text_turn, workflow_turn, command_approved, command_declined, file_change, question, interrupt, fork, revert, restart, app_tool, app_tool_kept, app_tool_cancelled, unkept_thread, subagent, subagent_stop, subagent_message, subagent_tools, assignment, assignment_waits, assignment_exchange, assignment_projects, assignment_person, assignment_access, assignment_untooled, assignment_read, thread_refs);
 
+#[test]
+fn protocol_schema_matches_the_pinned_codex() {
+    let Some(codex) = harness::codex() else { return };
+    let run = harness::Run::new(&harness::scratch(), "schema");
+    let output = run.root.join("schema");
+    let status = std::process::Command::new(codex)
+        .args(["app-server", "generate-json-schema", "--experimental", "--out"])
+        .arg(&output)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", run.root.join("userhome"))
+        .env("CODEX_HOME", run.root.join("home"))
+        .current_dir(run.project())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let schema = std::fs::read(output.join("codex_app_server_protocol.schemas.json")).unwrap();
+    assert!(schema == include_bytes!("../protocol/codex_app_server_protocol.schemas.json").as_slice(), "the Codex protocol schema differs");
+    std::fs::remove_dir_all(run.root).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn live_main_path() {
     if !codex_present() || library().is_none() {
@@ -112,4 +133,17 @@ async fn live_main_path() {
     let mut ctx = Ctx::live("main_path", false).await;
     scenarios::main_path(&mut ctx).await;
     ctx.finish("main_path").await;
+}
+
+#[tokio::test]
+async fn logout_has_null_params() {
+    let (engine, _connections, mut wire, _codex, _project) = fake::start_engine("logout", None).await;
+    let (result, ()) = tokio::join!(engine.sign_out(), async {
+        let request = wire.next().await;
+        assert_eq!(request["method"], "account/logout");
+        assert!(request["params"].is_null());
+        wire.send(serde_json::json!({ "id": request["id"], "result": {} }));
+    });
+    result.unwrap();
+    engine.shutdown().await;
 }

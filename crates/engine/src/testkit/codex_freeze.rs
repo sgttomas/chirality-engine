@@ -23,11 +23,11 @@ fn working_t1(engine: &Engine) -> bool {
     engine.snapshot().threads.iter().any(|t| t.id.0 == "t1" && t.status == ThreadStatus::Working)
 }
 
-/// A known thread `t1` is idle while 0.173.0 is active. Apply's decision
-/// to retire 0.171.0 is made while the running session's lock is held
+/// A known thread `t1` is idle while 0.174.2 is active. Apply's decision
+/// to retire 0.174.0 is made while the running session's lock is held
 /// elsewhere, and the old transport then delivers `turn/started` for `t1`.
 /// The session already takes no frames: the turn is never queued or shown,
-/// and Apply moves to 0.173.0 once the lock is released.
+/// and Apply moves to 0.174.2 once the lock is released.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn a_turn_sent_as_codex_is_retired_is_never_shown() {
     let (engine, mut wires, mut wire, _connector) = promoted("freeze-turn").await;
@@ -66,10 +66,10 @@ async fn a_turn_sent_as_codex_is_retired_is_never_shown() {
     assert!(old.client.drained().await, "nothing is left to handle");
     drop(current);
 
-    let mut next = restarted(&mut wires, "0.173.0").await;
+    let mut next = restarted(&mut wires, "0.174.2").await;
     next.answer("thread/list", json!({ "data": [], "nextCursor": null })).await;
     tokio::time::timeout(Duration::from_secs(10), applying).await.expect("apply ends").unwrap().unwrap();
-    assert!(wire.is_ended(), "0.171.0 is stopped");
+    assert!(wire.is_ended(), "0.174.0 is stopped");
     assert!(!working_t1(&engine), "the dropped turn is not shown running: {:?}", engine.snapshot().threads);
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(&project);
@@ -106,18 +106,18 @@ async fn a_target_look_up_held_past_the_deadline_retires_nothing() {
     engine.shutdown().await;
 }
 
-/// 0.173.0 is active with 0.171.0 as its previous. A notification arrives
+/// 0.174.2 is active with 0.174.0 as its previous. A notification arrives
 /// while Codex confirms it is idle, and its account read is held, so the
-/// last drain waits. A rollback to the running 0.171.0 completes meanwhile.
-/// Once the read is answered, Apply sees the rollback: 0.171.0 is not
-/// stopped, and 0.173.0 is not started.
+/// last drain waits. A rollback to the running 0.174.0 completes meanwhile.
+/// Once the read is answered, Apply sees the rollback: 0.174.0 is not
+/// stopped, and 0.174.2 is not started.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rollback_during_the_last_drain_stops_nothing() {
     let (engine, mut wires, mut wire, connector, project) = start_engine("freeze-drain", None).await;
     let managed = project.parent().unwrap().join("managed-harnesses");
-    let before = install(&managed, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
-    let after = install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
-    make_active(&managed, entry("0.173.0", &after), Some(entry("0.171.0", &before)));
+    let before = install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+    let after = install(&managed, Harness::Codex, "0.174.2", "codex-cli 0.174.2", None);
+    make_active(&managed, entry("0.174.2", &after), Some(entry("0.174.0", &before)));
     connector.hold("account/read");
     let applying = apply(&engine);
     let listing = held_listing(&mut wire).await;
@@ -129,7 +129,7 @@ async fn a_rollback_during_the_last_drain_stops_nothing() {
     assert!(!applying.is_finished(), "the last drain waits on the account read");
 
     engine.rollback_harness(Harness::Codex).await.unwrap();
-    let (inner, restored) = (engine.inner().clone(), entry("0.171.0", &before));
+    let (inner, restored) = (engine.inner().clone(), entry("0.174.0", &before));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while inner.installs.known(Harness::Codex, &restored) != Some(true) || codex_state(&engine.snapshot()).pending_restart {
         assert!(tokio::time::Instant::now() < deadline, "{:?}", codex_state(&engine.snapshot()));

@@ -120,7 +120,7 @@ fn quitting_ends_a_codex_that_never_finishes_starting() {
     std::fs::create_dir_all(root.join("home")).unwrap();
     let bin = root.join("hung-codex");
     let pid_file = root.join("pid");
-    script_exe(&bin, &format!("test \"$1\" != --version || {{ echo 'codex-cli 0.171.0'; exit 0; }}\necho $$ > '{}'\nexec /bin/sleep 90", pid_file.display()));
+    script_exe(&bin, &format!("test \"$1\" != --version || {{ echo 'codex-cli 0.174.0'; exit 0; }}\necho $$ > '{}'\nexec /bin/sleep 90", pid_file.display()));
     with_a_project(&root);
     let config = EngineConfig {
         harnesses: harnesses(&root, bin),

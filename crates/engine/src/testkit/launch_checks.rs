@@ -68,16 +68,16 @@ async fn a_path_override_replaced_after_startup_is_checked_again_before_it_runs(
     let root = Root::new("replaced");
     let (codex, started) = (root.0.join("codex"), root.0.join("started"));
     let body = |version: &str| format!("test \"$1\" = --version && {{ echo 'codex-cli {version}'; exit 0; }}\ntouch '{}'", started.display());
-    script(&codex, &body("0.171.0"));
+    script(&codex, &body("0.174.0"));
     let engine = Engine::new(root.config(harnesses(&root.0, Some(codex.clone()), None, None))).unwrap();
     engine.checked().await;
-    assert!(matches!(install(&engine, Harness::Codex), InstallState::Ready { version, .. } if version == "0.171.0"));
+    assert!(matches!(install(&engine, Harness::Codex), InstallState::Ready { version, .. } if version == "0.174.0"));
     let older = root.0.join("older");
-    script(&older, &body("0.170.0"));
+    script(&older, &body("0.173.0"));
     std::fs::rename(&older, &codex).unwrap();
     let error = engine.sign_in().await.unwrap_err();
-    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex 0.170.0 is older than 0.171.0".into() });
-    let incompatible = InstallState::Incompatible { version: "0.170.0".into(), minimum: "0.171.0".into(), path: codex, update_available: None, rollback_version: None };
+    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex 0.173.0 is older than 0.174.0".into() });
+    let incompatible = InstallState::Incompatible { version: "0.173.0".into(), minimum: "0.174.0".into(), path: codex, update_available: None, rollback_version: None };
     assert_eq!(install(&engine, Harness::Codex), incompatible);
     assert!(!started.exists(), "the replacement never ran");
     engine.shutdown().await;
@@ -90,7 +90,7 @@ async fn a_managed_codex_changed_after_startup_is_refused_at_launch() {
     use std::io::Write;
     let root = Root::new("tampered");
     let managed = root.0.join("managed-harnesses");
-    let exe = crate::harness::install::tests::managed::install(&managed, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
+    let exe = crate::harness::install::tests::managed::install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
     let engine = Engine::new(root.config(harnesses(&root.0, None, None, None))).unwrap();
     engine.checked().await;
     assert!(matches!(install(&engine, Harness::Codex), InstallState::Ready { .. }));
@@ -99,7 +99,7 @@ async fn a_managed_codex_changed_after_startup_is_refused_at_launch() {
     assert!(matches!(&error, EngineError::CodexUnavailable { message } if message.contains("does not match")), "{error:?}");
     let InstallState::Failed { message } = install(&engine, Harness::Codex) else { panic!("not failed") };
     assert!(message.contains("does not match"), "{message}");
-    assert!(!crate::harness::install::tests::managed::started(&managed, Harness::Codex, "0.171.0").exists(), "nothing ran");
+    assert!(!crate::harness::install::tests::managed::started(&managed, Harness::Codex, "0.174.0").exists(), "nothing ran");
     engine.shutdown().await;
 }
 

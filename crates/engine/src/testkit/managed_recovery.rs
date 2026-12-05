@@ -38,10 +38,10 @@ async fn every_file_of_a_codex_release_is_verified() {
     let engine = engine(&dir, &server).await;
     let installs = engine.inner().installs.clone();
     let folder = dir.managed().join("codex");
-    server.codex("0.171.0", &package("0.171.0"));
+    server.codex("0.174.0", &package("0.174.0"));
     engine.install_harness(Harness::Codex).await.unwrap();
     until(&engine, Harness::Codex, settled).await;
-    let version = folder.join("0.171.0");
+    let version = folder.join("0.174.0");
     assert_eq!(listed(&version), ["bin/codex", "bin/codex-exec-server", "codex-resources/helper.dylib"]);
 
     unseal(&version).unwrap();
@@ -61,10 +61,10 @@ async fn every_file_of_a_codex_release_is_verified() {
     std::fs::remove_file(version.join("codex-resources/extra")).unwrap();
     assert!(matches!(installs.refresh(Harness::Codex).await, InstallState::Ready { .. }));
 
-    server.codex("0.172.0", &package("0.172.0"));
+    server.codex("0.174.1", &package("0.174.1"));
     engine.update_harness(Harness::Codex).await.unwrap();
-    until(&engine, Harness::Codex, |s| settled(s) && matches!(&s.install, InstallState::Ready { version, .. } if version == "0.172.0")).await;
-    assert_eq!(previous(&folder).as_deref(), Some("0.171.0"));
+    until(&engine, Harness::Codex, |s| settled(s) && matches!(&s.install, InstallState::Ready { version, .. } if version == "0.174.1")).await;
+    assert_eq!(previous(&folder).as_deref(), Some("0.174.0"));
     std::fs::remove_file(version.join("codex-resources/helper.dylib")).unwrap();
     let error = engine.rollback_harness(Harness::Codex).await.unwrap_err();
     assert!(error.to_string().contains("can no longer be used"), "{error}");

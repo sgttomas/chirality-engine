@@ -25,12 +25,12 @@
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "0.171.0"
+          "version": "0.174.0"
         },
         "managed": true,
         "operation": null,
         "pendingRestart": false,
-        "runningVersion": "0.171.0",
+        "runningVersion": "0.174.0",
         "runtime": {
           "state": "running"
         }
@@ -288,7 +288,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Ramanujan",
+          "nickname": "Maxwell",
           "parent": "00000000-0000-0000-0000-000000000009",
           "path": "/root/worker"
         },
@@ -324,12 +324,12 @@
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "0.171.0"
+          "version": "0.174.0"
         },
         "managed": true,
         "operation": null,
         "pendingRestart": false,
-        "runningVersion": "0.171.0",
+        "runningVersion": "0.174.0",
         "runtime": {
           "state": "running"
         }
@@ -958,22 +958,6 @@
       "type": "item"
     },
     {
-      "item": {
-        "body": {
-          "kind": "subagentTool",
-          "prompt": null,
-          "status": "running",
-          "threads": [],
-          "tool": "wait"
-        },
-        "done": false,
-        "id": "call_wait"
-      },
-      "thread": "00000000-0000-0000-0000-000000000009",
-      "turn": "00000000-0000-0000-0000-000000000010",
-      "type": "item"
-    },
-    {
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
@@ -1002,6 +986,22 @@
       "thread": "00000000-0000-0000-0000-000000000012",
       "turn": "00000000-0000-0000-0000-000000000013",
       "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "subagentTool",
+          "prompt": null,
+          "status": "running",
+          "threads": [],
+          "tool": "wait"
+        },
+        "done": false,
+        "id": "call_wait"
+      },
+      "thread": "00000000-0000-0000-0000-000000000009",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
     },
     {
       "item": {
@@ -1311,7 +1311,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Ramanujan",
+          "nickname": "Maxwell",
           "parent": "00000000-0000-0000-0000-000000000009",
           "path": "/root/worker"
         },
@@ -1470,7 +1470,7 @@
             "state": "idle"
           },
           "subagent": {
-            "nickname": "Ramanujan",
+            "nickname": "Maxwell",
             "parent": "00000000-0000-0000-0000-000000000009",
             "path": "/root/worker"
           },

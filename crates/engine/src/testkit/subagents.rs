@@ -1,6 +1,6 @@
 //! Subagents, recorded: the agent starts one (which asks the person, and
 //! starts one of its own) and waits for it; and the person stops a running
-//! one, then its parent, then archives the parent. Codex 0.171.0's
+//! one, then its parent, then archives the parent. Codex 0.174.0's
 //! multi-agent tools are on by default; the stub model calls them.
 
 use std::sync::Arc;

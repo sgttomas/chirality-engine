@@ -36,7 +36,7 @@ const ROOT_VAR: &str = "THIN_PATH_ROOT";
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        println!("codex-cli 0.171.0");
+        println!("codex-cli 0.174.0");
     } else if args.iter().any(|a| a == "app-server") {
         play_transcript();
     } else if args.iter().any(|a| a == "--list") {
