@@ -65,6 +65,7 @@ mod unkept;
 mod tool_calls;
 pub(crate) mod harness;
 mod record;
+mod replay_runs;
 mod scenarios;
 mod shared_app_server;
 #[cfg(unix)]
@@ -82,9 +83,7 @@ macro_rules! scenarios {
             $(
                 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
                 async fn $name() {
-                    let mut ctx = Ctx::replay(stringify!($name)).await;
-                    scenarios::$name(&mut ctx).await;
-                    ctx.finish(stringify!($name)).await;
+                    harness::replayed(stringify!($name), async |ctx| scenarios::$name(ctx).await).await;
                 }
             )*
         }

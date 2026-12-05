@@ -4,10 +4,11 @@
 //! while it drives the real Codex. The replay connector stands in for the
 //! Codex process: it checks each frame the engine sends against the next
 //! `expect_outbound`, in order, and plays each `emit_inbound` back once every
-//! frame before it was sent. A read of history the engine sends may come a
-//! little out of its place, before or after another request (tasks running at
-//! once send in either order); nothing else may. A request's id is not
-//! compared, and Codex's answer goes back with the id it was sent with.
+//! frame before it was sent. A read the engine sends (of a thread's history,
+//! or of the threads Codex has) may come a little out of its place, before or
+//! after another request (tasks running at once send in either order);
+//! nothing else may. A request's id is not compared, and Codex's answer goes
+//! back with the id it was sent with.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use super::transcript::{Entry, Places, Scrubber, VERSION, same};
 use crate::rpc::{Direction, Tap};
@@ -136,9 +137,11 @@ impl Connector for RecordingConnector {
 /// run at once (a report's or a read's look at history, a delivery's turn) send in either order.
 const LOOKAHEAD: usize = 24;
 
-/// The requests that may come out of their place: the engine's reads of history, which change
-/// nothing. Nothing else passes another frame, so what the person causes keeps its order.
-const READS: [&str; 2] = ["thread/turns/list", "thread/read"];
+/// The requests that may come out of their place: the engine's reads, which change nothing. One
+/// of a thread's history is made by a report or a delivery; the threads Codex has are listed by
+/// the task that started Codex, once it runs, while the person's next request goes out in
+/// another. Nothing else passes another frame, so what the person causes keeps its order.
+const READS: [&str; 3] = ["thread/turns/list", "thread/read", "thread/list"];
 
 struct Cursor {
     entries: Vec<Entry>,
@@ -160,16 +163,40 @@ impl Cursor {
 pub struct Replay {
     cursor: Arc<Mutex<Cursor>>,
     places: Places,
+    /// Told when the run first departs from the recording.
+    differed: Arc<Notify>,
 }
 
 impl Replay {
     pub fn new(entries: Vec<Entry>, places: Places) -> Arc<Replay> {
         let entries = entries.into_iter().filter(|e| !matches!(e, Entry::TranscriptStart { .. })).collect();
-        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places })
+        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places, differed: Arc::default() })
     }
 
     pub fn failure(&self) -> Option<String> {
         self.cursor.lock().unwrap().failure.clone()
+    }
+
+    /// What differed, as soon as something has. The connection is held from
+    /// then on, so a call the engine is waiting on may never be answered.
+    pub async fn failed(&self) -> String {
+        loop {
+            let told = self.differed.notified();
+            if let Some(failure) = self.failure() {
+                return failure;
+            }
+            told.await;
+        }
+    }
+
+    /// Where the recording stands: the frame it waits for the engine to send, if it waits for one.
+    pub fn stands(&self) -> String {
+        let cursor = self.cursor.lock().unwrap();
+        match cursor.entries.get(cursor.at) {
+            Some(Entry::ExpectOutbound { label, .. }) => format!("its recording waits for the engine to send {label}"),
+            Some(_) => "its recording is being played".into(),
+            None => "its recording is over".into(),
+        }
     }
 
     /// Fails unless every expected frame was sent and none differed.
@@ -217,20 +244,20 @@ fn matches(expected: &Value, actual: &Value) -> bool {
 
 impl Connector for Replay {
     fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
-        let (cursor, places) = (self.cursor.clone(), self.places.clone());
+        let (cursor, places, differed) = (self.cursor.clone(), self.places.clone(), self.differed.clone());
         Box::pin(async move {
             // The recording stands where Codex's process would: at the frame transport seam.
             let (frames, stand_in) = super::frames::stand_in();
-            tokio::spawn(play(cursor, places, stand_in));
+            tokio::spawn(play(cursor, places, differed, stand_in));
             Ok(Connection::over(frames))
         })
     }
 }
 
-async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, mut stand_in: super::frames::StandIn) {
+async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, differed: Arc<Notify>, mut stand_in: super::frames::StandIn) {
     let fail = |message: String| {
-        let mut c = cursor.lock().unwrap();
-        c.failure.get_or_insert(message);
+        cursor.lock().unwrap().failure.get_or_insert(message);
+        differed.notify_waiters();
     };
     // The id each recorded request of the engine's was sent with, for Codex's answer.
     let mut ids: HashMap<String, Value> = HashMap::new();
@@ -345,5 +372,68 @@ mod tests {
         assert!(play_out(vec![out("turn/start", 1), out("thread/turns/list", 2)], &["thread/turns/list", "turn/start"]).await.is_none());
         let reversed = play_out(vec![out("turn/interrupt", 1), out("turn/steer", 2)], &["turn/steer", "turn/interrupt"]).await;
         assert!(reversed.is_some_and(|f| f.contains("turn/interrupt")));
+    }
+
+    fn answer(method: &str, id: u64) -> Entry {
+        Entry::EmitInbound { label: method.into(), frame: json!({"id": id, "result": {"of": method}}) }
+    }
+
+    /// What a restarted Codex is sent: the engine's listing of its threads,
+    /// and the person's next request, from two tasks. Recorded in one order
+    /// and sent in the other, each is taken, and answered with its own id.
+    #[tokio::test]
+    async fn the_listing_of_threads_and_a_request_come_in_either_order_and_each_has_its_answer() {
+        let recorded = vec![out("thread/list", 2), out("thread/resume", 3), answer("thread/list", 2), answer("thread/resume", 3)];
+        let replay = Replay::new(recorded, Places::new(vec![]));
+        let mut connection = replay.connect(None).await.unwrap();
+        for (id, method) in [(7, "thread/resume"), (8, "thread/list")] {
+            connection.outgoing.send(json!({"id": id, "method": method, "params": {"threadId": "t"}}).to_string()).unwrap();
+        }
+        for answered in [json!({"id": 8, "result": {"of": "thread/list"}}), json!({"id": 7, "result": {"of": "thread/resume"}})] {
+            let line = tokio::time::timeout(Duration::from_secs(5), connection.incoming.recv()).await.expect("an answer").expect("the connection is open");
+            assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), answered);
+        }
+        assert_eq!(replay.failure(), None);
+        replay.finish();
+    }
+
+    /// A frame the recording does not have next is told the moment it is
+    /// sent, and to one who asks afterwards; until then nothing is.
+    #[tokio::test]
+    async fn what_differed_is_told_as_soon_as_it_does_and_where_the_recording_stands() {
+        let replay = Replay::new(vec![out("turn/start", 1), out("turn/interrupt", 2)], Places::new(vec![]));
+        assert_eq!(replay.stands(), "its recording waits for the engine to send turn/start");
+        let connection = replay.connect(None).await.unwrap();
+        let send = |id: u64, method: &str| connection.outgoing.send(json!({"id": id, "method": method, "params": {"threadId": "t"}}).to_string()).unwrap();
+        send(1, "turn/start");
+        taken(&replay, 1).await;
+        assert_eq!(replay.stands(), "its recording waits for the engine to send turn/interrupt");
+        assert!(tokio::time::timeout(Duration::from_millis(50), replay.failed()).await.is_err(), "nothing has differed");
+        let waiting = tokio::spawn({
+            let replay = replay.clone();
+            async move { replay.failed().await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        send(2, "turn/steer");
+        let told = tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("told at once").unwrap();
+        assert!(told.starts_with("frame turn/interrupt differs"), "{told}");
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), replay.failed()).await.expect("told again"), told);
+
+        let whole = Replay::new(vec![out("turn/start", 1)], Places::new(vec![]));
+        let connection = whole.connect(None).await.unwrap();
+        connection.outgoing.send(json!({"id": 1, "method": "turn/start", "params": {"threadId": "t"}}).to_string()).unwrap();
+        taken(&whole, 1).await;
+        assert_eq!(whole.stands(), "its recording is over");
+    }
+
+    /// Returns once the recording has taken its first `entries` entries.
+    async fn taken(replay: &Replay, entries: usize) {
+        for _ in 0..500 {
+            if replay.cursor.lock().unwrap().at == entries {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the recording took its first {entries} entries");
     }
 }
