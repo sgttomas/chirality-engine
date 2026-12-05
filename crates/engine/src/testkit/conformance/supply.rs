@@ -17,11 +17,12 @@ use crate::testkit::frames::{Tape, play, stand_in, taped};
 use crate::testkit::transcript::{Entry, Places, Scrubber};
 
 /// What a recording holds besides frames: a file the supplier keeps and the
-/// engine reads, as Claude Code's record of a conversation it resumes.
+/// engine reads, as Claude Code's record of a conversation it resumes, as it
+/// stood when the engine shut down for the `restart`th time.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Kept {
-    SupplierFile { path: String, lines: Vec<Value> },
+    SupplierFile { restart: usize, path: String, lines: Vec<Value> },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -66,9 +67,9 @@ impl Recording {
         })
     }
 
-    /// Puts each kept file where the supplier kept it, in this run's folders.
-    pub fn restore(&self, places: &Places) {
-        for Kept::SupplierFile { path, lines } in &self.files {
+    /// Puts each file kept at the `restart`th restart where the supplier kept it, in this run's folders.
+    pub fn restore(&self, places: &Places, restart: usize) {
+        for Kept::SupplierFile { path, lines, .. } in self.files.iter().filter(|Kept::SupplierFile { restart: at, .. }| *at == restart) {
             let path = places.to_real(path);
             std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
             let text: String = lines.iter().map(|line| places.map_strings(line.clone(), &|p, s| p.to_real(s)).to_string() + "\n").collect();
@@ -110,7 +111,7 @@ impl Native {
     }
 
     /// Live: the recording of every session taped, with the `files` the supplier kept.
-    pub fn recording(&self, protocol: &str, version: &str, scenario: &str, files: Vec<(String, Vec<Value>)>) -> Recording {
+    pub fn recording(&self, protocol: &str, version: &str, scenario: &str, files: Vec<(usize, String, Vec<Value>)>) -> Recording {
         let mut scrubber = Scrubber::new(self.places.clone());
         let mut recording = Recording::default();
         for tape in self.tapes.lock().unwrap().iter() {
@@ -118,10 +119,10 @@ impl Native {
             session.extend(tape.scrubbed(&mut scrubber));
             recording.sessions.push(session);
         }
-        for (path, lines) in files {
+        for (restart, path, lines) in files {
             let lines = lines.into_iter().map(|line| crate::testkit::frames::without_process_ids(None, scrubber.scrub(line))).collect();
             let path = scrubber.scrub(Value::String(path)).as_str().unwrap_or_default().to_string();
-            recording.files.push(Kept::SupplierFile { path, lines });
+            recording.files.push(Kept::SupplierFile { restart, path, lines });
         }
         recording
     }
@@ -177,7 +178,7 @@ mod tests {
         let out = Entry::ExpectOutbound { label: "user".into(), frame: json!({"type": "user", "session_id": "00000000-0000-0000-0000-000000000001"}) };
         let recording = Recording {
             sessions: vec![vec![start(1), out.clone()], vec![start(2)]],
-            files: vec![Kept::SupplierFile { path: "<root>/a.jsonl".into(), lines: vec![json!({"cwd": "<project>"})] }],
+            files: vec![Kept::SupplierFile { restart: 1, path: "<root>/a.jsonl".into(), lines: vec![json!({"cwd": "<project>"})] }],
         };
         let path = std::env::temp_dir().join(format!("chirality-recording-{}.ndjson", std::process::id()));
         std::fs::write(&path, recording.text()).unwrap();
@@ -188,7 +189,9 @@ mod tests {
         assert_eq!(recorded_session(&back.sessions[0]).as_deref(), Some("00000000-0000-0000-0000-000000000001"));
         let root = std::env::temp_dir().join(format!("chirality-restore-{}", std::process::id()));
         let places = Places::new(vec![("<root>".into(), root.display().to_string()), ("<project>".into(), "/p".into())]);
-        back.restore(&places);
+        back.restore(&places, 0);
+        assert!(!root.join("a.jsonl").exists(), "a file kept at another restart");
+        back.restore(&places, 1);
         assert_eq!(std::fs::read_to_string(root.join("a.jsonl")).unwrap(), "{\"cwd\":\"/p\"}\n");
         std::fs::remove_dir_all(root).unwrap();
     }

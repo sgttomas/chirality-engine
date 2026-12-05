@@ -84,6 +84,8 @@ pub enum Step {
     Restart,
     /// The thread holds these texts, in order.
     Remembers(Vec<String>),
+    /// The thread holds none of these texts yet.
+    Lacks(Vec<String>),
     /// The thread kept the settings chosen.
     SettingsKept,
     /// The thread's first message has this workflow picked.

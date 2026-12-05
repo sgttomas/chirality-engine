@@ -146,8 +146,8 @@ async fn live_conformance() {
 async fn isolated_conformance() {
     let Some(root) = std::env::var_os("CHIRALITY_CONFORMANCE_CHILD").map(PathBuf::from) else { return };
     std::fs::write(root.join("out/pid"), std::process::id().to_string()).unwrap();
-    // The engine's own read, which shows the observation sees this process's reads.
-    std::fs::read(root.join(observe::CONTROL)).unwrap();
+    // This process's own reads, which show the observation sees what it opens.
+    observe::read_controls(&root);
     let harness = child::harness_from_env();
     let name = std::env::var("CHIRALITY_CONFORMANCE_NAME").unwrap();
     let scenario = scenario::read(&root.join("scenario.json"));

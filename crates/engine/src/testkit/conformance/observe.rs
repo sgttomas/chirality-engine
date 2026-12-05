@@ -13,8 +13,9 @@ use std::sync::OnceLock;
 
 use serde_json::json;
 
-/// A file the isolated engine reads as it starts, so a run shows the observation sees its reads.
-pub const CONTROL: &str = "control.txt";
+/// Files the engine's process reads as it starts, each a way the observation must see: through
+/// the standard library, through C's `fopen`, and by a path that is not the file's canonical one.
+const CONTROLS: [&str; 3] = ["control.txt", "control-c.txt", "control-path.txt"];
 /// Where the engine's process notes the files it opens.
 pub const OPENS: &str = "opens.log";
 
@@ -38,7 +39,9 @@ pub fn plant(root: &Path) -> Planted {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, serde_json::to_vec_pretty(content).unwrap()).unwrap();
     }
-    std::fs::write(root.join(CONTROL), "control\n").unwrap();
+    for control in CONTROLS {
+        std::fs::write(root.join(control), "control\n").unwrap();
+    }
     Planted { files: files.iter().map(|(p, _)| p.to_string()).collect(), values: vec![codex, claude, claude_refresh, gemini, gemini_refresh] }
 }
 
@@ -76,12 +79,45 @@ pub fn library() -> &'static Path {
     })
 }
 
+unsafe extern "C" {
+    fn fopen(path: *const std::ffi::c_char, mode: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    fn fclose(file: *mut std::ffi::c_void) -> std::ffi::c_int;
+}
+
+/// The engine's process reads each control file, each its own way.
+pub fn read_controls(root: &Path) {
+    std::fs::read(root.join(CONTROLS[0])).unwrap();
+    let path = std::ffi::CString::new(root.join(CONTROLS[1]).into_os_string().into_encoded_bytes()).unwrap();
+    // SAFETY: both arguments are NUL-terminated strings that outlive the call, and the file it opens is closed once.
+    unsafe {
+        let file = fopen(path.as_ptr(), c"r".as_ptr());
+        assert!(!file.is_null(), "C opens the control file");
+        fclose(file);
+    }
+    std::fs::read(root.join("out/..//.").join(CONTROLS[2])).unwrap();
+}
+
+/// `path` with `.`, `..` and repeated separators taken out, as written.
+fn normal(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
 /// What the observation found in one run.
 #[derive(Debug, Default)]
 pub struct Observed {
     pub engine_opens: usize,
-    /// Whether the engine's read of [`CONTROL`] was seen: without it the observation shows nothing.
-    pub control: bool,
+    /// The engine's control reads seen: unless all were, the observation shows nothing.
+    pub controls: Vec<String>,
     /// Planted files the engine's process opened.
     pub engine: Vec<String>,
     /// Planted files another process opened, by its id.
@@ -92,52 +128,62 @@ pub struct Observed {
 
 impl Observed {
     pub fn holds(&self) -> bool {
-        self.control && self.engine.is_empty() && self.disclosed.is_empty()
+        self.controls.len() == CONTROLS.len() && self.engine.is_empty() && self.disclosed.is_empty()
     }
 
     pub fn summary(&self) -> String {
         format!(
-            "engine opens {}, control seen {}, planted opened by the engine {:?}, by suppliers {:?}, planted values found in {:?}",
-            self.engine_opens, self.control, self.engine, self.suppliers, self.disclosed
+            "engine opens {}, controls seen {}/{}, planted opened by the engine {:?}, by suppliers {:?}, planted values found in {:?}",
+            self.engine_opens,
+            self.controls.len(),
+            CONTROLS.len(),
+            self.engine,
+            self.suppliers,
+            self.disclosed
         )
     }
 }
 
-/// Reads the run's notes of opened files, and searches what the engine wrote.
+/// Reads the run's notes of opened files, and searches every file the run left.
 pub fn observe(root: &Path, planted: &Planted) -> Observed {
     let mut observed = Observed::default();
     let engine: Option<u32> = std::fs::read_to_string(root.join("out/pid")).ok().and_then(|p| p.trim().parse().ok());
     let opens = std::fs::read_to_string(root.join(OPENS)).unwrap_or_default();
+    let under = |file: &str| normal(&root.join(file).display().to_string());
     for line in opens.lines() {
-        let mut fields = line.splitn(3, '\t');
+        let mut fields = line.split('\t');
         let (Some(pid), Some(_flags), Some(path)) = (fields.next(), fields.next(), fields.next()) else { continue };
-        let pid: u32 = pid.parse().unwrap_or_default();
+        let (pid, path): (u32, String) = (pid.parse().unwrap_or_default(), normal(path));
         let by_engine = Some(pid) == engine;
         observed.engine_opens += usize::from(by_engine);
-        observed.control |= by_engine && path.ends_with(&format!("/{CONTROL}"));
-        if let Some(file) = planted.files.iter().find(|f| path.ends_with(&format!("/{f}"))) {
+        if let Some(control) = CONTROLS.iter().find(|c| path == under(c)).filter(|c| by_engine && !observed.controls.iter().any(|seen| seen == *c)) {
+            observed.controls.push(control.to_string());
+        }
+        if let Some(file) = planted.files.iter().find(|f| path == under(f)) {
             match by_engine {
                 true => observed.engine.push(file.clone()),
                 false => observed.suppliers.push((pid, file.clone())),
             }
         }
     }
-    for written in ["out", "state", "recorded.ndjson"].iter().flat_map(|p| files(&root.join(p))) {
+    let planted_files: Vec<PathBuf> = planted.files.iter().map(|f| root.join(f)).collect();
+    for written in files(root).into_iter().filter(|f| !planted_files.contains(f)) {
         let Ok(bytes) = std::fs::read(&written) else { continue };
         let text = String::from_utf8_lossy(&bytes);
         if planted.values.iter().any(|v| text.contains(v.as_str())) {
             observed.disclosed.push(written.strip_prefix(root).unwrap_or(&written).display().to_string());
         }
     }
+    observed.disclosed.sort();
     observed
 }
 
-/// Every file at or under `path`.
+/// Every file at or under `path`, not following links.
 fn files(path: &Path) -> Vec<PathBuf> {
-    match std::fs::read_dir(path) {
-        Ok(entries) => entries.flatten().flat_map(|e| files(&e.path())).collect(),
-        Err(_) if path.is_file() => vec![path.to_path_buf()],
-        Err(_) => Vec::new(),
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => std::fs::read_dir(path).into_iter().flatten().flatten().flat_map(|e| files(&e.path())).collect(),
+        Ok(meta) if meta.is_file() => vec![path.to_path_buf()],
+        _ => Vec::new(),
     }
 }
 
@@ -148,20 +194,35 @@ mod tests {
     #[test]
     fn the_engine_s_own_opens_are_told_from_another_process_s() {
         let root = std::env::temp_dir().join(format!("chirality-observe-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("out")).unwrap();
-        std::fs::create_dir_all(root.join("state")).unwrap();
+        for dir in ["out", "state", "project"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
         let planted = plant(&root);
         std::fs::write(root.join("out/pid"), "7").unwrap();
-        let log = format!("7\t0\t{0}/{CONTROL}\n9\t0\t{0}/home/auth.json\n7\t0\t{0}/state/x\n", root.display());
+        let controls: String = CONTROLS.iter().map(|c| format!("7\t0\t{}/{c}\t{c}\n", root.display())).collect();
+        let log = format!("{controls}9\t0\t{0}/home/auth.json\tauth.json\n7\t0\t{0}/state/x\tx\n", root.display());
         std::fs::write(root.join(OPENS), &log).unwrap();
         let clean = observe(&root, &planted);
         assert!(clean.holds(), "{}", clean.summary());
-        assert_eq!((clean.engine_opens, clean.suppliers.len()), (2, 1));
-        std::fs::write(root.join(OPENS), format!("{log}7\t0\t{}/profile/.credentials.json\n", root.display())).unwrap();
+        assert_eq!((clean.engine_opens, clean.suppliers.len()), (4, 1));
+        // A path as written, not as the file is named: still the planted file.
+        let read = format!("{log}7\t0\t{0}/profile/./sub/..//.credentials.json\tx\n7\t-1\t{0}/home//auth.json\tx\n", root.display());
+        std::fs::write(root.join(OPENS), read).unwrap();
         std::fs::write(root.join("state/kept.json"), &planted.values[1]).unwrap();
+        std::fs::write(root.join("project/notes.md"), &planted.values[0]).unwrap();
         let read = observe(&root, &planted);
-        assert_eq!((read.engine.as_slice(), read.disclosed.as_slice()), (["profile/.credentials.json".to_string()].as_slice(), ["state/kept.json".to_string()].as_slice()));
+        assert_eq!(read.engine, ["profile/.credentials.json", "home/auth.json"]);
+        assert_eq!(read.disclosed, ["project/notes.md", "state/kept.json"]);
         assert!(!read.holds());
+        std::fs::write(root.join(OPENS), &log[controls.lines().next().unwrap().len() + 1..]).unwrap();
+        assert!(!observe(&root, &planted).holds(), "a control read not seen");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_path_is_made_normal_as_written() {
+        assert_eq!(normal("/a/./b//c/../d"), "/a/b/d");
+        assert_eq!(normal("/a/b/"), "/a/b");
     }
 }

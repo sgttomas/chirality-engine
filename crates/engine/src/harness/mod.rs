@@ -14,6 +14,7 @@ mod output;
 mod promote;
 mod runtime;
 mod stage;
+mod start;
 #[cfg(test)]
 pub(crate) mod supplied;
 
@@ -208,15 +209,10 @@ impl Harnesses {
         if harness == Harness::ClaudeCode && policy == ClaudeToolPolicy::ApplicationCatalog && endpoint.is_none() {
             return Err(invalid("The restricted Claude Code launch requires application tools."));
         }
-        #[cfg(test)]
-        if let Some(suppliers) = self.suppliers.get() {
-            return self.supplied(suppliers.as_ref(), harness, project, native, endpoint).await;
-        }
-        // Resolved and validated again for each session: a new session runs the version active now.
-        let launch = self.installs.launch(harness).await.map_err(|message| invalid(sentence(message)))?;
+        let start = self.start(harness).await?;
         match harness {
-            Harness::Antigravity => antigravity::open(launch, project, native, endpoint, self.native_options.antigravity_agent.as_deref()).await,
-            _ => claude::open(launch, project, native, endpoint, policy).await,
+            Harness::Antigravity => antigravity::open(start, project, native, endpoint, self.native_options.antigravity_agent.as_deref()).await,
+            _ => claude::open(start, project, native, endpoint, policy).await,
         }
     }
 

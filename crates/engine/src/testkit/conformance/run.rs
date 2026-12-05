@@ -74,7 +74,12 @@ pub struct Runner {
     settings: Option<Settings>,
     configured: Option<drive::Configured>,
     tape: Option<Taped>,
-    restarted: bool,
+    /// How many times the engine has restarted.
+    restarts: usize,
+    /// Live: Claude Code's conversations as each restart found them.
+    kept: Vec<(usize, String, Vec<Value>)>,
+    /// Set when the engine's events came faster than they were kept.
+    lost: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The run's folders as placeholders, so a recording holds none of this machine's paths.
@@ -137,15 +142,11 @@ impl Runner {
             }
             (None, Harness::Codex) => Supply::CodexReplay(Replay::ending(recording(root).sessions.concat(), places.clone(), true)),
             (Some(_), _) => Supply::Native(Native::live(places.clone())),
-            (None, _) => {
-                let recording = recording(root);
-                recording.restore(&places);
-                Supply::Native(Native::replay(places.clone(), &recording))
-            }
+            (None, _) => Supply::Native(Native::replay(places.clone(), &recording(root))),
         };
         let out = Out(std::fs::OpenOptions::new().create(true).append(true).open(root.join("out/engine.ndjson")).unwrap());
         let (_, events) = broadcast::channel(1);
-        let mut runner = Runner { harness, root: root.into(), live, supply, places, engine: None, events, out, project: None, thread: None, pending: None, settings: None, configured: None, tape: None, restarted: false };
+        let mut runner = Runner { harness, root: root.into(), live, supply, places, engine: None, events, out, project: None, thread: None, pending: None, settings: None, configured: None, tape: None, restarts: 0, kept: Vec::new(), lost: Arc::default() };
         runner.start_engine().await;
         let project = runner.engine().add_project(root.join("project")).await.expect("the project is added");
         runner.project = Some(project);
@@ -171,15 +172,21 @@ impl Runner {
             Supply::CodexLive { recorder, launch } => {
                 let installs = crate::harness::install::Installs::alone(&config.harnesses);
                 let connector = recorder.connector(Arc::new(ProcessConnector { launch: launch.clone(), installs }));
-                Engine::start_with(config, connector, Some(recorder.tap())).await.expect("the engine starts over Codex")
+                Engine::made_with(config, connector, Some(recorder.tap())).expect("the engine is made over Codex")
             }
-            Supply::CodexReplay(replay) => match Engine::start_with(config, replay.clone(), None).await {
-                Ok(engine) => engine,
-                Err(e) => panic!("the engine did not start: {e}; {:?}", replay.failure()),
-            },
+            Supply::CodexReplay(replay) => Engine::made_with(config, replay.clone(), None).expect("the engine is made over the recording"),
             Supply::Native(native) => {
                 let engine = Engine::new(config).expect("the engine is made");
                 let _ = engine.inner().harnesses.suppliers.set(native.clone());
+                engine
+            }
+        };
+        // Kept from before the engine connects, so nothing it says as it starts escapes the checks.
+        self.keep_events(&engine);
+        self.events = engine.subscribe();
+        self.out.keep("snapshot", engine.snapshot());
+        match &self.supply {
+            Supply::Native(_) => {
                 engine.checked().await;
                 if self.live.is_none() {
                     let version = recording(&self.root).version().expect("the recording names its version");
@@ -187,23 +194,32 @@ impl Runner {
                     engine.inner().installs.publish(self.harness, ready);
                 }
                 let _ = engine.connect().await;
-                engine
             }
-        };
+            _ => {
+                if let Err(e) = engine.connect().await {
+                    engine.shutdown().await;
+                    panic!("the engine did not start: {e}; {:?}", self.failure());
+                }
+            }
+        }
+        self.out.keep("snapshot", engine.snapshot());
+        self.engine = Some(engine);
+    }
+
+    /// Keeps every event `engine` says, to `out/engine.ndjson`.
+    fn keep_events(&self, engine: &Engine) {
         let mut collected = engine.subscribe();
         let mut out = Out(self.out.0.try_clone().unwrap());
+        let lost = self.lost.clone();
         tokio::spawn(async move {
             loop {
                 match collected.recv().await {
                     Ok(numbered) => out.keep("event", numbered),
-                    Err(broadcast::error::RecvError::Lagged(n)) => panic!("{n} events lost"),
+                    Err(broadcast::error::RecvError::Lagged(_)) => lost.store(true, std::sync::atomic::Ordering::SeqCst),
                     Err(broadcast::error::RecvError::Closed) => return,
                 }
             }
         });
-        self.events = engine.subscribe();
-        self.out.keep("snapshot", engine.snapshot());
-        self.engine = Some(engine);
     }
 
     fn failure(&self) -> Option<String> {
@@ -346,8 +362,23 @@ impl Runner {
                 self.out.keep("snapshot", engine.snapshot());
                 engine.shutdown().await;
                 drop(engine);
-                self.restarted = true;
+                self.restarts += 1;
+                // Claude Code's own record as this restart finds it: what the engine reads to resume.
+                match (&self.supply, &self.live) {
+                    (Supply::Native(_), Some(_)) if self.harness == Harness::ClaudeCode => {
+                        let restart = self.restarts;
+                        self.kept.extend(conversations(&self.root.join("profile")).into_iter().map(|(path, rows)| (restart, path, rows)));
+                    }
+                    (Supply::Native(_), None) => recording(&self.root).restore(&self.places, self.restarts),
+                    _ => {}
+                }
                 self.start_engine().await;
+            }
+            Step::Lacks(texts) => {
+                let view = self.read().await;
+                let all: Vec<String> = view.turns.iter().map(agent_text).collect();
+                let found: Vec<&String> = texts.iter().filter(|text| all.iter().any(|said| said.contains(text.as_str()))).collect();
+                assert!(found.is_empty(), "the thread already holds {found:?}: {all:?}");
             }
             Step::Remembers(texts) => {
                 let view = self.read().await;
@@ -413,6 +444,7 @@ impl Runner {
 
     /// Ends the run: the engine shut down, and, live, the recording written.
     pub async fn finish(mut self, name: &str) {
+        assert!(!self.lost.load(std::sync::atomic::Ordering::SeqCst), "events came faster than they were kept");
         let engine = self.engine.take().unwrap();
         let version = engine.snapshot().harnesses.into_iter().find(|h| h.harness == self.harness).and_then(|h| match (h.running_version, h.install) {
             (Some(running), _) => Some(running),
@@ -435,8 +467,7 @@ impl Runner {
             Supply::Native(native) if self.live.is_some() => {
                 let protocol = if self.harness == Harness::Antigravity { "antigravity.acp" } else { "claude-code.stream-json" };
                 let version = version.expect("the harness reported its version");
-                // What the engine reads of Claude Code's own record, when a restart resumes it.
-                let files = if self.harness == Harness::ClaudeCode && self.restarted { conversations(&self.root.join("profile")) } else { Vec::new() };
+                let files = std::mem::take(&mut self.kept);
                 self.write(native.recording(protocol, &version, name, files));
             }
             Supply::Native(native) => {

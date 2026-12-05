@@ -9,6 +9,7 @@
     { "says": "Hello from the stub." },
     "restart",
     { "remembers": ["Hello from the stub."] },
+    { "lacks": ["The earlier conversation is here."] },
     { "send": { "text": "STUB[recall] Carry on." } },
     { "turn_ends": "completed" },
     { "says": "The earlier conversation is here." }

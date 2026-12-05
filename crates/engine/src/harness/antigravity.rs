@@ -15,7 +15,7 @@ use tokio::task::JoinSet;
 use super::{NativeSession, TurnOutput};
 use crate::api::*;
 use crate::frames::Frames;
-use crate::harness::install::Launchable;
+use super::start::Start;
 use crate::mcp::Endpoint;
 use options::OptionSpec;
 use projection::{Catalog, Projection};
@@ -38,7 +38,7 @@ struct Session {
 pub(super) use wire::launch;
 
 pub(super) async fn open(
-    launch: Launchable,
+    start: Start,
     project: &Project,
     resume: Option<&str>,
     endpoint: Option<&Endpoint>,
@@ -47,7 +47,7 @@ pub(super) async fn open(
     if let Some(name) = agent {
         check_agent_definition(&project.path, name)?;
     }
-    over(wire::launch(launch, &project.path, agent)?, project, resume, endpoint).await
+    over(start.frames(|launch| wire::launch(launch, &project.path, agent))?, project, resume, endpoint).await
 }
 
 /// A session in `project` over Antigravity's frames: a new one, or `resume` loaded.
