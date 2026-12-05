@@ -1,0 +1,24 @@
+id: DEL-03-03
+name: Anchor Crate, Launcher Seam and Process-Group Supervisor
+needs:
+- from: DEL-04-01
+  condition: >-
+    Codex 0.174.0 protocol types and recorded transcripts on main per Phase 1 stated order
+    before DEL-03-03 modifies adapter pipes and adds MOD-09's frame transport seam.
+  when: Before moving all three adapters onto MOD-01 pipes and the frame transport seam.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: Live MOD-01 Locations and IF-01 DefinedBy updated to crates/anchor in the carving
+    change.
+  when: In the delivering change.
+- from: doc:docs/PRD.md
+  condition: >-
+    Platform-seam constraint (SOW-049, REQ-004, REQ-021): macOS Apple silicon primary while
+    Unix/Windows anchoring and process-group seams stay clean.
+  when: When designing Anchor, SupervisedChild, and supervisor platform modules.
+code_paths:
+- Cargo.toml
+- Cargo.lock
+- crates/anchor/**
+- crates/embedded/**
+- crates/engine/src/**
+- execution/PRODUCT_STRUCTURE.md

@@ -1,0 +1,29 @@
+id: DEL-05-01
+name: Tool Plane Module and Per-Caller Leases
+needs:
+- from: DEL-02-01
+  condition: >-
+    Interim mcp module hosted in crates/adapters (MOD-09) without a Cargo cycle, ready to
+    be carved into crates/mcp (DECOMPOSITION.md §11, §13 MOD-07 order).
+  when: Before carving crates/mcp out of crates/adapters.
+- from: DEL-02-05
+  condition: >-
+    Harness-neutral IF-03, MOD-09, and MOD-05 bindings landed per contended-Module order ahead
+    of phase 3.
+  when: >-
+    Before extending IF-03 with 0..N namespaces and typed caller/project/turn fields and regenerating
+    bindings.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: >-
+    Live MOD-07 (crates/mcp) row added and IF-10 provider moved from MOD-02 to MOD-07 with
+    strengthened MustHold in the carving change.
+  when: In the delivering change.
+code_paths:
+- Cargo.toml
+- Cargo.lock
+- crates/mcp/**
+- crates/core/src/**
+- crates/adapters/src/**
+- packages/ui/src/engine/bindings/**
+- packages/ui/src/engine/types.ts
+- execution/PRODUCT_STRUCTURE.md

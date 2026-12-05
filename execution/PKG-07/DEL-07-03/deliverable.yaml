@@ -1,0 +1,32 @@
+id: DEL-07-03
+name: Conversation Parts by Capability
+needs:
+- from: DEL-02-03
+  condition: >-
+    Capability flags (fork, steer, supplier settings) and queued-send state in IF-03 (DEL-07-03/CLM-001).
+  when: Before gating fork, steer, and queued send by declared capabilities in conversation
+    parts.
+- from: DEL-02-05
+  condition: Harness-neutral operations and state in IF-03 (DEL-07-03/CLM-001).
+  when: Before updating ItemView, Panel, and conversation parts.
+- from: DEL-02-04
+  condition: Cross-harness assignment state and assignment replay data (DEL-07-03/CLM-001).
+  when: Before rendering and testing cross-harness assignment views.
+- from: DEL-04-05
+  condition: >-
+    Claude Code and Antigravity subagent and fork projections and their replay data (DEL-07-03/CLM-001).
+  when: Before rendering and testing per-harness subagent and fork views.
+- from: DEL-04-02
+  condition: >-
+    Per-harness interface_data comparison verifying committed replay data matches current
+    adapters (DEL-07-03/CLM-001).
+  when: When verifying conversation parts on engine-produced replay data.
+- from: DEL-07-01
+  condition: Generated IPC commands and typed EngineClient in MOD-05 (DEL-07-03/CLM-001).
+  when: Before updating conversation parts and consumer composition checks.
+- from: DEL-07-02
+  condition: Prior MOD-05 UI landing completed per MOD-05 contended-Module order.
+  when: Before editing shared MOD-05 parts and StandardLayout.
+code_paths:
+- packages/ui/src/**
+- packages/ui/scripts/**

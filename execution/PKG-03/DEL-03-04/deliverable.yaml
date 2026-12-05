@@ -1,0 +1,18 @@
+id: DEL-03-04
+name: Host Launch Wrapper
+needs:
+- from: DEL-03-03
+  condition: >-
+    crates/anchor (MOD-01), IF-01 launcher seam returning sealed SupervisedChild, and process-group
+    supervisor to which the optional host launch wrapper and canonical inode path exposure
+    are added.
+  when: Before extending IF-01 with the host launch wrapper.
+- from: doc:docs/PRD.md
+  condition: >-
+    Platform-seam constraint (SOW-049) keeping macOS /.vol/<dev>/<ino> wrapper execution behind
+    the Unix platform seam without breaking Windows/Linux seams.
+  when: When adding wrapper composition to crates/anchor.
+code_paths:
+- crates/anchor/src/**
+- crates/anchor/tests/**
+- execution/PRODUCT_STRUCTURE.md

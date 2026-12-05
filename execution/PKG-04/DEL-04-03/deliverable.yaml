@@ -1,0 +1,38 @@
+id: DEL-04-03
+name: Codex Adapter on the Harness Ports
+needs:
+- from: DEL-02-01
+  condition: >-
+    Coupled core partner: crates/core (MOD-02), crates/adapters (MOD-09), crates/engine assembly
+    (MOD-10), IF-13 HarnessAdapter port and bounded event sink, temporary pub store module
+    (store::ThreadEntry, store::is_idle) for MOD-03 during phases 2-3, and MOD-10 wiring of
+    MOD-03 into the Codex adapter through IF-05.
+  when: Integrated together as the coupled core {DEL-02-01, DEL-04-03}.
+- from: package:PKG-02
+  condition: >-
+    Pre-cut gate change landed ahead of the coupled core giving .github/scripts/safety-scan.mjs
+    its transitional path check so moving core modules to crates/core/src/ preserves the 16-module
+    floor without editing the gate (DEL-04-03/CLM-002).
+  when: Before removing Codex modules and Codex Store from the core.
+- from: DEL-04-01
+  condition: >-
+    Codex 0.174.0 protocol types and recorded transcripts so Codex and assignment replays
+    pass unchanged across the move.
+  when: Before moving Codex into crates/adapters/src/codex/.
+- from: DEL-03-03
+  condition: >-
+    IF-01 launcher seam (SupervisedChild) and MOD-09 frame transport seam used by the Codex
+    adapter for launches and replay.
+  when: Before wiring the Codex adapter beneath IF-13.
+- from: DEL-04-02
+  condition: >-
+    Shared conformance suite and three-harness interface_data comparison run as part of the
+    coupled core shared check.
+  when: When verifying the coupled core {DEL-02-01, DEL-04-03}.
+code_paths:
+- crates/core/src/**
+- crates/adapters/src/codex/**
+- crates/adapters/src/assignment/**
+- crates/adapters/src/hooks.rs
+- crates/engine/src/**
+- execution/PRODUCT_STRUCTURE.md

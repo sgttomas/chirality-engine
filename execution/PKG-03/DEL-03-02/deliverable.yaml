@@ -1,0 +1,36 @@
+id: DEL-03-02
+name: Managed Installs Module
+needs:
+- from: DEL-02-01
+  condition: >-
+    IF-13 HarnessInstalls port in MOD-02 and MOD-10 desktop assembly (crates/engine) established
+    by the coupled core.
+  when: >-
+    Before carving crates/install behind HarnessInstalls and wiring launcher composition in
+    MOD-10.
+- from: DEL-03-03
+  condition: >-
+    crates/anchor (MOD-01) and IF-01 launcher seam returning sealed SupervisedChild so crates/install
+    depends on crates/anchor from birth and MOD-10 composes leased managed and unleased path_override
+    launches through IF-01.
+  when: Before creating crates/install and wiring launcher composition.
+- from: DEL-04-01
+  condition: >-
+    Codex 0.174.0 minimum version update landed ahead of carving install code per MOD-08 order.
+  when: Before moving install code out of crates/engine into crates/install.
+- from: doc:docs/harnesses.md#the-shared-folder
+  condition: >-
+    Frozen IF-04 shared-folder layout (.in-use, .verified.json, .staging-*/, active.json,
+    .lock) preserved unchanged and verified against a v0.4.0 folder.
+  when: Throughout implementation and compatibility testing.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: >-
+    Live MOD-08 (crates/install) row added and IF-04 provider moved from MOD-02 to MOD-08
+    in the carving change.
+  when: In the delivering change.
+code_paths:
+- Cargo.toml
+- Cargo.lock
+- crates/install/**
+- crates/engine/src/**
+- execution/PRODUCT_STRUCTURE.md

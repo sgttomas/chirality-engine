@@ -1,0 +1,30 @@
+id: DEL-05-03
+name: External MCP Servers
+needs:
+- from: DEL-05-02
+  condition: >-
+    Codex config.mcp_servers wiring and prior MOD-02, MOD-09, and MOD-05 landings completed
+    per contended-Module order (DEL-05-03/CLM-001).
+  when: >-
+    Before adding external MCP server configuration, auth callback, and external_mcp_auth
+    capability flag.
+- from: external:codex-0.174.0
+  condition: >-
+    Direct observation on Codex 0.174.0 of header freshness when resuming an already-loaded
+    thread (DEL-05-03/REQ-007, G2-11).
+  when: When verifying header freshness on an already-loaded Codex thread.
+- from: external:owner
+  condition: >-
+    Owner choice on DEL-05-03/TBD-001 (G2-11): whether a fresh header must take effect immediately
+    on an already-loaded Codex thread (requiring unload and reopen) or the live connection's
+    header stands until unload.
+  when: >-
+    After REQ-007 observation; until settled, engine claims per-session freshness on Codex
+    only as far as observed.
+  gating: false
+code_paths:
+- crates/core/src/**
+- crates/adapters/src/**
+- packages/ui/src/engine/bindings/**
+- packages/ui/src/engine/types.ts
+- docs/harnesses.md

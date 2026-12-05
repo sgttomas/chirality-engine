@@ -1,0 +1,33 @@
+id: DEL-03-01
+name: Minimum and Tested Versions
+needs:
+- from: DEL-03-02
+  condition: >-
+    crates/install (MOD-08) carved and wired behind IF-13 HarnessInstalls so Minimum and Tested
+    Version records live in MOD-08.
+  when: Before adding per-harness Minimum and Tested Version records to MOD-08.
+- from: DEL-02-02
+  condition: Prior MOD-02 landing completed per contended-Module order.
+  when: Before adding Minimum and Tested Version fields to IF-03.
+- from: DEL-04-01
+  condition: Codex Tested Version (0.174.0) and Minimum Version established.
+  when: Before recording Codex's Minimum and Tested Version in MOD-08 and docs/harnesses.md.
+- from: DEL-04-02
+  condition: >-
+    Claude Code (2.1.337) and Antigravity (1.5.22) recorded data at their Tested Versions
+    and prior MOD-05 landing completed.
+  when: >-
+    Before recording Claude Code and Antigravity Tested Versions and regenerating MOD-05 bindings.
+- from: external:owner
+  condition: >-
+    Owner choice of the Minimum Versions for Claude Code and Antigravity (DEL-03-01/REQ-008,
+    G1-06; remains open until chosen).
+  when: Before setting non-open Minimum Versions for Claude Code and Antigravity.
+code_paths:
+- crates/install/src/**
+- crates/core/src/**
+- packages/ui/src/engine/bindings/**
+- packages/ui/src/engine/types.ts
+- docs/harnesses.md
+- docs/PRD.md
+- AGENTS.md

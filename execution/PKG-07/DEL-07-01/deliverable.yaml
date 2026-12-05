@@ -1,0 +1,42 @@
+id: DEL-07-01
+name: One Declaration of IPC Operations and IPC Thin Path
+needs:
+- from: DEL-02-05
+  condition: >-
+    Harness-neutral operation set in IF-03 and prior MOD-04 landing completed per MOD-04 order
+    (DEL-07-01/CLM-001).
+  when: Before declaring all IPC-callable operations once and generating MOD-04 commands and
+    ACL.
+- from: DEL-02-04
+  condition: Prior MOD-02 landing completed per MOD-02 contended-Module order.
+  when: Before adding the single operation declaration in MOD-02.
+- from: DEL-04-05
+  condition: Prior MOD-05 landing completed per MOD-05 contended-Module order.
+  when: Before generating packages/ui/src/engine/commands.ts and bindings.
+- from: DEL-05-01
+  condition: >-
+    MOD-07 tool plane carrying the application tool call observed by the extended thin path
+    (DEL-07-01/CLM-001).
+  when: Before extending the thin path to observe an application tool call.
+- from: DEL-05-02
+  condition: >-
+    Codex calling application tools over the tool plane and recaptured frames replayed by
+    the extended thin path (DEL-07-01/CLM-001).
+  when: Before running the extended thin path through Tauri IPC with an application tool call.
+- from: DEL-04-02
+  condition: >-
+    Recorded supplier frames and replay infrastructure used by the thin path (DEL-07-01/CLM-001).
+  when: Before updating crates/tauri/tests/thin_path.rs and .github/scripts/thin-path.mjs.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: Live IF-07 MustHold updated when the four command/ACL lists become generated
+    from IF-03.
+  when: In the delivering change.
+code_paths:
+- crates/core/src/**
+- crates/tauri/src/**
+- crates/tauri/permissions/engine.toml
+- crates/tauri/tests/thin_path.rs
+- packages/ui/src/engine/**
+- packages/ui/scripts/**
+- .github/scripts/thin-path.mjs
+- execution/PRODUCT_STRUCTURE.md

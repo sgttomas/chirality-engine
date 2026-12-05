@@ -1,0 +1,25 @@
+id: DEL-04-01
+name: Codex Tested Version 0.174.0
+needs:
+- from: external:codex-0.174.0
+  condition: >-
+    Unmodified official Codex 0.174.0 runtime used to run codex app-server generate-json-schema
+    and record fresh Codex fixtures (IF-09).
+  when: When regenerating protocol types and re-recording Codex fixtures.
+- from: external:owner
+  condition: >-
+    Owner approval under AGENTS.md download rule (naming file, source, and size) before downloading/obtaining
+    Codex 0.174.0 for recording (DEL-04-01/CLM-002).
+  when: Before obtaining a Codex 0.174.0 binary if not already present.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: >-
+    Live IF-09 row updated from external:codex-0.171.0 to external:codex-0.174.0 in the delivering
+    change.
+  when: In the delivering change.
+code_paths:
+- crates/engine/src/protocol/**
+- crates/engine/src/harness/**
+- crates/engine/fixtures/codex/**
+- crates/embedded/fixtures/codex/**
+- docs/harnesses.md
+- execution/PRODUCT_STRUCTURE.md

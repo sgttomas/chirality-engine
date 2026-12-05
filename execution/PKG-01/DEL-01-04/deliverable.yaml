@@ -1,0 +1,67 @@
+id: DEL-01-04
+name: Native Boundary and Module-Size Checks
+needs:
+- from: DEL-01-01
+  condition: >-
+    Existing boundary check and PR router contract (one home per tracked file, acyclic DependsOn,
+    recorded departures) preserved when reading native cargo metadata and package.json.
+  when: Before replacing the JavaScript Locations and Rust module parsers.
+- from: DEL-01-02
+  condition: >-
+    Existing checks.yml harness job, warrant-check.mjs, and changed-lines.mjs product-line
+    classification, which moves onto native data before rust-modules.mjs is deleted.
+  when: Before deleting rust-modules.mjs and updating checks.yml warrants.
+- from: DEL-01-03
+  condition: >-
+    Existing adversarial gate-attack regression harness to which crate-order and 600-line
+    size-limit attack cases are added.
+  when: Before adding the two new gate-attack cases.
+- from: DEL-03-03
+  condition: MOD-01 carved into its own workspace crate (crates/anchor).
+  when: Before native cargo metadata replaces Locations parsing.
+- from: DEL-02-01
+  condition: >-
+    MOD-02 (crates/core), MOD-09 (crates/adapters), and MOD-10 (crates/engine) carved into
+    separate workspace crates.
+  when: Before native cargo metadata replaces Locations parsing.
+- from: DEL-03-02
+  condition: MOD-08 carved into its own workspace crate (crates/install).
+  when: Before native cargo metadata replaces Locations parsing.
+- from: DEL-05-01
+  condition: MOD-07 carved into its own workspace crate (crates/mcp).
+  when: Before native cargo metadata replaces Locations parsing.
+- from: DEL-02-04
+  condition: >-
+    MOD-03 (the last in-crate Module boundary) removed so every Rust Module is a separate
+    crate and the core-layering scan in safety-scan.mjs can be deleted.
+  when: Before deleting the core-layering check and JavaScript Rust module parser.
+- from: DEL-06-01
+  condition: >-
+    crates/embedded removed from the Cargo workspace so workspace members match the live Rust
+    Modules one to one.
+  when: Before native boundary checks enforce the final workspace crate graph.
+- from: DEL-06-02
+  condition: >-
+    Final MOD-09 Rust adapter changes (Claude Code and Antigravity contained modes) landed
+    within the 600-line limit so the product-source-file size check passes at the delivering
+    head.
+  when: Before enabling the 600-line size check across crates/adapters.
+- from: DEL-07-01
+  condition: >-
+    Updated thin path and checks.yml steps landed ahead of final gate-script and warrant updates.
+  when: Before modifying .github/scripts and .github/workflows/checks.yml.
+- from: DEL-07-03
+  condition: >-
+    Final MOD-05 interface changes landed under the 600-line limit so the product-source-file
+    size check passes at the delivering head.
+  when: Before enabling the 600-line size check across the full tree.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: >-
+    Live Module and outside-root tables matching the carved workspace crates and packages/ui
+    exports.
+  when: When replacing parsed Locations with native metadata.
+code_paths:
+- .github/scripts/**
+- .github/workflows/checks.yml
+- execution/PRODUCT_STRUCTURE.md
+- AGENTS.md

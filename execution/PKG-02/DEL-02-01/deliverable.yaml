@@ -1,0 +1,45 @@
+id: DEL-02-01
+name: Harness-Agnostic Core and Harness Ports
+needs:
+- from: DEL-04-03
+  condition: >-
+    Coupled core partner: Codex adapter moved beneath IF-13 emitting through the bounded event
+    sink with no direct Store handle, Codex session and Codex Store removed from crates/core,
+    and MOD-03/IF-05 moved beside Codex so the coupled core passes its shared API-preserving,
+    bindings zero-drift, and replay checks together.
+  when: Integrated together as the coupled core {DEL-02-01, DEL-04-03}.
+- from: package:PKG-02
+  condition: >-
+    Pre-cut gate change landed ahead of the coupled core giving .github/scripts/safety-scan.mjs
+    (plus its gate-attack test and AGENTS.md) a transitional path check enforcing the floor
+    of 16 core modules on crates/engine/src/ while crates/core/src/ does not exist and on
+    crates/core/src/ once it does.
+  when: Before moving core Rust modules out of crates/engine/src/ into crates/core/src/.
+- from: DEL-03-03
+  condition: >-
+    crates/anchor (MOD-01), IF-01 launcher seam returning sealed SupervisedChild, and MOD-09
+    frame transport seam in place before carving crates/core and crates/adapters.
+  when: >-
+    Before carving crates/core and crates/adapters and moving Claude Code and Antigravity
+    onto IF-13.
+- from: DEL-04-02
+  condition: >-
+    Shared conformance suite and three-harness interface_data comparison available to run
+    as part of the coupled core shared check.
+  when: When verifying the coupled core {DEL-02-01, DEL-04-03}.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: >-
+    Live Module, Interface, and departure rows updated in the coupled-core change to register
+    crates/core (MOD-02), crates/adapters (MOD-09, hosting interim mcp), crates/engine (MOD-10),
+    IF-13, IF-17, and the staged MOD-10 -> MOD-03 and temporary pub store exceptions.
+  when: In the delivering coupled-core change.
+code_paths:
+- Cargo.toml
+- Cargo.lock
+- crates/core/**
+- crates/adapters/**
+- crates/engine/**
+- crates/tauri/src/**
+- packages/ui/package.json
+- .github/workflows/checks.yml
+- execution/PRODUCT_STRUCTURE.md

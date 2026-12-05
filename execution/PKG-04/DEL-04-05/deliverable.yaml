@@ -1,0 +1,36 @@
+id: DEL-04-05
+name: Subagent Visibility and Fork on Claude Code and Antigravity
+needs:
+- from: DEL-02-03
+  condition: >-
+    IF-13 and IF-03 capability flags through which Claude Code and Antigravity adapters declare
+    fork and subagent controls only where verified directly (DEL-04-05/CLM-001).
+  when: Before declaring fork or subagent capabilities.
+- from: DEL-02-02
+  condition: Unified routing index in MOD-02 recording engine-created forks (DEL-04-05/CLM-001).
+  when: Before implementing Claude Code fork.
+- from: DEL-04-02
+  condition: >-
+    Conformance runner, frame transport replay, and interface_data comparison for newly recorded
+    Claude Code and Antigravity frames (DEL-04-05/CLM-001).
+  when: Before recording and replaying subagent and fork frames.
+- from: DEL-02-04
+  condition: >-
+    Prior MOD-05 replay-data and MOD-09 cross-lane landings on main per contended-Module order.
+  when: Before updating MOD-05 shipped replay data in packages/ui/src/testing/engine-data.
+- from: external:claude-code-2.1.337
+  condition: >-
+    Direct live verification on unmodified Claude Code 2.1.337 of task frames, parent_tool_use_id,
+    --fork-session, child read, and child Stop before declaring or offering any capability
+    (DEL-04-05/CLM-002).
+  when: Before claiming any Claude Code subagent or fork capability.
+- from: external:agy-1.5.22
+  condition: >-
+    Direct live verification on unmodified Antigravity 1.5.22 confirming invoke_subagent opaque
+    tool-call frames.
+  when: When recording Antigravity subagent frames.
+code_paths:
+- crates/adapters/src/claude/**
+- crates/adapters/src/antigravity/**
+- crates/engine/fixtures/**
+- packages/ui/src/testing/engine-data/**
