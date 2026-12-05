@@ -1,6 +1,7 @@
 // Whether its job in checks.yml still runs an attacked step: a step or job
-// switched off there, or a step whose command no longer runs or can no
-// longer fail, holds nothing however its script behaves when run directly.
+// switched off there, a job that cannot fail the workflow, or a step whose
+// command no longer runs or can no longer fail, holds nothing however its
+// script behaves when run directly.
 
 import { jobSteps, structuralLines } from './warrant-check.mjs';
 
@@ -118,15 +119,19 @@ export function wired(text, step, wiring) {
   const no = (why) => ({ ok: false, reason: `${job} step ${step} ${why}` });
   let steps;
   let jobOff;
+  let jobCoe;
   try {
     steps = stepFields(text, job);
-    jobOff = disabledBy(jobFields(text, job).get('if'));
+    const jf = jobFields(text, job);
+    jobOff = disabledBy(jf.get('if'));
+    jobCoe = jf.get('continue-on-error');
   } catch (err) {
     return no(`cannot be read: ${err.message}`);
   }
   const named = steps.filter((s) => s.fields.get('name') === step);
   if (named.length !== 1) return no(named.length === 0 ? 'is missing' : `is named ${named.length} times`);
   if (jobOff) return no(`is disabled: its job's ${jobOff}`);
+  if (jobCoe !== undefined && jobCoe !== 'false') return no(`cannot fail the workflow: its job's continue-on-error: ${jobCoe}`);
   const f = named[0].fields;
   const off = disabledBy(f.get('if'));
   if (off) return no(`is disabled: ${off}`);

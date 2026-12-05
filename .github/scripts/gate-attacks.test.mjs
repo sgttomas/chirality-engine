@@ -111,6 +111,24 @@ describe('workflow wiring (AC-002)', () => {
     assert.equal(gone.reason, 'mutation step Diff-scoped mutation cannot be read: no job mutation');
   });
 
+  it('finds a step not wired when its job cannot fail the workflow', () => {
+    const onJob = (job, value) => WORKFLOW.replace(`\n  ${job}:\n`, `\n  ${job}:\n    continue-on-error: ${value}\n`);
+    for (const job of ['harness', 'mutation']) {
+      const inJob = CONTROLS.filter((k) => (k.wiring.job ?? 'harness') === job);
+      assert.ok(inJob.length > 0, job);
+      for (const value of ['true', "'true'", '${{ true }}', "${{ github.event_name == 'push' }}"]) {
+        const text = onJob(job, value);
+        assert.notEqual(text, WORKFLOW, job);
+        for (const k of CONTROLS) {
+          const w = wired(text, k.step, k.wiring);
+          if (!inJob.includes(k)) assert.equal(w.ok, true, `${k.step} with ${job} ${value}: ${w.reason}`);
+          else assert.ok(w.ok === false && w.reason.startsWith(`${job} step ${k.step} cannot fail the workflow: its job's continue-on-error: `), `${k.step} with ${job} ${value}: ${w.reason ?? w.evidence}`);
+        }
+      }
+      for (const k of CONTROLS) assert.equal(wired(onJob(job, 'false'), k.step, k.wiring).ok, true, `${k.step} with ${job} false`);
+    }
+  });
+
   it('reports a main failure of harness or of mutation, under the failed job\'s name', () => {
     const job = jobFields(WORKFLOW, 'report-main-failure');
     assert.equal(job.get('needs'), '[harness, mutation]');
