@@ -24,6 +24,10 @@ jobs:
     env:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: '0'
+    outputs:
+      rust: ${{ steps.route.outputs.rust }}
+      base: ${{ steps.route.outputs.base }}
+      head: ${{ steps.route.outputs.head }}
     steps:
       # Warrant: DEL-01-02 AC-002 AC-003 — the commit pair every route is chosen from and checked against.
       - uses: actions/checkout@v4
@@ -164,7 +168,8 @@ jobs:
           # Instrumented from here on in this job: the bindings and thin path reuse this build.
           cargo llvm-cov show-env --sh 2>/dev/null | sed -n -e "s/^export //" -e "s/^\([A-Za-z_]*\)='\(.*\)'$/\1=\2/" -e "/^[A-Za-z_]*=/p" >> "$GITHUB_ENV"
           eval "$(cargo llvm-cov show-env --sh 2>/dev/null)"
-          cargo llvm-cov clean --profraw-only
+          # The cached build of the workspace's own crates goes, so no test binary of another commit is measured; dependencies stay built.
+          cargo llvm-cov clean --workspace
           args=()
           for p in $PACKAGES; do args+=(-p "$p"); done
           # Unit, integration and harness-less tests; the one doc-test is ignored, and nightly runs doc-tests.
@@ -207,25 +212,6 @@ jobs:
         run: |
           cargo llvm-cov report --lcov --output-path "$RUNNER_TEMP/rust.lcov"
           node .github/scripts/changed-coverage.mjs --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" --scope rust --lcov-rust "$RUNNER_TEMP/rust.lcov"
-
-      # Warrant: DEL-01-02 AC-005 — cargo-mutants 27.1.0, pinned, for mutation on main after merge.
-      - name: Install cargo-mutants
-        if: github.event_name == 'push' && steps.route.outputs.rust == 'true' && steps.route.outputs.base != ''
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-mutants@27.1.0
-
-      # Warrant: DEL-01-02 AC-005 — no mutant of a changed Rust product line survives every test; on main after merge, as measured too slow for a pull request.
-      - name: Diff-scoped mutation
-        if: github.event_name == 'push' && steps.route.outputs.rust == 'true' && steps.route.outputs.base != ''
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Mutants build uninstrumented, in their own target directory, outside the cached target/.
-          for v in $(env | sed -n 's/^\([A-Za-z_]*LLVM_COV[A-Za-z_]*\)=.*/\1/p'); do unset "$v"; done
-          unset RUSTC_WRAPPER LLVM_PROFILE_FILE
-          CARGO_TARGET_DIR="$RUNNER_TEMP/mutants-target" node .github/scripts/diff-mutants.mjs \
-            --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" --skip-baseline --timeout 300 --jobs 2
 
       # Warrant: DEL-01-02 AC-009 — the commit and build start the saved cache was built from, without coverage data.
       - name: Stamp Cargo cache
@@ -293,9 +279,9 @@ jobs:
         with:
           tool: cargo-llvm-cov@0.9.3
 
-      # Warrant: DEL-01-03 AC-001 AC-003 — cargo-mutants 27.1.0, pinned, for the mutation case, where this run installed none.
+      # Warrant: DEL-01-03 AC-001 AC-003 — cargo-mutants 27.1.0, pinned, for the mutation case.
       - name: Gate attack mutation tool
-        if: steps.gate-attacks.outputs.run == 'true' && !(github.event_name == 'push' && steps.route.outputs.rust == 'true' && steps.route.outputs.base != '')
+        if: steps.gate-attacks.outputs.run == 'true'
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants@27.1.0
@@ -306,10 +292,63 @@ jobs:
         shell: bash
         run: node .github/scripts/gate-attacks.mjs --work "$RUNNER_TEMP/gate-attacks" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  mutation:
+    name: mutation
+    needs: harness
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.harness.outputs.rust == 'true' && needs.harness.outputs.base != ''
+    runs-on: macos-15
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: '0'
+    steps:
+      # Warrant: DEL-01-02 AC-005 — the merged commit, checked out for mutation, with the base its changed lines are read against.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Warrant: DEL-01-02 AC-005 — the Node the mutation script runs on.
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # Warrant: DEL-01-02 AC-005 — the Cargo registry harness saved for this commit, which the mutants' builds read; restored, never saved.
+      - name: Restore Cargo cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-
+            ${{ runner.os }}-cargo-gate-
+
+      # Warrant: DEL-01-02 AC-005 — cargo-mutants 27.1.0, pinned, for mutation on main after merge.
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+
+      # Warrant: DEL-01-02 AC-005 — no mutant of a changed Rust product line survives every test; on main after merge, as measured too slow for a pull request.
+      - name: Diff-scoped mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Mutants build in their own target directory, outside the restored target/.
+          CARGO_TARGET_DIR="$RUNNER_TEMP/mutants-target" node .github/scripts/diff-mutants.mjs \
+            --base "${{ needs.harness.outputs.base }}" --head "${{ needs.harness.outputs.head }}" --skip-baseline --timeout 300 --jobs 2
+
   report-main-failure:
     name: report-main-failure
-    needs: harness
-    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [harness, mutation]
+    if: always() && (needs.harness.result == 'failure' || needs.mutation.result == 'failure') && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -320,12 +359,15 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HARNESS_RESULT: ${{ needs.harness.result }}
         run: |
           set -euo pipefail
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          PREFIX="Main failure: checks (harness)"
-          BODY="$(printf 'Workflow **checks** (`harness`) failed on `main`.\n\n- Commit: `%s`\n- Run: %s\n' "$GITHUB_SHA" "$RUN_URL")"
+          JOB=mutation
+          if [ "$HARNESS_RESULT" = "failure" ]; then JOB=harness; fi
+          PREFIX="Main failure: checks (${JOB})"
+          BODY="$(printf 'Workflow **checks** (`%s`) failed on `main`.\n\n- Commit: `%s`\n- Run: %s\n' "$JOB" "$GITHUB_SHA" "$RUN_URL")"
 
           gh label create nightly \
             --repo "$GITHUB_REPOSITORY" \

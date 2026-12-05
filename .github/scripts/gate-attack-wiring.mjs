@@ -1,5 +1,5 @@
-// Whether `harness` still runs an attacked step: a step
-// switched off in checks.yml, or one whose command no longer runs or can no
+// Whether its job in checks.yml still runs an attacked step: a step or job
+// switched off there, or a step whose command no longer runs or can no
 // longer fail, holds nothing however its script behaves when run directly.
 
 import { jobSteps, structuralLines } from './warrant-check.mjs';
@@ -16,8 +16,28 @@ function scalar(raw) {
   return v.replace(/\s+#.*$/, '').trim();
 }
 
-// The fields of every step of `job`: `[{ line, fields: Map<key, value> }]`,
+// The fields at `fieldIndent` among lines `from` to `end`: `Map<key, value>`,
 // a block scalar's value being its lines, dedented.
+function mappingFields(lines, isNode, from, end, fieldIndent) {
+  const fields = new Map();
+  for (let i = from; i < end; i += 1) {
+    if (!isNode[i] || indentOf(lines[i]) !== fieldIndent) continue;
+    const m = /^([A-Za-z][\w-]*):(?:\s+(.*))?$/.exec(lines[i].trim());
+    if (!m) continue;
+    const raw = m[2] ?? '';
+    if (!BLOCK.test(raw.trim())) {
+      fields.set(m[1], scalar(raw));
+      continue;
+    }
+    const body = [];
+    for (let j = i + 1; j < end && (lines[j].trim() === '' || indentOf(lines[j]) > fieldIndent); j += 1) body.push(lines[j]);
+    const pad = Math.min(...body.filter((b) => b.trim() !== '').map(indentOf));
+    fields.set(m[1], body.map((b) => b.slice(Number.isFinite(pad) ? pad : 0)).join('\n'));
+  }
+  return fields;
+}
+
+// The fields of every step of `job`: `[{ line, fields: Map<key, value> }]`.
 export function stepFields(text, job = 'harness') {
   const lines = text.split('\n');
   const isNode = structuralLines(lines);
@@ -28,25 +48,31 @@ export function stepFields(text, job = 'harness') {
     while (end < lines.length && !(isNode[end] && indentOf(lines[end]) <= itemIndent)) end += 1;
     const first = /^(\s*-\s+)/.exec(lines[at]);
     const fieldIndent = first && lines[at].trim() !== '-' ? first[1].length : indentOf(lines.slice(at + 1, end).find((l, k) => isNode[at + 1 + k]) ?? '');
-    const fields = new Map();
-    for (let i = at; i < end; i += 1) {
-      if (!isNode[i]) continue;
-      const l = i === at ? ' '.repeat(fieldIndent) + lines[i].slice(fieldIndent) : lines[i];
-      if (indentOf(l) !== fieldIndent) continue;
-      const m = /^([A-Za-z][\w-]*):(?:\s+(.*))?$/.exec(l.trim());
-      if (!m) continue;
-      const raw = m[2] ?? '';
-      if (!BLOCK.test(raw.trim())) {
-        fields.set(m[1], scalar(raw));
-        continue;
-      }
-      const body = [];
-      for (let j = i + 1; j < end && (lines[j].trim() === '' || indentOf(lines[j]) > fieldIndent); j += 1) body.push(lines[j]);
-      const pad = Math.min(...body.filter((b) => b.trim() !== '').map(indentOf));
-      fields.set(m[1], body.map((b) => b.slice(Number.isFinite(pad) ? pad : 0)).join('\n'));
-    }
-    return { line, fields };
+    // The item's own line reads as a field once its `- ` is blanked.
+    const item = ' '.repeat(fieldIndent) + lines[at].slice(fieldIndent);
+    return { line, fields: mappingFields(lines.with(at, item), isNode, at, end, fieldIndent) };
   });
+}
+
+// The fields of `job` itself (`if`, `needs`, ...): `Map<key, value>`.
+export function jobFields(text, job) {
+  const lines = text.split('\n');
+  const isNode = structuralLines(lines);
+  const key = (name) => new RegExp(`^${escape(name)}:\\s*(?:#.*)?$`);
+  // The lines of the mapping opened at `at`, and its fields' indent.
+  const block = (at) => {
+    let end = at + 1;
+    while (end < lines.length && !(isNode[end] && indentOf(lines[end]) <= indentOf(lines[at]))) end += 1;
+    const first = lines.slice(at + 1, end).findIndex((l, k) => isNode[at + 1 + k]);
+    return { end, indent: first === -1 ? -1 : indentOf(lines[at + 1 + first]) };
+  };
+  const jobsAt = lines.findIndex((l, i) => isNode[i] && indentOf(l) === 0 && key('jobs').test(l));
+  if (jobsAt === -1) throw new Error('no top-level jobs:');
+  const jobs = block(jobsAt);
+  const jobAt = lines.findIndex((l, i) => i > jobsAt && i < jobs.end && isNode[i] && indentOf(l) === jobs.indent && key(job).test(l.trim()));
+  if (jobAt === -1) throw new Error(`no job ${job}`);
+  const body = block(jobAt);
+  return mappingFields(lines, isNode, jobAt + 1, body.end, body.indent);
 }
 
 // The lines a shell runs: no blank or comment line, `\` continuations joined.
@@ -84,18 +110,23 @@ export function disabledBy(condition) {
   return null;
 }
 
-// Whether `harness` in `text` runs step `step` by `wiring`
-// (`{ command, args?, dir? }`): `{ ok, evidence }` or `{ ok: false, reason }`.
+// Whether job `wiring.job` (`harness` when not given) in `text` runs step
+// `step` by `wiring` (`{ job?, command, args?, dir? }`): `{ ok, evidence }` or
+// `{ ok: false, reason }`.
 export function wired(text, step, wiring) {
-  const no = (why) => ({ ok: false, reason: `harness step ${step} ${why}` });
+  const job = wiring.job ?? 'harness';
+  const no = (why) => ({ ok: false, reason: `${job} step ${step} ${why}` });
   let steps;
+  let jobOff;
   try {
-    steps = stepFields(text);
+    steps = stepFields(text, job);
+    jobOff = disabledBy(jobFields(text, job).get('if'));
   } catch (err) {
     return no(`cannot be read: ${err.message}`);
   }
   const named = steps.filter((s) => s.fields.get('name') === step);
   if (named.length !== 1) return no(named.length === 0 ? 'is missing' : `is named ${named.length} times`);
+  if (jobOff) return no(`is disabled: its job's ${jobOff}`);
   const f = named[0].fields;
   const off = disabledBy(f.get('if'));
   if (off) return no(`is disabled: ${off}`);
@@ -114,5 +145,5 @@ export function wired(text, step, wiring) {
   const line = run[at];
   if (/(?:^|[^&])&\s*$/.test(line)) return no(`runs its command in the background: ${line}`);
   if (/(?:^|[^|])\|(?!\|)/.test(line) && f.get('shell') !== 'bash') return no(`pipes its command without shell: bash, so its failure is lost: ${line}`);
-  return { ok: true, evidence: `harness runs ${[wiring.command, ...(wiring.args ?? [])].join(' ')}` };
+  return { ok: true, evidence: `${job} runs ${[wiring.command, ...(wiring.args ?? [])].join(' ')}` };
 }

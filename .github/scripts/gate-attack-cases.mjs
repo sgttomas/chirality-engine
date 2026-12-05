@@ -2,8 +2,9 @@
 // A control runs one gate step in the scratch copy on an unattacked change
 // and on the attacked one. `unattacked`/`attacked` are edits committed on the
 // head (null: the head itself); `pass` and `caught` read the step's result
-// and return the line that shows it, or null. `wiring` is how `harness` in
-// checks.yml must run the step (gate-attack-wiring.mjs).
+// and return the line that shows it, or null. `wiring` is how checks.yml
+// must run the step, in `harness` unless it names a `job`
+// (gate-attack-wiring.mjs).
 
 const LIB = 'crates/tauri/src/lib.rs';
 const TESTS = 'crates/tauri/src/tests.rs';
@@ -222,7 +223,7 @@ export const CASES = [
       {
         step: 'Diff-scoped mutation',
         script: 'diff-mutants.mjs',
-        wiring: { command: 'node .github/scripts/diff-mutants.mjs' },
+        wiring: { job: 'mutation', command: 'node .github/scripts/diff-mutants.mjs' },
         run: (ctx) => node('.github/scripts/diff-mutants.mjs', ['--base', ctx.base, '--head', 'HEAD', '--skip-baseline', '--timeout', '180']),
         unattacked: [
           append(LIB, probe('gate_attack_pick', '(first: bool) -> u8 {\n    if first { 2 } else { 3 }\n}', 'A gate-attack probe: a feature its test holds.')),

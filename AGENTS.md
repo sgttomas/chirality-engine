@@ -79,7 +79,8 @@ things are required:
    all of these and clippy (failing on its changed lines), the fast Rust tests
    of every crate the change reaches with changed-line coverage, bindings
    zero-drift and the whole thin path (`thin-path.mjs --stage all`).
-   Diff-scoped mutation testing runs in `harness` on each push to `main`; run
+   Diff-scoped mutation testing runs in `checks.yml`'s `mutation` job on each
+   push to `main`; run
    `node .github/scripts/diff-mutants.mjs --base origin/main` before opening a
    pull request that changes Rust product code. Every step names in one line
    what it holds (`# Warrant:` above it): an acceptance criterion, an
