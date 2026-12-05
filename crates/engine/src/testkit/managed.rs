@@ -184,7 +184,7 @@ async fn a_download_that_does_not_match_its_checksum_changes_nothing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_is_unpacked_safely_with_its_file_list() {
     let (dir, server) = (Scratch::new("codex"), Server::start().await);
-    let codex = tool("codex-cli 0.171.0", "");
+    let codex = tool("codex-cli 0.174.0", "");
     let engine = engine(&dir, &server).await;
     let folder = dir.managed().join("codex");
     let bad: [Vec<Item>; 5] = [
@@ -195,7 +195,7 @@ async fn codex_is_unpacked_safely_with_its_file_list() {
         vec![Item::File("bin/other", &codex, 0o755)],
     ];
     for items in &bad {
-        server.codex("0.171.0", &archive(items));
+        server.codex("0.174.0", &archive(items));
         engine.install_harness(Harness::Codex).await.unwrap();
         let state = until(&engine, Harness::Codex, |s| failed(s).is_some()).await;
         assert_eq!(state.install, InstallState::NotInstalled, "{state:?}");
@@ -204,14 +204,14 @@ async fn codex_is_unpacked_safely_with_its_file_list() {
         assert!(!Path::new("/tmp/absolute-escape").exists());
     }
     let good = archive(&[Item::Dir("bin"), Item::File("bin/codex", &codex, 0o755), Item::File("codex-path/rg", b"rg", 0o755), Item::Symlink("codex-path/rg-link", "rg")]);
-    server.codex("0.171.0", &good);
+    server.codex("0.174.0", &good);
     engine.install_harness(Harness::Codex).await.unwrap();
     let state = until(&engine, Harness::Codex, settled).await;
-    assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "0.171.0"), "{state:?}");
-    let list: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("0.171.0/.verified.json")).unwrap()).unwrap();
+    assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "0.174.0"), "{state:?}");
+    let list: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("0.174.0/.verified.json")).unwrap()).unwrap();
     let paths: Vec<&str> = list["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
     assert_eq!(paths, ["bin/codex", "codex-path/rg", "codex-path/rg-link"]);
-    assert!(std::fs::symlink_metadata(folder.join("0.171.0/codex-path/rg-link")).unwrap().is_file(), "a link is written as a file");
+    assert!(std::fs::symlink_metadata(folder.join("0.174.0/codex-path/rg-link")).unwrap().is_file(), "a link is written as a file");
     assert_eq!(codex_state(&engine), HarnessRuntime::Idle, "no project: Codex is not started");
     engine.shutdown().await;
 }

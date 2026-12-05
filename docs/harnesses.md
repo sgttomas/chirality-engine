@@ -775,7 +775,7 @@ staging folder.
 
 | Harness | Reference | Minimum |
 | --- | --- | --- |
-| Codex | `0.171.0` (`rust-v0.171.0`; macOS package `codex-package-aarch64-apple-darwin.tar.gz`, sha256 `58c88032ec446e72922d911d8f03773102da20c16a6059cf21f6744bce57f210`), the pin; protocol types generated here | `0.171.0` |
+| Codex | `0.174.0` (`rust-v0.174.0`; macOS package `codex-package-aarch64-apple-darwin.tar.gz`, sha256 `60613f4f92d319ffc3065b8c07bb1339069eaec7b8e29050c69aed1f59224ef5`), the pin for the [generated protocol schema](../crates/engine/src/protocol/codex_app_server_protocol.schemas.json) | `0.174.0` |
 | Antigravity | Exercised at `1.5.22`; recorded at qualification | Recorded at qualification |
 | Claude Code | Recorded at qualification | Recorded at qualification |
 

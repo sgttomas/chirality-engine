@@ -87,13 +87,13 @@ async fn a_ready_codex_with_projects_starts_in_the_background() {
     let initialize = wire.next().await;
     assert_eq!(initialize["method"], "initialize");
     assert_eq!(codex_state(&engine.snapshot()).runtime, HarnessRuntime::Starting);
-    wire.send(serde_json::json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.171.0 (fake)" } }));
+    wire.send(serde_json::json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.174.0 (fake)" } }));
     wire.answer("thread/list", serde_json::json!({ "data": [], "nextCursor": null })).await;
     let mut events = engine.subscribe();
     while codex_state(&engine.snapshot()).runtime != HarnessRuntime::Running {
         tokio::time::timeout(Duration::from_secs(5), events.recv()).await.expect("Codex runs").unwrap();
     }
-    assert_eq!(codex_state(&engine.snapshot()).running_version.as_deref(), Some("0.171.0"));
+    assert_eq!(codex_state(&engine.snapshot()).running_version.as_deref(), Some("0.174.0"));
     engine.shutdown().await;
     assert_eq!(codex_state(&engine.snapshot()).running_version, None, "nothing runs once it has shut down");
 }
@@ -138,14 +138,14 @@ async fn codex_below_its_minimum_is_incompatible_and_never_started() {
     root.with_project();
     let codex = root.0.join("codex");
     let started = root.0.join("started");
-    script(&codex, &format!("test \"$1\" = --version && {{ echo 'codex-cli 0.170.0'; exit 0; }}\ntouch '{}'", started.display()));
+    script(&codex, &format!("test \"$1\" = --version && {{ echo 'codex-cli 0.173.0'; exit 0; }}\ntouch '{}'", started.display()));
     let engine = Engine::new(root.config(harnesses(&root.0, Some(codex.clone()), None, None))).unwrap();
     engine.checked().await;
     let state = codex_state(&engine.snapshot()).clone();
     assert!(!state.managed, "a path override is not managed");
-    assert_eq!(state.install, InstallState::Incompatible { version: "0.170.0".into(), minimum: "0.171.0".into(), path: codex, update_available: None, rollback_version: None });
+    assert_eq!(state.install, InstallState::Incompatible { version: "0.173.0".into(), minimum: "0.174.0".into(), path: codex, update_available: None, rollback_version: None });
     let error = engine.start_thread(&engine.snapshot().projects[0].id, super::harness::text("Hello"), super::harness::settings(Access::Ask)).await.unwrap_err();
-    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex 0.170.0 is older than 0.171.0".into() });
+    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex 0.173.0 is older than 0.174.0".into() });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!started.exists(), "Codex was never started");
     engine.shutdown().await;
@@ -173,7 +173,7 @@ async fn a_path_override_that_cannot_be_probed_is_failed() {
 async fn shutdown_ends_a_version_probe_and_publishes_nothing_after() {
     let root = Root::new("probe-shutdown");
     let (codex, pid_file) = (root.0.join("codex"), root.0.join("probe-pid"));
-    script(&codex, &format!("echo $$ > '{}'\n/bin/sleep 1.1\necho 'codex-cli 0.171.0'", pid_file.display()));
+    script(&codex, &format!("echo $$ > '{}'\n/bin/sleep 1.1\necho 'codex-cli 0.174.0'", pid_file.display()));
     let engine = Engine::new(root.config(harnesses(&root.0, Some(codex), None, None))).unwrap();
     assert_eq!(codex_state(&engine.snapshot()).install, InstallState::Checking);
     let pid = tokio::time::timeout(Duration::from_secs(5), async {
@@ -269,7 +269,7 @@ async fn live_codex_is_probed_and_launched_through_its_anchor() {
     let config = root.config(harnesses(&root.0, Some(codex.clone()), None, None));
     let installs = crate::harness::install::Installs::alone(&config.harnesses);
     let InstallState::Ready { version, path, .. } = installs.inspect(Harness::Codex).await else { panic!("the pinned Codex is not ready") };
-    assert_eq!((version.as_str(), path), ("0.171.0", codex.clone()));
+    assert_eq!((version.as_str(), path), ("0.174.0", codex.clone()));
     let probed = crate::embedded::probe::probe(&codex, None, &[std::ffi::OsStr::new("--version")]).await.unwrap();
     eprintln!("pinned Codex: version {:?}, sha256 {}", probed.version, crate::embedded::probe::hex(&probed.sha256));
     let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("HOME".to_string(), root.0.join("home").display().to_string())];
@@ -280,7 +280,7 @@ async fn live_codex_is_probed_and_launched_through_its_anchor() {
     let mut incoming = connection.incoming;
     let answer = tokio::time::timeout(Duration::from_secs(30), incoming.recv()).await.expect("Codex answers").expect("a line");
     let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
-    assert!(answer["result"]["userAgent"].as_str().unwrap().contains("/0.171.0"), "{answer}");
+    assert!(answer["result"]["userAgent"].as_str().unwrap().contains("/0.174.0"), "{answer}");
     connection.stopper.stop();
     tokio::time::timeout(Duration::from_secs(10), connection.stopper.reaped()).await.expect("reaped");
 }

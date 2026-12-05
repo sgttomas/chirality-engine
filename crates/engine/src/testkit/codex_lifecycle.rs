@@ -30,17 +30,17 @@ pub(super) fn fail(wire: &Wire, initialize: &serde_json::Value) {
     wire.send(json!({ "id": initialize["id"], "error": { "code": -32603, "message": "broken" } }));
 }
 
-/// A connection tried again on 0.173.0 is held at its handshake while
-/// rollback makes 0.171.0 active; that attempt then fails. Its failure is
+/// A connection tried again on 0.174.2 is held at its handshake while
+/// rollback makes 0.174.0 active; that attempt then fails. Its failure is
 /// not kept: the next connection starts the restored version.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rollback_while_a_start_is_under_way_lets_the_next_connection_start_the_restored_codex() {
     let (engine, mut wires, mut wire, connector, project) = start_engine("restart-inflight", None).await;
     let managed = project.parent().unwrap().join("managed-harnesses");
-    let before = install(&managed, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
-    let after = install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+    let before = install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+    let after = install(&managed, Harness::Codex, "0.174.2", "codex-cli 0.174.2", None);
     let entry = |version: &str, exe: &std::path::Path| Entry { version: version.into(), executable: "bin/tool".into(), sha256: sha(exe) };
-    let file = ActiveFile { active: entry("0.173.0", &after), previous: Some(entry("0.171.0", &before)) };
+    let file = ActiveFile { active: entry("0.174.2", &after), previous: Some(entry("0.174.0", &before)) };
     std::fs::write(managed.join("codex/active.json"), serde_json::to_vec(&file).unwrap()).unwrap();
     connector.hold("initialize");
     let applying = tokio::spawn({
@@ -59,15 +59,15 @@ async fn a_rollback_while_a_start_is_under_way_lets_the_next_connection_start_th
     let (retrying, initialize) = started(&mut wires).await;
     engine.rollback_harness(Harness::Codex).await.unwrap();
     fail(&retrying, &initialize);
-    assert!(retry.await.unwrap().is_err(), "the attempt on 0.173.0 fails");
+    assert!(retry.await.unwrap().is_err(), "the attempt on 0.174.2 fails");
 
     let connecting = tokio::spawn({
         let inner = engine.inner().clone();
         async move { inner.connect().await }
     });
-    let _restored = restarted(&mut wires, "0.171.0").await;
+    let _restored = restarted(&mut wires, "0.174.0").await;
     tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
-    running(&engine, "0.171.0").await;
+    running(&engine, "0.174.0").await;
     assert!(engine.inner().session().is_ok());
     engine.shutdown().await;
 }
@@ -89,7 +89,7 @@ async fn a_connection_asked_for_while_a_dead_codex_is_replaced_waits_for_it() {
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!connecting.is_finished(), "waits for the replacement");
-    replacement.send(json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.171.0 (fake)" } }));
+    replacement.send(json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.174.0 (fake)" } }));
     tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
     assert!(inner.session().is_ok(), "the replacement runs");
     engine.shutdown().await;
@@ -116,8 +116,8 @@ async fn an_apply_dropped_while_codex_reports_work_still_restarts_once_quiet() {
     assert!(!wire.is_ended(), "nothing was stopped");
     wire.send(turn("turn/completed", "x", "u"));
     wire.answer("thread/loaded/list", json!({ "data": [], "nextCursor": null })).await;
-    let _next = restarted(&mut wires, "0.173.0").await;
-    running(&engine, "0.173.0").await;
+    let _next = restarted(&mut wires, "0.174.2").await;
+    running(&engine, "0.174.2").await;
     engine.shutdown().await;
 }
 
@@ -143,14 +143,14 @@ async fn shutdown_during_an_apply_waits_for_the_stopped_codex_to_be_reaped() {
     assert!(applying.await.unwrap().is_err(), "no replacement starts after shutdown");
 }
 
-/// `active.json` names 0.173.0, whose executable says it is 0.172.0: the
+/// `active.json` names 0.174.2, whose executable says it is 0.174.1: the
 /// entry is found unusable and remembered, and a later re-read of the same
 /// file neither checks it nor restarts to it again. A changed file is tried.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_abandoned_active_version_is_not_tried_again_until_it_changes() {
     let (engine, _wires, _wire, _connector, project) = start_engine("restart-abandoned", None).await;
     let managed = project.parent().unwrap().join("managed-harnesses");
-    install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.172.0", None);
+    install(&managed, Harness::Codex, "0.174.2", "codex-cli 0.174.1", None);
     let inner = engine.inner().clone();
     inner.notice_codex().await;
     let entry = inner.installs.active_entry(Harness::Codex).await.unwrap().entry().cloned().unwrap();
@@ -169,9 +169,9 @@ async fn an_abandoned_active_version_is_not_tried_again_until_it_changes() {
     }
     assert_eq!(due, 0, "the unchanged entry is not tried again");
     assert_eq!(inner.installs.known(Harness::Codex, &entry), Some(false));
-    assert_eq!(codex_state(&engine.snapshot()).running_version.as_deref(), Some("0.171.0"));
+    assert_eq!(codex_state(&engine.snapshot()).running_version.as_deref(), Some("0.174.0"));
 
-    install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+    install(&managed, Harness::Codex, "0.174.3", "codex-cli 0.174.3", None);
     inner.notice_codex().await;
     let changed = inner.installs.active_entry(Harness::Codex).await.unwrap().entry().cloned().unwrap();
     assert_eq!(inner.installs.known(Harness::Codex, &changed), Some(true), "a changed entry is checked");

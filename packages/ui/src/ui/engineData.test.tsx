@@ -172,7 +172,7 @@ describe("over the real engine's data", () => {
 });
 
 describe("a running Codex whose installation would not start again", () => {
-  /** The engine's data with Codex 0.171.0 running while its active installation fails, and no native harness installed. */
+  /** The engine's data with Codex running while its active installation fails, and no native harness installed. */
   const failedInstall = (name: string) =>
     new ReplayTransport(engineData(name), (s) => ({
       ...s,

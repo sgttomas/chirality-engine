@@ -25,12 +25,12 @@
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "0.171.0"
+          "version": "0.174.0"
         },
         "managed": true,
         "operation": null,
         "pendingRestart": false,
-        "runningVersion": "0.171.0",
+        "runningVersion": "0.174.0",
         "runtime": {
           "state": "running"
         }
@@ -284,12 +284,12 @@
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "0.171.0"
+          "version": "0.174.0"
         },
         "managed": true,
         "operation": null,
         "pendingRestart": false,
-        "runningVersion": "0.171.0",
+        "runningVersion": "0.174.0",
         "runtime": {
           "state": "running"
         }

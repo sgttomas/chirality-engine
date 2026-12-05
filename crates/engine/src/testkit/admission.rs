@@ -440,12 +440,12 @@ async fn a_start_given_up_on_shuts_its_engine_down() {
     let (pid_file, proceed, bootstrapped) = (root.join("pid"), root.join("proceed"), root.join("bootstrapped"));
     let bin = root.join("supplier");
     let script = format!(
-        r#"test "$1" != --version || {{ echo 'codex-cli 0.171.0'; exit 0; }}
+        r#"test "$1" != --version || {{ echo 'codex-cli 0.174.0'; exit 0; }}
 test ! -f '{pid}' || exit 0
 echo $$ > '{pid}'
 IFS= read -r init || exit 0
 while test ! -f '{proceed}'; do /bin/sleep 0.01; done
-printf '%s\n' '{{"id":1,"result":{{"userAgent":"chirality/0.171.0 (fake)"}}}}'
+printf '%s\n' '{{"id":1,"result":{{"userAgent":"chirality/0.174.0 (fake)"}}}}'
 IFS= read -r initialized || exit 0
 IFS= read -r account || exit 0
 printf '%s\n' '{{"id":2,"result":{{"account":null}}}}'

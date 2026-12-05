@@ -25,12 +25,12 @@
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "0.171.0"
+          "version": "0.174.0"
         },
         "managed": true,
         "operation": null,
         "pendingRestart": false,
-        "runningVersion": "0.171.0",
+        "runningVersion": "0.174.0",
         "runtime": {
           "state": "running"
         }
@@ -302,12 +302,12 @@
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "0.171.0"
+          "version": "0.174.0"
         },
         "managed": true,
         "operation": null,
         "pendingRestart": false,
-        "runningVersion": "0.171.0",
+        "runningVersion": "0.174.0",
         "runtime": {
           "state": "running"
         }
@@ -1095,19 +1095,6 @@
       "type": "itemDelta"
     },
     {
-      "item": {
-        "body": {
-          "kind": "agentMessage",
-          "text": "Pile 4 is fine."
-        },
-        "done": true,
-        "id": "msg_more"
-      },
-      "thread": "00000000-0000-0000-0000-000000000005",
-      "turn": "00000000-0000-0000-0000-000000000012",
-      "type": "item"
-    },
-    {
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
@@ -1135,6 +1122,19 @@
       "thread": "00000000-0000-0000-0000-000000000002",
       "turn": "00000000-0000-0000-0000-000000000010",
       "type": "turnEnded"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Pile 4 is fine."
+        },
+        "done": true,
+        "id": "msg_more"
+      },
+      "thread": "00000000-0000-0000-0000-000000000005",
+      "turn": "00000000-0000-0000-0000-000000000012",
+      "type": "item"
     },
     {
       "thread": {

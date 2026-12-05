@@ -293,6 +293,7 @@ impl Ctx {
         match &self.mode {
             Mode::Live { recorder: Some(recorder), .. } => {
                 recorder.stop();
+                assert_eq!(codex_state(&self.engine.snapshot()).running_version.as_deref(), Some(transcript::VERSION));
                 self.engine.shutdown().await;
                 transcript::write(name, &recorder.finish(name, self.places.clone()));
             }

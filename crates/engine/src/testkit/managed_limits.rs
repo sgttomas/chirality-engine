@@ -44,19 +44,19 @@ async fn a_file_list_larger_than_its_readers_accept_is_never_promoted() {
     let (dir, server) = (Scratch::new("manifest"), Server::start().await);
     let engine = engine(&dir, &server).await;
     let folder = dir.managed().join("codex");
-    server.codex("0.171.0", &archive(&[Item::File("bin/codex", &tool("codex-cli 0.171.0", ""), 0o755)]));
+    server.codex("0.174.0", &archive(&[Item::File("bin/codex", &tool("codex-cli 0.174.0", ""), 0o755)]));
     engine.install_harness(Harness::Codex).await.unwrap();
     until(&engine, Harness::Codex, settled).await;
 
-    server.codex("0.172.0", &too_many_files(&tool("codex-cli 0.172.0", "")));
+    server.codex("0.174.1", &too_many_files(&tool("codex-cli 0.174.1", "")));
     engine.update_harness(Harness::Codex).await.unwrap();
     let state = until(&engine, Harness::Codex, |s| failed(s).is_some()).await;
     assert!(failed(&state).unwrap().contains("more files than a release can list"), "{state:?}");
-    assert_eq!(active_version(&folder), "0.171.0");
-    assert!(!folder.join("0.172.0").exists());
+    assert_eq!(active_version(&folder), "0.174.0");
+    assert!(!folder.join("0.174.1").exists());
     no_staging(&folder);
     let state = engine.inner().installs.refresh(Harness::Codex).await;
-    assert!(matches!(&state, InstallState::Ready { version, .. } if version == "0.171.0"), "{state:?}");
+    assert!(matches!(&state, InstallState::Ready { version, .. } if version == "0.174.0"), "{state:?}");
     engine.shutdown().await;
 }
 

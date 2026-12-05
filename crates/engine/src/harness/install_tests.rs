@@ -32,8 +32,8 @@ fn versions_are_read_from_what_each_harness_prints() {
     assert_eq!(parse_version("agy v1.5.23\n").as_deref(), Some("1.5.23"));
     assert_eq!(parse_version("x86_64 build 12 then 3.4.5.").as_deref(), Some("3.4.5"));
     assert_eq!(parse_version("no version here 1.2"), None);
-    assert!(older("0.170.9", CODEX_MINIMUM));
-    assert!(!older("0.171.0", CODEX_MINIMUM));
+    assert!(older("0.173.9", CODEX_MINIMUM));
+    assert!(!older("0.174.0", CODEX_MINIMUM));
     assert!(!older("1.0.0", CODEX_MINIMUM));
     assert!(older("garbage", CODEX_MINIMUM), "a version that cannot be compared is not enough");
 }
@@ -235,19 +235,34 @@ pub(crate) mod managed {
     }
 
     #[tokio::test]
-    async fn codex_below_its_minimum_is_incompatible() {
+    async fn managed_codex_launch_refuses_the_previous_release_and_runs_the_minimum() {
         let dir = Scratch::new();
-        let exe = install(&dir.0, Harness::Codex, "0.170.0", "codex-cli 0.170.0", None);
-        let state = Installs::alone(&config(&dir.0)).inspect(Harness::Codex).await;
-        assert_eq!(state, InstallState::Incompatible { version: "0.170.0".into(), minimum: "0.171.0".into(), path: exe, update_available: None, rollback_version: None });
+        let exe = install(&dir.0, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+        let engine = crate::Engine::new(EngineConfig {
+            harnesses: config(&dir.0), codex_home: Some(dir.0.join("home")), state_dir: dir.0.join("state"),
+            workflow_roots: vec![], codex_settings: vec![], tools: None,
+        }).unwrap();
+        engine.checked().await;
+        assert_eq!(engine.sign_out().await, Err(EngineError::CodexUnavailable { message: "Codex 0.173.0 is older than 0.174.0".into() }));
+        let state = InstallState::Incompatible { version: "0.173.0".into(), minimum: "0.174.0".into(), path: exe, update_available: None, rollback_version: None };
+        let installs = &engine.inner().installs;
+        assert_eq!(installs.store().harness(Harness::Codex).install, state);
+        assert!(!started(&dir.0, Harness::Codex, "0.173.0").exists());
+
+        install(&dir.0, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+        let exe = installs.launch(Harness::Codex).await.unwrap();
+        let spec = crate::embedded::probe::SpawnSpec { lease: exe.lease.as_ref(), ..Default::default() };
+        assert!(exe.anchor.spawn(&spec).unwrap().wait().await.unwrap().success());
+        assert!(started(&dir.0, Harness::Codex, "0.174.0").exists());
+        engine.shutdown().await;
     }
 
     /// Codex's `.verified.json` is required and covers its executable and every helper put on its `PATH`.
     #[tokio::test]
     async fn codex_is_ready_only_with_a_verified_list_covering_every_file() {
         let dir = Scratch::new();
-        install(&dir.0, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
-        let version = dir.0.join("codex/0.171.0");
+        install(&dir.0, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+        let version = dir.0.join("codex/0.174.0");
         std::fs::create_dir_all(version.join("codex-path")).unwrap();
         std::fs::write(version.join("codex-path/rg"), b"rg").unwrap();
         let failed = |expected: &'static str| {

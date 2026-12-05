@@ -1,5 +1,5 @@
 //! A thread the engine has just started, and threads Codex refuses, against
-//! the scripted Codex with Codex 0.171.0's own answers (`unkept_thread`
+//! the scripted Codex with Codex 0.174.0's own answers (`unkept_thread`
 //! recorded the first): a read of a new thread that fails before Codex has
 //! kept it is an empty view numbered from before the thread started; for
 //! another thread a refusal is Codex's; a read does not put back a thread

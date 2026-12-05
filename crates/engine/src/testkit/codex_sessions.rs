@@ -47,7 +47,7 @@ async fn a_start_under_way_that_succeeds_is_kept_through_a_revive() {
     let (next, initialize) = started(&mut wires).await;
     inner.store.change_harness(Harness::Codex, |s| s.runtime = HarnessRuntime::Failed { message: "Codex did not start".into() });
     inner.revive_connection();
-    next.send(json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.171.0 (fake)" } }));
+    next.send(json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.174.0 (fake)" } }));
     tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
 
     let again = tokio::spawn({
@@ -92,18 +92,18 @@ async fn a_retired_sessions_loop_leaves_a_newer_session_alone() {
     engine.shutdown().await;
 }
 
-/// A retry of 0.173.0 is held at its handshake while a rollback makes
-/// 0.171.0 active, and the rollback is noticed while no Codex runs. The
+/// A retry of 0.174.2 is held at its handshake while a rollback makes
+/// 0.174.0 active, and the rollback is noticed while no Codex runs. The
 /// retry's handshake then succeeds: the restart now pending follows on its
-/// own once Codex is idle, onto 0.171.0.
+/// own once Codex is idle, onto 0.174.0.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restart_pending_as_a_start_succeeds_follows_once_idle() {
     let (engine, mut wires, mut wire, connector, project) = start_engine("pending-on-start", None).await;
     let managed = project.parent().unwrap().join("managed-harnesses");
-    let before = install(&managed, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
-    let after = install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+    let before = install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+    let after = install(&managed, Harness::Codex, "0.174.2", "codex-cli 0.174.2", None);
     let entry = |version: &str, exe: &std::path::Path| Entry { version: version.into(), executable: "bin/tool".into(), sha256: sha(exe) };
-    let file = ActiveFile { active: entry("0.173.0", &after), previous: Some(entry("0.171.0", &before)) };
+    let file = ActiveFile { active: entry("0.174.2", &after), previous: Some(entry("0.174.0", &before)) };
     std::fs::write(managed.join("codex/active.json"), serde_json::to_vec(&file).unwrap()).unwrap();
     connector.hold("initialize");
     let applying = tokio::spawn({
@@ -122,16 +122,16 @@ async fn a_restart_pending_as_a_start_succeeds_follows_once_idle() {
     });
     let (mut retrying, initialize) = started(&mut wires).await;
     engine.rollback_harness(Harness::Codex).await.unwrap();
-    let restored = entry("0.171.0", &before);
+    let restored = entry("0.174.0", &before);
     until("the rollback is checked", || inner.installs.known(Harness::Codex, &restored) == Some(true)).await;
     inner.notice_codex().await;
     assert!(!codex_state(&engine.snapshot()).pending_restart, "nothing runs yet");
-    retrying.send(json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.173.0 (fake)" } }));
+    retrying.send(json!({ "id": initialize["id"], "result": { "userAgent": "chirality/0.174.2 (fake)" } }));
     tokio::time::timeout(Duration::from_secs(10), retry).await.expect("connected").unwrap().unwrap();
 
     retrying.answer("thread/loaded/list", json!({ "data": [], "nextCursor": null })).await;
-    let _restored = restarted(&mut wires, "0.171.0").await;
-    running(&engine, "0.171.0").await;
+    let _restored = restarted(&mut wires, "0.174.0").await;
+    running(&engine, "0.174.0").await;
     engine.shutdown().await;
 }
 
@@ -165,7 +165,7 @@ async fn a_connection_on_an_ended_transport_waits_for_its_replacement() {
     assert!(!connecting.is_finished(), "waits rather than answering on the ended connection");
     drop(held);
     applying.await.unwrap().unwrap();
-    let replacement = restarted(&mut wires, "0.171.0").await;
+    let replacement = restarted(&mut wires, "0.174.0").await;
     tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
     let live = inner.live_session().expect("a live Codex");
     assert!(!Arc::ptr_eq(&live, &ended) && !replacement.is_ended());
@@ -177,7 +177,7 @@ async fn a_connection_on_an_ended_transport_waits_for_its_replacement() {
 /// that end to be handled, and answers with the replacement running.
 #[tokio::test]
 async fn a_connection_asked_for_as_the_transport_ends_waits_for_its_replacement() {
-    let body = "test \"$1\" = --version && { echo 'codex-cli 0.171.0'; exit 0; }";
+    let body = "test \"$1\" = --version && { echo 'codex-cli 0.174.0'; exit 0; }";
     let (engine, mut wires, wire, _connector, _project) = super::fake::start_engine_on("eof-at-once", None, |root| Some(crate::testkit::script_exe::script_exe(&root.join("override/codex"), body))).await;
     let inner = engine.inner().clone();
     wire.kill();

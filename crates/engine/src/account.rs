@@ -30,7 +30,7 @@ impl Inner {
 
     pub(crate) async fn sign_out(&self) -> Result<()> {
         let session = self.session()?;
-        session.call_value("account/logout", json!({})).await?;
+        session.call_value("account/logout", ()).await?;
         self.store.set_account(Account::SignedOut);
         Ok(())
     }

@@ -142,7 +142,7 @@ impl Connector for FakeCodex {
                 let method = frame["method"].as_str().unwrap_or_default();
                 let result = match method {
                     _ if held.lock().unwrap().contains(method) => None,
-                    "initialize" => Some(json!({ "userAgent": "chirality/0.171.0 (fake)" })),
+                    "initialize" => Some(json!({ "userAgent": "chirality/0.174.0 (fake)" })),
                     "account/read" => Some(json!({ "account": null })),
                     "model/list" => Some(json!({ "data": [], "nextCursor": null })),
                     // A thread's subagents, which these threads have none of.

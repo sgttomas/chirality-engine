@@ -12,11 +12,11 @@ use super::harness::codex_state;
 use crate::harness::install::tests::managed::install;
 use crate::*;
 
-/// The engine on the scripted Codex at the pin, with Codex 0.173.0 made
+/// The engine on the scripted Codex at the pin, with Codex 0.174.2 made
 /// active in its managed folder by another application.
 pub(super) async fn promoted(name: &str) -> (Engine, tokio::sync::mpsc::UnboundedReceiver<Wire>, Wire, std::sync::Arc<super::fake::FakeCodex>) {
     let (engine, wires, wire, connector, project) = start_engine(name, None).await;
-    install(&project.parent().unwrap().join("managed-harnesses"), Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+    install(&project.parent().unwrap().join("managed-harnesses"), Harness::Codex, "0.174.2", "codex-cli 0.174.2", None);
     // The next Codex's handshake is the test's to answer.
     connector.hold("initialize");
     (engine, wires, wire, connector)
@@ -57,12 +57,12 @@ async fn an_idle_codex_moves_to_the_newly_active_version() {
     });
     wire.answer("thread/loaded/list", json!({ "data": ["t"], "nextCursor": null })).await;
     wire.answer("thread/read", json!({ "thread": { "id": "t", "status": { "type": "idle" } } })).await;
-    let _next = restarted(&mut wires, "0.173.0").await;
+    let _next = restarted(&mut wires, "0.174.2").await;
     applying.await.unwrap().unwrap();
     assert!(wire.is_ended(), "the old Codex was stopped");
     let state = codex_state(&engine.snapshot()).clone();
-    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.173.0"), false));
-    assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "0.173.0"));
+    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.174.2"), false));
+    assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "0.174.2"));
     assert_eq!(engine.apply_harness_update(Harness::Codex).await, Ok(()), "nothing is pending");
     engine.shutdown().await;
 }
@@ -76,13 +76,13 @@ async fn a_running_turn_refuses_apply_and_the_restart_follows_its_end() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     busy(engine.apply_harness_update(Harness::Codex).await);
     let state = codex_state(&engine.snapshot()).clone();
-    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.171.0"), true));
+    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.174.0"), true));
     wire.quiet().await;
     assert!(!wire.is_ended(), "nothing was stopped");
     wire.send(turn("turn/completed", "t", "u"));
     wire.answer("thread/loaded/list", json!({ "data": [], "nextCursor": null })).await;
-    let _next = restarted(&mut wires, "0.173.0").await;
-    running(&engine, "0.173.0").await;
+    let _next = restarted(&mut wires, "0.174.2").await;
+    running(&engine, "0.174.2").await;
     assert!(!codex_state(&engine.snapshot()).pending_restart);
     engine.shutdown().await;
 }
@@ -101,8 +101,8 @@ async fn an_announced_subagent_holds_the_restart_until_its_first_turn_ends() {
     wire.send(turn("turn/started", "c", "c1"));
     wire.send(turn("turn/completed", "c", "c1"));
     wire.answer("thread/loaded/list", json!({ "data": [], "nextCursor": null })).await;
-    let _next = restarted(&mut wires, "0.173.0").await;
-    running(&engine, "0.173.0").await;
+    let _next = restarted(&mut wires, "0.174.2").await;
+    running(&engine, "0.174.2").await;
     engine.shutdown().await;
 }
 
@@ -120,7 +120,7 @@ async fn work_codex_reports_when_asked_abandons_the_restart() {
     busy(applying.await.unwrap());
     assert!(!wire.is_ended());
     let state = codex_state(&engine.snapshot()).clone();
-    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.171.0"), true));
+    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.174.0"), true));
     engine.shutdown().await;
 }
 
@@ -147,7 +147,7 @@ async fn a_failed_confirmation_stops_nothing_and_releases_admission() {
     let inner = engine.inner();
     assert!(inner.work.hold(&inner.store).is_some(), "admission is released");
     let state = codex_state(&engine.snapshot()).clone();
-    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.171.0"), true));
+    assert_eq!((state.running_version.as_deref(), state.pending_restart), (Some("0.174.0"), true));
     engine.shutdown().await;
 }
 
@@ -184,10 +184,10 @@ async fn a_rollback_after_a_failed_replacement_starts_the_restored_codex() {
     use crate::harness::install::tests::{ActiveFile, Entry};
     let (engine, mut wires, mut wire, connector, project) = start_engine("restart-rollback", None).await;
     let managed = project.parent().unwrap().join("managed-harnesses");
-    let before = install(&managed, Harness::Codex, "0.171.0", "codex-cli 0.171.0", None);
-    let after = install(&managed, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+    let before = install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+    let after = install(&managed, Harness::Codex, "0.174.2", "codex-cli 0.174.2", None);
     let entry = |version: &str, exe: &std::path::Path| Entry { version: version.into(), executable: "bin/tool".into(), sha256: sha(exe) };
-    let file = ActiveFile { active: entry("0.173.0", &after), previous: Some(entry("0.171.0", &before)) };
+    let file = ActiveFile { active: entry("0.174.2", &after), previous: Some(entry("0.174.0", &before)) };
     std::fs::write(managed.join("codex/active.json"), serde_json::to_vec(&file).unwrap()).unwrap();
     connector.hold("initialize");
     let applying = tokio::spawn({
@@ -206,9 +206,9 @@ async fn a_rollback_after_a_failed_replacement_starts_the_restored_codex() {
         let inner = engine.inner().clone();
         async move { inner.connect().await }
     });
-    let _restored = restarted(&mut wires, "0.171.0").await;
+    let _restored = restarted(&mut wires, "0.174.0").await;
     tokio::time::timeout(Duration::from_secs(10), connecting).await.expect("connected").unwrap().unwrap();
-    running(&engine, "0.171.0").await;
+    running(&engine, "0.174.0").await;
     assert!(engine.inner().session().is_ok());
     engine.shutdown().await;
 }
