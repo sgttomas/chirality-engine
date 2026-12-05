@@ -1,3 +1,28 @@
 id: DEL-02-05
 name: Harness-Neutral Public API
-needs: []
+needs:
+- from: DEL-02-03
+  condition: >-
+    Capability flags and shared turn-delivery queue landed in MOD-02, MOD-09, and MOD-05 per
+    contended-Module order.
+  when: >-
+    Before reshaping IF-03 to remove Codex-specific names and introducing the harness-neutral
+    access type.
+- from: DEL-03-02
+  condition: >-
+    MOD-10 desktop assembly post-install-carve state on main per MOD-10 contended-Module order.
+  when: Before updating MOD-10 assembly constructors and API re-exports.
+- from: DEL-02-01
+  condition: MOD-04 Tauri adapter constructor update on main per MOD-04 contended-Module order.
+  when: Before updating MOD-04 commands to harness-neutral IF-03 operations.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: >-
+    Staged IF-03 harness-naming exception recorded in DECOMPOSITION.md §11 closed by this
+    change.
+  when: In the delivering change.
+code_paths:
+- crates/core/src/**
+- crates/adapters/src/**
+- crates/engine/src/**
+- crates/tauri/src/**
+- packages/ui/src/**

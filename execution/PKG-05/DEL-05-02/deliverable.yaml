@@ -1,3 +1,35 @@
 id: DEL-05-02
 name: Codex on the Tool Plane
-needs: []
+needs:
+- from: DEL-05-01
+  condition: >-
+    crates/mcp (MOD-07) with per-caller TurnLeases, shared-process _meta.threadId attribution,
+    session-bound attribution, request-ID reuse refusal per (caller, id), and 0..N namespaces
+    (DEL-05-02/CLM-001).
+  when: Before wiring Codex application tools to the shared-process bridge endpoint.
+- from: DEL-04-01
+  condition: >-
+    Codex 0.174.0 protocol types and runtime behaviour supporting config.mcp_servers, tools.<name>.approval_mode,
+    and mcpServer/elicitation/request.
+  when: Before implementing Codex MCP wiring and elicitation pass-through.
+- from: DEL-04-02
+  condition: >-
+    Conformance suite runner, frame replay, and interface_data comparison for recaptured Codex
+    frames and replay data.
+  when: When recapturing Codex frames after moving application tools from dynamicTools to
+    MCP.
+- from: DEL-04-03
+  condition: >-
+    Codex adapter and MOD-03 chirality dynamicTools replays remaining intact as the parity
+    check after standard-session application dynamicTools are removed.
+  when: When verifying removal of application dynamicTools ahead of DEL-02-04.
+code_paths:
+- crates/core/src/**
+- crates/mcp/src/**
+- crates/adapters/src/codex/**
+- crates/adapters/src/claude/**
+- crates/adapters/src/antigravity/**
+- crates/engine/fixtures/**
+- packages/ui/src/engine/bindings/**
+- packages/ui/src/engine/types.ts
+- packages/ui/src/testing/engine-data/**

@@ -1,3 +1,34 @@
 id: DEL-02-03
 name: Capability Flags and Shared Turn-Delivery Queue
-needs: []
+needs:
+- from: DEL-02-01
+  condition: >-
+    IF-13 HarnessAdapter port and MOD-02 core event/snapshot pipeline ready to carry declared
+    capability flags and queued turn deliveries.
+  when: Before extending IF-13 and IF-03 with capability flags and adding the turn-delivery
+    queue.
+- from: DEL-02-02
+  condition: >-
+    Prior MOD-02 and MOD-09 landing (unified routing index) on main per contended-Module order.
+  when: Before editing MOD-02 and shared files in MOD-09.
+- from: DEL-03-01
+  condition: >-
+    Prior IF-03 version fields and MOD-05 bindings landing on main per MOD-02 and MOD-05 contended-Module
+    order.
+  when: Before extending IF-03 and regenerating packages/ui bindings.
+- from: DEL-04-02
+  condition: >-
+    Per-file conformance scenario runner so capability and queued-send scenarios can be added
+    as standalone scenario files.
+  when: Before adding capability and queued-send conformance scenarios.
+- from: DEL-04-03
+  condition: >-
+    Codex adapter and MOD-03 assignment replays passing unchanged as the parity check while
+    assignment/delivery.rs stays beside the shared turn-delivery queue.
+  when: When verifying the shared turn-delivery queue ahead of DEL-02-04.
+code_paths:
+- crates/core/src/**
+- crates/adapters/src/**
+- packages/ui/src/engine/bindings/**
+- packages/ui/src/engine/types.ts
+- crates/engine/tests/**

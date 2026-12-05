@@ -1,3 +1,49 @@
 id: DEL-06-01
 name: Contained Mode Contract and Codex Contained Mode
-needs: []
+needs:
+- from: DEL-03-04
+  condition: >-
+    IF-01 host launch wrapper and canonical inode path exposure in crates/anchor (MOD-01)
+    landed per MOD-01 order (DEL-06-01/CLM-001).
+  when: >-
+    Before running Codex contained sessions over host-wrapped launch and removing crates/embedded.
+- from: DEL-03-03
+  condition: >-
+    crates/anchor (MOD-01), IF-01 launcher seam, supervisor, and MOD-09 frame transport seam
+    over which IF-14 contained sessions run (DEL-06-01/CLM-001).
+  when: Before defining IF-14 over the frame transport.
+- from: DEL-05-01
+  condition: >-
+    crates/mcp (MOD-07) bounded encoding buffers with stated reservation, per-caller leases,
+    and cross-thread counting-allocator baseline (DEL-06-01/CLM-001, MOD-07 order).
+  when: Before publishing the computable memory bound and porting embedded_memory.rs.
+- from: DEL-05-02
+  condition: >-
+    Codex MCP wiring and prior MOD-07 landing on main before DEL-06-01 wires bridge refusals
+    to the one TerminationCause owner and removes the last dynamicTools in crates/embedded.
+  when: Before implementing Codex contained mode and bridge refusal reporting.
+- from: DEL-02-04
+  condition: Prior cross-lane MOD-09 landing (MOD-03/IF-05 removed) on main per MOD-09 order.
+  when: Before adding crates/adapters/src/contained/ and Codex contained mode.
+- from: external:contained-host
+  condition: >-
+    Open contained-host holds (G2-09; DEL-06-01/TBD-001..TBD-004, SOW-063..SOW-065): frame
+    prescan, in-sandbox tool endpoint, model tool-offer inspection, and whether IF-14 requires
+    a sealed Anchor launch proof remain with the contained host and are left undecided by
+    DEL-06-01.
+  when: Preserved as non-blocking open holds throughout IF-14 design (REQ-010, AC-007).
+  gating: false
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: >-
+    Live MOD-01 Locations updated to drop crates/embedded, IF-02 removed, and IF-14 added
+    under MOD-09 in the delivering change.
+  when: In the delivering change.
+code_paths:
+- Cargo.toml
+- Cargo.lock
+- crates/adapters/src/contained/**
+- crates/adapters/src/codex/**
+- crates/mcp/src/**
+- crates/embedded/**
+- docs/embedding.md
+- execution/PRODUCT_STRUCTURE.md

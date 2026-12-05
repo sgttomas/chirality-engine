@@ -1,3 +1,21 @@
 id: DEL-04-04
 name: Access Ceiling per Adapter
-needs: []
+needs:
+- from: DEL-02-01
+  condition: >-
+    IF-13 HarnessAdapter port carrying the assigner's access ceiling when opening an assigned
+    thread (DEL-04-04/CLM-001).
+  when: Before implementing ceiling mapping in each adapter.
+- from: DEL-02-05
+  condition: >-
+    Harness-neutral access type in IF-03 used to express the ceiling across harnesses without
+    naming a harness (DEL-04-04/CLM-001).
+  when: Before mapping neutral access levels to Codex, Claude Code, and Antigravity settings.
+- from: DEL-05-03
+  condition: Prior cross-lane MOD-09 serial landing on main per MOD-09 contended-Module order.
+  when: Before editing shared adapter files and all three adapter lanes.
+code_paths:
+- crates/adapters/src/codex/**
+- crates/adapters/src/claude/**
+- crates/adapters/src/antigravity/**
+- crates/adapters/src/lib.rs

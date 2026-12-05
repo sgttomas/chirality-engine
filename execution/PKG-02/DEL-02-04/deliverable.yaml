@@ -1,3 +1,66 @@
 id: DEL-02-04
 name: Cross-Harness Assignment in the Core
-needs: []
+needs:
+- from: DEL-04-04
+  condition: >-
+    Per-adapter access-ceiling mapping and enforcement through IF-13 so an assigned thread
+    starts at or below its assigner's access level on every harness.
+  when: Before wiring cross-harness assign to enforce access ceilings end to end.
+- from: DEL-02-02
+  condition: Private routing index in MOD-02 extended here with assigned_by and closed.
+  when: Before adding assignment routing fields to the index.
+- from: DEL-02-03
+  condition: >-
+    Shared turn-delivery queue in MOD-02 (sender identity, FIFO, cancel on close/archive,
+    no report on a report) adopted in place of assignment/delivery.rs.
+  when: Before replacing assignment/delivery.rs.
+- from: DEL-02-05
+  condition: >-
+    Harness-neutral access type in IF-03 and prior MOD-10 landing before removing the temporary
+    MOD-10 -> MOD-03 wiring.
+  when: Before integrating cross-harness assignment in MOD-02 and updating MOD-10.
+- from: DEL-04-03
+  condition: >-
+    MOD-03 and IF-05 beside Codex plus temporary pub store module in crates/core, all retired
+    and removed by this deliverable.
+  when: Before deleting MOD-03, IF-05, and the temporary store module.
+- from: DEL-05-01
+  condition: >-
+    MOD-07 0..N namespaces with reserved chirality check, shared-process _meta.threadId caller
+    resolution, and session-bound parent attribution for unidentified subagents.
+  when: Before serving the chirality namespace over the MCP tool plane.
+- from: DEL-05-02
+  condition: >-
+    AppTool per-tool approval field and per-adapter pre-approval expression (Codex approval_mode,
+    Claude Code --allowedTools) used for pre-approved chirality tools, and prior MOD-09 cross-lane
+    landing.
+  when: Before serving chirality over MCP and removing chirality dynamicTools.
+- from: DEL-05-03
+  condition: Prior MOD-02 and MOD-05 landings completed per contended-Module order.
+  when: Before editing MOD-02 and regenerating MOD-05 bindings and replay data.
+- from: external:owner
+  condition: >-
+    Owner decision on DEL-02-04/TBD-001: which chirality tools (assign, message, threads,
+    read, close) are marked pre-approved.
+  when: Before landing DEL-02-04.
+- from: unknown
+  condition: >-
+    Open gate-transition hold (DEL-02-04/TBD-002): how .github/scripts/safety-scan.mjs's core-layering
+    ban on assignment references in core files is handled when assignment moves into MOD-02
+    ahead of DEL-01-04 without DEL-02-04 editing its own gate.
+  when: Must be resolved before landing assignment code inside crates/core/src/.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: >-
+    Live MOD-03, IF-05, and temporary MOD-10 -> MOD-03 departure rows removed and IF-06 provider
+    moved to MOD-02 in the delivering change.
+  when: In the delivering change.
+code_paths:
+- crates/core/src/**
+- crates/adapters/src/**
+- crates/engine/src/**
+- crates/engine/fixtures/**
+- packages/ui/src/engine/bindings/**
+- packages/ui/src/engine/types.ts
+- packages/ui/src/testing/engine-data/**
+- docs/assignment.md
+- execution/PRODUCT_STRUCTURE.md

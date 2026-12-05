@@ -1,3 +1,20 @@
 id: DEL-02-02
 name: Unified Routing Index
-needs: []
+needs:
+- from: DEL-02-01
+  condition: >-
+    crates/core (MOD-02), IF-13 harness ports, and crates/adapters (MOD-09) established by
+    the coupled core.
+  when: >-
+    Before adding the private routing index to MOD-02 and removing harness-threads.json from
+    MOD-09.
+- from: DEL-04-03
+  condition: >-
+    Codex adapter beneath IF-13 and Codex Store removed from MOD-02 so Codex thread listing
+    and history open route through the unified core index rather than Codex-only thread/list.
+  when: >-
+    Before replacing Codex thread/list routing and excluding externally created Codex root
+    threads.
+code_paths:
+- crates/core/src/**
+- crates/adapters/src/**

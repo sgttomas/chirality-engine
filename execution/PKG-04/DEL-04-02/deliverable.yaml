@@ -1,3 +1,38 @@
 id: DEL-04-02
 name: Shared Adapter Conformance Suite and Replay
-needs: []
+needs:
+- from: DEL-03-03
+  condition: >-
+    MOD-09 frame transport seam so recorded supplier frames for Codex, Claude Code, and Antigravity
+    replay in pull requests without live processes (DEL-04-02/CLM-001).
+  when: Before building frame recording and PR replay.
+- from: DEL-04-01
+  condition: >-
+    Codex Tested Version 0.174.0 protocol types and baseline transcripts so Codex conformance
+    recordings match 0.174.0.
+  when: Before capturing Codex conformance frames.
+- from: external:codex-0.174.0
+  condition: >-
+    Unmodified local Codex 0.174.0 runtime with scratch profile and loopback stub model for
+    capturing Codex conformance frames.
+  when: When capturing or refreshing Codex recorded frames.
+- from: external:claude-code-2.1.337
+  condition: >-
+    Unmodified local Claude Code 2.1.337 runtime with scratch profile and loopback stub model
+    for capturing Claude Code conformance frames (IF-12, IF-15).
+  when: When capturing or refreshing Claude Code recorded frames.
+- from: external:agy-1.5.22
+  condition: >-
+    Unmodified local Antigravity 1.5.22 runtime with scratch profile and loopback stub model
+    for capturing Antigravity conformance frames (IF-11).
+  when: When capturing or refreshing Antigravity recorded frames.
+- from: doc:execution/PRODUCT_STRUCTURE.md
+  condition: >-
+    MOD-05 shipped replay-data root (packages/ui/src/testing/engine-data) and outside-root
+    fixtures conventions.
+  when: When exporting replay data and extending interface_data.
+code_paths:
+- crates/engine/fixtures/**
+- crates/engine/tests/**
+- crates/engine/src/testkit/**
+- packages/ui/src/testing/engine-data/**

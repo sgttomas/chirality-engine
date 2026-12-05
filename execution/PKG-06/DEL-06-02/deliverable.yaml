@@ -1,3 +1,39 @@
 id: DEL-06-02
 name: Contained Mode on Claude Code and Antigravity
-needs: []
+needs:
+- from: DEL-06-01
+  condition: >-
+    IF-14 contained session contract, crates/adapters/src/contained/ infrastructure, bridge
+    refusal routing to TerminationCause, and ported cross-thread memory checks (DEL-06-02/CLM-001,
+    MOD-09 contained/ order).
+  when: Before implementing Claude Code and Antigravity contained modes under IF-14.
+- from: DEL-04-05
+  condition: >-
+    Prior claude/ and antigravity/ lane work in MOD-09 completed per MOD-09 directory-lane
+    treatment.
+  when: Before editing claude/ and antigravity/ adapters for contained mode.
+- from: DEL-05-01
+  condition: >-
+    MOD-07 session-bound bridge leases and bounded encoding buffer reservation (DEL-06-02/CLM-001).
+  when: Before running Claude Code and Antigravity contained sessions against the bridge.
+- from: external:claude-code-2.1.337
+  condition: >-
+    Claude Code 2.1.337 restricted launch (--restricted --tools "" --strict-mcp-config) for
+    contained verification.
+  when: When verifying Claude Code contained mode.
+- from: external:agy-1.5.22
+  condition: >-
+    Antigravity 1.5.22 restricted named agent (tools: [], mcpServers) and 0o600 live-session
+    database behaviour documented as per-harness guarantees in IF-14.
+  when: When verifying Antigravity contained mode and documenting IF-14 guarantees.
+- from: external:contained-host
+  condition: >-
+    Open contained-host holds (DEL-06-01/TBD-001..TBD-004, G2-09, SOW-063..SOW-065) preserved
+    undecided for both harnesses (DEL-06-02/REQ-008, AC-008).
+  when: Preserved as non-blocking open holds throughout implementation.
+  gating: false
+code_paths:
+- crates/adapters/src/contained/**
+- crates/adapters/src/claude/**
+- crates/adapters/src/antigravity/**
+- docs/embedding.md
