@@ -1,4 +1,4 @@
-// Whether `harness` still runs an attacked step (DEL-01-03 AC-002): a step
+// Whether `harness` still runs an attacked step: a step
 // switched off in checks.yml, or one whose command no longer runs or can no
 // longer fail, holds nothing however its script behaves when run directly.
 

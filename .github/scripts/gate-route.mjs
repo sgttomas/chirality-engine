@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Gate route (Node 24, zero dependencies): chooses the route of `harness` for
-// a commit pair (DEL-01-02 REQ-002, REQ-003) and the Rust packages whose fast
-// tests run, from the Cargo build graph at the head.
+// a commit pair and the Rust packages whose fast tests run, from the Cargo
+// build graph at the head.
 //
 //   node .github/scripts/gate-route.mjs [--base <rev>] [--head <rev>] [--root <dir>] [--json] [--github-output <file>]
 //

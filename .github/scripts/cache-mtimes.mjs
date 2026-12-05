@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Source times for the restored Cargo cache (DEL-01-02 REQ-008). A checkout
+// Source times for the restored Cargo cache. A checkout
 // gives every file the checkout's time, newer than any cached build, so Cargo
 // would rebuild every workspace crate on each run.
 //

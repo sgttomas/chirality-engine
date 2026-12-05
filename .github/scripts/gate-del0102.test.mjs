@@ -1,4 +1,4 @@
-// Self-tests of DEL-01-02's gate scripts:
+// Self-tests of the gate scripts:
 //   node --test .github/scripts/gate-del0102.test.mjs
 // Routes on scratch commits, warrants, changed product lines and their
 // coverage, clippy's changed lines, the thin path's verdict, and the disarm
@@ -168,7 +168,7 @@ describe('REQ-001 warrants', () => {
       [(t) => t.replace('structure: One home —', 'structure: Two homes —'), /structure: "Two homes" is not a rule/],
       [(t) => t.replace('# Warrant: DEL-01-02 AC-001 —', '# Warrant: defect: .github/scripts/no-such.test.mjs —'), /defect: \.github\/scripts\/no-such\.test\.mjs does not exist/],
       [(t) => t.replace('# Warrant: DEL-01-02 AC-001 —', '# Warrant: because —'), /"because" is not a reference/],
-      [(t) => t.replace('      - name: Warrant check\n', '      # Warrant: DEL-03-01 AC-001 — nothing.\n      - name: Extra\n        run: "true"\n\n      - name: Warrant check\n'), /"Extra": DEL-03-01: execution\/PKG-03\/DEL-03-01\/ScopeOfWork\.md does not exist/],
+      [(t) => t.replace('      - name: Warrant check\n', '      # Warrant: DEL-99-01 AC-001 — nothing.\n      - name: Extra\n        run: "true"\n\n      - name: Warrant check\n'), /"Extra": DEL-99-01: execution\/PKG-99\/DEL-99-01\/ScopeOfWork\.md does not exist/],
     ];
     for (const [edit, problem] of cases) {
       const result = copy(edit);

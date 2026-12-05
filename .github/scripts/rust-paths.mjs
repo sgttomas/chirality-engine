@@ -56,10 +56,13 @@ function matchCharLiteralLength(source, i) {
   return 0;
 }
 
-export function stripRustCommentsAndStrings(source) {
+// `onComment(start, end)` and `onString(start, end)`, when given, receive
+// each comment's and each string literal's span.
+export function stripRustCommentsAndStrings(source, onComment, onString) {
   let out = '';
   let i = 0;
   let blockDepth = 0;
+  let blockStart = 0;
 
   while (i < source.length) {
     if (blockDepth > 0) {
@@ -69,6 +72,7 @@ export function stripRustCommentsAndStrings(source) {
       } else if (source[i] === '*' && source[i + 1] === '/') {
         blockDepth -= 1;
         i += 2;
+        if (blockDepth === 0) onComment?.(blockStart, i);
       } else {
         if (source[i] === '\n') out += '\n';
         i += 1;
@@ -78,13 +82,16 @@ export function stripRustCommentsAndStrings(source) {
 
     // Line comment
     if (source[i] === '/' && source[i + 1] === '/') {
+      const start = i;
       while (i < source.length && source[i] !== '\n') i += 1;
+      onComment?.(start, i);
       continue;
     }
 
     // Block comment
     if (source[i] === '/' && source[i + 1] === '*') {
       blockDepth = 1;
+      blockStart = i;
       i += 2;
       continue;
     }
@@ -95,9 +102,11 @@ export function stripRustCommentsAndStrings(source) {
       const closing = '"' + '#'.repeat(raw.hashes);
       const end = source.indexOf(closing, raw.contentStart);
       if (end === -1) {
+        onString?.(i, source.length);
         out += preserveNewlines(source.slice(i));
         break;
       }
+      onString?.(i, end + closing.length);
       out += '""' + preserveNewlines(source.slice(i, end + closing.length));
       i = end + closing.length;
       continue;
@@ -123,6 +132,7 @@ export function stripRustCommentsAndStrings(source) {
         }
         j += 1;
       }
+      onString?.(i, j);
       out += '""' + preserveNewlines(source.slice(i, j));
       i = j;
       continue;

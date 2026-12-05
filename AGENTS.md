@@ -9,7 +9,7 @@ say which.
 
 - Roles and shared workflows come from the Chirality Library
   (`sgttomas/chirality-library`). The selected revision is `main` at commit
-  `b5304652a084a574d69338180e8d8aaefe6e823c`, chosen for the methodology pilot
+  `2431c57f946134dd93f19ae9a32696e46fc7634b`, chosen for the methodology pilot
   ahead of the next edition; changing it is a deliberate change.
 - Learn from the references in `docs/PRD.md` before designing a part. T3 Code is
   the pattern; v4 is mostly what not to do.
@@ -66,7 +66,10 @@ things are required:
    credentials, API tokens, private keys, `.env` files, Codex homes, session
    records, binaries; the core-layering check: no file in `crates/engine/src/`
    outside `lib.rs`, `assignment/`, or `testkit/` imports or references
-   `assignment`), the boundary check, the router report and the warrant check.
+   `assignment`; source comments in tracked Rust, TypeScript and JavaScript
+   carry no deferral marker, reasonless suppression, commented-out code or
+   workflow reference, and Rust lint attributes give a `reason`), the
+   boundary check, the router report and the warrant check.
    Docs (root `*.md`, `LICENSE*`, `docs/**/*.md`, Markdown and YAML under
    `execution/PKG-*/`) and `execution/PRODUCT_STRUCTURE.md` run nothing more.
    Code only under `packages/ui` (outside the generated bindings, their

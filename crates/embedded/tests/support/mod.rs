@@ -1,7 +1,7 @@
 //! Replays a session Codex recorded under SWBPIPE's configuration through the
 //! embedded engine, as SWBPIPE's host would drive it, and SWBPIPE's rule.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test binary that includes this module uses part of it")]
 
 use std::future::Future;
 use std::path::Path;

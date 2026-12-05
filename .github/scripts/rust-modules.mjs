@@ -1,4 +1,4 @@
-// The Rust module graph of DEL-01-02's changed product lines: the items a
+// The Rust module graph of the changed product lines: the items a
 // `#[cfg(test)]` attribute gates, the `mod` and `include!` declarations of a
 // source file, and every file a crate's production targets compile.
 

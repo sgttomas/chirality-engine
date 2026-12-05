@@ -1,4 +1,4 @@
-// Changed product lines of a commit pair (DEL-01-02's Ontology): added or
+// Changed product lines of a commit pair: added or
 // modified lines in files whose home is a Module of the product structure,
 // without test code. Shared by changed-line coverage and diff-scoped mutation.
 

@@ -2,8 +2,8 @@
 // specifiers it imports and the string literals it names, with comments,
 // regular expressions and template text kept out of the import search.
 
-const REGEX_PRECEDERS = new Set('(,=:[!&|?{};+-*%<>~^'.split(''));
-const REGEX_KEYWORDS = new Set([
+export const REGEX_PRECEDERS = new Set('(,=:[!&|?{};+-*%<>~^'.split(''));
+export const REGEX_KEYWORDS = new Set([
   'return', 'typeof', 'instanceof', 'case', 'do', 'else', 'in', 'of', 'new',
   'delete', 'void', 'throw', 'yield', 'await',
 ]);
@@ -25,7 +25,7 @@ function jsxSlash(source, i, out) {
 
 // The end (after any flags) of the regular expression literal opening at
 // `i`, or -1 when no unescaped `/` closes it on the same line.
-function regexEnd(source, i) {
+export function regexEnd(source, i) {
   let j = i + 1;
   let inClass = false;
   while (j < source.length && source[j] !== '\n') {

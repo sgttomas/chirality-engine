@@ -129,7 +129,7 @@ impl Engine {
 
     /// Waits for every harness's first check.
     #[cfg(test)]
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(not(unix), allow(dead_code, reason = "only the Unix tests call it"))]
     pub(crate) async fn checked(&self) {
         for harness in Harness::ALL {
             self.inner.installs.checked(harness).await;

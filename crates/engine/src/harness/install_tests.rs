@@ -6,13 +6,10 @@ use crate::embedded::probe::hex;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[cfg_attr(not(unix), allow(dead_code))]
 static N: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) struct Scratch(pub PathBuf);
 
-#[cfg_attr(not(unix), allow(dead_code))]
 impl Scratch {
     pub fn new() -> Scratch {
         let dir = std::env::temp_dir().join(format!("chirality-install-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));

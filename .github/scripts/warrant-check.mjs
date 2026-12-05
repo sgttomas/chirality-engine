@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Warrant check (DEL-01-02 REQ-001): every step of the required job carries a
+// Warrant check: every step of the required job carries a
 // purpose warrant, and every item a warrant names exists.
 //
 //   node .github/scripts/warrant-check.mjs [--root <dir>] [--workflow <file>] [--job <id>]
