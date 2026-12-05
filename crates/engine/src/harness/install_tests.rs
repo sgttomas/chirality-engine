@@ -241,9 +241,14 @@ pub(crate) mod managed {
     async fn managed_codex_launch_refuses_the_previous_release_and_runs_the_minimum() {
         let dir = Scratch::new();
         let exe = install(&dir.0, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
-        let installs = Installs::alone(&config(&dir.0));
-        assert_eq!(installs.launch(Harness::Codex).await.err().as_deref(), Some("Codex 0.173.0 is older than 0.174.0"));
+        let engine = crate::Engine::new(EngineConfig {
+            harnesses: config(&dir.0), codex_home: Some(dir.0.join("home")), state_dir: dir.0.join("state"),
+            workflow_roots: vec![], codex_settings: vec![], tools: None,
+        }).unwrap();
+        engine.checked().await;
+        assert_eq!(engine.sign_out().await, Err(EngineError::CodexUnavailable { message: "Codex 0.173.0 is older than 0.174.0".into() }));
         let state = InstallState::Incompatible { version: "0.173.0".into(), minimum: "0.174.0".into(), path: exe, update_available: None, rollback_version: None };
+        let installs = &engine.inner().installs;
         assert_eq!(installs.store().harness(Harness::Codex).install, state);
         assert!(!started(&dir.0, Harness::Codex, "0.173.0").exists());
 
@@ -252,6 +257,7 @@ pub(crate) mod managed {
         let spec = crate::embedded::probe::SpawnSpec { lease: exe.lease.as_ref(), ..Default::default() };
         assert!(exe.anchor.spawn(&spec).unwrap().wait().await.unwrap().success());
         assert!(started(&dir.0, Harness::Codex, "0.174.0").exists());
+        engine.shutdown().await;
     }
 
     /// Codex's `.verified.json` is required and covers its executable and every helper put on its `PATH`.
