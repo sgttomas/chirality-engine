@@ -787,7 +787,7 @@ frames (SOW-008; `G2-08` approved).
 
 | DeliverableID | Expected examination and what it observes | Cheap |
 |---|---|---|
-| DEL-01-01, DEL-01-02, DEL-01-03 | Completed. Their accepted examinations stand, by reference to `execution/PKG-01/DEL-01-0*/ScopeOfWork.md` | yes |
+| DEL-01-01, DEL-01-02, DEL-01-03 | Completed. Their accepted examinations stand, by reference to each one's `ScopeOfWork.md` under `execution/PKG-01/` | yes |
 | DEL-01-04 | The gate-attack suite runs on the new checks: a crate dependency against the order fails, and a source file over the limit fails. The present tree passes. `changed-lines.mjs` selects the same product lines before and after. The removed parsers are gone | yes |
 | DEL-02-01 + DEL-04-03 | Shared check of the coupled core, below | yes |
 | DEL-02-02 | After a restart, every thread opens on its harness. The index holds no message text. Pre-`v0.5.0` entries and externally created Codex root threads do not appear. Engine-created forks and Codex subagent descendants do | yes |
