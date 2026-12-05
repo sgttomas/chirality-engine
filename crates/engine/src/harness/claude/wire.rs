@@ -8,14 +8,16 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, ChildStdout};
-use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 
 use super::invalid;
-use crate::embedded::probe::{Pipe, SpawnSpec};
+use crate::frames::{self, FrameError, FrameSink, FrameSource, Frames, Supplier};
 use crate::harness::install::Launchable;
-use crate::{EngineError, ClaudeToolPolicy, Result};
+use crate::{ClaudeToolPolicy, EngineError, Result};
+use chirality_engine_anchor::{Pipe, SpawnSpec};
+
+/// The most one stream-json message may hold.
+const MAX_FRAME: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub(super) struct Frame {
@@ -53,15 +55,14 @@ pub(super) struct Reply {
 }
 
 #[derive(Clone)]
-pub(super) struct Writer(Arc<AsyncMutex<Option<ChildStdin>>>);
+pub(super) struct Writer(Arc<dyn FrameSink>);
 impl Writer {
     pub async fn send(&self, value: Value) -> Result<()> {
-        let mut data = serde_json::to_vec(&value).map_err(invalid)?;
-        data.push(b'\n');
-        let mut writer = self.0.lock().await;
-        let stdin = writer.as_mut().ok_or_else(|| invalid("Claude Code has stopped."))?;
-        stdin.write_all(&data).await.map_err(invalid)?;
-        stdin.flush().await.map_err(invalid)
+        let frame = serde_json::to_vec(&value).map_err(invalid)?;
+        self.0.send(&frame).await.map_err(|error| match error {
+            FrameError::Io(error) => invalid(error),
+            _ => invalid("Claude Code has stopped."),
+        })
     }
 
     pub async fn reply(&self, id: &str, result: Result<Value>) -> Result<()> {
@@ -101,95 +102,77 @@ struct Dispatch {
 }
 pub(super) struct Connection {
     state: Arc<Mutex<Dispatch>>,
-    stop: watch::Sender<bool>,
-    reaped: watch::Receiver<bool>,
+    supplier: Supplier,
+    /// Set once this connection has asked for Stop, before the supplier has ended.
+    stopped: AtomicBool,
     pub writer: Writer,
 }
 
-impl Connection {
-    pub fn start(launch: Launchable, cwd: &Path, id: &str, resume: bool, app_tools: bool, policy: ClaudeToolPolicy) -> Result<Self> {
-        let mut args: Vec<&OsStr> = Vec::new();
-        let mut env: Vec<(&OsStr, Option<&OsStr>)> = Vec::new();
-        if app_tools {
-            // The MCP endpoint and its authorization header arrive in initialize on stdin.
-            args.push(OsStr::new("--await-initialize"));
-        }
-        if policy == ClaudeToolPolicy::ApplicationCatalog {
-            if !app_tools {
-                return Err(invalid("Claude Code needs an application tool catalog for restricted mode."));
-            }
-            args.extend(["--restricted", "--tools", "", "--strict-mcp-config"].map(OsStr::new));
-            env.push((OsStr::new("ENABLE_TOOL_SEARCH"), Some(OsStr::new("false"))));
-        }
-        if launch.managed() {
-            // A managed version changes only when the person updates it.
-            env.push((OsStr::new("DISABLE_AUTOUPDATER"), Some(OsStr::new("1"))));
-        }
-        args.extend(
-            [
-                "-p",
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--include-partial-messages",
-                "--replay-user-messages",
-                "--permission-prompt-tool",
-                "stdio",
-                "--permission-mode",
-                "manual",
-                if resume { "--resume" } else { "--session-id" },
-                id,
-            ]
-            .map(OsStr::new),
-        );
-        let spec = SpawnSpec { args: &args, env: &env, current_dir: Some(cwd), stdin: Pipe::Piped, stdout: Pipe::Piped, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
-        let mut child = launch.anchor.spawn(&spec).map_err(|e| invalid(format!("Cannot start {}: {e}", launch.path.display())))?;
-        // The lease is held until the child is reaped.
-        let lease = launch.lease;
-        let writer = Writer(Arc::new(AsyncMutex::new(child.stdin.take())));
-        let stdout = child.stdout.take().expect("piped stdout");
-        let state = Arc::new(Mutex::new(Dispatch::default()));
-        tokio::spawn(read(stdout, id.to_owned(), state.clone(), writer.clone()));
-        let (stop, mut stopping) = watch::channel(false);
-        let (finished, reaped) = watch::channel(false);
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = child.wait()=>{},
-                _ = stopping.changed()=>{let _=child.start_kill(); let _=child.wait().await;}
-            }
-            drop(lease);
-            finished.send_replace(true);
-        });
-        Ok(Self {
-            state,
-            stop,
-            reaped,
-            writer,
-        })
+/// Launches Claude Code for the session `id`, and gives its frames.
+pub(in crate::harness) fn launch(launch: Launchable, cwd: &Path, id: &str, resume: bool, app_tools: bool, policy: ClaudeToolPolicy) -> Result<Frames> {
+    let mut args: Vec<&OsStr> = Vec::new();
+    let mut env: Vec<(&OsStr, Option<&OsStr>)> = Vec::new();
+    if app_tools {
+        // The MCP endpoint and its authorization header arrive in initialize on stdin.
+        args.push(OsStr::new("--await-initialize"));
     }
+    if policy == ClaudeToolPolicy::ApplicationCatalog {
+        if !app_tools {
+            return Err(invalid("Claude Code needs an application tool catalog for restricted mode."));
+        }
+        args.extend(["--restricted", "--tools", "", "--strict-mcp-config"].map(OsStr::new));
+        env.push((OsStr::new("ENABLE_TOOL_SEARCH"), Some(OsStr::new("false"))));
+    }
+    if launch.managed() {
+        // A managed version changes only when the person updates it.
+        env.push((OsStr::new("DISABLE_AUTOUPDATER"), Some(OsStr::new("1"))));
+    }
+    args.extend(
+        [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--replay-user-messages",
+            "--permission-prompt-tool",
+            "stdio",
+            "--permission-mode",
+            "manual",
+            if resume { "--resume" } else { "--session-id" },
+            id,
+        ]
+        .map(OsStr::new),
+    );
+    let spec = SpawnSpec { args: &args, env: &env, current_dir: Some(cwd), stdin: Pipe::Piped, stdout: Pipe::Piped, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
+    let child = launch.anchor.spawn(&spec).map_err(|e| invalid(format!("Cannot start {}: {e}", launch.path.display())))?;
+    Ok(frames::piped(child, launch.lease, MAX_FRAME))
+}
+
+
+impl Connection {
+    /// The session `id` over Claude Code's frames.
+    pub fn over(frames: Frames, id: &str) -> Self {
+        let Frames { source, sink, supplier } = frames;
+        let writer = Writer(sink);
+        let state = Arc::new(Mutex::new(Dispatch::default()));
+        tokio::spawn(read(source, id.to_owned(), state.clone(), writer.clone()));
+        Self { state, supplier, stopped: AtomicBool::new(false), writer }
+    }
+
     /// Resolves once the child has been reaped.
     pub fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
-        let mut reaped = self.reaped.clone();
-        Box::pin(async move {
-            let _ = reaped.wait_for(|done| *done).await;
-        })
+        self.supplier.reaped()
     }
 
     pub fn alive(&self) -> bool {
-        self.state.lock().unwrap().ended.is_none() && !*self.reaped.borrow() && !*self.stop.borrow()
+        self.state.lock().unwrap().ended.is_none() && !self.supplier.is_reaped() && !self.stopped.load(Ordering::Acquire)
     }
+
     pub async fn close(&self) {
-        let mut reaped = self.reaped.clone();
-        let graceful = async {
-            self.writer.0.lock().await.take();
-            let _ = reaped.wait_for(|done| *done).await;
-        };
-        if tokio::time::timeout(Duration::from_secs(2), graceful).await.is_err() {
-            self.stop.send_replace(true);
-            let _ = reaped.wait_for(|done| *done).await;
-        }
+        self.supplier.end(self.writer.0.close()).await;
     }
 
     pub fn turn(&self, prompt: &str) -> Result<mpsc::Receiver<Result<TurnFrame>>> {
@@ -248,26 +231,20 @@ impl Drop for Pending<'_> {
             // A timed-out permission mode or model change may already have taken
             // effect. Reopen the native session before accepting another turn.
             self.conn.state.lock().unwrap().controls.remove(self.id);
-            self.conn.stop.send_replace(true);
+            self.conn.stopped.store(true, Ordering::Release);
+            self.conn.supplier.stop();
         }
     }
 }
 
-async fn read(stdout: ChildStdout, session: String, state: Arc<Mutex<Dispatch>>, writer: Writer) {
-    let mut input = BufReader::new(stdout);
-    let mut line = Vec::new();
+async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mutex<Dispatch>>, writer: Writer) {
     let error = loop {
-        const MAX: u64 = 16 * 1024 * 1024;
-        line.clear();
-        match (&mut input).take(MAX + 1).read_until(b'\n', &mut line).await {
-            Ok(0) => break invalid("Claude Code has stopped."),
-            Ok(n) if n as u64 > MAX => break invalid("Claude Code sent an oversized message."),
-            Ok(_) => {}
-            Err(e) => break invalid(e),
-        }
-        if line.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
+        let line = match source.next().await {
+            Ok(line) => line,
+            Err(FrameError::Ended) => break invalid("Claude Code has stopped."),
+            Err(FrameError::TooLong) => break invalid("Claude Code sent an oversized message."),
+            Err(FrameError::Io(e)) => break invalid(e),
+        };
         let frame: Frame = match serde_json::from_slice(&line) {
             Ok(value) => value,
             Err(_) => break invalid("Claude Code sent an invalid stream-json message."),
@@ -343,3 +320,7 @@ async fn read(stdout: ChildStdout, session: String, state: Arc<Mutex<Dispatch>>,
         let _ = tx.channel.send(Err(error)).await;
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "wire_tests.rs"]
+mod tests;

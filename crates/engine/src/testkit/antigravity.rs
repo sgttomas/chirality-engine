@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use tokio::time::timeout;
 
-use super::harness::{Run, isolated_command, library, scratch};
+use super::harness::{Run, library, run_isolated as run_isolated_test, scratch};
 
 mod app_tools;
 use crate::*;
@@ -19,6 +19,15 @@ async fn live_antigravity_workflow() {
 #[tokio::test]
 async fn live_antigravity_app_tools() {
     run_isolated("testkit::antigravity::app_tools::isolated_app_tools").await;
+}
+
+/// Records one text turn of the installed Antigravity's frames, from a scratch
+/// profile against the loopback model: `fixtures/antigravity/text_turn.ndjson`.
+#[tokio::test]
+#[ignore = "runs the installed Antigravity to record its frames"]
+async fn record_antigravity_frames() {
+    assert!(std::env::var_os("CHIRALITY_TEST_AGY").is_some(), "CHIRALITY_TEST_AGY names the installed agy");
+    run_isolated("harness::recorded_tests::isolated_antigravity_recording").await;
 }
 
 async fn run_isolated(case: &str) {
@@ -37,39 +46,35 @@ async fn run_isolated(case: &str) {
         r#"{"auth":{"type":"gemini-api-key"},"modelProvider":"gemini"}"#,
     )
     .unwrap();
-    let mut process = isolated_command(&bin, &run.root);
-    process
-        .args(["--ignored", "--exact", case, "--nocapture"])
-        .kill_on_drop(true)
-        .current_dir(&run.root)
-        .env_clear()
-        .env("CHIRALITY_AGY_TEST_ROOT", &run.root)
-        .env("CHIRALITY_TEST_AGY", bin)
-        .env("HOME", run.root.join("userhome"))
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("TMPDIR", run.root.join("tmp"))
-        .env("GEMINI_DIR", run.root.join("userhome/.gemini"))
-        .env("CODEX_HOME", run.root.join("home"))
-        .env("GEMINI_API_KEY", "localhost-test-placeholder")
-        .env("GOOGLE_GEMINI_BASE_URL", url)
-        .env("NO_PROXY", "127.0.0.1,localhost,::1");
+    let folder = |name: &str| std::ffi::OsString::from(run.root.join(name));
+    let mut env: Vec<(&str, std::ffi::OsString)> = vec![
+        ("CHIRALITY_AGY_TEST_ROOT", run.root.clone().into()),
+        ("CHIRALITY_TEST_AGY", bin.clone().into()),
+        ("HOME", folder("userhome")),
+        ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()),
+        ("TMPDIR", folder("tmp")),
+        ("GEMINI_DIR", folder("userhome/.gemini")),
+        ("CODEX_HOME", folder("home")),
+        ("GEMINI_API_KEY", "localhost-test-placeholder".into()),
+        ("GOOGLE_GEMINI_BASE_URL", url.into()),
+        ("NO_PROXY", "127.0.0.1,localhost,::1".into()),
+    ];
     for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
-        process.env(name, "http://127.0.0.1:9");
+        env.push((name, "http://127.0.0.1:9".into()));
     }
     if let Some(library) = library() {
         let source = run.root.join("source-library/evaluation-report");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::copy(library.join("evaluation-report/WORKFLOW.md"), source.join("WORKFLOW.md")).unwrap();
-        process.env("CHIRALITY_TEST_LIBRARY", run.root.join("source-library"));
+        env.push(("CHIRALITY_TEST_LIBRARY", folder("source-library")));
     }
     if std::env::var_os("CHIRALITY_EXPORT").is_some() {
-        process.env("CHIRALITY_EXPORT", "1");
+        env.push(("CHIRALITY_EXPORT", "1".into()));
     }
-    let status = timeout(Duration::from_secs(120), process.status())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(status.success());
+    assert!(run_isolated_test(&bin, &run.root, case, &env, Duration::from_secs(120)).await);
+    if run.root.join(crate::harness::recorded_tests::RECORDING).is_file() {
+        super::frames::keep(&run.root, "antigravity", &bin);
+    }
     let exported = run.root.join("engine.json");
     if exported.is_file() {
         std::fs::copy(&exported, Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ui/src/testing/engine-data/antigravity.json")).unwrap();

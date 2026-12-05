@@ -590,4 +590,6 @@ fn current_settings(options: &[HarnessOption]) -> HarnessSettings {
 }
 
 #[cfg(test)]
+pub(crate) mod recorded_tests;
+#[cfg(test)]
 mod tests;

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 use crate::api::*;
-use crate::embedded::probe::{Anchor, AnchorError, parse_sha256};
+use chirality_engine_anchor::{Anchor, AnchorError, parse_sha256};
 use crate::store::Store;
 
 pub(crate) use super::folder::package_tools;

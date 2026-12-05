@@ -1,34 +1,30 @@
+use std::ffi::OsString;
 use std::path::Path;
+use std::time::Duration;
 
 pub async fn run(binary: &Path, scratch: &Path, base_url: &str, case: &str, signed_in: bool) {
     let binary = binary.canonicalize().unwrap();
-    let mut command = super::harness::isolated_command(&binary, scratch);
-    command
-        .current_dir(scratch)
-        .env_clear()
-        .env("HOME", scratch.join("userhome"))
-        .env("TMPDIR", scratch.join("tmp"))
-        .env("CODEX_HOME", scratch.join("home"))
-        .env("CLAUDE_CONFIG_DIR", scratch.join("profile"))
-        .env("XDG_CONFIG_HOME", scratch.join("config"))
-        .env("XDG_CACHE_HOME", scratch.join("cache"))
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("HTTP_PROXY", "http://127.0.0.1:1")
-        .env("HTTPS_PROXY", "http://127.0.0.1:1")
-        .env("NO_PROXY", "127.0.0.1,localhost")
-        .env("ANTHROPIC_BASE_URL", base_url)
-        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
-        .env("DISABLE_AUTOUPDATER", "1")
-        .env("CHIRALITY_TEST_CLAUDE", binary)
-        .env("CHIRALITY_CLAUDE_TEST_CHILD", scratch)
-        .args(["--ignored", "--exact", case, "--nocapture"])
-        .kill_on_drop(true);
+    let folder = |name: &str| OsString::from(scratch.join(name));
+    let mut env: Vec<(&str, OsString)> = vec![
+        ("HOME", folder("userhome")),
+        ("TMPDIR", folder("tmp")),
+        ("CODEX_HOME", folder("home")),
+        ("CLAUDE_CONFIG_DIR", folder("profile")),
+        ("XDG_CONFIG_HOME", folder("config")),
+        ("XDG_CACHE_HOME", folder("cache")),
+        ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()),
+        ("HTTP_PROXY", "http://127.0.0.1:1".into()),
+        ("HTTPS_PROXY", "http://127.0.0.1:1".into()),
+        ("NO_PROXY", "127.0.0.1,localhost".into()),
+        ("ANTHROPIC_BASE_URL", base_url.into()),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
+        ("DISABLE_AUTOUPDATER", "1".into()),
+        ("CHIRALITY_TEST_CLAUDE", binary.clone().into()),
+        ("CHIRALITY_CLAUDE_TEST_CHILD", scratch.into()),
+    ];
     if signed_in {
-        command.env("ANTHROPIC_API_KEY", "loopback-only");
+        env.push(("ANTHROPIC_API_KEY", "loopback-only".into()));
     }
-    let status = tokio::time::timeout(std::time::Duration::from_secs(90), command.status())
-        .await
-        .expect("Claude Code test timed out")
-        .unwrap();
-    assert!(status.success(), "Claude Code engine acceptance subprocess failed");
+    let passed = super::harness::run_isolated(&binary, scratch, case, &env, Duration::from_secs(90)).await;
+    assert!(passed, "Claude Code engine acceptance subprocess failed");
 }

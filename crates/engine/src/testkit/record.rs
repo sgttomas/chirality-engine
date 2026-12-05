@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 
 use super::transcript::{Entry, Places, Scrubber, VERSION, same};
 use crate::rpc::{Direction, Tap};
-use crate::transport::{ConnectFuture, Connection, Connector, Stopper};
+use crate::transport::{ConnectFuture, Connection, Connector};
 
 // ---------- recording ----------
 
@@ -219,22 +219,15 @@ impl Connector for Replay {
     fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
         let (cursor, places) = (self.cursor.clone(), self.places.clone());
         Box::pin(async move {
-            let (out_tx, out_rx) = mpsc::unbounded_channel();
-            let (in_tx, in_rx) = mpsc::unbounded_channel();
-            tokio::spawn(play(cursor, places, out_rx, in_tx));
-            Ok(Connection { outgoing: out_tx, incoming: in_rx, stopper: Box::new(NoProcess), ended: Default::default() })
+            // The recording stands where Codex's process would: at the frame transport seam.
+            let (frames, stand_in) = super::frames::stand_in();
+            tokio::spawn(play(cursor, places, stand_in));
+            Ok(Connection::over(frames))
         })
     }
 }
 
-struct NoProcess;
-
-impl Stopper for NoProcess {
-    fn stop(&self) {}
-    fn kill(&self) {}
-}
-
-async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, mut out: mpsc::UnboundedReceiver<String>, inbound: mpsc::UnboundedSender<String>) {
+async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, mut stand_in: super::frames::StandIn) {
     let fail = |message: String| {
         let mut c = cursor.lock().unwrap();
         c.failure.get_or_insert(message);
@@ -254,8 +247,8 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, mut out: mpsc::Unbound
         match entry {
             None => {
                 // The transcript is over; anything more the engine sends is extra.
-                if let Some(line) = out.recv().await {
-                    fail(format!("an extra frame after the transcript ended: {line}"));
+                if let Some(line) = stand_in.sent.recv().await {
+                    fail(format!("an extra frame after the transcript ended: {}", String::from_utf8_lossy(&line)));
                 }
                 return;
             }
@@ -268,15 +261,15 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, mut out: mpsc::Unbound
                     frame["id"] = sent;
                 }
                 let frame = places.map_strings(frame, &|p, s| p.to_real(s));
-                let _ = inbound.send(frame.to_string());
+                stand_in.say(&frame);
             }
             Some(Entry::RuntimeExit) => {
                 advance();
                 return;
             }
-            Some(Entry::ExpectOutbound { label, frame: expected }) => match tokio::time::timeout(Duration::from_secs(15), out.recv()).await {
+            Some(Entry::ExpectOutbound { label, frame: expected }) => match tokio::time::timeout(Duration::from_secs(15), stand_in.sent.recv()).await {
                 Ok(Some(line)) => {
-                    let actual: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    let actual: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
                     let actual = places.map_strings(actual, &|p, s| p.to_placeholders(s));
                     let found = {
                         let mut c = cursor.lock().unwrap();
@@ -305,7 +298,7 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, mut out: mpsc::Unbound
                     if found.is_none() {
                         fail(format!("frame {label} differs\nexpected: {expected}\n  actual: {actual}"));
                         // Codex is not to seem to die: hold the connection until the engine ends.
-                        while out.recv().await.is_some() {}
+                        while stand_in.sent.recv().await.is_some() {}
                         return;
                     }
                 }

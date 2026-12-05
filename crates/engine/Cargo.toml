@@ -15,6 +15,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
 subtle = "2"
+chirality-engine-anchor = { path = "../anchor" }
 chirality-engine-embedded = { path = "../embedded" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -24,6 +25,7 @@ ts-rs.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+chirality-engine-anchor = { path = "../anchor", features = ["test-double"] }
 regex = "1"
 
 [target."cfg(unix)".dependencies]

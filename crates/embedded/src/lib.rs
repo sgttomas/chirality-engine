@@ -7,7 +7,6 @@ mod budget;
 mod calls;
 mod cause;
 mod consumer;
-pub mod probe;
 mod replies;
 mod slots;
 mod types;

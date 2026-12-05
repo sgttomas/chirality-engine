@@ -12,14 +12,16 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
-use tokio::process::{Child, Command};
+
+use crate::supervisor::{self, SupervisedChild};
+use platform::Identity;
 
 /// The longest a version probe may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -144,10 +146,7 @@ impl Anchor {
         if expected_sha256.is_some_and(|expected| *expected != sha256) {
             return Err(AnchorError::DigestMismatch);
         }
-        let now = Identity::of(&file.metadata().map_err(|_| AnchorError::Unreadable)?);
-        if now != identity {
-            return Err(AnchorError::Changed);
-        }
+        unchanged(&file, &identity)?;
         Ok(Anchor {
             #[cfg(windows)]
             final_path: platform::final_path(&file)?,
@@ -169,26 +168,25 @@ impl Anchor {
     }
 
     /// [`Anchor::version`], the child holding `lease` as [`SpawnSpec::lease`]
-    /// gives it. When `stop` completes first, the child is killed and reaped
+    /// gives it. When `stop` completes first, the child is stopped and reaped
     /// before this returns [`AnchorError::VersionStopped`]. Dropped while it
-    /// runs, the child is killed and reaped in the background.
+    /// runs, the child is stopped and reaped by its supervisor.
     pub async fn version_with(&self, args: &[&OsStr], lease: Option<&File>, stop: impl Future<Output = ()>) -> Result<String, AnchorError> {
         self.version_within(args, lease, VERSION_TIMEOUT, stop).await
     }
 
     pub(crate) async fn version_within(&self, args: &[&OsStr], lease: Option<&File>, limit: Duration, stop: impl Future<Output = ()>) -> Result<String, AnchorError> {
         let spec = SpawnSpec { args, stdout: Pipe::Piped, lease, ..SpawnSpec::default() };
-        let mut child = Reaping(Some(self.spawn(&spec)?));
-        let running = child.0.as_mut().ok_or(AnchorError::VersionFailed)?;
-        let mut stdout = running.stdout.take().ok_or(AnchorError::VersionFailed)?;
+        let mut child = self.spawn(&spec)?;
+        let mut stdout = child.stdout.take().ok_or(AnchorError::VersionFailed)?;
+        let supplier = child.stop_handle();
         let mut stop = pin!(stop);
         let end = {
-            let mut work = pin!(async move {
+            let mut work = pin!(async {
                 let mut out = Vec::with_capacity(VERSION_READ as usize);
                 let read = (&mut stdout).take(VERSION_READ).read_to_end(&mut out).await;
                 drop(stdout);
-                let status = running.wait().await;
-                (read, status, out)
+                (read, supplier.exited().await, out)
             });
             let mut limit = pin!(tokio::time::sleep(limit));
             std::future::poll_fn(|cx| {
@@ -202,17 +200,15 @@ impl Anchor {
             })
             .await
         };
-        let (read, status, out) = match end {
+        let (read, exit, out) = match end {
             Ok(done) => done,
             Err(error) => {
-                if let Some(mut running) = child.0.take() {
-                    let _ = running.start_kill();
-                    let _ = running.wait().await;
-                }
+                supplier.stop();
+                supplier.exited().await;
                 return Err(error);
             }
         };
-        if read.is_err() || !status.is_ok_and(|s| s.success()) {
+        if read.is_err() || !exit.success() {
             return Err(AnchorError::VersionFailed);
         }
         let text = String::from_utf8_lossy(&out);
@@ -220,22 +216,15 @@ impl Anchor {
         if text.is_empty() {
             return Err(AnchorError::VersionFailed);
         }
-        let mut end = text.len().min(VERSION_KEEP);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        Ok(text[..end].trim_end().to_string())
+        Ok(text[..text.floor_char_boundary(VERSION_KEEP)].trim_end().to_string())
     }
 
-    /// Launches the held file. Immediately before creating the child it checks
-    /// the file's identity again ([`AnchorError::Changed`] on any difference),
-    /// and it never looks the original path up again. The child is killed if
-    /// its handle is dropped.
-    pub fn spawn(&self, spec: &SpawnSpec) -> Result<Child, AnchorError> {
-        let now = Identity::of(&self.file.metadata().map_err(|_| AnchorError::Changed)?);
-        if now != self.identity {
-            return Err(AnchorError::Changed);
-        }
+    /// The launcher seam: launches the held file in a process group of its
+    /// own, under a supervisor. Immediately before creating the child it
+    /// checks the file's identity again ([`AnchorError::Changed`] on any
+    /// difference), and it never looks the original path up again.
+    pub fn spawn(&self, spec: &SpawnSpec) -> Result<SupervisedChild, AnchorError> {
+        unchanged(&self.file, &self.identity)?;
         let program = platform::program(self)?;
         let mut command = Command::new(&program);
         command.args(spec.args);
@@ -251,31 +240,18 @@ impl Anchor {
         if let Some(dir) = spec.current_dir {
             command.current_dir(dir);
         }
-        command.stdin(spec.stdin.stdio()).stdout(spec.stdout.stdio()).stderr(spec.stderr.stdio()).kill_on_drop(true);
-        platform::spawn(command, spec.lease)
+        command.stdin(spec.stdin.stdio()).stdout(spec.stdout.stdio()).stderr(spec.stderr.stdio());
+        supervisor::launch(command, spec.lease)
     }
 }
 
-/// A version probe's child: one still running when this is dropped is killed
-/// and reaped in the background, never left behind.
-struct Reaping(Option<Child>);
-
-impl Drop for Reaping {
-    fn drop(&mut self) {
-        let Some(mut child) = self.0.take() else { return };
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return;
-        }
-        let _ = child.start_kill();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let _ = child.wait().await;
-            });
-        }
-    }
+/// The held file is as it was when `identity` was read, or it has [`AnchorError::Changed`].
+fn unchanged(file: &File, identity: &Identity) -> Result<(), AnchorError> {
+    if file.metadata().is_ok_and(|meta| Identity::of(&meta) == *identity) { Ok(()) } else { Err(AnchorError::Changed) }
 }
 
-fn digest(mut file: &File) -> Result<([u8; 32], [u8; 2]), AnchorError> {
+/// The SHA-256 of everything `file` reads, and its first two bytes.
+fn digest(mut file: impl Read) -> Result<([u8; 32], [u8; 2]), AnchorError> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut head = [0u8; 2];
@@ -315,108 +291,11 @@ pub fn parse_sha256(text: &str) -> Option<[u8; 32]> {
 }
 
 #[cfg(unix)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Identity {
-    dev: u64,
-    ino: u64,
-    size: u64,
-    mode: u32,
-    mtime: (i64, i64),
-    ctime: (i64, i64),
-}
-
-#[cfg(unix)]
-impl Identity {
-    fn of(meta: &std::fs::Metadata) -> Identity {
-        use std::os::unix::fs::MetadataExt;
-        Identity {
-            dev: meta.dev(),
-            ino: meta.ino(),
-            size: meta.size(),
-            mode: meta.mode(),
-            mtime: (meta.mtime(), meta.mtime_nsec()),
-            ctime: (meta.ctime(), meta.ctime_nsec()),
-        }
-    }
-}
-
+#[path = "probe_unix.rs"]
+mod platform;
+// `mutants::skip` is never applied: the mutation run reads it as written, and cannot build Windows code.
 #[cfg(windows)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Identity {
-    size: u64,
-    written: u64,
-    attributes: u32,
-}
-
-#[cfg(windows)]
-impl Identity {
-    fn of(meta: &std::fs::Metadata) -> Identity {
-        use std::os::windows::fs::MetadataExt;
-        Identity { size: meta.file_size(), written: meta.last_write_time(), attributes: meta.file_attributes() }
-    }
-}
-
-#[cfg(unix)]
-mod platform {
-    use super::*;
-    use std::os::unix::fs::OpenOptionsExt;
-    use std::os::unix::io::AsRawFd;
-
-    pub fn open(path: &Path) -> Result<File, AnchorError> {
-        // Non-blocking, so a FIFO is opened (and refused as not a regular file) rather than waited on.
-        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).map_err(|_| AnchorError::Unreadable)
-    }
-
-    /// Darwin's volume file system resolves the inode the anchor holds, not a name.
-    #[cfg(target_os = "macos")]
-    pub fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
-        use std::os::unix::fs::MetadataExt;
-        let path = PathBuf::from(format!("/.vol/{}/{}", anchor.identity.dev, anchor.identity.ino));
-        match std::fs::metadata(&path) {
-            Ok(meta) if meta.dev() == anchor.identity.dev && meta.ino() == anchor.identity.ino => Ok(path),
-            _ => Err(AnchorError::Unsupported),
-        }
-    }
-
-    /// The held descriptor, so no path is resolved at `execve`. The kernel runs a
-    /// script from a descriptor only through a path the interpreter opens again,
-    /// so a script is refused before any process is created.
-    #[cfg(target_os = "linux")]
-    pub fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
-        if anchor.script {
-            return Err(AnchorError::Unsupported);
-        }
-        let path = PathBuf::from(format!("/proc/self/fd/{}", anchor.file.as_raw_fd()));
-        if std::fs::symlink_metadata(&path).is_err() {
-            return Err(AnchorError::Unsupported);
-        }
-        Ok(path)
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    pub fn program(_: &Anchor) -> Result<PathBuf, AnchorError> {
-        Err(AnchorError::Unsupported)
-    }
-
-    pub fn spawn(mut command: Command, lease: Option<&File>) -> Result<Child, AnchorError> {
-        if let Some(lease) = lease {
-            let fd = lease.as_raw_fd();
-            // In the child only, after fork: the parent's descriptor keeps `CLOEXEC`.
-            unsafe {
-                command.pre_exec(move || {
-                    let flags = libc::fcntl(fd, libc::F_GETFD);
-                    if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
-        }
-        command.spawn().map_err(|e| AnchorError::Spawn(e.kind()))
-    }
-}
-
-#[cfg(windows)]
+#[cfg_attr(false, mutants::skip)]
 #[path = "probe_windows.rs"]
 mod platform;
 

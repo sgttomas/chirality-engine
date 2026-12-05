@@ -1,0 +1,199 @@
+//! Claude Code's connection: its launch as a stand-in for the CLI sees it and
+//! as the process table shows its end, and its frames with no process behind them.
+
+use super::*;
+use crate::testkit::frames::{StandIn, stand_in};
+use crate::testkit::processes::{pid_in, running};
+use crate::testkit::script_exe::script_exe;
+use std::path::PathBuf;
+
+/// A stand-in for `claude`: it notes its arguments and the settings the launch
+/// may give it, starts a grandchild, and stays until its input ends.
+const CLI: &str = "printf '%s\\n' \"$@\" > args\nprintf '%s\\n' \"${DISABLE_AUTOUPDATER-unset}\" \"${ENABLE_TOOL_SEARCH-unset}\" > settings\nsleep 30 >/dev/null 2>&1 &\necho $! > grandchild\ncat > /dev/null";
+const STREAMING: [&str; 12] =
+    ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio", "--permission-mode", "manual"];
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("chirality-claude-wire-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir.canonicalize().unwrap())
+    }
+
+    fn lines(&self, file: &str) -> Vec<String> {
+        std::fs::read_to_string(self.0.join(file)).unwrap().lines().map(String::from).collect()
+    }
+
+    /// The stand-in, as a harness the person named or (with a lease) a managed
+    /// one, which also notes whether it was given that lease to hold.
+    fn cli(&self, managed: bool) -> Launchable {
+        use std::os::unix::io::AsRawFd;
+        let lease = managed.then(|| std::fs::File::open(&self.0).unwrap());
+        let holds = lease.as_ref().map_or(String::new(), |lease| format!("if [ -e /dev/fd/{} ]; then echo held; else echo dropped; fi > lease\n", lease.as_raw_fd()));
+        let path = script_exe(&self.0.join("claude"), &format!("{holds}{CLI}"));
+        Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease, entry: None }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[tokio::test]
+async fn the_launch_is_the_streaming_cli_for_the_session_and_ends_with_its_group() {
+    let dir = Scratch::new("launch");
+    let frames = launch(dir.cli(false), &dir.0, "session-1", false, false, ClaudeToolPolicy::default()).unwrap();
+    let grandchild = pid_in(&dir.0.join("grandchild")).await;
+    assert_eq!(dir.lines("args"), [&STREAMING[..], &["--session-id", "session-1"]].concat());
+    assert_eq!(dir.lines("settings"), ["unset", "unset"], "a harness the person named keeps its own updates and tool search");
+    assert!(running(&grandchild));
+    let conn = Connection::over(frames, "session-1");
+    assert!(conn.alive());
+    tokio::time::timeout(Duration::from_secs(5), conn.close()).await.expect("ended with its input");
+    assert!(!conn.alive());
+    tokio::time::timeout(Duration::from_secs(5), conn.exited()).await.expect("reaped");
+    assert!(!running(&grandchild), "what the CLI started ended with it");
+}
+
+#[tokio::test]
+async fn a_managed_restricted_resumed_launch_says_so() {
+    let dir = Scratch::new("restricted");
+    let frames = launch(dir.cli(true), &dir.0, "session-2", true, true, ClaudeToolPolicy::ApplicationCatalog).unwrap();
+    pid_in(&dir.0.join("grandchild")).await;
+    let restricted = ["--await-initialize", "--restricted", "--tools", "", "--strict-mcp-config"];
+    assert_eq!(dir.lines("args"), [&restricted[..], &STREAMING[..], &["--resume", "session-2"]].concat());
+    assert_eq!(dir.lines("settings"), ["1", "false"], "a managed version is not updated behind the person, and offers the catalog only");
+    assert_eq!(dir.lines("lease"), ["held"], "and holds the launch's lease on it for as long as it runs");
+    tokio::time::timeout(Duration::from_secs(5), frames.supplier.end(frames.sink.close())).await.expect("ended with its input");
+
+    let refused = launch(dir.cli(false), &dir.0, "session-3", false, false, ClaudeToolPolicy::ApplicationCatalog).err().expect("no catalog to restrict to");
+    assert!(refused.to_string().contains("needs an application tool catalog"), "{refused}");
+    let missing = Launchable { path: dir.0.join("gone"), ..dir.cli(false) };
+    std::fs::remove_file(dir.0.join("claude")).unwrap();
+    let failed = launch(missing, &dir.0, "session-4", false, false, ClaudeToolPolicy::default()).err().expect("the executable changed");
+    assert!(failed.to_string().starts_with(&format!("Cannot start {}", dir.0.join("gone").display())), "{failed}");
+}
+
+/// A CLI that ends before it answers its first request: the open fails, and waits for nothing.
+#[tokio::test]
+async fn a_cli_that_ends_before_it_answers_fails_the_open() {
+    let dir = Scratch::new("open");
+    let path = script_exe(&dir.0.join("claude"), "exit 0");
+    let launch = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease: None, entry: None };
+    let project = crate::projects::project_for(&dir.0).unwrap();
+    let opening = super::super::open(launch, &project, None, None, ClaudeToolPolicy::default());
+    let failed = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("no wait for an answer that cannot come");
+    assert!(failed.is_err());
+}
+
+/// A connection over frames a test supplies, and the supplier's side of them.
+fn connection() -> (Connection, StandIn) {
+    let (frames, supplier) = stand_in();
+    (Connection::over(frames, "session"), supplier)
+}
+
+/// The error the connection ended with, as its next turn is told it.
+async fn ended_with(conn: &Connection) -> String {
+    ended_within(conn, Duration::from_secs(5)).await
+}
+
+async fn ended_within(conn: &Connection, limit: Duration) -> String {
+    let deadline = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < deadline {
+        if let Err(error) = conn.turn("prompt") {
+            return error.to_string();
+        }
+        conn.state.lock().unwrap().turn.take();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the connection did not end");
+}
+
+struct Fails(Option<FrameError>);
+
+#[async_trait::async_trait]
+impl FrameSource for Fails {
+    async fn next(&mut self) -> std::result::Result<Vec<u8>, FrameError> {
+        Err(self.0.take().unwrap_or(FrameError::Ended))
+    }
+}
+
+async fn ended_by(error: FrameError) -> String {
+    let (mut frames, _supplier) = stand_in();
+    frames.source = Box::new(Fails(Some(error)));
+    ended_with(&Connection::over(frames, "session")).await
+}
+
+#[tokio::test]
+async fn the_end_of_its_frames_is_told_as_what_ended_them() {
+    assert_eq!(ended_by(FrameError::Ended).await, "Claude Code has stopped.");
+    assert_eq!(ended_by(FrameError::TooLong).await, "Claude Code sent an oversized message.");
+    assert_eq!(ended_by(FrameError::Io(std::io::Error::other("the pipe broke"))).await, "the pipe broke");
+
+    let (conn, supplier) = connection();
+    supplier.says.send(b"not json".to_vec()).unwrap();
+    assert_eq!(ended_with(&conn).await, "Claude Code sent an invalid stream-json message.");
+    let (conn, supplier) = connection();
+    supplier.say(&json!({"type": "system", "session_id": "another"}));
+    assert_eq!(ended_with(&conn).await, "Claude Code reported a different session.");
+}
+
+/// What the connection ends with over a launched stand-in that only says `says`.
+async fn a_cli_saying(dir: &Scratch, says: &str) -> String {
+    let path = script_exe(&dir.0.join("claude"), &format!("{says}\ncat > /dev/null"));
+    let cli = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease: None, entry: None };
+    let frames = launch(cli, &dir.0, "session", false, false, ClaudeToolPolicy::default()).unwrap();
+    // A frame of the limit's length takes a loaded machine a while to read.
+    ended_within(&Connection::over(frames, "session"), Duration::from_secs(60)).await
+}
+
+#[tokio::test]
+async fn a_frame_from_the_cli_may_be_as_long_as_the_limit_and_no_longer() {
+    const SIXTEEN_MEBIBYTES: usize = 16 * 1024 * 1024;
+    assert_eq!(MAX_FRAME, SIXTEEN_MEBIBYTES);
+    let dir = Scratch::new("limit");
+    let line = |bytes: usize| format!("head -c {bytes} /dev/zero | tr '\\0' a; echo");
+    assert_eq!(a_cli_saying(&dir, &line(MAX_FRAME)).await, "Claude Code sent an invalid stream-json message.", "a whole frame, though none of Claude Code's");
+    assert_eq!(a_cli_saying(&dir, &line(MAX_FRAME + 1)).await, "Claude Code sent an oversized message.");
+}
+
+struct Refuses;
+
+#[async_trait::async_trait]
+impl FrameSink for Refuses {
+    async fn send(&self, _: &[u8]) -> std::result::Result<(), FrameError> {
+        Err(FrameError::Io(std::io::Error::other("the pipe is full")))
+    }
+    async fn close(&self) {}
+}
+
+#[tokio::test]
+async fn a_frame_that_cannot_be_written_says_why() {
+    let (conn, mut supplier) = connection();
+    conn.writer.send(json!({"type": "user"})).await.unwrap();
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), supplier.next()).await.expect("written"), Some(json!({"type": "user"})));
+    let closing = tokio::spawn(async move {
+        while supplier.sent.recv().await.is_some() {}
+    });
+    tokio::time::timeout(Duration::from_secs(5), conn.close()).await.expect("closed");
+    tokio::time::timeout(Duration::from_secs(5), closing).await.expect("its input ended").unwrap();
+    assert_eq!(conn.writer.send(json!({})).await.unwrap_err().to_string(), "Claude Code has stopped.");
+    assert_eq!(Writer(Arc::new(Refuses)).send(json!({})).await.unwrap_err().to_string(), "the pipe is full");
+}
+
+#[tokio::test]
+async fn a_request_left_unanswered_stops_the_session() {
+    let (conn, supplier) = connection();
+    assert!(conn.alive());
+    let unanswered = tokio::time::timeout(Duration::from_millis(100), conn.control(json!({"subtype": "set_model"}), None)).await;
+    assert!(unanswered.is_err(), "no answer came");
+    assert!(!conn.alive(), "it is not used again, even before it has ended");
+    let exit = tokio::time::timeout(Duration::from_secs(5), supplier.supervised.exited()).await.expect("stopped");
+    assert_eq!(exit.code, None, "by its supervisor");
+    tokio::time::timeout(Duration::from_secs(5), conn.exited()).await.expect("reaped");
+}

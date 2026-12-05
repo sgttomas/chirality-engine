@@ -5,15 +5,15 @@
 //! Codex (`swbpipe-namespace-request.json`) is checked offline; with
 //! `CHIRALITY_TEST_CODEX` set, a fresh one is made and compared with it.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chirality_engine_anchor::{Anchor, Pipe, SpawnSpec};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use super::*;
@@ -239,21 +239,19 @@ async fn a_fresh_request_offers_what_was_recorded() {
     let root = run_root(&scratch(), "embedded-offer");
     let (codex_home, work) = session(&root, &offer, stub.port);
     let dir = |name: &str| root.join(name);
-    let mut child = Command::new("timeout")
-        .args(["60".as_ref(), codex.as_os_str(), "app-server".as_ref(), "--strict-config".as_ref(), "--listen".as_ref(), "stdio://".as_ref()])
-        .env_clear()
-        .envs([("HOME", dir("userhome")), ("CODEX_HOME", codex_home), ("TMPDIR", dir("tmp")), ("PATH", "/usr/bin:/bin".into()), ("LANG", "en_US.UTF-8".into())])
-        .envs([("SWBPIPE_AGENT_RELAY_CAPABILITY", "stub-capability"), ("CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED", "1")])
-        .current_dir(&work)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .expect("the pinned Codex");
+    let env: Vec<(&OsStr, PathBuf)> = [("HOME", dir("userhome")), ("CODEX_HOME", codex_home), ("TMPDIR", dir("tmp")), ("PATH", "/usr/bin:/bin".into()), ("LANG", "en_US.UTF-8".into())]
+        .into_iter()
+        .chain([("SWBPIPE_AGENT_RELAY_CAPABILITY", "stub-capability".into()), ("CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED", "1".into())])
+        .map(|(name, value)| (OsStr::new(name), value))
+        .collect();
+    let env: Vec<(&OsStr, Option<&OsStr>)> = env.iter().map(|(name, value)| (*name, Some(value.as_os_str()))).collect();
+    let args = ["app-server", "--strict-config", "--listen", "stdio://"].map(OsStr::new);
+    let spec = SpawnSpec { args: &args, env: &env, env_clear: true, current_dir: Some(&work), stdin: Pipe::Piped, stdout: Pipe::Piped, ..SpawnSpec::default() };
+    // Launched as a host launches it: through the anchor, whose supervisor ends and reaps it.
+    let mut child = Anchor::open(&codex, None).expect("the pinned Codex").spawn(&spec).expect("the pinned Codex");
     let (to_engine, from_codex) = mpsc::channel(64);
     let (to_codex, mut from_engine) = mpsc::channel::<String>(64);
-    let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let (mut stdin, stdout, codex) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stop_handle());
     let reader = tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
@@ -300,9 +298,9 @@ async fn a_fresh_request_offers_what_was_recorded() {
     engine.close();
     writer.abort();
     reader.abort();
-    let exited = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
-    if exited.is_err() {
-        child.kill().await.unwrap();
+    if tokio::time::timeout(Duration::from_secs(10), codex.exited()).await.is_err() {
+        codex.stop();
+        codex.exited().await;
     }
     assert_eq!(turn.expect("the turn ended in time").as_deref(), Some("completed"));
     // Every request the model saw, retries included.

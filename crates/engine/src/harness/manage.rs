@@ -19,7 +19,7 @@ use super::install::{Installs, installed_version, minimum, older, parse_version,
 use super::promote::{self, Refused};
 use super::stage::{self, Staging};
 use crate::api::*;
-use crate::embedded::probe::{Anchor, AnchorError};
+use chirality_engine_anchor::{Anchor, AnchorError};
 
 fn invalid(message: impl Into<String>) -> EngineError {
     EngineError::Invalid { message: message.into() }
@@ -297,7 +297,7 @@ impl Installs {
         let output = anchor.version_with(&[OsStr::new("--version")], lease.as_ref(), halt).await;
         let output = match output {
             Ok(output) => output,
-            Err(crate::embedded::probe::AnchorError::VersionStopped) => return Err(Stopped::Halted),
+            Err(AnchorError::VersionStopped) => return Err(Stopped::Halted),
             Err(e) => return Err(Stopped::Failed(format!("{name} did not report its version: {e}."))),
         };
         let version = parse_version(&output).ok_or_else(|| Stopped::Failed(format!("{name} did not report its version.")))?;
