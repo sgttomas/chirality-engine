@@ -20,6 +20,6 @@ DEL-05-02,PKG-05,M,Medium,Re-recording Codex reference data is an explicit chang
 DEL-05-03,PKG-05,M,Medium,,
 DEL-06-01,PKG-06,L,High,Accept as L; the removal must land with its replacement,
 DEL-06-02,PKG-06,M,Medium,,
-DEL-07-01,PKG-07,M,Medium,Show a synthetic second operation added in one place reaching all four outputs,
+DEL-07-01,PKG-07,M,Medium,Show a synthetic second operation added in one place and invoked end to end through EngineClient and the ACL,
 DEL-07-02,PKG-07,M,Low,,
 DEL-07-03,PKG-07,M,Low,,
