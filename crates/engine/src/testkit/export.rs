@@ -5,12 +5,13 @@
 //! instructions as the engine reads them. `interface_data` checks the committed files still match;
 //! `CHIRALITY_EXPORT=1` writes them again.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
-use crate::api::{Event, ThreadView};
+use crate::api::{Event, ThreadId, ThreadSummary, ThreadView};
 
 use super::harness::{Ctx, Tape};
 use super::scenarios;
@@ -36,21 +37,40 @@ fn fix_times(value: &mut Value, since: i64) {
     }
 }
 
+/// A clock tick alone can make the store announce a summary again, even
+/// with another thread's item in between. Both times become one in the export.
+fn clock_only_update(event: &Event, latest: &mut HashMap<ThreadId, ThreadSummary>, since: i64) -> bool {
+    if let Event::ThreadRemoved { thread } = event {
+        latest.remove(thread);
+    }
+    let Event::Thread { thread } = event else { return false };
+    let Some(mut previous) = latest.insert(thread.id.clone(), thread.clone()) else { return false };
+    let prior_time = previous.updated_at;
+    previous.updated_at = thread.updated_at;
+    prior_time != thread.updated_at && prior_time >= since && thread.updated_at >= since && previous == *thread
+}
+
 /// Consecutive summaries of one thread with no read between them become the
 /// last. Each replaces the one before it whole, and whether the engine sends
 /// one or two for a turn's start depends only on whether Codex's answer or its
 /// notification is handled first.
-fn collapse(events: Vec<Event>, reads: Vec<(usize, ThreadView)>) -> (Vec<Event>, Vec<(usize, ThreadView)>) {
+fn collapse(events: Vec<Event>, reads: Vec<(usize, ThreadView)>, since: i64) -> (Vec<Event>, Vec<(usize, ThreadView)>) {
     let mut kept: Vec<Event> = Vec::new();
+    let mut latest = HashMap::new();
+    let mut last_read = 0;
     // kept.len() after the first i events.
     let mut count = vec![0];
     for (i, event) in events.into_iter().enumerate() {
-        let read_between = reads.iter().any(|(at, _)| *at == i);
-        let same_thread = matches!((kept.last(), &event), (Some(Event::Thread { thread: a }), Event::Thread { thread: b }) if a.id == b.id);
-        if same_thread && !read_between {
-            *kept.last_mut().unwrap() = event;
-        } else {
-            kept.push(event);
+        if reads.iter().any(|(at, _)| *at == i) {
+            last_read = kept.len();
+        }
+        if !clock_only_update(&event, &mut latest, since) {
+            let same_thread = matches!((kept[last_read..].last(), &event), (Some(Event::Thread { thread: a }), Event::Thread { thread: b }) if a.id == b.id);
+            if same_thread {
+                *kept.last_mut().unwrap() = event;
+            } else {
+                kept.push(event);
+            }
         }
         count.push(kept.len());
     }
@@ -112,7 +132,7 @@ async fn capture(name: &str) -> Value {
     let after = ctx.engine.snapshot();
     let mut tape = ctx.tape.take().unwrap().into_inner().unwrap();
     tape.drain();
-    let (mut events, reads) = collapse(tape.events, tape.reads);
+    let (mut events, reads) = collapse(tape.events, tape.reads, since);
     order_removals(&mut events, &reads);
     let reads: Vec<Value> = reads.iter().map(|(at, view)| json!({ "afterEvents": at, "view": view })).collect();
     let root = ctx.run.root.display().to_string();
@@ -167,4 +187,28 @@ async fn interface_data() {
             assert!(committed == data, "{} is out of date: CHIRALITY_EXPORT=1 cargo test -p chirality-engine interface_data", path.display());
         }
     }
+}
+
+#[test]
+fn clock_tick_during_message_delivery_keeps_the_item_and_read_position() {
+    use crate::api::{Item, ItemBody, ItemId, ProjectId, ThreadStatus, ThreadTool, ToolCallStatus, TurnId};
+
+    let worker = ThreadSummary {
+        id: ThreadId("worker".into()), project: ProjectId("site".into()), title: Some("Piles".into()),
+        status: ThreadStatus::Working, unread: true, updated_at: 100,
+        assigned_by: Some(ThreadId("lead".into())), forked_from: None, subagent: None,
+        settings: None, harness: None, harness_settings: None,
+    };
+    let working = Event::Thread { thread: worker.clone() };
+    let message = ItemBody::ThreadTool { tool: ThreadTool::Message, thread: Some(worker.id.clone()), text: Some("One more look.".into()), status: ToolCallStatus::Completed };
+    let item = Event::Item {
+        thread: ThreadId("lead".into()), turn: TurnId("turn".into()),
+        item: Item { id: ItemId("message".into()), body: message, done: true },
+    };
+    let tick = Event::Thread { thread: ThreadSummary { updated_at: 101, ..worker.clone() } };
+    let idle = Event::Thread { thread: ThreadSummary { status: ThreadStatus::Idle, updated_at: 102, ..worker.clone() } };
+    let read = ThreadView { summary: worker, turns: vec![], seq: 3 };
+    let (events, reads) = collapse(vec![working.clone(), item.clone(), tick, idle.clone()], vec![(3, read.clone())], 100);
+    assert_eq!(events, [working, item, idle]);
+    assert_eq!(reads, [(2, read)]);
 }
