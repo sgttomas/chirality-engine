@@ -14,6 +14,8 @@ mod output;
 mod promote;
 mod runtime;
 mod stage;
+#[cfg(test)]
+pub(crate) mod supplied;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -119,6 +121,9 @@ pub(crate) struct Harnesses {
     index: Arc<Index>,
     registry: Mutex<Registry>,
     replies: Arc<Replies>,
+    /// What a test gives a native harness's adapter in place of its launched process's frames.
+    #[cfg(test)]
+    pub(crate) suppliers: std::sync::OnceLock<Arc<dyn supplied::Suppliers>>,
 }
 
 impl Harnesses {
@@ -138,6 +143,8 @@ impl Harnesses {
             store,
             registry: Mutex::default(),
             replies: Default::default(),
+            #[cfg(test)]
+            suppliers: Default::default(),
         })
     }
 
@@ -200,6 +207,10 @@ impl Harnesses {
         let policy = self.native_options.claude_code_tool_policy;
         if harness == Harness::ClaudeCode && policy == ClaudeToolPolicy::ApplicationCatalog && endpoint.is_none() {
             return Err(invalid("The restricted Claude Code launch requires application tools."));
+        }
+        #[cfg(test)]
+        if let Some(suppliers) = self.suppliers.get() {
+            return self.supplied(suppliers.as_ref(), harness, project, native, endpoint).await;
         }
         // Resolved and validated again for each session: a new session runs the version active now.
         let launch = self.installs.launch(harness).await.map_err(|message| invalid(sentence(message)))?;

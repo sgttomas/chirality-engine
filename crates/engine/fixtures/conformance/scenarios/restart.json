@@ -1,0 +1,16 @@
+{
+  "model": {
+    "greet": { "say": "Hello from the stub." },
+    "recall": { "needs": ["Hello from the stub."], "say": "The earlier conversation is here." }
+  },
+  "steps": [
+    { "start": { "text": "STUB[greet] Say hello." } },
+    { "turn_ends": "completed" },
+    { "says": "Hello from the stub." },
+    "restart",
+    { "remembers": ["Hello from the stub."] },
+    { "send": { "text": "STUB[recall] Carry on." } },
+    { "turn_ends": "completed" },
+    { "says": "The earlier conversation is here." }
+  ]
+}

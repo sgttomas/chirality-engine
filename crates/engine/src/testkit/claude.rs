@@ -37,17 +37,6 @@ async fn live_claude_workflow() {
     let url = super::claude_model::start().await;
     super::claude_scratch::run(&binary, &root, &url, "testkit::claude::isolated_workflow", true).await;
     super::claude_scratch::run(&binary, &root, &url, "testkit::claude::isolated_signed_out", false).await;
-    // The fixture contains only typed engine outputs from a synthetic Library. No session records or private workflows.
-    if std::env::var_os("CHIRALITY_EXPORT").is_some() {
-        assert!(library().is_none());
-        let read = std::fs::read_to_string(root.join("engine.json"))
-            .unwrap()
-            .replace(binary.canonicalize().unwrap().to_str().unwrap(), "/work/claude")
-            .replace(binary.to_str().unwrap(), "/work/claude")
-            .replace(root.to_str().unwrap(), "/scratch/claude");
-        let destination = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ui/src/testing/engine-data/claudeCode.json");
-        std::fs::write(destination, read + "\n").unwrap();
-    }
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -159,7 +148,7 @@ async fn isolated_workflow() {
     settings.values.insert(effort.id.clone(), "low".into());
     let workflows = first.workflows(&project.id).await.unwrap();
     let workflow = &workflows[0];
-    let doc = first.read_workflow(&project.id, &workflow.id).await.unwrap();
+    assert_eq!(&first.read_workflow(&project.id, &workflow.id).await.unwrap().workflow, workflow);
     let before = first.snapshot();
     let mut tape = Tape {
         events: Vec::new(),
@@ -262,15 +251,6 @@ async fn isolated_workflow() {
     tape.read(&view);
     let after = first.snapshot();
     assert_eq!(before.seq + tape.events.len() as u64, after.seq);
-    std::fs::write(
-        root.join("engine.json"),
-        serde_json::to_vec_pretty(&json!({
-            "options": options, "configuredOptions": configured, "before": before, "events": tape.events, "after": after, "reads": tape.reads,
-            "workflows": workflows, "instructions": {doc.workflow.id.0: doc.body}
-        }))
-        .unwrap(),
-    )
-    .unwrap();
     first.shutdown().await;
     drop(first);
 

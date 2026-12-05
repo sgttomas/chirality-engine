@@ -1,0 +1,12 @@
+{
+  "model": {
+    "flow": { "needs": ["List the parts, then cost each."], "say": "Following the workflow." }
+  },
+  "steps": [
+    { "workflow": { "name": "estimate", "description": "Estimate the work.", "body": "# Estimate\nList the parts, then cost each." } },
+    { "start": { "text": "STUB[flow] Estimate this.", "workflow": "estimate" } },
+    { "turn_ends": "completed" },
+    { "says": "Following the workflow." },
+    { "workflow_chosen": "estimate" }
+  ]
+}

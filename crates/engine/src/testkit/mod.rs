@@ -14,6 +14,8 @@ mod antigravity;
 mod claude;
 mod claude_model;
 mod claude_scratch;
+#[cfg(unix)]
+mod conformance;
 pub(crate) mod frames;
 #[cfg(unix)]
 mod codex_decision;

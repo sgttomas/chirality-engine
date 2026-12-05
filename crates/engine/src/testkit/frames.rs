@@ -91,21 +91,28 @@ impl Tape {
 
     /// The recording: scrubbed of the run's paths, ids and times.
     pub fn finish(&self, protocol: &str, version: &str, scenario: &str, places: Places) -> Vec<Entry> {
-        let mut scrubber = Scrubber::new(places);
         let mut out = vec![Entry::TranscriptStart { protocol: protocol.into(), version: version.into(), scenario: scenario.into() }];
-        for entry in self.0.lock().unwrap().iter().cloned() {
-            out.push(match entry {
-                Entry::ExpectOutbound { label, frame } => Entry::ExpectOutbound { label, frame: without_process_ids(None, scrubber.scrub(frame)) },
-                Entry::EmitInbound { label, frame } => Entry::EmitInbound { label, frame: without_process_ids(None, scrubber.scrub(frame)) },
-                other => other,
-            });
-        }
+        out.extend(self.scrubbed(&mut Scrubber::new(places)));
         out
+    }
+
+    /// The frames noted, scrubbed by `scrubber`, which the sessions of one recording share.
+    pub fn scrubbed(&self, scrubber: &mut Scrubber) -> Vec<Entry> {
+        let scrub = |scrubber: &mut Scrubber, frame| without_process_ids(None, scrubber.scrub(frame));
+        let entries = self.0.lock().unwrap().clone();
+        entries
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::ExpectOutbound { label, frame } => Entry::ExpectOutbound { label, frame: scrub(scrubber, frame) },
+                Entry::EmitInbound { label, frame } => Entry::EmitInbound { label, frame: scrub(scrubber, frame) },
+                other => other,
+            })
+            .collect()
     }
 }
 
 /// `frame` without the supplier's process id: as a `pid`, and in the name of a socket it made.
-fn without_process_ids(key: Option<&str>, frame: Value) -> Value {
+pub(crate) fn without_process_ids(key: Option<&str>, frame: Value) -> Value {
     match frame {
         Value::Number(_) if key == Some("pid") => Value::from(0),
         Value::String(text) => Value::String(Regex::new(r"/\d+\.sock\b").unwrap().replace_all(&text, "/0.sock").into_owned()),

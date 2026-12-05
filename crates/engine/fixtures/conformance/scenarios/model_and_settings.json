@@ -1,0 +1,17 @@
+{
+  "model": {
+    "greet": { "say": "Hello from the stub." },
+    "again": { "say": "Same settings." }
+  },
+  "steps": [
+    { "configure": { "another": ["model", "setting"] } },
+    { "start": { "text": "STUB[greet] Say hello.", "configured": true } },
+    { "turn_ends": "completed" },
+    { "says": "Hello from the stub." },
+    "settings_kept",
+    { "send": { "text": "STUB[again] Once more." } },
+    { "turn_ends": "completed" },
+    { "says": "Same settings." },
+    "settings_kept"
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "model": {
+    "approve": { "needs": ["Follow the evaluation-report workflow."], "run": "printf chirality-loopback", "heard": ["chirality-loopback"], "say": "Approved command completed." },
+    "color": {
+      "ask": [{ "question": "Which color?", "options": ["Blue", "Green"] }],
+      "heard": ["Green"],
+      "say": "The person chose Green."
+    },
+    "colors": {
+      "ask": [
+        { "question": "Choose colors", "options": ["Blue", "Green"], "many": true },
+        { "question": "Choose a letter", "options": ["Alpha", "Bravo"] }
+      ],
+      "heard": ["A1: Blue, Green, Yellow", "A2: Charlie"],
+      "say": "Both answers reached the model."
+    },
+    "hold": { "hold": "Pausing for Stop." }
+  },
+  "steps": [
+    { "workflow": { "name": "evaluation-report", "description": "Evaluate the example.", "body": "Follow the evaluation-report workflow." } },
+    { "configure": { "another": ["model"] } },
+    "tape",
+    { "start": { "text": "STUB[approve] Evaluate the example", "workflow": "evaluation-report", "configured": true } },
+    "asks_approval",
+    "allow",
+    { "turn_ends": "completed" },
+    { "says": "Approved command completed." },
+    { "send": { "text": "STUB[color] Ask about the result" } },
+    { "asks": { "question": "Which color?", "options": ["Blue", "Green"] } },
+    { "answer": [{ "question": "Which color?", "choose": ["Green"] }] },
+    { "turn_ends": "completed" },
+    { "says": "The person chose Green." },
+    { "send": { "text": "STUB[colors] Ask for two choices" } },
+    { "asks": { "question": "Choose colors", "options": ["Blue", "Green"] } },
+    { "answer": [{ "question": "Choose colors", "choose": ["Blue", "Green"], "text": "Yellow" }, { "question": "Choose a letter", "text": "Charlie" }] },
+    { "turn_ends": "completed" },
+    { "says": "Both answers reached the model." },
+    { "send": { "text": "STUB[hold] Pause for Stop" } },
+    { "streams": "Pausing for Stop." },
+    "stop",
+    { "turn_ends": "interrupted" },
+    "read",
+    "export"
+  ]
+}

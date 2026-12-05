@@ -21,7 +21,7 @@
         ],
         "harness": "codex",
         "install": {
-          "message": "Codex at /work/run/unavailable-codex cannot be used: the file cannot be read.",
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
           "state": "failed"
         },
         "managed": false,
@@ -42,7 +42,7 @@
         ],
         "harness": "antigravity",
         "install": {
-          "path": "/work/agy",
+          "path": "/work/antigravity",
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
@@ -66,9 +66,10 @@
         ],
         "harness": "claudeCode",
         "install": {
-          "state": "notInstalled"
+          "message": "Claude Code at /work/run/absent-Claude-Code cannot be used: the file cannot be read.",
+          "state": "failed"
         },
-        "managed": true,
+        "managed": false,
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -81,12 +82,12 @@
     "pending": [],
     "projects": [
       {
-        "id": "a58685a35a9f31af",
+        "id": "project-1",
         "name": "project",
         "path": "/work/run/project"
       }
     ],
-    "seq": 62,
+    "seq": 55,
     "threads": [
       {
         "assignedBy": null,
@@ -99,16 +100,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       }
     ]
   },
@@ -134,7 +135,7 @@
         ],
         "harness": "codex",
         "install": {
-          "message": "Codex at /work/run/unavailable-codex cannot be used: the file cannot be read.",
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
           "state": "failed"
         },
         "managed": false,
@@ -155,7 +156,7 @@
         ],
         "harness": "antigravity",
         "install": {
-          "path": "/work/agy",
+          "path": "/work/antigravity",
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
@@ -179,9 +180,10 @@
         ],
         "harness": "claudeCode",
         "install": {
-          "state": "notInstalled"
+          "message": "Claude Code at /work/run/absent-Claude-Code cannot be used: the file cannot be read.",
+          "state": "failed"
         },
-        "managed": true,
+        "managed": false,
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -194,12 +196,12 @@
     "pending": [],
     "projects": [
       {
-        "id": "a58685a35a9f31af",
+        "id": "project-1",
         "name": "project",
         "path": "/work/run/project"
       }
     ],
-    "seq": 8,
+    "seq": 0,
     "threads": []
   },
   "configuredOptions": [
@@ -298,16 +300,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": false,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -323,21 +325,21 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": false,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
       "turn": "turn-1",
       "type": "turnStarted"
     },
@@ -347,14 +349,14 @@
           "attachments": [],
           "from": null,
           "kind": "userMessage",
-          "text": "Evaluate the example",
+          "text": "STUB[approve] Evaluate the example",
           "threads": [],
-          "workflow": "/work/run/library/evaluation-report/WORKFLOW.md"
+          "workflow": "/work/run/project/.chirality/workflows/evaluation-report/WORKFLOW.md"
         },
         "done": true,
-        "id": "user-2"
+        "id": "user-1"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
       "turn": "turn-1",
       "type": "item"
     },
@@ -368,33 +370,17 @@
           "output": ""
         },
         "done": false,
-        "id": "acp-tool-da10cfb4-2338-43a1-bb50-a64e9d458932"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000002"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-1",
-      "type": "item"
-    },
-    {
-      "item": {
-        "body": {
-          "command": "printf chirality-loopback",
-          "cwd": "",
-          "exitCode": null,
-          "kind": "command",
-          "output": ""
-        },
-        "done": false,
-        "id": "acp-tool-da10cfb4-2338-43a1-bb50-a64e9d458932"
-      },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
       "turn": "turn-1",
       "type": "item"
     },
     {
       "request": {
-        "id": "harness-request-3",
+        "id": "harness-request-1",
         "request": {
-          "detail": "{\"CommandLine\":\"printf chirality-loopback\",\"IsDaemon\":false,\"WaitMsBeforeAsync\":500,\"toolSummary\":\"Print a local test marker\"}",
+          "detail": "{\"CommandLine\":\"printf chirality-loopback\",\"IsDaemon\":false,\"WaitMsBeforeAsync\":500,\"toolSummary\":\"Run the scenario's command\"}",
           "kind": "choice",
           "options": [
             {
@@ -408,7 +394,7 @@
           ],
           "title": "printf chirality-loopback"
         },
-        "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337"
+        "thread": "antigravity:00000000-0000-0000-0000-000000000001"
       },
       "type": "pending"
     },
@@ -424,21 +410,21 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "needsApproval"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": false,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
-      "request": "harness-request-3",
+      "request": "harness-request-1",
       "type": "resolved"
     },
     {
@@ -453,16 +439,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": false,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -476,9 +462,9 @@
           "output": ""
         },
         "done": false,
-        "id": "acp-tool-da10cfb4-2338-43a1-bb50-a64e9d458932"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000002"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
       "turn": "turn-1",
       "type": "item"
     },
@@ -489,12 +475,12 @@
           "cwd": "",
           "exitCode": 0,
           "kind": "command",
-          "output": "Created At: 2026-12-03T18:34:04-06:00\nCompleted At: 2026-12-03T18:34:04-06:00\nCommand exited with code 0.\n\nCommand output:\nchirality-loopback"
+          "output": "Created At: 1970-01-01T00:00:00Z\nCompleted At: 1970-01-01T00:00:00Z\nCommand exited with code 0.\n\nCommand output:\nchirality-loopback"
         },
         "done": true,
-        "id": "acp-tool-da10cfb4-2338-43a1-bb50-a64e9d458932"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000002"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
       "turn": "turn-1",
       "type": "item"
     },
@@ -502,7 +488,7 @@
       "item": "acp-text-1",
       "kind": "agentMessage",
       "text": "Approved command completed.",
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
       "turn": "turn-1",
       "type": "itemDelta"
     },
@@ -515,7 +501,7 @@
         "done": true,
         "id": "acp-text-1"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
       "turn": "turn-1",
       "type": "item"
     },
@@ -531,16 +517,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -548,7 +534,7 @@
       "state": {
         "state": "completed"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
       "turn": "turn-1",
       "type": "turnEnded"
     },
@@ -564,16 +550,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -589,22 +575,22 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-4",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-2",
       "type": "turnStarted"
     },
     {
@@ -613,21 +599,21 @@
           "attachments": [],
           "from": null,
           "kind": "userMessage",
-          "text": "Ask about the result",
+          "text": "STUB[color] Ask about the result",
           "threads": [],
           "workflow": null
         },
         "done": true,
-        "id": "user-5"
+        "id": "user-2"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-4",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-2",
       "type": "item"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+          "arguments": "{\"questions\":[{\"is_multi_select\":false,\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
           "images": [],
           "kind": "toolCall",
           "result": null,
@@ -636,16 +622,16 @@
           "tool": "Run ask_question"
         },
         "done": false,
-        "id": "acp-tool-453e99c3-1633-4236-a8dd-0a566425fac3"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-4",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-2",
       "type": "item"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+          "arguments": "{\"questions\":[{\"is_multi_select\":false,\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
           "images": [],
           "kind": "toolCall",
           "result": null,
@@ -654,15 +640,15 @@
           "tool": "Run ask_question"
         },
         "done": false,
-        "id": "acp-tool-453e99c3-1633-4236-a8dd-0a566425fac3"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-4",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-2",
       "type": "item"
     },
     {
       "request": {
-        "id": "harness-request-6",
+        "id": "harness-request-2",
         "request": {
           "fields": [
             {
@@ -695,7 +681,7 @@
           "kind": "form",
           "title": "The agent has a question."
         },
-        "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337"
+        "thread": "antigravity:00000000-0000-0000-0000-000000000001"
       },
       "type": "pending"
     },
@@ -711,21 +697,21 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "needsAnswer"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
-      "request": "harness-request-6",
+      "request": "harness-request-2",
       "type": "resolved"
     },
     {
@@ -740,23 +726,23 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+          "arguments": "{\"questions\":[{\"is_multi_select\":false,\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
           "images": [],
           "kind": "toolCall",
           "result": null,
@@ -765,16 +751,16 @@
           "tool": "Run ask_question"
         },
         "done": false,
-        "id": "acp-tool-453e99c3-1633-4236-a8dd-0a566425fac3"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-4",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-2",
       "type": "item"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+          "arguments": "{\"questions\":[{\"is_multi_select\":false,\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
           "images": [],
           "kind": "toolCall",
           "result": null,
@@ -783,18 +769,18 @@
           "tool": "Run ask_question"
         },
         "done": true,
-        "id": "acp-tool-453e99c3-1633-4236-a8dd-0a566425fac3"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-4",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-2",
       "type": "item"
     },
     {
       "item": "acp-text-1",
       "kind": "agentMessage",
       "text": "The person chose Green.",
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-4",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-2",
       "type": "itemDelta"
     },
     {
@@ -806,8 +792,8 @@
         "done": true,
         "id": "acp-text-1"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-4",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-2",
       "type": "item"
     },
     {
@@ -822,16 +808,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -839,8 +825,8 @@
       "state": {
         "state": "completed"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-4",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-2",
       "type": "turnEnded"
     },
     {
@@ -855,16 +841,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -880,22 +866,22 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-7",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-3",
       "type": "turnStarted"
     },
     {
@@ -904,21 +890,21 @@
           "attachments": [],
           "from": null,
           "kind": "userMessage",
-          "text": "Ask for two choices",
+          "text": "STUB[colors] Ask for two choices",
           "threads": [],
           "workflow": null
         },
         "done": true,
-        "id": "user-8"
+        "id": "user-3"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-7",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-3",
       "type": "item"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"is_multi_select\":false,\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
           "images": [],
           "kind": "toolCall",
           "result": null,
@@ -927,16 +913,16 @@
           "tool": "Run ask_question"
         },
         "done": false,
-        "id": "acp-tool-89c81540-0d0d-4549-9f4e-bf5af7cfae28"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000004"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-7",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-3",
       "type": "item"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"is_multi_select\":false,\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
           "images": [],
           "kind": "toolCall",
           "result": null,
@@ -945,15 +931,15 @@
           "tool": "Run ask_question"
         },
         "done": false,
-        "id": "acp-tool-89c81540-0d0d-4549-9f4e-bf5af7cfae28"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000004"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-7",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-3",
       "type": "item"
     },
     {
       "request": {
-        "id": "harness-request-9",
+        "id": "harness-request-3",
         "request": {
           "fields": [
             {
@@ -1014,7 +1000,7 @@
           "kind": "form",
           "title": "The agent has 2 questions."
         },
-        "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337"
+        "thread": "antigravity:00000000-0000-0000-0000-000000000001"
       },
       "type": "pending"
     },
@@ -1030,21 +1016,21 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "needsAnswer"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
-      "request": "harness-request-9",
+      "request": "harness-request-3",
       "type": "resolved"
     },
     {
@@ -1059,23 +1045,23 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"is_multi_select\":false,\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
           "images": [],
           "kind": "toolCall",
           "result": null,
@@ -1084,16 +1070,16 @@
           "tool": "Run ask_question"
         },
         "done": false,
-        "id": "acp-tool-89c81540-0d0d-4549-9f4e-bf5af7cfae28"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000004"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-7",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-3",
       "type": "item"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+          "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"is_multi_select\":false,\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
           "images": [],
           "kind": "toolCall",
           "result": null,
@@ -1102,18 +1088,18 @@
           "tool": "Run ask_question"
         },
         "done": true,
-        "id": "acp-tool-89c81540-0d0d-4549-9f4e-bf5af7cfae28"
+        "id": "acp-tool-00000000-0000-0000-0000-000000000004"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-7",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-3",
       "type": "item"
     },
     {
       "item": "acp-text-1",
       "kind": "agentMessage",
       "text": "Both answers reached the model.",
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-7",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-3",
       "type": "itemDelta"
     },
     {
@@ -1125,8 +1111,8 @@
         "done": true,
         "id": "acp-text-1"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-7",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-3",
       "type": "item"
     },
     {
@@ -1141,16 +1127,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1158,8 +1144,8 @@
       "state": {
         "state": "completed"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-7",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-3",
       "type": "turnEnded"
     },
     {
@@ -1174,16 +1160,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1199,22 +1185,22 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-10",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-4",
       "type": "turnStarted"
     },
     {
@@ -1223,15 +1209,36 @@
           "attachments": [],
           "from": null,
           "kind": "userMessage",
-          "text": "Pause for Stop",
+          "text": "STUB[hold] Pause for Stop",
           "threads": [],
           "workflow": null
         },
         "done": true,
-        "id": "user-11"
+        "id": "user-4"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-10",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-4",
+      "type": "item"
+    },
+    {
+      "item": "acp-text-1",
+      "kind": "agentMessage",
+      "text": "Pausing for Stop.",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-4",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Pausing for Stop."
+        },
+        "done": true,
+        "id": "acp-text-1"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-4",
       "type": "item"
     },
     {
@@ -1246,16 +1253,16 @@
             "thought_level": "low"
           }
         },
-        "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-        "project": "a58685a35a9f31af",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "Evaluate the example",
+        "title": "STUB[approve] Evaluate the example",
         "unread": true,
-        "updatedAt": 1796344444
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1263,13 +1270,13 @@
       "state": {
         "state": "interrupted"
       },
-      "thread": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-      "turn": "turn-10",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-4",
       "type": "turnEnded"
     }
   ],
   "instructions": {
-    "/work/run/library/evaluation-report/WORKFLOW.md": "---\nname: evaluation-report\ndescription: Evaluate the example.\n---\nFollow the evaluation-report workflow.\n"
+    "/work/run/project/.chirality/workflows/evaluation-report/WORKFLOW.md": "---\nname: evaluation-report\ndescription: Evaluate the example.\n---\nFollow the evaluation-report workflow.\n"
   },
   "options": [
     {
@@ -1348,9 +1355,9 @@
   ],
   "reads": [
     {
-      "afterEvents": 54,
+      "afterEvents": 15,
       "view": {
-        "seq": 62,
+        "seq": 15,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
@@ -1362,16 +1369,16 @@
               "thought_level": "low"
             }
           },
-          "id": "antigravity:6896dd43-1e78-4681-a8d7-fb7623a32337",
-          "project": "a58685a35a9f31af",
+          "id": "antigravity:00000000-0000-0000-0000-000000000001",
+          "project": "project-1",
           "settings": null,
           "status": {
             "state": "idle"
           },
           "subagent": null,
-          "title": "Evaluate the example",
+          "title": "STUB[approve] Evaluate the example",
           "unread": true,
-          "updatedAt": 1796344444
+          "updatedAt": 1795000000
         },
         "turns": [
           {
@@ -1382,12 +1389,12 @@
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "Evaluate the example",
+                  "text": "STUB[approve] Evaluate the example",
                   "threads": [],
-                  "workflow": "/work/run/library/evaluation-report/WORKFLOW.md"
+                  "workflow": "/work/run/project/.chirality/workflows/evaluation-report/WORKFLOW.md"
                 },
                 "done": true,
-                "id": "user-2"
+                "id": "user-1"
               },
               {
                 "body": {
@@ -1395,15 +1402,427 @@
                   "cwd": "",
                   "exitCode": 0,
                   "kind": "command",
-                  "output": "Created At: 2026-12-03T18:34:04-06:00\nCompleted At: 2026-12-03T18:34:04-06:00\nCommand exited with code 0.\n\nCommand output:\nchirality-loopback"
+                  "output": "Created At: 1970-01-01T00:00:00Z\nCompleted At: 1970-01-01T00:00:00Z\nCommand exited with code 0.\n\nCommand output:\nchirality-loopback"
                 },
                 "done": true,
-                "id": "acp-tool-da10cfb4-2338-43a1-bb50-a64e9d458932"
+                "id": "acp-tool-00000000-0000-0000-0000-000000000002"
               },
               {
                 "body": {
                   "kind": "agentMessage",
                   "text": "Approved command completed."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 31,
+      "view": {
+        "seq": 31,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "antigravity",
+          "harnessSettings": {
+            "values": {
+              "mode": "default",
+              "model": "gemini-4-neon",
+              "thought_level": "low"
+            }
+          },
+          "id": "antigravity:00000000-0000-0000-0000-000000000001",
+          "project": "project-1",
+          "settings": null,
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[approve] Evaluate the example",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[approve] Evaluate the example",
+                  "threads": [],
+                  "workflow": "/work/run/project/.chirality/workflows/evaluation-report/WORKFLOW.md"
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "command": "printf chirality-loopback",
+                  "cwd": "",
+                  "exitCode": 0,
+                  "kind": "command",
+                  "output": "Created At: 1970-01-01T00:00:00Z\nCompleted At: 1970-01-01T00:00:00Z\nCommand exited with code 0.\n\nCommand output:\nchirality-loopback"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000002"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Approved command completed."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-2",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[color] Ask about the result",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"is_multi_select\":false,\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": null,
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Run ask_question"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000003"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The person chose Green."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 47,
+      "view": {
+        "seq": 47,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "antigravity",
+          "harnessSettings": {
+            "values": {
+              "mode": "default",
+              "model": "gemini-4-neon",
+              "thought_level": "low"
+            }
+          },
+          "id": "antigravity:00000000-0000-0000-0000-000000000001",
+          "project": "project-1",
+          "settings": null,
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[approve] Evaluate the example",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[approve] Evaluate the example",
+                  "threads": [],
+                  "workflow": "/work/run/project/.chirality/workflows/evaluation-report/WORKFLOW.md"
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "command": "printf chirality-loopback",
+                  "cwd": "",
+                  "exitCode": 0,
+                  "kind": "command",
+                  "output": "Created At: 1970-01-01T00:00:00Z\nCompleted At: 1970-01-01T00:00:00Z\nCommand exited with code 0.\n\nCommand output:\nchirality-loopback"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000002"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Approved command completed."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-2",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[color] Ask about the result",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"is_multi_select\":false,\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": null,
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Run ask_question"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000003"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The person chose Green."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-3",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[colors] Ask for two choices",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-3"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"is_multi_select\":false,\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": null,
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Run ask_question"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000004"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Both answers reached the model."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 55,
+      "view": {
+        "seq": 55,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "antigravity",
+          "harnessSettings": {
+            "values": {
+              "mode": "default",
+              "model": "gemini-4-neon",
+              "thought_level": "low"
+            }
+          },
+          "id": "antigravity:00000000-0000-0000-0000-000000000001",
+          "project": "project-1",
+          "settings": null,
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[approve] Evaluate the example",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[approve] Evaluate the example",
+                  "threads": [],
+                  "workflow": "/work/run/project/.chirality/workflows/evaluation-report/WORKFLOW.md"
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "command": "printf chirality-loopback",
+                  "cwd": "",
+                  "exitCode": 0,
+                  "kind": "command",
+                  "output": "Created At: 1970-01-01T00:00:00Z\nCompleted At: 1970-01-01T00:00:00Z\nCommand exited with code 0.\n\nCommand output:\nchirality-loopback"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000002"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Approved command completed."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-2",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[color] Ask about the result",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"is_multi_select\":false,\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": null,
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Run ask_question"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000003"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The person chose Green."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-3",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[colors] Ask for two choices",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-3"
+              },
+              {
+                "body": {
+                  "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"is_multi_select\":false,\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": null,
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Run ask_question"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000004"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Both answers reached the model."
                 },
                 "done": true,
                 "id": "acp-text-1"
@@ -1421,94 +1840,20 @@
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "Ask about the result",
+                  "text": "STUB[hold] Pause for Stop",
                   "threads": [],
                   "workflow": null
                 },
                 "done": true,
-                "id": "user-5"
-              },
-              {
-                "body": {
-                  "arguments": "{\"questions\":[{\"options\":[\"Blue\",\"Green\"],\"question\":\"Which color?\"}]}",
-                  "images": [],
-                  "kind": "toolCall",
-                  "result": null,
-                  "server": null,
-                  "status": "completed",
-                  "tool": "Run ask_question"
-                },
-                "done": true,
-                "id": "acp-tool-453e99c3-1633-4236-a8dd-0a566425fac3"
+                "id": "user-4"
               },
               {
                 "body": {
                   "kind": "agentMessage",
-                  "text": "The person chose Green."
+                  "text": "Pausing for Stop."
                 },
                 "done": true,
                 "id": "acp-text-1"
-              }
-            ],
-            "state": {
-              "state": "completed"
-            }
-          },
-          {
-            "id": "turn-7",
-            "items": [
-              {
-                "body": {
-                  "attachments": [],
-                  "from": null,
-                  "kind": "userMessage",
-                  "text": "Ask for two choices",
-                  "threads": [],
-                  "workflow": null
-                },
-                "done": true,
-                "id": "user-8"
-              },
-              {
-                "body": {
-                  "arguments": "{\"questions\":[{\"is_multi_select\":true,\"options\":[\"Blue\",\"Green\"],\"question\":\"Choose colors\"},{\"options\":[\"Alpha\",\"Bravo\"],\"question\":\"Choose a letter\"}]}",
-                  "images": [],
-                  "kind": "toolCall",
-                  "result": null,
-                  "server": null,
-                  "status": "completed",
-                  "tool": "Run ask_question"
-                },
-                "done": true,
-                "id": "acp-tool-89c81540-0d0d-4549-9f4e-bf5af7cfae28"
-              },
-              {
-                "body": {
-                  "kind": "agentMessage",
-                  "text": "Both answers reached the model."
-                },
-                "done": true,
-                "id": "acp-text-1"
-              }
-            ],
-            "state": {
-              "state": "completed"
-            }
-          },
-          {
-            "id": "turn-10",
-            "items": [
-              {
-                "body": {
-                  "attachments": [],
-                  "from": null,
-                  "kind": "userMessage",
-                  "text": "Pause for Stop",
-                  "threads": [],
-                  "workflow": null
-                },
-                "done": true,
-                "id": "user-11"
               }
             ],
             "state": {
@@ -1521,10 +1866,10 @@
   ],
   "workflows": [
     {
-      "id": "/work/run/library/evaluation-report/WORKFLOW.md",
+      "id": "/work/run/project/.chirality/workflows/evaluation-report/WORKFLOW.md",
       "name": "evaluation-report",
-      "path": "/work/run/library/evaluation-report/WORKFLOW.md",
-      "source": "/work/run/library",
+      "path": "/work/run/project/.chirality/workflows/evaluation-report/WORKFLOW.md",
+      "source": "project",
       "summary": "Evaluate the example."
     }
   ]

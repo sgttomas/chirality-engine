@@ -68,16 +68,9 @@ async fn run_isolated(case: &str) {
         std::fs::copy(library.join("evaluation-report/WORKFLOW.md"), source.join("WORKFLOW.md")).unwrap();
         env.push(("CHIRALITY_TEST_LIBRARY", folder("source-library")));
     }
-    if std::env::var_os("CHIRALITY_EXPORT").is_some() {
-        env.push(("CHIRALITY_EXPORT", "1".into()));
-    }
     assert!(run_isolated_test(&bin, &run.root, case, &env, Duration::from_secs(120)).await);
     if run.root.join(crate::harness::recorded_tests::RECORDING).is_file() {
         super::frames::keep(&run.root, "antigravity", &bin);
-    }
-    let exported = run.root.join("engine.json");
-    if exported.is_file() {
-        std::fs::copy(&exported, Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ui/src/testing/engine-data/antigravity.json")).unwrap();
     }
     std::fs::remove_dir_all(run.root).unwrap();
 }
@@ -329,26 +322,12 @@ async fn isolated_workflow() {
         ),
         "{ended:?}"
     );
-    let read = app.read_thread(&id).await.unwrap();
+    assert!(!app.read_thread(&id).await.unwrap().turns.is_empty());
     let after = app.snapshot();
     let events: Vec<_> = std::iter::from_fn(|| tape.try_recv().ok())
         .map(|n| n.event)
         .collect();
     assert_eq!(before.seq + events.len() as u64, after.seq);
-    if std::env::var_os("CHIRALITY_EXPORT").is_some() {
-        // Export only the synthetic fixture workflow, never another library's text.
-        assert!(library().is_none());
-        let data = json!({"before":before,"events":events,"after":after,"reads":[{"afterEvents":events.len(),"view":read}],
-            "workflows":workflows,"instructions":{(doc.workflow.id.0):doc.body},"options":options,"configuredOptions":configured});
-        // The executable's own path and the scratch root are the run's, not the fixture's.
-        let agy = std::env::var("CHIRALITY_TEST_AGY").unwrap();
-        let text = serde_json::to_string_pretty(&data)
-            .unwrap()
-            .replace(&agy, "/work/agy")
-            .replace(&root.display().to_string(), "/work/run");
-        // Kept in the scratch root: the parent, outside the sandbox, copies it to the interface package.
-        std::fs::write(root.join("engine.json"), text + "\n").unwrap();
-    }
     let levels = |menu: &[HarnessOption]| menu.iter().find(|o| o.id == "thought_level").unwrap().choices.clone();
     let original_levels = levels(&options);
     let extra = levels(&configured).into_iter().find(|c| !original_levels.iter().any(|old| old.id == c.id))

@@ -2,8 +2,9 @@
 //! interface package's tests (`packages/ui`): the snapshot before, every event, the snapshot
 //! after, each thread view the scenario read with the number of events
 //! before it, the workflows the engine finds in the scenario's project, and each one's
-//! instructions as the engine reads them. `interface_data` checks the committed files still match;
-//! `CHIRALITY_EXPORT=1` writes them again.
+//! instructions as the engine reads them. Claude Code's and Antigravity's come from
+//! their recorded interface flows (`conformance::interface`). `interface_data` checks
+//! the committed files still match, for every harness; `CHIRALITY_EXPORT=1` writes them again.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,7 +22,7 @@ fn out_dir() -> PathBuf {
 }
 
 /// Times the engine stamped during this run (not recorded ones) become one fixed time.
-fn fix_times(value: &mut Value, since: i64) {
+pub(super) fn fix_times(value: &mut Value, since: i64) {
     match value {
         Value::Object(map) => {
             for (key, v) in map.iter_mut() {
@@ -100,7 +101,7 @@ fn order_removals(events: &mut [Event], reads: &[(usize, ThreadView)]) {
 /// The data's own numbering: the snapshot before is 0, each event one more,
 /// the snapshot after the last, a read the events before it. The engine's own
 /// numbers count the start-up events too and skip what `collapse` merged.
-fn number(value: &mut Value) {
+pub(super) fn number(value: &mut Value) {
     let count = value["events"].as_array().map_or(0, Vec::len);
     value["before"]["seq"] = json!(0);
     value["after"]["seq"] = json!(count);
@@ -182,6 +183,17 @@ async fn interface_data() {
     for name in SCENARIOS {
         let data = serde_json::to_string_pretty(&capture(name).await).unwrap() + "\n";
         let path = out_dir().join(format!("{name}.json"));
+        if write {
+            std::fs::write(&path, data).unwrap();
+        } else {
+            let committed = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(committed == data, "{} is out of date: CHIRALITY_EXPORT=1 cargo test -p chirality-engine interface_data", path.display());
+        }
+    }
+    #[cfg(unix)]
+    for harness in [crate::api::Harness::ClaudeCode, crate::api::Harness::Antigravity] {
+        use super::conformance::interface;
+        let (data, path) = (interface::data(harness).await, interface::data_path(harness));
         if write {
             std::fs::write(&path, data).unwrap();
         } else {

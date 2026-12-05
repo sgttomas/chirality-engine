@@ -44,6 +44,13 @@ pub(super) async fn open(
     endpoint: Option<&Endpoint>,
     policy: ClaudeToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
+    let (id, history) = prepare(project, resume).await?;
+    let frames = wire::launch(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), policy)?;
+    over(frames, id, history, resume.is_none(), endpoint, policy).await
+}
+
+/// The session's id, a new one unless it `resume`s, and the history Claude Code keeps of it.
+pub(super) async fn prepare(project: &Project, resume: Option<&str>) -> Result<(String, Vec<Turn>)> {
     let id = match resume {
         Some(id) => Uuid::parse_str(id)
             .map_err(|_| invalid("Invalid Claude Code session ID."))?
@@ -60,8 +67,7 @@ pub(super) async fn open(
     } else {
         Vec::new()
     };
-    let frames = wire::launch(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), policy)?;
-    over(frames, id, history, resume.is_none(), endpoint, policy).await
+    Ok((id, history))
 }
 
 /// The session `id` over Claude Code's frames, with the `history` it had

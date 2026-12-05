@@ -1,0 +1,42 @@
+{
+  "model": {
+    "approve": { "needs": ["# Define work"], "run": "printf conformance-ok", "heard": ["conformance-ok"], "say": "The approved command finished." },
+    "color": {
+      "ask": [{ "question": "Pick a color?", "header": "Color", "options": ["Red", "Blue"] }],
+      "heard": ["Blue"],
+      "say": "The person chose Blue."
+    },
+    "colors": {
+      "ask": [{ "question": "Choose colors?", "header": "Color", "options": ["Red", "Blue"], "many": true }],
+      "heard": ["Red", "Teal"],
+      "say": "Both the selection and the custom answer arrived."
+    },
+    "hold": { "hold": "Waiting for Stop" }
+  },
+  "steps": [
+    { "workflow": { "name": "define-work", "description": "A workflow for this test.", "body": "# Define work\nUse the selected workflow." } },
+    { "configure": { "set": { "model": "sonnet", "effort": "low" } } },
+    "tape",
+    { "start": { "text": "STUB[approve] APPROVAL", "workflow": "define-work", "configured": true } },
+    "asks_approval",
+    "allow",
+    { "turn_ends": "completed" },
+    { "says": "The approved command finished." },
+    { "send": { "text": "STUB[color] QUESTION" } },
+    { "asks": { "question": "Pick a color?", "options": ["Red", "Blue"] } },
+    { "answer": [{ "question": "Pick a color?", "choose": ["Blue"] }] },
+    { "turn_ends": "completed" },
+    { "says": "The person chose Blue." },
+    { "send": { "text": "STUB[colors] MULTIPLE QUESTION" } },
+    { "asks": { "question": "Choose colors?", "options": ["Red", "Blue"] } },
+    { "answer": [{ "question": "Choose colors?", "choose": ["Red"], "text": "Teal" }] },
+    { "turn_ends": "completed" },
+    { "says": "Both the selection and the custom answer arrived." },
+    { "send": { "text": "STUB[hold] HOLD" } },
+    { "streams": "Waiting for Stop" },
+    "stop",
+    { "turn_ends": "interrupted" },
+    "read",
+    "export"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "model": {
+    "greet": { "say": "Hello from the stub." },
+    "hold": { "hold": "Holding for Stop." },
+    "after": { "say": "Back after Stop." }
+  },
+  "steps": [
+    { "start": { "text": "STUB[greet] Say hello." } },
+    { "turn_ends": "completed" },
+    { "send": { "text": "STUB[hold] Take your time." } },
+    { "streams": "Holding for Stop." },
+    "stop",
+    { "turn_ends": "interrupted" },
+    { "send": { "text": "STUB[after] Carry on." } },
+    { "turn_ends": "completed" },
+    { "says": "Back after Stop." }
+  ]
+}

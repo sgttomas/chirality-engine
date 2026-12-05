@@ -1,0 +1,16 @@
+{
+  "model": {
+    "ask": {
+      "ask": [{ "question": "Which colour?", "header": "Colour", "options": ["Red", "Blue"] }],
+      "heard": ["Blue"],
+      "say": "The person chose Blue."
+    }
+  },
+  "steps": [
+    { "start": { "text": "STUB[ask] Ask me." } },
+    { "asks": { "question": "Which colour?", "options": ["Red", "Blue"] } },
+    { "answer": [{ "question": "Which colour?", "choose": ["Blue"] }] },
+    { "turn_ends": "completed" },
+    { "says": "The person chose Blue." }
+  ]
+}

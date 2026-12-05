@@ -105,6 +105,27 @@ effective model and effort, the command’s effect in the project after
 approval, a native question, Stop, and continuation after the engine restarts.
 A separate empty-profile run checks the signed-out error.
 
+## The conformance suite
+
+The scenarios in `crates/engine/fixtures/conformance/scenarios`, one per file,
+run unchanged on every harness through the public API. Each pull request
+replays them over the frames recorded from each harness's Tested Version
+(`conformance_replays`); a new scenario file is run by the same test and
+needs its recordings. To run every scenario live and keep its frames:
+
+```sh
+CHIRALITY_TEST_CODEX=/absolute/path/to/codex \
+CHIRALITY_TEST_CLAUDE=/absolute/path/to/claude \
+CHIRALITY_TEST_AGY=/absolute/path/to/agy \
+CHIRALITY_CONFORMANCE_RECORD=1 \
+cargo test --locked -p chirality-engine live_conformance -- --nocapture
+```
+
+Each run uses a scratch profile and a loopback stub model, and checks that
+the engine opened none of the credential files planted in that profile and
+wrote none of their values. `CHIRALITY_EXPORT=1 cargo test -p chirality-engine
+interface_data` then writes the interface's replay data from the recordings.
+
 ## Verify a live installation
 
 Repeat steps 1–5 with **Antigravity**, then **Claude Code**. For the Claude

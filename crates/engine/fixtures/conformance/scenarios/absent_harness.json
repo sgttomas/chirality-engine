@@ -1,0 +1,11 @@
+{
+  "model": {
+    "greet": { "say": "Hello from the stub." }
+  },
+  "steps": [
+    { "elsewhere_fails": { "text": "STUB[greet] Say hello." } },
+    { "start": { "text": "STUB[greet] Say hello." } },
+    { "turn_ends": "completed" },
+    { "says": "Hello from the stub." }
+  ]
+}
