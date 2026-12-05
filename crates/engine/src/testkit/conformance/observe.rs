@@ -42,14 +42,21 @@ pub fn plant(root: &Path) -> Planted {
     Planted { files: files.iter().map(|(p, _)| p.to_string()).collect(), values: vec![codex, claude, claude_refresh, gemini, gemini_refresh] }
 }
 
-/// The observing library, built once for this test process from its source.
+/// The observing library, built from its source once: kept in scratch by the source's digest.
 pub fn library() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(|| {
+        use sha2::Digest;
         let source = super::scenario::folder().join("opens.c");
-        let dir = crate::testkit::harness::scratch().join(format!("conformance-observer-{}", std::process::id()));
+        let digest = crate::testkit::harness::scratch().join(format!("conformance-observer-{:x}", sha2::Sha256::digest(std::fs::read(&source).unwrap())));
+        let name = if cfg!(target_os = "macos") { "opens.dylib" } else { "opens.so" };
+        if digest.join(name).is_file() {
+            return digest.join(name);
+        }
+        // Built aside and moved into place whole, so a test process running at once never loads half a library.
+        let dir = PathBuf::from(format!("{}-{}", digest.display(), std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let built = dir.join(if cfg!(target_os = "macos") { "opens.dylib" } else { "opens.so" });
+        let built = dir.join(name);
         let mut cc = std::process::Command::new("cc");
         if cfg!(target_os = "macos") {
             cc.args(["-dynamiclib", "-O1"]);
@@ -62,7 +69,10 @@ pub fn library() -> &'static Path {
         }
         let output = cc.output().expect("a C compiler (cc) builds the file-access observer");
         assert!(output.status.success(), "the observer did not build: {}", String::from_utf8_lossy(&output.stderr));
-        built
+        if std::fs::rename(&dir, &digest).is_err() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        digest.join(name)
     })
 }
 

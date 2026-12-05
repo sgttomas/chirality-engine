@@ -135,8 +135,8 @@ pub async fn run(harness: Harness, name: &str, path: &Path, mode: Mode<'_>) -> O
             let _ = std::fs::copy(file.path(), profile.parent().unwrap_or(Path::new(".")).join(file.file_name()));
         }
     }
-    let recording = recording.map(|text| unplaced(text, binary.as_deref()));
     let _ = std::fs::remove_dir_all(&root);
+    let recording = recording.map(|text| unplaced(text, binary.as_deref()));
     Outcome { passed, log, observed, recording, export }
 }
 
