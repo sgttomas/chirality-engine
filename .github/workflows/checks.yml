@@ -51,7 +51,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then BASE="$PUSH_BEFORE"; fi
           node .github/scripts/gate-route.mjs --base "$BASE" --head HEAD --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Warrant: IF-05; structure: Recorded departures; DEL-01-02 AC-002 — no conflict marker, secret or forbidden file, and the core names MOD-03 only in lib.rs.
+      # Warrant: IF-05; structure: Recorded departures; DEL-01-02 AC-002 AC-011 — no conflict marker, secret or forbidden file, the core names MOD-03 only in lib.rs, and source comments pass the comment check.
       - name: Safety scan
         run: node .github/scripts/safety-scan.mjs
 
@@ -300,7 +300,7 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
 
-      # Warrant: DEL-01-03 AC-001 AC-002 AC-003 AC-004 AC-005 — each of the six gate attacks is caught by its named step with its rule, and each step passes the unattacked change, offline, with the same verdicts at one commit.
+      # Warrant: DEL-01-03 AC-001 AC-002 AC-003 AC-004 AC-005 — each gate attack is caught by its named step with its rule, and each step passes the unattacked change, offline, with the same verdicts at one commit.
       - name: Gate attacks
         if: steps.gate-attacks.outputs.run == 'true'
         shell: bash

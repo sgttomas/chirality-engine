@@ -98,7 +98,7 @@ pub struct Anchor {
     identity: Identity,
     sha256: [u8; 32],
     /// The first bytes, so a script is told from a binary.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the Linux launch reads it"))]
     script: bool,
     /// The path resolved once at `open`, through a handle that refuses writers.
     #[cfg(windows)]
@@ -421,7 +421,7 @@ mod platform {
 mod platform;
 
 /// The path ends in `.exe`, in any case.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only the Windows launch calls it"))]
 fn names_an_exe(path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
     bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe")

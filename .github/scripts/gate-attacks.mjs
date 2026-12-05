@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Gate-attack regression suite (DEL-01-03): applies each attack its
+// Gate-attack regression suite: applies each attack its
 // Ontology lists to a scratch copy of the head commit and runs the real gate
 // step from that copy, on an unattacked change (which must pass) and on the
 // attacked one (which must be caught, with its rule in the reason).

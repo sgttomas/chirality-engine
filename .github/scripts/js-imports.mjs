@@ -52,7 +52,8 @@ function blank(text) {
 
 // Returns `code` (comments and regular expressions blanked, each string
 // literal replaced by `"#<n>"`) and `strings` (each literal's text and line).
-export function lexJs(source) {
+// `onComment(start, end)`, when given, receives each comment's span.
+export function lexJs(source, onComment) {
   let out = '';
   const strings = [];
   let line = 1;
@@ -70,13 +71,16 @@ export function lexJs(source) {
       continue;
     }
     if (c === '/' && source[i + 1] === '/') {
+      const start = i;
       while (i < source.length && source[i] !== '\n') i += 1;
+      onComment?.(start, i);
       continue;
     }
     if (c === '/' && source[i + 1] === '*') {
       const end = source.indexOf('*/', i + 2);
       const stop = end === -1 ? source.length : end + 2;
       const body = source.slice(i, stop);
+      onComment?.(i, stop);
       out += blank(body);
       line += (body.match(/\n/g) || []).length;
       i = stop;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Diff-scoped mutation testing (DEL-01-02 REQ-005): mutants of the changed
+// Diff-scoped mutation testing: mutants of the changed
 // Rust product lines of a commit pair, each run against the fast tests of its
 // crate and every crate that depends on it; a mutant every test survives
 // fails the check, named. Uses cargo-mutants in a scratch copy of the tree, so

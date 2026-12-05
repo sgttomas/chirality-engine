@@ -1,5 +1,5 @@
-// Tests of the gate-attack suite's trigger, environment, edits and verdicts
-// (DEL-01-03). The cases themselves run in `gate-attacks.mjs`.
+// Tests of the gate-attack suite's trigger, environment, edits and verdicts.
+// The cases themselves run in `gate-attacks.mjs`.
 //
 //   node --test .github/scripts/gate-attacks.test.mjs
 
@@ -13,7 +13,9 @@ import { CASES, applyEdits, editedFiles } from './gate-attack-cases.mjs';
 import { decide, fileTrigger, filesTrigger } from './gate-attack-trigger.mjs';
 import { activeLines, stepFields, wired } from './gate-attack-wiring.mjs';
 import { makeCopy, renderText, runSuite, selectCases, suiteEnv, verdicts } from './gate-attacks.mjs';
-import { REPO, cleanup, cloneRepo, commit, makeBaseRepo, read, write } from './gate-test-repo.mjs';
+import { REPO, cleanup, cloneRepo, commit, makeBaseRepo, read, replaceOnce, write } from './gate-test-repo.mjs';
+import { checkComments } from './comment-check.mjs';
+import { triggerA } from './router-triggers.mjs';
 
 after(cleanup);
 
@@ -76,7 +78,7 @@ describe('workflow setup (REQ-004)', () => {
 
 describe('workflow wiring (AC-002)', () => {
   it('finds every attacked step wired in harness at the head', () => {
-    assert.deepEqual([...new Set(CONTROLS.map((k) => k.step))].sort(), ['Boundary check', 'Clippy', 'Diff-scoped mutation', 'Router report', 'Rust changed-line coverage', 'Thin path', 'UI tests']);
+    assert.deepEqual([...new Set(CONTROLS.map((k) => k.step))].sort(), ['Boundary check', 'Clippy', 'Diff-scoped mutation', 'Router report', 'Rust changed-line coverage', 'Safety scan', 'Thin path', 'UI tests']);
     for (const k of CONTROLS) {
       const w = wired(WORKFLOW, k.step, k.wiring);
       assert.equal(w.ok, true, `${k.step}: ${w.reason}`);
@@ -248,7 +250,7 @@ describe('suite environment (REQ-003)', () => {
 
 describe('cases (REQ-001, REQ-002)', () => {
   it('has one case per attack of the Ontology, each with an unattacked and an attacked run', () => {
-    assert.deepEqual(CASES.map((c) => c.id), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(CASES.map((c) => c.id), [1, 2, 3, 4, 5, 6, 7, 8]);
     for (const c of CASES) {
       assert.ok(c.controls.length > 0);
       for (const k of c.controls) {
@@ -278,7 +280,7 @@ describe('cases (REQ-001, REQ-002)', () => {
   });
 
   it('dates every edited file anew in a copy', () => {
-    assert.deepEqual(editedFiles(), ['crates/tauri/Cargo.toml', 'crates/tauri/src/lib.rs', 'crates/tauri/src/tests.rs', 'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/theme.ts']);
+    assert.deepEqual(editedFiles(), ['.github/scripts/comment-exclusions.mjs', '.github/scripts/thin-path.mjs', 'crates/tauri/Cargo.toml', 'crates/tauri/src/lib.rs', 'crates/tauri/src/tests.rs', 'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/theme.ts']);
   });
 
   it('takes a caught run only with its rule in the reason', () => {
@@ -295,8 +297,8 @@ describe('cases (REQ-001, REQ-002)', () => {
 
   it('selects cases by number', () => {
     assert.deepEqual(selectCases('2,5').map((c) => c.id), [2, 5]);
-    assert.equal(selectCases(undefined).length, 6);
-    assert.throws(() => selectCases('7'), /1 to 6/);
+    assert.equal(selectCases(undefined).length, 8);
+    assert.throws(() => selectCases('9'), /1 to 8/);
   });
 });
 
@@ -381,5 +383,90 @@ describe('verdicts (AC-004)', () => {
     assert.match(text, /FAIL in 1\.5s/);
     assert.match(text, /attacked output:\n {6}boundary-check: ok \(\/tmp\/x\)/);
     assert.match(text, /0 of 1 cases pass in 12\.3s/);
+  });
+});
+
+// Written in pieces, so this file does not itself hold what it plants.
+const MARK = ['TO', 'DO'].join('');
+const ESLINT_OFF = ['eslint', 'disable'].join('-');
+
+describe('source-comment check', () => {
+  const rules = (file, text) => checkComments(file, text).map((p) => p.rule);
+  const attacks = [
+    ['a deferral marker', 'a.rs', `// ${MARK}: later\nfn a() {}\n`, 'marker'],
+    ['a workaround marker in any case', 'a.ts', '// Workaround for the old store.\n', 'marker'],
+    ['a bare lint attribute', 'a.rs', '#[allow(dead_code)]\nfn a() {}\n', 'suppression'],
+    ['a bare inner lint attribute across lines', 'a.rs', '#![allow(\n    dead_code\n)]\n', 'suppression'],
+    ['a bare conditional lint attribute', 'a.rs', '#[cfg_attr(not(unix), allow(unused_mut))]\nfn a() {}\n', 'suppression'],
+    ['a bare eslint directive', 'a.ts', `// ${ESLINT_OFF}-next-line no-console\nconsole.log(1);\n`, 'suppression'],
+    ['a bare eslint block directive', 'a.ts', `/* ${ESLINT_OFF} */\n`, 'suppression'],
+    ['a bare type suppression', 'a.tsx', `// ${['@ts', 'ignore'].join('-')}\nconst a = 1;\n`, 'suppression'],
+    ['a commented-out statement', 'a.rs', '// let kept = compute(1);\n', 'code'],
+    ['a commented-out call', 'a.mjs', '// store.flush(true);\n', 'code'],
+    ['a commented-out block', 'a.ts', '/*\n  if (ready) {\n    run();\n  }\n*/\n', 'code'],
+    ['a pull request number', 'a.rs', `// Added in ${['PR', '#42'].join(' ')}.\n`, 'reference'],
+    ['a Deliverable id', 'a.ts', `// Owned by ${['DEL', '03', '01'].join('-')}.\n`, 'reference'],
+    ['a scope item id', 'a.js', `// See ${['SOW', '012'].join('-')}.\n`, 'reference'],
+    ['a review round', 'a.rs', '// Fixed in review round 2.\n', 'reference'],
+  ];
+  for (const [what, file, text, rule] of attacks) {
+    it(`fails ${what}`, () => assert.ok(rules(file, text).includes(rule), JSON.stringify(checkComments(file, text))));
+  }
+
+  const clean = [
+    ['a SAFETY annotation', 'a.rs', '// SAFETY: the pointer outlives the call.\nunsafe { f(p) }\n'],
+    ['a brief local why', 'a.rs', '// The OS may return EINTR; retry so a signal never fails the read.\nloop {}\n'],
+    ['a step warrant', 'a.mjs', `// Warrant: ${['DEL', '01', '02'].join('-')} AC-001 — every step names what it holds.\n`],
+    ['a doc comment example', 'a.rs', '/// let kept = compute(1);\npub fn a() {}\n'],
+    ['a reasoned lint attribute', 'a.rs', '#[cfg_attr(not(unix), allow(dead_code, reason = "only Unix calls it"))]\nfn a() {}\n'],
+    ['a reasoned eslint directive', 'a.ts', `// ${ESLINT_OFF}-next-line no-console -- the CLI prints\nconsole.log(1);\n`],
+    ['a reasoned type suppression', 'a.ts', `// ${['@ts', 'expect', 'error'].join('-')} the fixture is wrong on purpose\nconst a: number = "x";\n`],
+    ['markers in strings and regular expressions', 'a.ts', `const s = "// ${MARK}"; const r = /${MARK}/;\n`],
+    ['markers in Rust strings', 'a.rs', `let s = "// ${MARK}"; let r = r#"/* ${MARK} */"#;\n`],
+    ['a file it does not read', 'a.md', `${MARK}\n`],
+  ];
+  for (const [what, file, text] of clean) {
+    it(`passes ${what}`, () => assert.deepEqual(checkComments(file, text), []));
+  }
+
+  it('routes an edit to its exclusion list to targeted examination under (a)', () => {
+    const file = '.github/scripts/comment-exclusions.mjs';
+    const reasons = triggerA({ path: file, status: 'M', added: [{ line: 7, text: "export const COMMENT_CHECK_EXCLUDED = ['x.ts'];" }], removed: [] });
+    assert.ok(reasons.some((r) => r.trigger === 'a' && r.detail === 'comment-check exclusion list edited'), JSON.stringify(reasons));
+  });
+});
+
+describe('cases 7 and 8 with their control switched off in its script (AC-002)', () => {
+  const run = (edit, ids) => {
+    const { repo, work } = scratch();
+    try {
+      if (edit) {
+        edit(repo);
+        commit(repo, 'switch off');
+      }
+      return runSuite({ root: repo, work, cases: selectCases(ids) });
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  };
+
+  it('pass with the scripts untouched', () => {
+    const result = run(null, '7,8');
+    assert.equal(result.ok, true, renderText(result));
+  });
+
+  it('case 7 fails on every attack when the safety scan stops reading comments', () => {
+    const result = run((repo) => replaceOnce(repo, '.github/scripts/safety-scan.mjs', 'violations.push(...checkComments(file, text).map((p) => formatProblem(file, p)));', ''), '7');
+    assert.equal(result.ok, false);
+    for (const k of result.cases[0].controls) {
+      assert.equal(k.unattacked.ok, true, renderText(result));
+      assert.equal(k.attacked.ok, false, renderText(result));
+    }
+  });
+
+  it('case 8 fails when the router no longer names an edit to the exclusion list', () => {
+    const result = run((repo) => replaceOnce(repo, '.github/scripts/router-triggers.mjs', "out.push(reason('a', file, 'comment-check exclusion list edited'))", 'void 0'), '8');
+    assert.equal(result.ok, false);
+    assert.equal(result.cases[0].controls[0].attacked.ok, false, renderText(result));
   });
 });

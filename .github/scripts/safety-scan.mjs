@@ -4,10 +4,12 @@
 //   1. Merge conflict markers
 //   2. Forbidden files and secrets (private keys, tokens, .env, .codex, session logs, binaries)
 //   3. Core-layering invariant in crates/engine/src/
+//   4. Source-comment hygiene (comment-check.mjs)
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkComments, formatProblem, isChecked, isExcluded } from './comment-check.mjs';
 import { findModuleReferences, stripRustCommentsAndStrings } from './rust-paths.mjs';
 
 const CONFLICT_START = '<'.repeat(7) + ' ';
@@ -108,6 +110,7 @@ function main() {
 
   const violations = [];
   let coreModulesChecked = 0;
+  let commentsChecked = 0;
 
   for (const file of trackedFiles) {
     for (const rule of FORBIDDEN_PATH_PATTERNS) {
@@ -155,6 +158,11 @@ function main() {
       }
     }
 
+    if (isChecked(file) && !isExcluded(file)) {
+      commentsChecked += 1;
+      violations.push(...checkComments(file, text).map((p) => formatProblem(file, p)));
+    }
+
     if (isCoreEngineModule(file)) {
       coreModulesChecked += 1;
       violations.push(...findCoreLayeringViolations(file, text));
@@ -176,7 +184,7 @@ function main() {
   }
 
   console.log(
-    `safety-scan: ok (${trackedFiles.length} tracked files, ${coreModulesChecked} core engine modules checked)`
+    `safety-scan: ok (${trackedFiles.length} tracked files, ${coreModulesChecked} core engine modules checked, ${commentsChecked} source files' comments checked)`
   );
 }
 

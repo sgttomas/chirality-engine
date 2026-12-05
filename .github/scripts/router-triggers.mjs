@@ -1,10 +1,11 @@
-// The PR router's triggers (a)–(f), as DEL-01-01's ScopeOfWork.md lists
+// The PR router's triggers (a)–(f), as the router's ScopeOfWork.md lists
 // them. Each reads one changed file and returns the reasons it sets.
 
 import path from 'node:path';
 import { STRUCTURE_PATH, homesOf, interfacePaths, tokenMatches } from './product-structure.mjs';
 import { lexJs } from './js-imports.mjs';
 import { stripRustCommentsAndStrings } from './rust-paths.mjs';
+import { COMMENT_EXCLUSIONS_FILE } from './comment-exclusions.mjs';
 
 const TEST_PATH = [
   /(?:^|\/)tests?\//,
@@ -43,7 +44,7 @@ const RUST_MARKERS = [
   { name: '#![allow(...)]', re: /#\s*!\s*\[\s*(?:allow|expect)\s*\(/g },
   { name: '#[allow(...)]', re: /#\s*\[\s*(?:allow|expect)\s*\(|#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\b(?:allow|expect)\s*\(/g },
 ];
-// A test runner's skip, focus or todo, read across line breaks in code.
+// A test runner's skip, focus or pending marker, read across line breaks in code.
 const JS_MARKER = /(?<![A-Za-z0-9_$])(?:it|test|describe|suite|bench|context|specify)(?:\s*\.\s*[A-Za-z_$][\w$]*)*?\s*\.\s*(skip|only|todo)\b/g;
 // Brackets opened on these lines hold new tests, not an existing one.
 const CONTAINER = { rust: /^\s*(?:(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+|impl\b)/, js: /(?<![A-Za-z0-9_$.])(?:describe|suite|context)\s*[.(]/ };
@@ -144,6 +145,7 @@ export function triggerA(change, texts = {}) {
   const { path: file, status } = change;
   const out = [];
   if (file.startsWith('.github/')) out.push(reason('a', file, 'edit under .github/'));
+  if (file === COMMENT_EXCLUSIONS_FILE) out.push(reason('a', file, 'comment-check exclusion list edited'));
   if (status === 'D' && (isTestPath(file) || isExpectedData(file))) {
     out.push(reason('a', file, 'test or fixture deleted'));
     return out;

@@ -1,4 +1,4 @@
-// Self-tests of DEL-01-01's boundary check and PR router:
+// Self-tests of the boundary check and PR router:
 //   node --test .github/scripts/gate-scripts.test.mjs
 // Boundary check and safety-scan parity here; router cases in gate-router-cases.mjs.
 
@@ -262,7 +262,7 @@ describe('AC-005 agreement with the safety scan core-layering check', () => {
     { name: 'alias of a sibling module', file: CORE_FILE, text: 'use crate::session as root;\nuse root::assignment_count;', fails: false },
     { name: 'string mention', file: CORE_FILE, text: 'const S: &str = "crate::assignment::Assignments";', fails: false },
     { name: 'raw string mention', file: CORE_FILE, text: 'const S: &str = r#"use crate::assignment;"#;', fails: false },
-    { name: 'line comment', file: CORE_FILE, text: '// use crate::assignment::Assignments;', fails: false },
+    { name: 'line comment', file: CORE_FILE, text: '// The core never names crate::assignment::Assignments.', fails: false },
     { name: 'block comment', file: CORE_FILE, text: '/* crate::assignment::X /* nested */ assignment:: */', fails: false },
     { name: 'alias named assignment', file: CORE_FILE, text: 'use crate::session as assignment;', fails: false },
     { name: 'similar identifier', file: CORE_FILE, text: 'fn assignment_count() -> usize { 0 }', fails: false },

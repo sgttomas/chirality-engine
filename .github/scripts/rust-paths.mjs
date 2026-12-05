@@ -56,10 +56,12 @@ function matchCharLiteralLength(source, i) {
   return 0;
 }
 
-export function stripRustCommentsAndStrings(source) {
+// `onComment(start, end)`, when given, receives each comment's span.
+export function stripRustCommentsAndStrings(source, onComment) {
   let out = '';
   let i = 0;
   let blockDepth = 0;
+  let blockStart = 0;
 
   while (i < source.length) {
     if (blockDepth > 0) {
@@ -69,6 +71,7 @@ export function stripRustCommentsAndStrings(source) {
       } else if (source[i] === '*' && source[i + 1] === '/') {
         blockDepth -= 1;
         i += 2;
+        if (blockDepth === 0) onComment?.(blockStart, i);
       } else {
         if (source[i] === '\n') out += '\n';
         i += 1;
@@ -78,13 +81,16 @@ export function stripRustCommentsAndStrings(source) {
 
     // Line comment
     if (source[i] === '/' && source[i + 1] === '/') {
+      const start = i;
       while (i < source.length && source[i] !== '\n') i += 1;
+      onComment?.(start, i);
       continue;
     }
 
     // Block comment
     if (source[i] === '/' && source[i + 1] === '*') {
       blockDepth = 1;
+      blockStart = i;
       i += 2;
       continue;
     }

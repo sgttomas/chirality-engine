@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// When `harness` runs the gate-attack suite (DEL-01-03 REQ-004): on every
+// When `harness` runs the gate-attack suite: on every
 // push and dispatch, and on a pull request whose diff touches `.github/`,
 // execution/PRODUCT_STRUCTURE.md or a dependency manifest.
 //

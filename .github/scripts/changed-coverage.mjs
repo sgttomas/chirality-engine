@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Changed-line coverage (DEL-01-02 REQ-004): every changed executable product
+// Changed-line coverage: every changed executable product
 // line of a commit pair is executed by a test, or the check fails naming it.
 // Rust is measured with cargo-llvm-cov, the interface with @vitest/coverage-v8.
 //
