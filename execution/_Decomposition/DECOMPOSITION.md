@@ -230,7 +230,7 @@ input in §1.
 | SOW-027 | IN | An application's tools reach Codex through the same Stateless Streamable HTTP MCP contract as Claude Code and Antigravity, and Codex dynamic tools are retired | REQ-007; §3 layer 2; §9 `OQ-001` | S2 Codex. See `G1-01` |
 | SOW-028 | IN | The MCP endpoint's conditions hold on every harness: loopback only; a bearer private to one supplier process or session, compared in constant time, registered only with that supplier and kept out of formatting, logs and engine persistence; discovery before the first prompt; calls admitted only under an active `TurnLease`; authority withdrawn on Stop, completion and shutdown; bounded payloads, concurrency and time; reused request IDs refused; raw arguments readable by the host | REQ-008 | Baseline on Claude Code and Antigravity; extends to Codex with SOW-027 |
 | SOW-029 | IN | A session carries `0..N` Tool Namespaces over the one contract (application namespaces, External MCP Servers, the engine's `chirality` namespace), and an application cannot take a reserved namespace | REQ-009 | Target; reserved-namespace check is Baseline |
-| SOW-030 | IN | External MCP Servers are wired directly to the selected harness with a fresh per-session auth header from an application callback, and are not offered in contained sessions | REQ-009; REQ-018; §9 `OQ-004` | S1.4 `OQ-004` |
+| SOW-030 | IN | External MCP Servers are wired directly to the selected harness for standard sessions only: an authenticated server gets a fresh per-session auth header from an application callback on a harness that declares `external_mcp_auth: true`; an unauthenticated server is accepted; on a harness that declares `external_mcp_auth: false` (Antigravity `1.5.22`) an authenticated server gets a typed refusal before the callback is invoked | REQ-009; REQ-018; §9 `OQ-004` | S1.4 `OQ-004`. Qualified by owner decision 3 (`D-16`) and the Group 3 Round 1 repair (`D-19`) |
 | SOW-031 | IN | Every admitted tool call reaches its handler with the calling thread, turn and project on every harness, and the application keeps custody of admitted work if the caller goes away | REQ-018 | Target: project always set, including on Codex |
 | SOW-032 | IN | Native Subagents keep the application's domain tools on every harness | REQ-007; REQ-018; Goal 4 | S1.3; S2 Codex inheritance |
 | SOW-066 | IN | A bearer a supplier persists grants no authority beyond its session (the engine's loopback bridge is revoked on close); a bearer whose lifetime the engine does not control is never handed to a supplier that persists it | REQ-008; REQ-005 | IN at Group 2 (`D-02`). Rewritten by owner decision 3 (`D-16`). Codex `0.174.0` and Claude Code `2.1.337` write no bearer to disk. Antigravity `1.5.22` keeps it in a `0o600` live-session database (S2b) |
@@ -564,8 +564,9 @@ accepted domain and takes the two gate items that `v0.5.0` adds.
 
 ## 10. Coverage & Telemetry
 
-Revision: Group 2, revision 3 (the owner's Group 2 decisions applied to
-`610c3a6`), 2026-12-04, on accepted Group 1 commit `edc0abc`.
+Revision: Group 2, revision 4 (the owner's Group 2 decisions applied to
+`610c3a6`, then the Group 3 audit Round 1 repair of `5d2b8e2`), 2026-12-04, on
+accepted Group 1 commit `edc0abc`.
 
 | Metric | Value |
 |---|---|
@@ -588,14 +589,14 @@ Revision: Group 2, revision 3 (the owner's Group 2 decisions applied to
 | Module | Deliverables that land in it | Deliverables | Packages | Treatment |
 |---|---|---|---|---|
 | `MOD-01` | DEL-03-03, DEL-03-04, DEL-06-01 | 3 | 2 | Order |
-| `MOD-02` | DEL-02-01, DEL-04-03, DEL-02-02, DEL-03-01, DEL-02-03, DEL-02-05, DEL-05-01, DEL-05-03, DEL-02-04, DEL-07-01 | 10 | 5 | Order |
-| `MOD-07` | DEL-05-01, DEL-05-02, DEL-06-01 | 3 | 2 | Order |
+| `MOD-02` | DEL-02-01, DEL-04-03, DEL-02-02, DEL-03-01, DEL-02-03, DEL-02-05, DEL-05-01, DEL-05-02, DEL-05-03, DEL-02-04, DEL-07-01 | 11 | 5 | Order |
+| `MOD-07` | DEL-02-01, DEL-05-01, DEL-05-02, DEL-06-01 | 4 | 3 | Order |
 | `MOD-09` | DEL-04-01, DEL-03-03, DEL-02-01, DEL-04-03, DEL-02-02, DEL-02-03, DEL-02-05, DEL-05-01, DEL-05-02, DEL-05-03, DEL-04-04, DEL-02-04, DEL-04-05, DEL-06-01, DEL-06-02 | 15 | 5 | Directory lanes; shared files in order |
 | `MOD-03` | DEL-04-03, DEL-02-04 | 2 | 2 | Order, with an assignment replay parity check |
 | `MOD-08` | DEL-04-01, DEL-03-02, DEL-03-01 | 3 | 2 | Order |
 | `MOD-10` | DEL-02-01, DEL-03-02, DEL-02-05, DEL-02-04 | 4 | 2 | Order |
 | `MOD-04` | DEL-02-01, DEL-02-05, DEL-07-01 | 3 | 2 | Order |
-| `MOD-05` | DEL-04-02, DEL-02-05, DEL-05-02, DEL-02-04, DEL-04-05, DEL-07-01, DEL-07-02, DEL-07-03 | 8 | 4 | Order; replay data regenerated and compared, never merged by hand |
+| `MOD-05` | DEL-04-02, DEL-03-01, DEL-02-03, DEL-02-05, DEL-05-01, DEL-05-02, DEL-05-03, DEL-02-04, DEL-04-05, DEL-07-01, DEL-07-02, DEL-07-03 | 12 | 5 | Order; generated bindings and replay data regenerated and compared, never merged by hand |
 
 **Open issues by type.**
 
@@ -637,11 +638,11 @@ Each Module depends only on Modules listed above it.
 | MOD-06 | Harness runtimes | Runs the agent: Codex app-server, Claude Code and Antigravity, owned by other projects | Their insides; the product sees their wire, command line, stored history and release channels at each Tested Version | PKG-04 | - | Separate processes | external | yes | - | `PKG-04` answers for Tested Versions and changing them. The Minimum Versions are kept in `MOD-08` |
 | MOD-01 | Verified Launch | Verifies an executable by digest and launches exactly the file it hashed, optionally inside a host launch wrapper, as a sealed supervised child in its own process group | Per-platform anchoring (descriptor, inode, Windows handle and Job Object), the launcher seam, wrapper composition, process-group start, cleanup and reaping | PKG-03 | - | Rust library | exists | yes | `crates/anchor` (from `crates/embedded`) | Keeps its ID. `DEL-03-03` carves `crates/anchor`. `DEL-06-01` removes the Codex contained engine left in `crates/embedded` |
 | MOD-02 | Engine Core | Owns projects, threads, turns, the numbered events and snapshot, workflows, the person's part, capabilities, the turn-delivery queue, the routing index and assignment, through one typed API, and reaches harnesses only through its ports | Session and turn state, event numbering, routing and delivery, the shape of the API and its generated bindings, the operation declaration | PKG-02 | - | Rust library | exists | yes | `crates/core` (crate `chirality-engine-core`) | Keeps its ID. Its Codex parts and the Codex `Store` leave for `MOD-09`, and `MOD-03` merges into it. The routing index's layout is private and read only through it |
-| MOD-07 | MCP Tool Plane | Serves tool namespaces to a supplier process over loopback stateless Streamable HTTP MCP, admitting each call only under its caller's turn lease | MCP protocol handling, the bearer, per-caller leases and attribution, bounds, request-ID reuse | PKG-05 | MOD-02 | Rust library (loopback listener) | proposed | yes | `crates/mcp` | Carved from `crates/engine/src/mcp` |
-| MOD-09 | Harness Adapters | Speaks each supplier's wire as an equal adapter beneath the core's ports, in standard and contained mode | Each supplier's wire, the frame transport and replay seam, history loading, subagent projection, access mapping, contained mode (`contained/`) | PKG-04 | MOD-01, MOD-02, MOD-06, MOD-07 | Rust library | proposed | yes | `crates/adapters` (`codex/`, `claude/`, `antigravity/`, `contained/`) | Carved from the present `crates/engine`. It does not depend on `MOD-08` |
+| MOD-07 | MCP Tool Plane | Serves tool namespaces to a supplier process over loopback stateless Streamable HTTP MCP, admitting each call only under its caller's turn lease | MCP protocol handling, the bearer, per-caller leases and attribution, bounds, request-ID reuse | PKG-05 | MOD-02 | Rust library (loopback listener) | proposed | yes | `crates/mcp`; `mcp` inside `crates/adapters` during phase 2 | `DEL-02-01` moves the existing `mcp` module with the adapters into `crates/adapters`, its interim home, with no change in behaviour and no Cargo cycle. `DEL-05-01` carves `crates/mcp` out of it in phase 3 |
+| MOD-09 | Harness Adapters | Speaks each supplier's wire as an equal adapter beneath the core's ports, in standard and contained mode | Each supplier's wire, the frame transport and replay seam, history loading, subagent projection, access mapping, contained mode (`contained/`) | PKG-04 | MOD-01, MOD-02, MOD-06, MOD-07 | Rust library | proposed | yes | `crates/adapters` (`codex/`, `claude/`, `antigravity/`, `contained/`) | Carved from the present `crates/engine`. It does not depend on `MOD-08`. In phase 2 it also hosts `MOD-07`'s `mcp` module |
 | MOD-03 | Thread Assignment | Codex-only thread assignment | Delivery, cursors and access ceiling on Codex | PKG-02 | MOD-02, MOD-09 | Rust submodule | retiring | yes | `crates/engine/src/assignment`; beside the Codex adapter in `crates/adapters` during phases 2–3 | `DEL-04-03` moves it beside Codex. `DEL-02-04` removes it into `MOD-02` |
 | MOD-08 | Managed Installs | Installs, verifies, promotes, rolls back and leases each harness's releases in the shared folder, with Minimum and Tested Versions | The shared folder, release channels, checksum and version probe, staging and promotion, leases | PKG-03 | MOD-01, MOD-02, MOD-06 | Rust library | proposed | yes | `crates/install` | Carved from `crates/engine/src/harness` (install, folder, promote, stage, manage, http, extract, channel). Depends on `crates/anchor` from birth |
-| MOD-10 | Desktop Assembly | Wires the core, managed installs and adapters into an engine for desktop applications, and implements the IF-01 launcher seam from `MOD-08` and `MOD-01` for standard sessions | Which adapters and install provider a desktop engine has, and how a managed (leased) or `path_override` (unleased) launch is composed | PKG-02 | MOD-01, MOD-02, MOD-08, MOD-09 | Rust library (host process) | proposed | yes | `crates/engine` (crate `chirality-engine`) | Plain constructors `chirality_engine::new` and `start`, with `MOD-02`'s API re-exported (IF-17) |
+| MOD-10 | Desktop Assembly | Wires the core, managed installs and adapters into an engine for desktop applications, and implements the IF-01 launcher seam from `MOD-08` and `MOD-01` for standard sessions | Which adapters and install provider a desktop engine has, and how a managed (leased) or `path_override` (unleased) launch is composed | PKG-02 | MOD-01, MOD-02, MOD-08, MOD-09 | Rust library (host process) | proposed | yes | `crates/engine` (crate `chirality-engine`) | Plain constructors `chirality_engine::new` and `start`, with `MOD-02`'s API re-exported (IF-17). During phases 2–3 it wires `MOD-03` into the Codex adapter through IF-05 (§11 staged exceptions) |
 | MOD-04 | Tauri IPC Adapter | Carries each engine operation over Tauri IPC and forwards events with marks | Command registry, ACL, event forwarding, app lifecycle | PKG-07 | MOD-02, MOD-10 | Rust / Tauri desktop host | exists | yes | `crates/tauri` | Calls `MOD-10`'s constructors |
 | MOD-05 | Interface Package | Engine client, generated types, state, the interface parts and `StandardLayout` | Host transport, state reduction, layout and styles | PKG-07 | MOD-02, MOD-04 | TypeScript / React webview | exists | no | `packages/ui` | Unchanged root and exclusions. `src/testing/engine-data` ships |
 
@@ -651,6 +652,7 @@ Each Module depends only on Modules listed above it.
 |---|---|---|---|---|
 | MOD-02 | MOD-03 | `crates/engine/src/lib.rs` | Present wiring of `assignment::Assignments` as `EngineHooks` | The coupled core, when the wiring moves to `MOD-10` |
 | MOD-03 | MOD-02 | One temporary `pub` store module in `crates/core` | During phases 2–3, `MOD-03` beside Codex reads `store::ThreadEntry` and `store::is_idle`. The coupled core names the final items in the departure row. The code carries no workaround comment | `DEL-02-04` deletes the module |
+| MOD-10 | MOD-03 | `crates/engine` (assembly) | During phases 2–3 the assembly wires `assignment::Assignments` into the Codex adapter through IF-05. This is recorded as a temporary edge in the live `PRODUCT_STRUCTURE.md` | `DEL-02-04` removes `MOD-03` and the edge |
 | MOD-02 | (IF-03 naming) | `crates/core` API | After the coupled core, `codex_home`, `codex_settings`, the single `account` and `models`, and dual `ThreadSummary` settings stay in IF-03 | `DEL-02-05` |
 
 During phases 2–3, IF-05's provider is `MOD-09`.
@@ -679,8 +681,8 @@ Grouped by provider. No consuming Deliverable is named.
 | IF-03 | MOD-02 | cross-repository | Public Rust API and its generated TypeScript bindings, including the operation declaration, capability flags, the harness-neutral access type, tool namespaces and the external-server auth callback | Typed at every boundary with no hand-built JSON. Bindings equal a fresh `npm run bindings`. The API names no harness-specific behaviour beyond what a capability flag declares (after `DEL-02-05`) | DEL-02-01 | versioned | exists | Re-exported by `MOD-10` (IF-17). The staged naming exception is in §11 |
 | IF-06 | MOD-02 | process | `chirality` namespace: `assign`, `message`, `threads`, `read`, `close`, on every harness | An assigned thread never starts above its assigner's access and rises only through the harness's own request. A nested `assign` from an identified subagent is refused. No transcript is stored | DEL-02-04 | free | exists | Provider moves from `MOD-03`. `docs/assignment.md` is rewritten |
 | IF-13 | MOD-02 | extension point | Harness ports. `HarnessAdapter` covers open, prompt, steer, interrupt, fork, close, history, supplier requests and their answers, capability flags, access ceiling, subagent caller, standard or contained mode, and a typed event sink. `HarnessInstalls` covers install state and lifecycle operations only | The core reaches a harness only through these ports. Adapters emit through the sink and hold no direct `Store` handle, Codex included. The sink is bounded in both modes: in standard mode it waits, so no event is dropped and no session ends; in contained mode exhaustion goes to `TerminationCause`. No sequence-number callback is needed, because the core reads its own sequence before requesting history. An adapter declares only what its supplier offers. A supplier request reaches the person and its answer reaches the supplier unaltered. Launches come from the IF-01 launcher seam wired by `MOD-10`, never from `HarnessInstalls` | DEL-02-01 | free | proposed | A new adapter adds its own directory, but also edits shared places: the `Harness` enum in IF-03, configuration and `Harness::ALL`. Those are changes, shown by the coupled core's synthetic adapter |
-| IF-10 | MOD-07 | process | `mcp::Bridge`: loopback stateless MCP per Codex app-server or native session, `0..N` namespaces, per-caller `begin` (`TurnLease`), `deactivate`, `close`, `start_raw` | Loopback only. The bearer is private, compared in constant time, and kept out of formatting, logs and persistence. Discovery is allowed before the first prompt. The endpoint lives as long as its supplier process or session. Each call is admitted only under its caller's own active turn lease, found directly from `_meta.threadId`; a missing or unknown caller is refused. A call is refused after that turn's Stop, including a late body that crosses into the next turn. Thread, turn and project are typed on every admitted call. Raw arguments are kept as sent, duplicate keys included. Request-ID reuse is refused per `(caller, id)`. Encoding buffers are bounded, with their reservation stated. In a contained session, a refusal is reported to the `TerminationCause` owner. `close` returns once every handler has been dropped | DEL-05-01 | versioned | exists | Provider moves from `MOD-02`. One endpoint per Codex app-server serves the engine's namespaces for all its threads |
-| IF-05 | MOD-09 | extension point | `EngineHooks` | As today until removed | `crates/engine/src/hooks.rs` | free | retiring | Provided by `MOD-02` until the coupled core moves it beside Codex. `DEL-02-04` removes it |
+| IF-10 | MOD-07 | process | `mcp::Bridge`: loopback stateless MCP per Codex app-server or native session, `0..N` namespaces, per-caller `begin` (`TurnLease`), `deactivate`, `close`, `start_raw` | Loopback only. The bearer is private, compared in constant time, and kept out of formatting, logs and engine persistence. A bearer that a supplier persists grants nothing once its bridge is closed: `DEL-05-02`'s examination shows an Antigravity session's old header has no authority after close and reopen. Discovery is allowed before the first prompt. The endpoint lives as long as its supplier process or session. Each call is admitted only under its caller's own active turn lease. A shared-process endpoint (Codex app-server) resolves the caller from `_meta.threadId` and refuses a missing or unknown one, never falling back to a default thread. A session-bound endpoint (Claude Code, Antigravity) takes thread and turn from its session's active lease, and attributes an unidentified subagent call to the parent thread (SOW-036). A call is refused after that turn's Stop, including a late body that crosses into the next turn. Thread, turn and project are typed on every admitted call. Raw arguments are kept as sent, duplicate keys included. Request-ID reuse is refused per `(caller, id)`. Encoding buffers are bounded, with their reservation stated. In a contained session, a refusal is reported to the `TerminationCause` owner. `close` returns once every handler has been dropped | DEL-05-01 | versioned | exists | Provider moves from `MOD-02`. One endpoint per Codex app-server serves the engine's namespaces for all its threads |
+| IF-05 | MOD-09 | extension point | `EngineHooks`, the Codex adapter's hook for the `chirality` namespace during phases 2–3 | `MOD-03` implements it. It is wired once in `MOD-10`, as the temporary `MOD-10 -> MOD-03` edge in the live `PRODUCT_STRUCTURE.md`, and the Codex adapter reaches `MOD-03` nowhere else. An application cannot take the reserved namespace | DEL-04-03 | free | retiring | Provided by `MOD-02` (`crates/engine/src/hooks.rs`) until the coupled core. `DEL-04-03` moves it beside Codex. `DEL-02-04` removes it |
 | IF-14 | MOD-09 | cross-repository | Contained session on any harness over the host's launch and frame transport: limits, a computable memory bound, catalog policy, typed refusals and item classes, `TerminationCause`, and per-harness guarantees | It shares the types, IF-13, IF-01, IF-10 and the adapters, and bypasses the desktop store, snapshot, numbered events and `chirality`. Memory is reserved at start and never grown; channels and MCP encoding buffers count in it. The frame transport lets a host prescan frames. Anything outside the catalog ends the session, including an unavoidable supplier built-in when it is invoked, and a bridge refusal reaches the one cause owner. There is one terminal cause with fixed precedence, so a host cause of higher priority still wins, readable after close. There are no external MCP servers. Per-harness guarantees state supplier facts such as Antigravity's `0o600` live-session database | DEL-06-01 | versioned | proposed | Replaces `IF-02`. Whether it also requires a sealed `Anchor` launch proof stays in `G2-09` |
 | IF-04 | MOD-08 | stored format | Managed-harness shared folder | `active.json` changes only by atomic rename under `.lock`. A leased version is never pruned. Promoted releases are read-only and, for Codex, match `.verified.json` before launch | `docs/harnesses.md` §The shared folder | frozen | exists | Provider moves from `MOD-02`. Version records stay outside the frozen layout, or are versioned first |
 | IF-17 | MOD-10 | cross-repository | Crate `chirality-engine`: the constructors `chirality_engine::new` and `start`, and the re-export of IF-03 | A desktop application gets a complete engine from one crate at one revision. The constructors are plain functions | DEL-02-01 | versioned | proposed | Replaces `Engine::new` and `Engine::new_with_native_options` |
@@ -697,13 +699,13 @@ sits in `crates/engine`.
 |---|---|
 | DEL-01-01, DEL-01-02, DEL-01-03 | none (completed) |
 | DEL-01-04 | none |
-| DEL-02-01 | MOD-02 changes (own crate; defines IF-13; IF-03 kept as is); MOD-09 changes (carved; Claude Code and Antigravity onto IF-13); MOD-10 adds (assembly; defines IF-17); MOD-04 changes (constructor calls) |
+| DEL-02-01 | MOD-02 changes (own crate; defines IF-13; IF-03 kept as is); MOD-09 changes (carved; Claude Code and Antigravity onto IF-13); MOD-07 changes (`mcp` moves into `crates/adapters` as its interim home); MOD-10 adds (assembly; defines IF-17); MOD-04 changes (constructor calls) |
 | DEL-04-03 | MOD-09 adds (Codex adapter; IF-05 provider); MOD-02 removes (Codex session and `Store`); MOD-03 changes (moves beside Codex) |
 | DEL-02-02 | MOD-02 changes (routing index); MOD-09 removes (`harness-threads.json` index) |
-| DEL-02-03 | MOD-02 changes (IF-03, IF-13, queue); MOD-09 changes (declarations) |
-| DEL-02-05 | MOD-02 changes (IF-03); MOD-04 changes; MOD-05 changes; MOD-09 changes; MOD-10 changes |
-| DEL-02-04 | MOD-02 changes (assignment; IF-06; routing fields); MOD-02 removes (temporary store module); MOD-03 removes; MOD-09 changes (removes IF-05 and `chirality` `dynamicTools`); MOD-10 changes (wiring); MOD-05 changes (assignment replay data) |
-| DEL-03-01 | MOD-08 changes; MOD-02 changes (IF-03 version fields) |
+| DEL-02-03 | MOD-02 changes (IF-03, IF-13, queue); MOD-09 changes (declarations); MOD-05 changes (generated bindings) |
+| DEL-02-05 | MOD-02 changes (IF-03); MOD-04 changes; MOD-05 changes (generated bindings; client and parts); MOD-09 changes; MOD-10 changes |
+| DEL-02-04 | MOD-02 changes (assignment; IF-06; routing fields); MOD-02 removes (temporary store module); MOD-03 removes; MOD-09 changes (removes IF-05 and `chirality` `dynamicTools`); MOD-10 changes (wiring); MOD-05 changes (generated bindings; assignment replay data) |
+| DEL-03-01 | MOD-08 changes; MOD-02 changes (IF-03 version fields); MOD-05 changes (generated bindings) |
 | DEL-03-02 | MOD-08 adds; MOD-10 changes (launcher wiring); MOD-10 removes (install code) |
 | DEL-03-03 | MOD-01 changes (own crate; defines the launcher seam and supervisor in IF-01); MOD-09 changes (all adapters onto `MOD-01` pipes and the frame transport seam) |
 | DEL-03-04 | MOD-01 changes (IF-01 wrapper) |
@@ -711,12 +713,12 @@ sits in `crates/engine`.
 | DEL-04-02 | MOD-05 changes (shipped replay data in `src/testing/engine-data`) |
 | DEL-04-04 | MOD-09 changes |
 | DEL-04-05 | MOD-09 changes; MOD-05 changes (replay data) |
-| DEL-05-01 | MOD-07 adds (defines the IF-10 changes); MOD-02 changes (IF-03 namespaces, project on calls); MOD-09 changes (endpoint per app-server or session) |
-| DEL-05-02 | MOD-09 changes (Codex MCP; per-tool approval; elicitation; removes application `dynamicTools`); MOD-07 changes (caller from `_meta`); MOD-05 changes (replay data) |
-| DEL-05-03 | MOD-02 changes (IF-03 callback and capability flag); MOD-09 changes (wiring per adapter) |
+| DEL-05-01 | MOD-07 adds (carves `crates/mcp` out of `crates/adapters`; defines the IF-10 changes); MOD-02 changes (IF-03 namespaces, project on calls); MOD-09 changes (endpoint per app-server or session); MOD-05 changes (generated bindings) |
+| DEL-05-02 | MOD-02 changes (IF-03 `AppTool` per-tool approval field; IF-13 per-tool pre-approval capability); MOD-09 changes (Codex and Claude Code MCP wiring and per-tool approval; elicitation; removes application `dynamicTools`); MOD-07 changes (caller from `_meta`); MOD-05 changes (generated bindings; replay data) |
+| DEL-05-03 | MOD-02 changes (IF-03 callback and capability flag); MOD-09 changes (wiring per adapter); MOD-05 changes (generated bindings) |
 | DEL-06-01 | MOD-09 changes (defines IF-14; `contained/`; Codex contained mode); MOD-07 changes (refusal reporting); MOD-01 removes (Codex contained engine, IF-02) |
 | DEL-06-02 | MOD-09 changes |
-| DEL-07-01 | MOD-02 changes (operation declaration); MOD-04 changes (IF-07); MOD-05 changes (generated client) |
+| DEL-07-01 | MOD-02 changes (operation declaration); MOD-04 changes (IF-07); MOD-05 changes (generated bindings and client) |
 | DEL-07-02 | MOD-05 changes |
 | DEL-07-03 | MOD-05 changes |
 
@@ -726,21 +728,23 @@ in the phase hints.
 - **`MOD-01` — order.** `DEL-03-03`, then `DEL-03-04`, then `DEL-06-01`. The
   removal in `DEL-06-01` is examined against IF-01.
 - **`MOD-02` — order.** The coupled core, then `DEL-02-02`, `DEL-03-01`,
-  `DEL-02-03`, `DEL-02-05`, `DEL-05-01`, `DEL-05-03`, `DEL-02-04` and
-  `DEL-07-01`. A change from outside `PKG-02` is examined in its review
+  `DEL-02-03`, `DEL-02-05`, `DEL-05-01`, `DEL-05-02`, `DEL-05-03`, `DEL-02-04`
+  and `DEL-07-01`. A change from outside `PKG-02` is examined in its review
   against the `MustHold` of IF-03 and IF-13.
-- **`MOD-07` — order.** `DEL-05-01`, then `DEL-05-02`, then `DEL-06-01`. The
-  change in `DEL-06-01` is examined against IF-10.
+- **`MOD-07` — order.** `DEL-02-01` (interim move, no change in behaviour),
+  then `DEL-05-01`, `DEL-05-02` and `DEL-06-01`. The changes from outside
+  `PKG-05` are examined against IF-10.
 - **`MOD-09` — directory lanes.** `codex/`, `claude/`, `antigravity/` and
   `contained/` are lanes.
   - **Parallel work.** Deliverables that write only disjoint lanes may run in
-    parallel: `DEL-04-01`, `DEL-04-03` and `DEL-05-02` (`codex/`);
-    `DEL-04-05` (`claude/`, `antigravity/`); `DEL-06-01` and `DEL-06-02`
-    (`contained/` with their adapters).
+    parallel: `DEL-04-01` and `DEL-04-03` (`codex/`); `DEL-04-05` (`claude/`,
+    `antigravity/`); `DEL-06-01` and `DEL-06-02` (`contained/` with their
+    adapters, one after the other).
   - **Serialised.** Edits to shared files (`mod.rs`, the frame transport
     seam, `contained/`) and to the `Harness` enum in IF-03 follow the stated
     order. That makes the cross-lane Deliverables serial: `DEL-03-03`,
     `DEL-02-01`, `DEL-02-02`, `DEL-02-03`, `DEL-02-05`, `DEL-05-01`,
+    `DEL-05-02` (`codex/`, `claude/` and the shared capability declaration),
     `DEL-05-03`, `DEL-04-04` and `DEL-02-04`.
 - **`MOD-03` — order.** `DEL-04-03`, then `DEL-02-04`. Until `DEL-02-04`, the
   assignment replays pass unchanged. The move in `DEL-04-03` is examined
@@ -750,26 +754,29 @@ in the phase hints.
 - **`MOD-10` — order.** `DEL-02-01`, then `DEL-03-02`, `DEL-02-05` and
   `DEL-02-04`.
 - **`MOD-04` — order.** `DEL-02-01`, then `DEL-02-05`, then `DEL-07-01`.
-- **`MOD-05` — order.** `DEL-04-02`, `DEL-02-05`, `DEL-05-02`, `DEL-02-04`,
-  `DEL-04-05`, `DEL-07-01`, `DEL-07-02`, `DEL-07-03`. Replay data in
-  `src/testing/engine-data` is written by the engine's export and never
-  merged by hand. The `interface_data` comparison catches stale data.
+- **`MOD-05` — order.** `DEL-04-02`, `DEL-03-01`, `DEL-02-03`, `DEL-02-05`,
+  `DEL-05-01`, `DEL-05-02`, `DEL-05-03`, `DEL-02-04`, `DEL-04-05`,
+  `DEL-07-01`, `DEL-07-02`, `DEL-07-03`.
+  - Generated bindings are regenerated by `npm run bindings`, held by the
+    zero-drift check, and never merged by hand.
+  - Replay data in `src/testing/engine-data` is written by the engine's
+    export, never merged by hand, and checked by the `interface_data`
+    comparison.
 
 **Shared things outside the product structure.**
 
 | Shared thing | Kind | Deliverables | Treatment |
 |---|---|---|---|
-| Workspace `Cargo.toml` members | authored | DEL-03-03, DEL-02-01, DEL-03-02, DEL-05-01, DEL-06-01 | The stated order. One member line each |
+| Workspace `Cargo.toml` members | authored | DEL-03-03 (`crates/anchor`), DEL-02-01 (`crates/core`, `crates/adapters`), DEL-03-02 (`crates/install`), DEL-05-01 (`crates/mcp`), DEL-06-01 (removes `crates/embedded`) | The stated order. Each Deliverable adds or removes only its own member lines |
 | `Cargo.lock`, `packages/ui/package-lock.json` | generated | any | Regenerated by Cargo and npm, never merged by hand |
-| `packages/ui/src/engine/bindings`, `types.ts`, and `commands.ts` after DEL-07-01 | generated | any that changes IF-03 | Regenerated by `npm run bindings`. The zero-drift check holds them. The coupled core also compares them with the pre-move bytes |
+| `packages/ui/src/engine/bindings`, `types.ts`, and `commands.ts` after DEL-07-01 | generated (inside `MOD-05`) | the `MOD-05` landings in Allocation | Regenerated by `npm run bindings`. The zero-drift check holds them. The coupled core also compares them with the pre-move bytes |
 | Recorded supplier frames and Codex transcripts | reference data | DEL-04-01 captures Codex; DEL-04-02 captures all three; DEL-05-02 and DEL-06-01 recapture | Recapturing is a reference-data change named in that Deliverable. The coupled core must replay them unchanged |
 | Conformance scenarios | authored | DEL-04-02 creates; later Deliverables add | One file per scenario. The runner reads the folder, so adding a scenario edits no shared file |
-| `.github/scripts/safety-scan.mjs` (its floor of 16 core modules in `crates/engine/src/`), its gate-attack test (`OBJ-003`), and `AGENTS.md` | authored | a small pre-cut change before the coupled core | Retargeted to `crates/core` before `{DEL-02-01, DEL-04-03}`, so the move never edits its own gate's floor |
+| `.github/scripts/safety-scan.mjs` (its floor of 16 core modules), its gate-attack test (`OBJ-003`), and `AGENTS.md` | authored | `PKG-02`, in a small pre-cut change ahead of `{DEL-02-01, DEL-04-03}` | A transitional path check enforces the same floor of 16 on `crates/engine/src/` while `crates/core/src/` does not exist, and on `crates/core/src/` once it does. The floor is never weakened, and the move never edits its own gate. `DEL-01-04` deletes the scanner once `MOD-03` has retired |
 | `.github/scripts/*`, `.github/workflows/*` (including `thin-path.mjs` stage names) | authored | Module-carving Deliverables, DEL-01-04 | Each carving Deliverable keeps the present checks passing. `DEL-01-04` replaces the parsers last, and moves `changed-lines.mjs`'s product-line classification (which imports `rust-modules.mjs`) onto native data first |
-| `.github/scripts/product-structure.mjs` and the live `PRODUCT_STRUCTURE.md` | authored | setup; carving Deliverables | The parser rejects a `DEL-XX-YY` definer and requires Locations to resolve to tracked files. At setup the live file keeps present Locations and existing-artifact definers. Each carving Deliverable adds its Module's row, Locations and definer path in the change that creates the crate, so CI never sees a Location that does not exist |
+| `.github/scripts/product-structure.mjs` and the live `execution/PRODUCT_STRUCTURE.md` | authored | setup; every Module-changing Deliverable | Setup places this structure. The parser rejects a `DEL-XX-YY` definer and requires Locations to resolve to tracked files, so at setup the live file keeps present Locations and existing-artifact definers. Each carving or Module-changing Deliverable corrects its Module's row, Locations and definer path in the change that makes them true (`AGENTS.md`), so CI never sees a Location that does not exist |
 | The `bindings` script in `packages/ui/package.json` and its assertion in `checks.yml` | authored | DEL-02-01 | Both are retargeted together when the API types leave `crates/engine` |
 | Thin path (`crates/tauri/tests/thin_path.rs`, `thin-path.mjs`) | authored | DEL-07-01 | Today it calls `Engine` directly with `tools: None`. `DEL-07-01` makes it start through Tauri IPC (IF-07) and observe an application tool call |
-| `execution/PRODUCT_STRUCTURE.md` | authored | setup; then each Module-changing Deliverable | Setup places this structure. Each Deliverable corrects Locations in its own change (`AGENTS.md`) |
 | `docs/PRD.md`, `AGENTS.md`, `docs/harnesses.md`, `docs/assignment.md`, `docs/embedding.md` | authored | the Deliverable whose change they describe | Each Deliverable updates the Standing and wording it changes, in the same change. `DEL-03-01` removes the "pin" wording (`G1-02`) |
 
 ## 14. Examination and Integrated Path
@@ -780,6 +787,7 @@ frames (SOW-008; `G2-08` approved).
 
 | DeliverableID | Expected examination and what it observes | Cheap |
 |---|---|---|
+| DEL-01-01, DEL-01-02, DEL-01-03 | Completed. Their accepted examinations stand, by reference to `execution/PKG-01/DEL-01-0*/ScopeOfWork.md` | yes |
 | DEL-01-04 | The gate-attack suite runs on the new checks: a crate dependency against the order fails, and a source file over the limit fails. The present tree passes. `changed-lines.mjs` selects the same product lines before and after. The removed parsers are gone | yes |
 | DEL-02-01 + DEL-04-03 | Shared check of the coupled core, below | yes |
 | DEL-02-02 | After a restart, every thread opens on its harness. The index holds no message text. Pre-`v0.5.0` entries and externally created Codex root threads do not appear. Engine-created forks and Codex subagent descendants do | yes |
@@ -794,8 +802,8 @@ frames (SOW-008; `G2-08` approved).
 | DEL-04-02 | The same scenarios pass on each of the three runtimes, and their recorded frames replay in pull requests. `interface_data` fails when committed replay data differs from what the current adapters produce from the recorded frames, for every harness | yes |
 | DEL-04-04 | At the adapter port, a thread opened with a target harness and an assigner's ceiling starts at or below it on each harness. A pair whose access settings are unknown or not comparable is handled as stated | yes |
 | DEL-04-05 | Claude Code: fork at a message, a child's read and a child's Stop are each verified directly; task frames become subagent items. An Antigravity subagent shows as one tool call | yes |
-| DEL-05-01 | Concurrent threads in different projects are each admitted under their own lease. A subagent's call is admitted under its own turn after its parent's turn has ended. A missing or unknown caller is refused. A late body that crosses Stop into the next turn is refused. Equal request IDs from two callers are both admitted, and a repeat from one caller is refused. Admission survives an app-server restart. The allocation baseline is recorded | yes |
-| DEL-05-02 | Codex calls application tools over MCP after start, resume and fork, and from a subagent. A pre-approved tool needs no prompt on Codex and Claude Code. Other Codex tools raise an elicitation that reaches the person. On Codex and Claude Code no bearer is on disk. Application tools no longer use `dynamicTools`, and the assignment replays still pass | yes |
+| DEL-05-01 | On a shared-process endpoint (Codex), concurrent threads in different projects are each admitted under their own lease, a subagent's call is admitted under its own turn after its parent's turn has ended, and a missing or unknown `_meta.threadId` is refused. On a session-bound endpoint (Claude Code, Antigravity), thread and turn come from the session lease, and an unidentified subagent call is attributed to the parent thread. A late body that crosses Stop into the next turn is refused. Equal request IDs from two callers are both admitted, and a repeat from one caller is refused. Admission survives an app-server restart. The allocation baseline is recorded | yes |
+| DEL-05-02 | Codex calls application tools over MCP after start, resume and fork, and from a subagent. An `AppTool` marked pre-approved needs no prompt on Codex and Claude Code, and a harness without the setting declares so. Other Codex tools raise an elicitation that reaches the person. On Codex and Claude Code no bearer is on disk. An Antigravity session's old bridge header grants nothing after close and reopen. Application tools no longer use `dynamicTools`, and the assignment replays still pass | yes |
 | DEL-05-03 | A stub external server receives a fresh header per session on Codex and Claude Code, including on an already-loaded Codex thread. Antigravity gets a typed refusal before the callback is called, while an unauthenticated server still works. External servers are offered to standard sessions only | yes |
 | DEL-06-01 | The ported memory checks, counting allocations across threads through exhaustion, close and final drop, pass on the shared stack. On Codex, a contained session ends with the expected cause when an out-of-catalog tool is called, when a bridge refusal occurs, and when an unavoidable built-in is invoked; a host cause of higher priority still wins. No external server reaches it. Then `crates/embedded` is gone | yes |
 | DEL-06-02 | The same contained scenario, with no external server, passes on Claude Code and Antigravity. The per-harness guarantees are stated in IF-14 | yes |
@@ -808,7 +816,7 @@ frames (SOW-008; `G2-08` approved).
 | ObjectiveID | Check | Carrier |
 |---|---|---|
 | OBJ-001–OBJ-003 | As accepted for `PKG-01` | PKG-01 |
-| OBJ-004 | The conformance suite passes identically on all three adapters. `MOD-02` has no dependency on `MOD-09` in `cargo metadata`. After `DEL-02-05`, IF-03 names no harness | DEL-04-02; DEL-02-05; DEL-01-04 |
+| OBJ-004 | The conformance suite passes identically on all three adapters. `MOD-02` has no dependency on `MOD-09` in `cargo metadata`. After `DEL-02-05`, every harness is reached through the same operations, and behaviour differs only where a capability flag declares it. The public `Harness` enum and `Harness::ALL` remain in IF-03 | DEL-04-02; DEL-02-05; DEL-01-04 |
 | OBJ-005 | §5.1 on each harness: interface tests on engine data. The owner's live check at release | DEL-07-02; owner |
 | OBJ-006 | §5.2 on each harness: a tool is called during a turn and refused after Stop, with the project set | DEL-05-02 |
 | OBJ-007 | §5.3 on each harness: the contained scenario | DEL-06-02 |
@@ -902,6 +910,7 @@ interface's store.
 | D-16 | **Owner's Group 2 decisions**, after the owner's own second-opinion dialog, two independent cross-model coherence reviews and live probes (S2b). Owner's words: "1. approved. 2. approved. 3. approve option A + the SOW-066 rewrite. 4. approved to set SOW-067 to IN. 5. Approved. Proceed accordingly." Applied as follows: 1. thin desktop assembly `MOD-10`, with `DEL-03-04` and `DEL-02-05` split out; 2. SOW-039 restated; 3. Antigravity `external_mcp_auth: false`, with a typed refusal before the callback, and SOW-066 rewritten; 4. SOW-067 set IN; 5. `G2-06` (drop pre-`v0.5.0` and externally created Codex root threads, keeping engine forks and Codex subagents), `G2-02` (ports point inward) and `G2-08` (local and release live runs, replay in PRs) | PR #47, Checkpoint Group 2 decisions |
 | D-17 | **Phase 1 reordered.** `DEL-03-03` (Anchor, launcher seam, supervisor, frame transport) comes before `DEL-04-02`, so all three harnesses replay in pull requests and `crates/install` depends on `crates/anchor` from birth. The host wrapper is a separate Deliverable, `DEL-03-04`, in phase 5 | Owner decision 1 |
 | D-18 | **Staged exceptions recorded** (§11): the temporary `pub` store module for `MOD-03` until `DEL-02-04`, and the IF-03 harness naming until `DEL-02-05` | Owner decision 1 |
+| D-19 | **Group 3 audit Round 1 repair** (Neon: pass with notes; Astra: revise, seven findings) on `5d2b8e2`. Changes: a transitional floor in `safety-scan.mjs`; `mcp`'s interim home in `crates/adapters`; IF-10 attribution for shared-process and session-bound endpoints; SOW-030 and IF-10 persistence qualified; `DEL-05-02` lands in `MOD-02` and spans lanes; bindings recorded as `MOD-05` landings; `OBJ-004` wording; the completed-Deliverable examination row; IF-05's staged contract; and prose fixes. No policy changed | Group 3 audit Round 1 |
 
 ## 17. Companion Inventory
 
@@ -917,4 +926,4 @@ summarises them, the CSVs govern. There is no derived publication artifact.
 
 ## 18. Group 3
 
-Final audit: [Pending Checkpoint Group 2]
+Final audit: Round 1 ran on `5d2b8e2` (Neon: pass with notes; Astra: revise, seven findings). The findings are repaired in this revision (`D-19`), pending Round 2 verification. The owner's Group 2 confirmation of the repaired commit and the Group 3 decision are still to come.
