@@ -46,13 +46,18 @@ const TS = /^@ts-(?:ignore|expect-error|nocheck)\b(.*)$/;
 const KEYWORD = /^(?:let|const|var|return|use|import|export|pub(?:\([^)]*\))?|fn|function|impl|struct|enum|mod|await|throw|type|interface|class|async|static|unsafe|yield|break|continue|match|if|for|while|switch|else|try|loop)\b/;
 const PROSE_RUN = /\b[A-Za-z_]\w*\s+[A-Za-z_]\w*\b/;
 const CODE_PUNCT = /[(=.:?[]/;
+// A keyword line is code only with code syntax after it, so prose that
+// starts with `while` or `for` and wraps onto `;` is not.
+const KEYWORD_SYNTAX = /[(=:.?[<>!&|"{]/;
+const BARE_STATEMENT = /^(?:break|continue|return)\s*;$/;
 
 // A comment line that is a statement, a block opener or a closer of code.
 export function isCode(t) {
   if (/^[}\])]+[;,)]*$/.test(t) || /^#!?\[[A-Za-z_][\w:]*(?:\(.*\))?\]$/.test(t)) return true;
   if (!/[;{]$/.test(t)) return false;
   const bare = t.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`/g, '""');
-  if (KEYWORD.test(bare) || /^\}\s*else\b/.test(bare)) return true;
+  if (/^\}\s*else\b/.test(bare) || BARE_STATEMENT.test(bare)) return true;
+  if (KEYWORD.test(bare)) return KEYWORD_SYNTAX.test(bare);
   return CODE_PUNCT.test(bare) && !PROSE_RUN.test(bare);
 }
 
@@ -116,6 +121,19 @@ export function commentLines(file, text) {
   return { spans, strings, lines };
 }
 
+// The text a Rust string literal holds: escapes read, a raw string as written.
+export function rustStringValue(lit) {
+  const m = /^[bc]?(r?)#*"([\s\S]*?)"#*$/.exec(lit);
+  if (!m) return undefined;
+  if (m[1]) return m[2];
+  return m[2].replace(/\\(?:\n\s*|x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]{1,6})\}|(.))/g, (_, x, u, c) => {
+    if (x) return String.fromCharCode(parseInt(x, 16));
+    if (u) return String.fromCodePoint(parseInt(u, 16));
+    if (c === undefined) return '';
+    return { n: '\n', t: '\t', r: '\r', 0: '\0' }[c] ?? c;
+  });
+}
+
 // The index of the bracket closing the one at `open`, or the end.
 function closing(code, open) {
   const pair = { '[': ']', '(': ')' }[code[open]];
@@ -154,8 +172,8 @@ function bareRustAttributes(text, comments, strings) {
       let p = r ? paren + r.index + r[0].length : -1;
       while (p !== -1 && /\s/.test(text[p] ?? '')) p += 1;
       const lit = literal.get(p);
-      const value = lit === undefined ? undefined : /^[bc]?r?#*"([\s\S]*?)"#*$/.exec(lit)?.[1];
-      if (value === undefined || value.trim() === '') {
+      const value = lit === undefined ? undefined : rustStringValue(lit);
+      if (value === undefined || value.replace(/\0/g, '').trim() === '') {
         const line = lineAt(starts, at);
         out.push({ line, rule: 'suppression', detail: source[line - 1].trim().slice(0, 80) });
       }

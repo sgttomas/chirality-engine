@@ -419,6 +419,10 @@ describe('source-comment check', () => {
     ['a blank lint reason', 'a.rs', '#[expect(dead_code, reason = "   ")]\nfn a() {}\n', 'suppression'],
     ['a commented-out block in a block comment', 'a.ts', '/*\n const retired = readPalette();\n applyPalette(retired);\n*/\nexport {};\n', 'code'],
     ['a commented-out awaited call', 'a.rs', '// sender.send(value).await?;\n', 'code'],
+    ['a tab-only lint reason', 'a.rs', '#[allow(dead_code, reason = "\\t")]\nfn a() {}\n', 'suppression'],
+    ['a lint reason of escaped whitespace', 'a.rs', '#[allow(dead_code, reason = "\\x20\\u{3000}\\n\\\n   \\r")]\nfn a() {}\n', 'suppression'],
+    ['a commented-out loop', 'a.rs', '// while let Some(x) = rx.recv().await {\n', 'code'],
+    ['a commented-out bare return', 'a.ts', '// return;\n', 'code'],
   ];
   for (const [what, file, text, rule] of attacks) {
     it(`fails ${what}`, () => assert.ok(rules(file, text).includes(rule), JSON.stringify(checkComments(file, text))));
@@ -442,6 +446,9 @@ describe('source-comment check', () => {
     ['protocol prose naming a round', 'a.rs', '// Keep the nonce until round 2 completes to bind both protocol messages.\n'],
     ['product prose naming a session', 'a.rs', '// Resume the previous session from its record.\n'],
     ['a why ending in a semicolon', 'a.ts', '// Keep the order: the reducer reads seq before items;\n'],
+    ['wrapped prose starting with a keyword', 'a.rs', '// Hold the lock\n// while the sender is active;\n// for every reply, then release it.\n'],
+    ['JSX text after export default', 'a.tsx', `export default <code>// ${MARK}</code>;\n`],
+    ['a lint reason written with escapes', 'a.rs', '#[allow(dead_code, reason = "only\\tUnix\\x20calls it")]\nfn a() {}\n'],
   ];
   for (const [what, file, text] of clean) {
     it(`passes ${what}`, () => assert.deepEqual(checkComments(file, text), []));
@@ -494,7 +501,7 @@ describe('cases 7 and 8 with their control switched off in its script (AC-002)',
   const switches = [
     ['ESLint directives', 'const eslint = ESLINT.exec(t);', 'const eslint = null;', `${ESLINT_OFF}-next-line`],
     ['TypeScript directives', 'const ts = TS.exec(t);', 'const ts = null;', ['@ts', 'ignore'].join('-')],
-    ['blank lint reasons', "if (value === undefined || value.trim() === '') {", 'if (value === undefined) {', 'reason = ""'],
+    ['blank lint reasons', "if (value === undefined || value.replace(/\\0/g, '').trim() === '') {", 'if (value === undefined) {', 'reason = ""'],
   ];
   for (const [what, from, to, control] of switches) {
     it(`case 7 fails when it stops reading ${what}`, () => {

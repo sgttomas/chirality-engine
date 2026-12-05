@@ -6,6 +6,8 @@
 import { REGEX_KEYWORDS, REGEX_PRECEDERS, regexEnd } from './js-imports.mjs';
 
 const WORD = /[A-Za-z0-9_$]/;
+// Words after which an expression, so a regular expression or element, starts.
+const EXPR_KEYWORDS = new Set([...REGEX_KEYWORDS, 'default']);
 
 export function jsCommentSpans(source, { jsx = false } = {}) {
   const spans = [];
@@ -16,7 +18,7 @@ export function jsCommentSpans(source, { jsx = false } = {}) {
 
   const exprStart = () => {
     if (last === '') return true;
-    if (WORD.test(last[0])) return REGEX_KEYWORDS.has(last);
+    if (WORD.test(last[0])) return EXPR_KEYWORDS.has(last);
     return REGEX_PRECEDERS.has(last[last.length - 1]);
   };
 
