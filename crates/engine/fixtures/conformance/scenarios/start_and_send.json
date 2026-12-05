@@ -1,0 +1,15 @@
+{
+  "model": {
+    "greet": { "say": "Hello from the stub." },
+    "again": { "needs": ["Hello from the stub."], "say": "Still the same conversation." }
+  },
+  "steps": [
+    { "start": { "text": "STUB[greet] Say hello." } },
+    { "turn_ends": "completed" },
+    { "says": "Hello from the stub." },
+    { "send": { "text": "STUB[again] Once more." } },
+    { "turn_ends": "completed" },
+    { "says": "Still the same conversation." },
+    { "remembers": ["Hello from the stub.", "Still the same conversation."] }
+  ]
+}

@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::{NativeSession, TurnOutput, invalid};
 use crate::api::*;
 use crate::frames::Frames;
-use crate::harness::install::Launchable;
+use super::start::Start;
 use crate::mcp::Endpoint;
 use options::Options;
 use projection::{CatalogNames, Projection};
@@ -38,18 +38,25 @@ struct Session {
 pub(super) use wire::launch;
 
 pub(super) async fn open(
-    launch: Launchable,
+    start: Start,
     project: &Project,
     resume: Option<&str>,
     endpoint: Option<&Endpoint>,
     policy: ClaudeToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
+    let (id, history) = prepare(project, resume, start.new_session()).await?;
+    let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), policy))?;
+    over(frames, id, history, resume.is_none(), endpoint, policy).await
+}
+
+/// The session's id, `chosen` or a new one unless it `resume`s, and the history Claude Code keeps of it.
+async fn prepare(project: &Project, resume: Option<&str>, chosen: Option<String>) -> Result<(String, Vec<Turn>)> {
     let id = match resume {
         Some(id) => Uuid::parse_str(id)
             .map_err(|_| invalid("Invalid Claude Code session ID."))?
             .hyphenated()
             .to_string(),
-        None => Uuid::new_v4().to_string(),
+        None => chosen.unwrap_or_else(|| Uuid::new_v4().to_string()),
     };
     let history = if resume.is_some() {
         let path = project.path.clone();
@@ -60,8 +67,7 @@ pub(super) async fn open(
     } else {
         Vec::new()
     };
-    let frames = wire::launch(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), policy)?;
-    over(frames, id, history, resume.is_none(), endpoint, policy).await
+    Ok((id, history))
 }
 
 /// The session `id` over Claude Code's frames, with the `history` it had

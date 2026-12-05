@@ -1,0 +1,12 @@
+{
+  "model": {
+    "approve": { "run": "printf conformance-ok", "heard": ["conformance-ok"], "say": "The command ran." }
+  },
+  "steps": [
+    { "start": { "text": "STUB[approve] Run the check." } },
+    "asks_approval",
+    "allow",
+    { "turn_ends": "completed" },
+    { "says": "The command ran." }
+  ]
+}

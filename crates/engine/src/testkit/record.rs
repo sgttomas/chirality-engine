@@ -165,12 +165,21 @@ pub struct Replay {
     places: Places,
     /// Told when the run first departs from the recording.
     differed: Arc<Notify>,
+    /// At a `runtime_exit`, Codex ends once the engine closes its input, as
+    /// it does when the engine shuts down, rather than ending by itself.
+    ended_by_engine: bool,
 }
 
 impl Replay {
     pub fn new(entries: Vec<Entry>, places: Places) -> Arc<Replay> {
+        Replay::ending(entries, places, false)
+    }
+
+    /// [`Replay::new`]; with `ended_by_engine`, Codex is recorded ending at
+    /// each `runtime_exit` because the engine shut down.
+    pub fn ending(entries: Vec<Entry>, places: Places, ended_by_engine: bool) -> Arc<Replay> {
         let entries = entries.into_iter().filter(|e| !matches!(e, Entry::TranscriptStart { .. })).collect();
-        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places, differed: Arc::default() })
+        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places, differed: Arc::default(), ended_by_engine })
     }
 
     pub fn failure(&self) -> Option<String> {
@@ -244,17 +253,17 @@ fn matches(expected: &Value, actual: &Value) -> bool {
 
 impl Connector for Replay {
     fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
-        let (cursor, places, differed) = (self.cursor.clone(), self.places.clone(), self.differed.clone());
+        let (cursor, places, differed, ended_by_engine) = (self.cursor.clone(), self.places.clone(), self.differed.clone(), self.ended_by_engine);
         Box::pin(async move {
             // The recording stands where Codex's process would: at the frame transport seam.
             let (frames, stand_in) = super::frames::stand_in();
-            tokio::spawn(play(cursor, places, differed, stand_in));
+            tokio::spawn(play(cursor, places, differed, stand_in, ended_by_engine));
             Ok(Connection::over(frames))
         })
     }
 }
 
-async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, differed: Arc<Notify>, mut stand_in: super::frames::StandIn) {
+async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, differed: Arc<Notify>, mut stand_in: super::frames::StandIn, ended_by_engine: bool) {
     let fail = |message: String| {
         cursor.lock().unwrap().failure.get_or_insert(message);
         differed.notify_waiters();
@@ -292,6 +301,9 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, differed: Arc<Notify>,
             }
             Some(Entry::RuntimeExit) => {
                 advance();
+                if ended_by_engine && let Some(line) = stand_in.sent.recv().await {
+                    fail(format!("a frame after Codex was recorded ending: {}", String::from_utf8_lossy(&line)));
+                }
                 return;
             }
             Some(Entry::ExpectOutbound { label, frame: expected }) => match tokio::time::timeout(Duration::from_secs(15), stand_in.sent.recv()).await {

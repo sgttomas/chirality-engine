@@ -21,7 +21,7 @@
         ],
         "harness": "codex",
         "install": {
-          "message": "Codex at /scratch/claude/missing-codex cannot be used: the file cannot be read.",
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
           "state": "failed"
         },
         "managed": false,
@@ -42,7 +42,7 @@
         ],
         "harness": "antigravity",
         "install": {
-          "message": "Antigravity at /scratch/claude/missing-agy cannot be used: the file cannot be read.",
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
           "state": "failed"
         },
         "managed": false,
@@ -63,11 +63,11 @@
         ],
         "harness": "claudeCode",
         "install": {
-          "path": "/work/claude",
+          "path": "/work/claude-code",
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "2.1.336"
+          "version": "2.1.337"
         },
         "managed": false,
         "operation": null,
@@ -82,12 +82,12 @@
     "pending": [],
     "projects": [
       {
-        "id": "0c62df0bf6502805",
+        "id": "project-1",
         "name": "project",
-        "path": "/scratch/claude/project"
+        "path": "/work/run/project"
       }
     ],
-    "seq": 58,
+    "seq": 50,
     "threads": [
       {
         "assignedBy": null,
@@ -100,16 +100,16 @@
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "APPROVAL",
+        "title": "STUB[approve] APPROVAL",
         "unread": true,
-        "updatedAt": 1796344447
+        "updatedAt": 1795000000
       }
     ]
   },
@@ -135,7 +135,7 @@
         ],
         "harness": "codex",
         "install": {
-          "message": "Codex at /scratch/claude/missing-codex cannot be used: the file cannot be read.",
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
           "state": "failed"
         },
         "managed": false,
@@ -156,7 +156,7 @@
         ],
         "harness": "antigravity",
         "install": {
-          "message": "Antigravity at /scratch/claude/missing-agy cannot be used: the file cannot be read.",
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
           "state": "failed"
         },
         "managed": false,
@@ -177,11 +177,11 @@
         ],
         "harness": "claudeCode",
         "install": {
-          "path": "/work/claude",
+          "path": "/work/claude-code",
           "rollbackVersion": null,
           "state": "ready",
           "updateAvailable": null,
-          "version": "2.1.336"
+          "version": "2.1.337"
         },
         "managed": false,
         "operation": null,
@@ -196,12 +196,12 @@
     "pending": [],
     "projects": [
       {
-        "id": "0c62df0bf6502805",
+        "id": "project-1",
         "name": "project",
-        "path": "/scratch/claude/project"
+        "path": "/work/run/project"
       }
     ],
-    "seq": 8,
+    "seq": 0,
     "threads": []
   },
   "configuredOptions": [
@@ -259,7 +259,7 @@
           "label": "max"
         }
       ],
-      "current": "default",
+      "current": "low",
       "id": "effort",
       "label": "Effort"
     },
@@ -304,16 +304,16 @@
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "APPROVAL",
+        "title": "STUB[approve] APPROVAL",
         "unread": false,
-        "updatedAt": 1796344447
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -329,21 +329,21 @@
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "APPROVAL",
+        "title": "STUB[approve] APPROVAL",
         "unread": false,
-        "updatedAt": 1796344447
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
       "turn": "turn-1",
       "type": "turnStarted"
     },
@@ -353,21 +353,21 @@
           "attachments": [],
           "from": null,
           "kind": "userMessage",
-          "text": "APPROVAL",
+          "text": "STUB[approve] APPROVAL",
           "threads": [],
-          "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+          "workflow": "/work/run/project/.chirality/workflows/define-work/WORKFLOW.md"
         },
         "done": true,
-        "id": "user-2"
+        "id": "user-1"
       },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
       "turn": "turn-1",
       "type": "item"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+          "arguments": "{\"command\":\"printf conformance-ok\",\"description\":\"Run the scenario's command\"}",
           "images": [],
           "kind": "toolCall",
           "result": null,
@@ -376,17 +376,17 @@
           "tool": "Bash"
         },
         "done": false,
-        "id": "claude-tool-toolu_marker"
+        "id": "claude-tool-toolu_8514d7cf0b554bccbbe91ba7634c8bba"
       },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
       "turn": "turn-1",
       "type": "item"
     },
     {
       "request": {
-        "id": "harness-request-3",
+        "id": "harness-request-1",
         "request": {
-          "detail": "Bash\nWrite a test marker\n/scratch/claude/project/marker.txt\n{\n  \"command\": \"echo approved > marker.txt\",\n  \"description\": \"Write a test marker\"\n}",
+          "detail": "Bash\nRun the scenario's command\n{\n  \"command\": \"printf conformance-ok\",\n  \"description\": \"Run the scenario's command\"\n}",
           "kind": "choice",
           "options": [
             {
@@ -400,7 +400,7 @@
           ],
           "title": "Allow Bash?"
         },
-        "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e"
+        "thread": "claudeCode:00000000-0000-0000-0000-000000000004"
       },
       "type": "pending"
     },
@@ -416,16 +416,510 @@
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "needsApproval"
         },
         "subagent": null,
-        "title": "APPROVAL",
+        "title": "STUB[approve] APPROVAL",
         "unread": false,
-        "updatedAt": 1796344447
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-1",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"command\":\"printf conformance-ok\",\"description\":\"Run the scenario's command\"}",
+          "images": [],
+          "kind": "toolCall",
+          "result": "conformance-ok",
+          "server": null,
+          "status": "completed",
+          "tool": "Bash"
+        },
+        "done": true,
+        "id": "claude-tool-toolu_8514d7cf0b554bccbbe91ba7634c8bba"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_1-0",
+      "kind": "agentMessage",
+      "text": "The approved command finished.",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "The approved command finished."
+        },
+        "done": true,
+        "id": "claude-msg_1-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-1",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-2",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[color] QUESTION",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-2"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick Red\",\"label\":\"Red\"},{\"description\":\"Pick Blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "AskUserQuestion"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_19a2c48b663749ae9393ddb18064a951"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-2",
+        "request": {
+          "fields": [
+            {
+              "id": "Pick a color?",
+              "input": {
+                "choices": [
+                  {
+                    "id": "Red",
+                    "label": "Red — Pick Red"
+                  },
+                  {
+                    "id": "Blue",
+                    "label": "Blue — Pick Blue"
+                  }
+                ],
+                "kind": "oneOrText"
+              },
+              "label": "Pick a color?",
+              "required": true
+            }
+          ],
+          "kind": "form",
+          "title": "Claude Code has a question"
+        },
+        "thread": "claudeCode:00000000-0000-0000-0000-000000000004"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "needsAnswer"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-2",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick Red\",\"label\":\"Red\"},{\"description\":\"Pick Blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": "Your questions have been answered: \"Pick a color?\"=\"Blue\". You can now continue with these answers in mind.",
+          "server": null,
+          "status": "completed",
+          "tool": "AskUserQuestion"
+        },
+        "done": true,
+        "id": "claude-tool-toolu_19a2c48b663749ae9393ddb18064a951"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_3-0",
+      "kind": "agentMessage",
+      "text": "The person chose Blue.",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-2",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "The person chose Blue."
+        },
+        "done": true,
+        "id": "claude-msg_3-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-2",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-3",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[colors] MULTIPLE QUESTION",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-3"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-3",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick Red\",\"label\":\"Red\"},{\"description\":\"Pick Blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "AskUserQuestion"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_46f08478a0df4d19970261e4a4bc65a9"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-3",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-3",
+        "request": {
+          "fields": [
+            {
+              "id": "Choose colors?",
+              "input": {
+                "choices": [
+                  {
+                    "id": "Red",
+                    "label": "Red — Pick Red"
+                  },
+                  {
+                    "id": "Blue",
+                    "label": "Blue — Pick Blue"
+                  }
+                ],
+                "kind": "manyOrText"
+              },
+              "label": "Choose colors?",
+              "required": true
+            }
+          ],
+          "kind": "form",
+          "title": "Claude Code has a question"
+        },
+        "thread": "claudeCode:00000000-0000-0000-0000-000000000004"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "harnessSettings": {
+          "values": {
+            "effort": "low",
+            "model": "sonnet",
+            "permissionMode": "default"
+          }
+        },
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": null,
+        "status": {
+          "state": "needsAnswer"
+        },
+        "subagent": null,
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -445,517 +939,23 @@
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "APPROVAL",
-        "unread": false,
-        "updatedAt": 1796344447
+        "title": "STUB[approve] APPROVAL",
+        "unread": true,
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
       "item": {
         "body": {
-          "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
-          "images": [],
-          "kind": "toolCall",
-          "result": "(Bash completed with no output)",
-          "server": null,
-          "status": "completed",
-          "tool": "Bash"
-        },
-        "done": true,
-        "id": "claude-tool-toolu_marker"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-1",
-      "type": "item"
-    },
-    {
-      "item": "claude-msg_1-0",
-      "kind": "agentMessage",
-      "text": "The approved command finished.",
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-1",
-      "type": "itemDelta"
-    },
-    {
-      "item": {
-        "body": {
-          "kind": "agentMessage",
-          "text": "The approved command finished."
-        },
-        "done": true,
-        "id": "claude-msg_1-0"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-1",
-      "type": "item"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "state": {
-        "state": "completed"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-1",
-      "type": "turnEnded"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "working"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-4",
-      "type": "turnStarted"
-    },
-    {
-      "item": {
-        "body": {
-          "attachments": [],
-          "from": null,
-          "kind": "userMessage",
-          "text": "QUESTION",
-          "threads": [],
-          "workflow": null
-        },
-        "done": true,
-        "id": "user-5"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-4",
-      "type": "item"
-    },
-    {
-      "item": {
-        "body": {
-          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
-          "images": [],
-          "kind": "toolCall",
-          "result": null,
-          "server": null,
-          "status": "running",
-          "tool": "AskUserQuestion"
-        },
-        "done": false,
-        "id": "claude-tool-toolu_color"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-4",
-      "type": "item"
-    },
-    {
-      "request": {
-        "id": "harness-request-6",
-        "request": {
-          "fields": [
-            {
-              "id": "Pick a color?",
-              "input": {
-                "choices": [
-                  {
-                    "id": "Red",
-                    "label": "Red — Pick red"
-                  },
-                  {
-                    "id": "Blue",
-                    "label": "Blue — Pick blue"
-                  }
-                ],
-                "kind": "oneOrText"
-              },
-              "label": "Pick a color?",
-              "required": true
-            }
-          ],
-          "kind": "form",
-          "title": "Claude Code has a question"
-        },
-        "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e"
-      },
-      "type": "pending"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "needsAnswer"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "request": "harness-request-6",
-      "type": "resolved"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "working"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "item": {
-        "body": {
-          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
-          "images": [],
-          "kind": "toolCall",
-          "result": "Your questions have been answered: \"Pick a color?\"=\"Blue\". You can now continue with these answers in mind.",
-          "server": null,
-          "status": "completed",
-          "tool": "AskUserQuestion"
-        },
-        "done": true,
-        "id": "claude-tool-toolu_color"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-4",
-      "type": "item"
-    },
-    {
-      "item": "claude-msg_3-0",
-      "kind": "agentMessage",
-      "text": "The person chose Blue.",
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-4",
-      "type": "itemDelta"
-    },
-    {
-      "item": {
-        "body": {
-          "kind": "agentMessage",
-          "text": "The person chose Blue."
-        },
-        "done": true,
-        "id": "claude-msg_3-0"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-4",
-      "type": "item"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "state": {
-        "state": "completed"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-4",
-      "type": "turnEnded"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "working"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-7",
-      "type": "turnStarted"
-    },
-    {
-      "item": {
-        "body": {
-          "attachments": [],
-          "from": null,
-          "kind": "userMessage",
-          "text": "MULTIPLE QUESTION",
-          "threads": [],
-          "workflow": null
-        },
-        "done": true,
-        "id": "user-8"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-7",
-      "type": "item"
-    },
-    {
-      "item": {
-        "body": {
-          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
-          "images": [],
-          "kind": "toolCall",
-          "result": null,
-          "server": null,
-          "status": "running",
-          "tool": "AskUserQuestion"
-        },
-        "done": false,
-        "id": "claude-tool-toolu_colors"
-      },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-7",
-      "type": "item"
-    },
-    {
-      "request": {
-        "id": "harness-request-9",
-        "request": {
-          "fields": [
-            {
-              "id": "Choose colors?",
-              "input": {
-                "choices": [
-                  {
-                    "id": "Red",
-                    "label": "Red — Pick red"
-                  },
-                  {
-                    "id": "Blue",
-                    "label": "Blue — Pick blue"
-                  }
-                ],
-                "kind": "manyOrText"
-              },
-              "label": "Choose colors?",
-              "required": true
-            }
-          ],
-          "kind": "form",
-          "title": "Claude Code has a question"
-        },
-        "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e"
-      },
-      "type": "pending"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "needsAnswer"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "request": "harness-request-9",
-      "type": "resolved"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "claudeCode",
-        "harnessSettings": {
-          "values": {
-            "effort": "low",
-            "model": "sonnet",
-            "permissionMode": "default"
-          }
-        },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
-        "settings": null,
-        "status": {
-          "state": "working"
-        },
-        "subagent": null,
-        "title": "APPROVAL",
-        "unread": true,
-        "updatedAt": 1796344447
-      },
-      "type": "thread"
-    },
-    {
-      "item": {
-        "body": {
-          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
+          "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick Red\",\"label\":\"Red\"},{\"description\":\"Pick Blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
           "images": [],
           "kind": "toolCall",
           "result": "The user answered: \"Choose colors?\"=\"Red, Teal\". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.",
@@ -964,18 +964,18 @@
           "tool": "AskUserQuestion"
         },
         "done": true,
-        "id": "claude-tool-toolu_colors"
+        "id": "claude-tool-toolu_46f08478a0df4d19970261e4a4bc65a9"
       },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-7",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-3",
       "type": "item"
     },
     {
       "item": "claude-msg_5-0",
       "kind": "agentMessage",
       "text": "Both the selection and the custom answer arrived.",
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-7",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-3",
       "type": "itemDelta"
     },
     {
@@ -987,8 +987,8 @@
         "done": true,
         "id": "claude-msg_5-0"
       },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-7",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-3",
       "type": "item"
     },
     {
@@ -1003,16 +1003,16 @@
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "APPROVAL",
+        "title": "STUB[approve] APPROVAL",
         "unread": true,
-        "updatedAt": 1796344447
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1020,8 +1020,8 @@
       "state": {
         "state": "completed"
       },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-7",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-3",
       "type": "turnEnded"
     },
     {
@@ -1036,16 +1036,16 @@
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "APPROVAL",
+        "title": "STUB[approve] APPROVAL",
         "unread": true,
-        "updatedAt": 1796344447
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1061,22 +1061,22 @@
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "working"
         },
         "subagent": null,
-        "title": "APPROVAL",
+        "title": "STUB[approve] APPROVAL",
         "unread": true,
-        "updatedAt": 1796344447
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
     {
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-10",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-4",
       "type": "turnStarted"
     },
     {
@@ -1085,23 +1085,23 @@
           "attachments": [],
           "from": null,
           "kind": "userMessage",
-          "text": "HOLD",
+          "text": "STUB[hold] HOLD",
           "threads": [],
           "workflow": null
         },
         "done": true,
-        "id": "user-11"
+        "id": "user-4"
       },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-10",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-4",
       "type": "item"
     },
     {
       "item": "claude-msg_6-0",
       "kind": "agentMessage",
       "text": "Waiting for Stop",
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-10",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-4",
       "type": "itemDelta"
     },
     {
@@ -1113,8 +1113,8 @@
         "done": true,
         "id": "claude-msg_6-0"
       },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-10",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-4",
       "type": "item"
     },
     {
@@ -1129,16 +1129,16 @@
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-        "project": "0c62df0bf6502805",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
         "settings": null,
         "status": {
           "state": "idle"
         },
         "subagent": null,
-        "title": "APPROVAL",
+        "title": "STUB[approve] APPROVAL",
         "unread": true,
-        "updatedAt": 1796344447
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1146,13 +1146,13 @@
       "state": {
         "state": "interrupted"
       },
-      "thread": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-      "turn": "turn-10",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000004",
+      "turn": "turn-4",
       "type": "turnEnded"
     }
   ],
   "instructions": {
-    "/scratch/claude/library/define-work/WORKFLOW.md": "---\nname: define-work\ndescription: A workflow for this test.\n---\n# Define work\nUse the selected workflow."
+    "/work/run/project/.chirality/workflows/define-work/WORKFLOW.md": "---\nname: define-work\ndescription: A workflow for this test.\n---\n# Define work\nUse the selected workflow.\n"
   },
   "options": [
     {
@@ -1245,7 +1245,7 @@
     {
       "afterEvents": 14,
       "view": {
-        "seq": 22,
+        "seq": 14,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
@@ -1257,16 +1257,16 @@
               "permissionMode": "default"
             }
           },
-          "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-          "project": "0c62df0bf6502805",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+          "project": "project-1",
           "settings": null,
           "status": {
             "state": "idle"
           },
           "subagent": null,
-          "title": "APPROVAL",
+          "title": "STUB[approve] APPROVAL",
           "unread": true,
-          "updatedAt": 1796344447
+          "updatedAt": 1795000000
         },
         "turns": [
           {
@@ -1277,25 +1277,25 @@
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "APPROVAL",
+                  "text": "STUB[approve] APPROVAL",
                   "threads": [],
-                  "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+                  "workflow": "/work/run/project/.chirality/workflows/define-work/WORKFLOW.md"
                 },
                 "done": true,
-                "id": "user-2"
+                "id": "user-1"
               },
               {
                 "body": {
-                  "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+                  "arguments": "{\"command\":\"printf conformance-ok\",\"description\":\"Run the scenario's command\"}",
                   "images": [],
                   "kind": "toolCall",
-                  "result": "(Bash completed with no output)",
+                  "result": "conformance-ok",
                   "server": null,
                   "status": "completed",
                   "tool": "Bash"
                 },
                 "done": true,
-                "id": "claude-tool-toolu_marker"
+                "id": "claude-tool-toolu_8514d7cf0b554bccbbe91ba7634c8bba"
               },
               {
                 "body": {
@@ -1316,7 +1316,7 @@
     {
       "afterEvents": 28,
       "view": {
-        "seq": 36,
+        "seq": 28,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
@@ -1328,16 +1328,16 @@
               "permissionMode": "default"
             }
           },
-          "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-          "project": "0c62df0bf6502805",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+          "project": "project-1",
           "settings": null,
           "status": {
             "state": "idle"
           },
           "subagent": null,
-          "title": "APPROVAL",
+          "title": "STUB[approve] APPROVAL",
           "unread": true,
-          "updatedAt": 1796344447
+          "updatedAt": 1795000000
         },
         "turns": [
           {
@@ -1348,25 +1348,25 @@
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "APPROVAL",
+                  "text": "STUB[approve] APPROVAL",
                   "threads": [],
-                  "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+                  "workflow": "/work/run/project/.chirality/workflows/define-work/WORKFLOW.md"
                 },
                 "done": true,
-                "id": "user-2"
+                "id": "user-1"
               },
               {
                 "body": {
-                  "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+                  "arguments": "{\"command\":\"printf conformance-ok\",\"description\":\"Run the scenario's command\"}",
                   "images": [],
                   "kind": "toolCall",
-                  "result": "(Bash completed with no output)",
+                  "result": "conformance-ok",
                   "server": null,
                   "status": "completed",
                   "tool": "Bash"
                 },
                 "done": true,
-                "id": "claude-tool-toolu_marker"
+                "id": "claude-tool-toolu_8514d7cf0b554bccbbe91ba7634c8bba"
               },
               {
                 "body": {
@@ -1382,23 +1382,23 @@
             }
           },
           {
-            "id": "turn-4",
+            "id": "turn-2",
             "items": [
               {
                 "body": {
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "QUESTION",
+                  "text": "STUB[color] QUESTION",
                   "threads": [],
                   "workflow": null
                 },
                 "done": true,
-                "id": "user-5"
+                "id": "user-2"
               },
               {
                 "body": {
-                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick Red\",\"label\":\"Red\"},{\"description\":\"Pick Blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
                   "images": [],
                   "kind": "toolCall",
                   "result": "Your questions have been answered: \"Pick a color?\"=\"Blue\". You can now continue with these answers in mind.",
@@ -1407,7 +1407,7 @@
                   "tool": "AskUserQuestion"
                 },
                 "done": true,
-                "id": "claude-tool-toolu_color"
+                "id": "claude-tool-toolu_19a2c48b663749ae9393ddb18064a951"
               },
               {
                 "body": {
@@ -1428,7 +1428,7 @@
     {
       "afterEvents": 42,
       "view": {
-        "seq": 50,
+        "seq": 42,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
@@ -1440,16 +1440,16 @@
               "permissionMode": "default"
             }
           },
-          "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-          "project": "0c62df0bf6502805",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+          "project": "project-1",
           "settings": null,
           "status": {
             "state": "idle"
           },
           "subagent": null,
-          "title": "APPROVAL",
+          "title": "STUB[approve] APPROVAL",
           "unread": true,
-          "updatedAt": 1796344447
+          "updatedAt": 1795000000
         },
         "turns": [
           {
@@ -1460,25 +1460,25 @@
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "APPROVAL",
+                  "text": "STUB[approve] APPROVAL",
                   "threads": [],
-                  "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+                  "workflow": "/work/run/project/.chirality/workflows/define-work/WORKFLOW.md"
                 },
                 "done": true,
-                "id": "user-2"
+                "id": "user-1"
               },
               {
                 "body": {
-                  "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+                  "arguments": "{\"command\":\"printf conformance-ok\",\"description\":\"Run the scenario's command\"}",
                   "images": [],
                   "kind": "toolCall",
-                  "result": "(Bash completed with no output)",
+                  "result": "conformance-ok",
                   "server": null,
                   "status": "completed",
                   "tool": "Bash"
                 },
                 "done": true,
-                "id": "claude-tool-toolu_marker"
+                "id": "claude-tool-toolu_8514d7cf0b554bccbbe91ba7634c8bba"
               },
               {
                 "body": {
@@ -1494,23 +1494,23 @@
             }
           },
           {
-            "id": "turn-4",
+            "id": "turn-2",
             "items": [
               {
                 "body": {
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "QUESTION",
+                  "text": "STUB[color] QUESTION",
                   "threads": [],
                   "workflow": null
                 },
                 "done": true,
-                "id": "user-5"
+                "id": "user-2"
               },
               {
                 "body": {
-                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick Red\",\"label\":\"Red\"},{\"description\":\"Pick Blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
                   "images": [],
                   "kind": "toolCall",
                   "result": "Your questions have been answered: \"Pick a color?\"=\"Blue\". You can now continue with these answers in mind.",
@@ -1519,7 +1519,7 @@
                   "tool": "AskUserQuestion"
                 },
                 "done": true,
-                "id": "claude-tool-toolu_color"
+                "id": "claude-tool-toolu_19a2c48b663749ae9393ddb18064a951"
               },
               {
                 "body": {
@@ -1535,23 +1535,23 @@
             }
           },
           {
-            "id": "turn-7",
+            "id": "turn-3",
             "items": [
               {
                 "body": {
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "MULTIPLE QUESTION",
+                  "text": "STUB[colors] MULTIPLE QUESTION",
                   "threads": [],
                   "workflow": null
                 },
                 "done": true,
-                "id": "user-8"
+                "id": "user-3"
               },
               {
                 "body": {
-                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick Red\",\"label\":\"Red\"},{\"description\":\"Pick Blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
                   "images": [],
                   "kind": "toolCall",
                   "result": "The user answered: \"Choose colors?\"=\"Red, Teal\". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.",
@@ -1560,7 +1560,7 @@
                   "tool": "AskUserQuestion"
                 },
                 "done": true,
-                "id": "claude-tool-toolu_colors"
+                "id": "claude-tool-toolu_46f08478a0df4d19970261e4a4bc65a9"
               },
               {
                 "body": {
@@ -1581,7 +1581,7 @@
     {
       "afterEvents": 50,
       "view": {
-        "seq": 58,
+        "seq": 50,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
@@ -1593,16 +1593,16 @@
               "permissionMode": "default"
             }
           },
-          "id": "claudeCode:2fc9d983-2a4f-466d-9477-aa35e4374c4e",
-          "project": "0c62df0bf6502805",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+          "project": "project-1",
           "settings": null,
           "status": {
             "state": "idle"
           },
           "subagent": null,
-          "title": "APPROVAL",
+          "title": "STUB[approve] APPROVAL",
           "unread": true,
-          "updatedAt": 1796344447
+          "updatedAt": 1795000000
         },
         "turns": [
           {
@@ -1613,25 +1613,25 @@
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "APPROVAL",
+                  "text": "STUB[approve] APPROVAL",
                   "threads": [],
-                  "workflow": "/scratch/claude/library/define-work/WORKFLOW.md"
+                  "workflow": "/work/run/project/.chirality/workflows/define-work/WORKFLOW.md"
                 },
                 "done": true,
-                "id": "user-2"
+                "id": "user-1"
               },
               {
                 "body": {
-                  "arguments": "{\"command\":\"echo approved > marker.txt\",\"description\":\"Write a test marker\"}",
+                  "arguments": "{\"command\":\"printf conformance-ok\",\"description\":\"Run the scenario's command\"}",
                   "images": [],
                   "kind": "toolCall",
-                  "result": "(Bash completed with no output)",
+                  "result": "conformance-ok",
                   "server": null,
                   "status": "completed",
                   "tool": "Bash"
                 },
                 "done": true,
-                "id": "claude-tool-toolu_marker"
+                "id": "claude-tool-toolu_8514d7cf0b554bccbbe91ba7634c8bba"
               },
               {
                 "body": {
@@ -1647,23 +1647,23 @@
             }
           },
           {
-            "id": "turn-4",
+            "id": "turn-2",
             "items": [
               {
                 "body": {
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "QUESTION",
+                  "text": "STUB[color] QUESTION",
                   "threads": [],
                   "workflow": null
                 },
                 "done": true,
-                "id": "user-5"
+                "id": "user-2"
               },
               {
                 "body": {
-                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[{\"description\":\"Pick Red\",\"label\":\"Red\"},{\"description\":\"Pick Blue\",\"label\":\"Blue\"}],\"question\":\"Pick a color?\"}]}",
                   "images": [],
                   "kind": "toolCall",
                   "result": "Your questions have been answered: \"Pick a color?\"=\"Blue\". You can now continue with these answers in mind.",
@@ -1672,7 +1672,7 @@
                   "tool": "AskUserQuestion"
                 },
                 "done": true,
-                "id": "claude-tool-toolu_color"
+                "id": "claude-tool-toolu_19a2c48b663749ae9393ddb18064a951"
               },
               {
                 "body": {
@@ -1688,23 +1688,23 @@
             }
           },
           {
-            "id": "turn-7",
+            "id": "turn-3",
             "items": [
               {
                 "body": {
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "MULTIPLE QUESTION",
+                  "text": "STUB[colors] MULTIPLE QUESTION",
                   "threads": [],
                   "workflow": null
                 },
                 "done": true,
-                "id": "user-8"
+                "id": "user-3"
               },
               {
                 "body": {
-                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick red\",\"label\":\"Red\"},{\"description\":\"Pick blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
+                  "arguments": "{\"questions\":[{\"header\":\"Color\",\"multiSelect\":true,\"options\":[{\"description\":\"Pick Red\",\"label\":\"Red\"},{\"description\":\"Pick Blue\",\"label\":\"Blue\"}],\"question\":\"Choose colors?\"}]}",
                   "images": [],
                   "kind": "toolCall",
                   "result": "The user answered: \"Choose colors?\"=\"Red, Teal\". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.",
@@ -1713,7 +1713,7 @@
                   "tool": "AskUserQuestion"
                 },
                 "done": true,
-                "id": "claude-tool-toolu_colors"
+                "id": "claude-tool-toolu_46f08478a0df4d19970261e4a4bc65a9"
               },
               {
                 "body": {
@@ -1729,19 +1729,19 @@
             }
           },
           {
-            "id": "turn-10",
+            "id": "turn-4",
             "items": [
               {
                 "body": {
                   "attachments": [],
                   "from": null,
                   "kind": "userMessage",
-                  "text": "HOLD",
+                  "text": "STUB[hold] HOLD",
                   "threads": [],
                   "workflow": null
                 },
                 "done": true,
-                "id": "user-11"
+                "id": "user-4"
               },
               {
                 "body": {
@@ -1762,10 +1762,10 @@
   ],
   "workflows": [
     {
-      "id": "/scratch/claude/library/define-work/WORKFLOW.md",
+      "id": "/work/run/project/.chirality/workflows/define-work/WORKFLOW.md",
       "name": "define-work",
-      "path": "/scratch/claude/library/define-work/WORKFLOW.md",
-      "source": "/scratch/claude/library",
+      "path": "/work/run/project/.chirality/workflows/define-work/WORKFLOW.md",
+      "source": "project",
       "summary": "A workflow for this test."
     }
   ]
