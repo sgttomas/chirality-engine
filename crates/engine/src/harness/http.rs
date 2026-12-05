@@ -110,9 +110,9 @@ impl Http {
 }
 
 /// rustls with ring and the platform's certificate verifier, set on this client only.
-/// ring, not aws-lc-rs, so the engine builds without a C toolchain for each target.
+/// ring, not aws-lc-rs: ring builds with a C compiler alone, without the CMake or NASM aws-lc-rs can need.
 #[cfg(not(windows))]
-#[allow(deprecated, reason = "rustls deprecates its ring provider for lacking post-quantum key exchange; ring keeps the build free of a C toolchain")]
+#[allow(deprecated, reason = "rustls 0.23.48 deprecates its ring provider for lacking post-quantum key exchange; the engine keeps ring over aws-lc-rs for its build")]
 fn tls() -> Result<rustls::ClientConfig, String> {
     use rustls_platform_verifier::BuilderVerifierExt;
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());

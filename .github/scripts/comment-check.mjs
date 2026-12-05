@@ -2,14 +2,17 @@
 // TypeScript and JavaScript file outside COMMENT_CHECK_EXCLUDED, comments
 // carry no deferral marker (RULES.marker), no lint or type suppression
 // without its reason, no commented-out code and no workflow or session
-// references. Step warrants (`Warrant:`) are check metadata, not references.
+// references, and each Rust `allow` or `expect` gives a non-empty reason.
+// Step warrants (`Warrant:`) are check metadata in `.github/` files only.
 
-import { lexJs } from './js-imports.mjs';
+import { jsCommentSpans } from './js-comments.mjs';
 import { stripRustCommentsAndStrings } from './rust-paths.mjs';
 import { COMMENT_CHECK_EXCLUDED } from './comment-exclusions.mjs';
 
 const RUST = /\.rs$/;
-const JS = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
+const JS = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const JSX = /\.(?:tsx|jsx)$/;
+const CHECK_METADATA = '.github/';
 
 export const RULES = {
   marker: 'deferral or workaround marker',
@@ -19,11 +22,18 @@ export const RULES = {
 };
 
 const MARKER = /\b(TODO|FIXME|HACK|XXX|WORKAROUND|DEPRECATED)\b/i;
+// Sessions and turns are product terms here, so only narration of the
+// author's own session counts as a reference.
 const REFERENCES = [
   /\bPR\s*#\d+/i,
   /\bDEL-\d{2}-\d{2}\b/,
   /\bSOW-\d{3}\b/,
-  /\b(?:review[- ])?round\s+\d+\b/i,
+  /\breview[- ]round\s*\d+\b/i,
+  /\bround\s+\d+\s+(?:of\s+)?(?:reviews?|audits?|findings)\b/i,
+  /\b(?:first|second|third|final|last) (?:review|audit) round\b/i,
+  /\bin this (?:agent |review |chat )?session\b/i,
+  /\b(?:earlier|previous|prior|last) (?:agent|review|chat|coding) (?:session|turn)\b/i,
+  /\b(?:in|during) (?:the|a|an) (?:earlier|previous|prior) turn\b/i,
 ];
 const WARRANT = /^Warrant:/;
 
@@ -33,19 +43,22 @@ const ESLINT_OFF = ['eslint', 'disable'].join('-');
 const ESLINT = new RegExp(`^${ESLINT_OFF}(?:-next-line|-line)?\\b(.*)$`);
 const TS = /^@ts-(?:ignore|expect-error|nocheck)\b(.*)$/;
 
-// A comment line that is a statement or a brace of code.
-const CODE = [
-  /^(?:let|const|var|return|use|import|export|pub(?:\([^)]*\))?|fn|function|impl|struct|enum|mod|await|throw)\s.*[;{]$/,
-  /^(?:if|for|while|match|switch)\b.*\{$/,
-  /^\}?\s*else\b.*\{$/,
-  /^[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*)*(?:\(.*\)|\s*\??\.\s*\w+\(.*\))(?:\??\s*)?;$/,
-  /^[A-Za-z_$][\w$.]*(?:\[[^\]]*\])?\s*(?:[-+*/|&]?=)\s*[^=].*;$/,
-  /^[}\])]+[;,]?$/,
-  /^#!?\[[A-Za-z_][\w:]*(?:\(.*\))?\]$/,
-];
+const KEYWORD = /^(?:let|const|var|return|use|import|export|pub(?:\([^)]*\))?|fn|function|impl|struct|enum|mod|await|throw|type|interface|class|async|static|unsafe|yield|break|continue|match|if|for|while|switch|else|try|loop)\b/;
+const PROSE_RUN = /\b[A-Za-z_]\w*\s+[A-Za-z_]\w*\b/;
+const CODE_PUNCT = /[(=.:?[]/;
 
-// Rust lint attributes, in code with comments and strings blanked.
-const RUST_LINT_ATTR = /#\s*!?\s*\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?\b(?:allow|expect)\s*\()/g;
+// A comment line that is a statement, a block opener or a closer of code.
+export function isCode(t) {
+  if (/^[}\])]+[;,)]*$/.test(t) || /^#!?\[[A-Za-z_][\w:]*(?:\(.*\))?\]$/.test(t)) return true;
+  if (!/[;{]$/.test(t)) return false;
+  const bare = t.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`/g, '""');
+  if (KEYWORD.test(bare) || /^\}\s*else\b/.test(bare)) return true;
+  return CODE_PUNCT.test(bare) && !PROSE_RUN.test(bare);
+}
+
+// Rust lint attributes and, within one, each lint clause.
+const RUST_ATTR = /#\s*!?\s*\[\s*(allow|expect|cfg_attr)\s*\(/g;
+const LINT_CLAUSE = /\b(?:allow|expect)\s*\(/g;
 
 export function isExcluded(file, excluded = COMMENT_CHECK_EXCLUDED) {
   return excluded.some((p) => (p.endsWith('/') ? file.startsWith(p) : file === p));
@@ -72,14 +85,21 @@ function lineStarts(text) {
   return starts;
 }
 
-// Each comment of `text` as lines `{ line, text, doc }`, its syntax removed.
+// `text` with each span's characters but line breaks turned to spaces.
+function masked(text, spans) {
+  const chars = text.split('');
+  for (const [s, e] of spans) for (let k = s; k < e; k += 1) if (chars[k] !== '\n') chars[k] = ' ';
+  return chars.join('');
+}
+
+// The comments of `text` as lines `{ line, text, doc }` (syntax removed),
+// their spans, and for Rust the string spans.
 export function commentLines(file, text) {
-  const spans = [];
-  const collect = (start, end) => spans.push([start, end]);
-  let code = null;
-  if (RUST.test(file)) code = stripRustCommentsAndStrings(text, collect);
-  else if (JS.test(file)) lexJs(text, collect);
-  else return { code, lines: [] };
+  let spans = [];
+  const strings = [];
+  if (RUST.test(file)) stripRustCommentsAndStrings(text, (s, e) => spans.push([s, e]), (s, e) => strings.push([s, e]));
+  else if (JS.test(file)) spans = jsCommentSpans(text, { jsx: JSX.test(file) });
+  else return { spans, strings, lines: [] };
   const starts = lineStarts(text);
   const lines = [];
   for (const [start, end] of spans) {
@@ -93,27 +113,54 @@ export function commentLines(file, text) {
       if (t) lines.push({ line: first + k, text: t, doc });
     });
   }
-  return { code, lines };
+  return { spans, strings, lines };
 }
 
-function bareRustAttributes(text, code) {
-  const starts = lineStarts(code);
+// The index of the bracket closing the one at `open`, or the end.
+function closing(code, open) {
+  const pair = { '[': ']', '(': ')' }[code[open]];
+  let depth = 0;
+  for (let k = open; k < code.length; k += 1) {
+    if (code[k] === code[open]) depth += 1;
+    else if (code[k] === pair && --depth === 0) return k;
+  }
+  return code.length;
+}
+
+// Each `allow(...)` or `expect(...)` clause whose `reason` is missing or blank.
+function bareRustAttributes(text, comments, strings) {
+  const code = masked(text, [...comments, ...strings]);
+  const literal = new Map(strings.map(([s, e]) => [s, text.slice(s, e)]));
+  const starts = lineStarts(text);
   const source = text.split('\n');
   const out = [];
-  RUST_LINT_ATTR.lastIndex = 0;
+  RUST_ATTR.lastIndex = 0;
   let m;
-  while ((m = RUST_LINT_ATTR.exec(code)) !== null) {
+  while ((m = RUST_ATTR.exec(code)) !== null) {
     const open = code.indexOf('[', m.index);
-    let depth = 0;
-    let end = open;
-    for (; end < code.length; end += 1) {
-      if (code[end] === '[') depth += 1;
-      else if (code[end] === ']' && --depth === 0) break;
+    const end = closing(code, open);
+    const clauses = [];
+    if (m[1] === 'cfg_attr') {
+      LINT_CLAUSE.lastIndex = m.index + m[0].length;
+      let c;
+      while ((c = LINT_CLAUSE.exec(code)) !== null && c.index < end) clauses.push(c.index);
+    } else {
+      clauses.push(m.index + m[0].indexOf(m[1]));
     }
-    if (!/\breason\s*=/.test(code.slice(open, end))) {
-      const line = lineAt(starts, m.index);
-      out.push({ line, rule: 'suppression', detail: source[line - 1].trim().slice(0, 80) });
+    for (const at of clauses) {
+      const paren = code.indexOf('(', at);
+      const body = code.slice(paren, closing(code, paren));
+      const r = /\breason\s*=/.exec(body);
+      let p = r ? paren + r.index + r[0].length : -1;
+      while (p !== -1 && /\s/.test(text[p] ?? '')) p += 1;
+      const lit = literal.get(p);
+      const value = lit === undefined ? undefined : /^[bc]?r?#*"([\s\S]*?)"#*$/.exec(lit)?.[1];
+      if (value === undefined || value.trim() === '') {
+        const line = lineAt(starts, at);
+        out.push({ line, rule: 'suppression', detail: source[line - 1].trim().slice(0, 80) });
+      }
     }
+    RUST_ATTR.lastIndex = Math.max(RUST_ATTR.lastIndex, end);
   }
   return out;
 }
@@ -121,12 +168,13 @@ function bareRustAttributes(text, code) {
 // Every comment problem of `file` (its path) holding `text`.
 export function checkComments(file, text) {
   if (!isChecked(file)) return [];
-  const { code, lines } = commentLines(file, text);
+  const { spans, strings, lines } = commentLines(file, text);
+  const warrants = file.startsWith(CHECK_METADATA);
   const out = [];
   for (const { line, text: t, doc } of lines) {
     const marker = MARKER.exec(t);
     if (marker) out.push({ line, rule: 'marker', detail: marker[1] });
-    if (!WARRANT.test(t)) {
+    if (!(warrants && WARRANT.test(t))) {
       const ref = REFERENCES.map((re) => re.exec(t)).find(Boolean);
       if (ref) out.push({ line, rule: 'reference', detail: ref[0] });
     }
@@ -134,9 +182,9 @@ export function checkComments(file, text) {
     if (eslint && !/\s--\s*\S/.test(eslint[1])) out.push({ line, rule: 'suppression', detail: `${ESLINT_OFF} without -- <reason>` });
     const ts = TS.exec(t);
     if (ts && ts[1].replace(/^[\s:-]+/, '') === '') out.push({ line, rule: 'suppression', detail: `${t.split(/\s/)[0]} without a reason` });
-    if (!doc && CODE.some((re) => re.test(t))) out.push({ line, rule: 'code', detail: t.length > 60 ? `${t.slice(0, 57)}...` : t });
+    if (!doc && isCode(t)) out.push({ line, rule: 'code', detail: t.length > 60 ? `${t.slice(0, 57)}...` : t });
   }
-  if (code !== null) out.push(...bareRustAttributes(text, code));
+  if (RUST.test(file)) out.push(...bareRustAttributes(text, spans, strings));
   return out.sort((a, b) => a.line - b.line);
 }
 

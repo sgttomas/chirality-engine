@@ -2,8 +2,8 @@
 // specifiers it imports and the string literals it names, with comments,
 // regular expressions and template text kept out of the import search.
 
-const REGEX_PRECEDERS = new Set('(,=:[!&|?{};+-*%<>~^'.split(''));
-const REGEX_KEYWORDS = new Set([
+export const REGEX_PRECEDERS = new Set('(,=:[!&|?{};+-*%<>~^'.split(''));
+export const REGEX_KEYWORDS = new Set([
   'return', 'typeof', 'instanceof', 'case', 'do', 'else', 'in', 'of', 'new',
   'delete', 'void', 'throw', 'yield', 'await',
 ]);
@@ -25,7 +25,7 @@ function jsxSlash(source, i, out) {
 
 // The end (after any flags) of the regular expression literal opening at
 // `i`, or -1 when no unescaped `/` closes it on the same line.
-function regexEnd(source, i) {
+export function regexEnd(source, i) {
   let j = i + 1;
   let inClass = false;
   while (j < source.length && source[j] !== '\n') {
@@ -52,8 +52,7 @@ function blank(text) {
 
 // Returns `code` (comments and regular expressions blanked, each string
 // literal replaced by `"#<n>"`) and `strings` (each literal's text and line).
-// `onComment(start, end)`, when given, receives each comment's span.
-export function lexJs(source, onComment) {
+export function lexJs(source) {
   let out = '';
   const strings = [];
   let line = 1;
@@ -71,16 +70,13 @@ export function lexJs(source, onComment) {
       continue;
     }
     if (c === '/' && source[i + 1] === '/') {
-      const start = i;
       while (i < source.length && source[i] !== '\n') i += 1;
-      onComment?.(start, i);
       continue;
     }
     if (c === '/' && source[i + 1] === '*') {
       const end = source.indexOf('*/', i + 2);
       const stop = end === -1 ? source.length : end + 2;
       const body = source.slice(i, stop);
-      onComment?.(i, stop);
       out += blank(body);
       line += (body.match(/\n/g) || []).length;
       i = stop;

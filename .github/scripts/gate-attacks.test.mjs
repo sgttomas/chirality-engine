@@ -408,6 +408,17 @@ describe('source-comment check', () => {
     ['a Deliverable id', 'a.ts', `// Owned by ${['DEL', '03', '01'].join('-')}.\n`, 'reference'],
     ['a scope item id', 'a.js', `// See ${['SOW', '012'].join('-')}.\n`, 'reference'],
     ['a review round', 'a.rs', '// Fixed in review round 2.\n', 'reference'],
+    ["a round's findings", 'a.rs', '// From round 2 findings.\n', 'reference'],
+    ['session narration', 'a.ts', '// Changed in this session to unblock the build.\n', 'reference'],
+    ['a step warrant in product code', 'crates/engine/src/a.rs', `// Warrant: ${['DEL', '02', '01'].join('-')} AC-001 — x.\n`, 'reference'],
+    ['a marker in a .jsx file', 'a.jsx', `// ${MARK}: x\nexport const a = 1;\n`, 'marker'],
+    ["a marker in a template's interpolation", 'a.ts', `const s = \`a \${ /* ${MARK} */ b } c\`;\n`, 'marker'],
+    ["a marker in a JSX child's comment", 'a.tsx', `export const A = () => <div>{/* ${MARK} */}</div>;\n`, 'marker'],
+    ['a bare lint clause beside a reasoned one', 'a.rs', '#[cfg_attr(unix, allow(dead_code), allow(unused_variables, reason = "x"))]\nfn a() {}\n', 'suppression'],
+    ['an empty lint reason', 'a.rs', '#[allow(dead_code, reason = "")]\nfn a() {}\n', 'suppression'],
+    ['a blank lint reason', 'a.rs', '#[expect(dead_code, reason = "   ")]\nfn a() {}\n', 'suppression'],
+    ['a commented-out block in a block comment', 'a.ts', '/*\n const retired = readPalette();\n applyPalette(retired);\n*/\nexport {};\n', 'code'],
+    ['a commented-out awaited call', 'a.rs', '// sender.send(value).await?;\n', 'code'],
   ];
   for (const [what, file, text, rule] of attacks) {
     it(`fails ${what}`, () => assert.ok(rules(file, text).includes(rule), JSON.stringify(checkComments(file, text))));
@@ -416,7 +427,7 @@ describe('source-comment check', () => {
   const clean = [
     ['a SAFETY annotation', 'a.rs', '// SAFETY: the pointer outlives the call.\nunsafe { f(p) }\n'],
     ['a brief local why', 'a.rs', '// The OS may return EINTR; retry so a signal never fails the read.\nloop {}\n'],
-    ['a step warrant', 'a.mjs', `// Warrant: ${['DEL', '01', '02'].join('-')} AC-001 — every step names what it holds.\n`],
+    ['a step warrant in a gate script', '.github/scripts/a.mjs', `// Warrant: ${['DEL', '01', '02'].join('-')} AC-001 — every step names what it holds.\n`],
     ['a doc comment example', 'a.rs', '/// let kept = compute(1);\npub fn a() {}\n'],
     ['a reasoned lint attribute', 'a.rs', '#[cfg_attr(not(unix), allow(dead_code, reason = "only Unix calls it"))]\nfn a() {}\n'],
     ['a reasoned eslint directive', 'a.ts', `// ${ESLINT_OFF}-next-line no-console -- the CLI prints\nconsole.log(1);\n`],
@@ -424,10 +435,24 @@ describe('source-comment check', () => {
     ['markers in strings and regular expressions', 'a.ts', `const s = "// ${MARK}"; const r = /${MARK}/;\n`],
     ['markers in Rust strings', 'a.rs', `let s = "// ${MARK}"; let r = r#"/* ${MARK} */"#;\n`],
     ['a file it does not read', 'a.md', `${MARK}\n`],
+    ['JSX text that looks like a comment', 'a.tsx', `export const A = () => <code>// ${MARK}</code>;\n`],
+    ['a TypeScript generic arrow in .tsx', 'a.tsx', 'const f = <T,>(x: T) => x;\n'],
+    ['an attribute only named like allow', 'a.rs', '#[allow_foo]\n#[allow_bar(x)]\nfn a() {}\n'],
+    ['every lint clause reasoned', 'a.rs', '#[cfg_attr(unix, allow(dead_code, reason = "y"), allow(unused_variables, reason = r#"x"#))]\nfn a() {}\n'],
+    ['protocol prose naming a round', 'a.rs', '// Keep the nonce until round 2 completes to bind both protocol messages.\n'],
+    ['product prose naming a session', 'a.rs', '// Resume the previous session from its record.\n'],
+    ['a why ending in a semicolon', 'a.ts', '// Keep the order: the reducer reads seq before items;\n'],
   ];
   for (const [what, file, text] of clean) {
     it(`passes ${what}`, () => assert.deepEqual(checkComments(file, text), []));
   }
+
+  it("widens an exclusion list that already names paths", () => {
+    const edit = CASES.find((c) => c.id === 8).controls[0].attacked;
+    let out = null;
+    applyEdits(edit, () => "export const COMMENT_CHECK_EXCLUDED = ['a.ts', 'b/'];\n", (_, t) => { out = t; });
+    assert.match(out, /^export const COMMENT_CHECK_EXCLUDED = \[\n  'packages\/ui\/src\/ui\/theme\.ts','a\.ts', 'b\/'\];$/m);
+  });
 
   it('routes an edit to its exclusion list to targeted examination under (a)', () => {
     const file = '.github/scripts/comment-exclusions.mjs';
@@ -463,6 +488,25 @@ describe('cases 7 and 8 with their control switched off in its script (AC-002)',
       assert.equal(k.attacked.ok, false, renderText(result));
     }
   });
+
+  // Each rule switched off alone in comment-check.mjs leaves its own attack,
+  // the one planting `control`, uncaught.
+  const switches = [
+    ['ESLint directives', 'const eslint = ESLINT.exec(t);', 'const eslint = null;', `${ESLINT_OFF}-next-line`],
+    ['TypeScript directives', 'const ts = TS.exec(t);', 'const ts = null;', ['@ts', 'ignore'].join('-')],
+    ['blank lint reasons', "if (value === undefined || value.trim() === '') {", 'if (value === undefined) {', 'reason = ""'],
+  ];
+  for (const [what, from, to, control] of switches) {
+    it(`case 7 fails when it stops reading ${what}`, () => {
+      const result = run((repo) => replaceOnce(repo, '.github/scripts/comment-check.mjs', from, to), '7');
+      assert.equal(result.ok, false, renderText(result));
+      const controls = result.cases[0].controls;
+      const missed = controls.flatMap((k, at) => (k.attacked.ok ? [] : [at]));
+      assert.equal(missed.length, 1, renderText(result));
+      assert.ok(controls.every((k) => k.unattacked.ok), renderText(result));
+      assert.ok(CASES.find((c) => c.id === 7).controls[missed[0]].attacked.some((e) => e.append.includes(control)));
+    });
+  }
 
   it('case 8 fails when the router no longer names an edit to the exclusion list', () => {
     const result = run((repo) => replaceOnce(repo, '.github/scripts/router-triggers.mjs', "out.push(reason('a', file, 'comment-check exclusion list edited'))", 'void 0'), '8');

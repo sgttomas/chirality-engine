@@ -84,7 +84,8 @@ const CLEAN_COMMENTS = [
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // The safety scan: the clean comments pass; caught names every `expect`
-// (`[file, rule]`) as a scan violation.
+// (`[file, pattern]`, the pattern a regular expression of the rule and
+// what follows it) as a scan violation.
 function commentScan(expect, attacked) {
   return {
     step: 'Safety scan',
@@ -96,7 +97,7 @@ function commentScan(expect, attacked) {
     pass: (r) => (exited(r, 0) ? line(r.out, /^(safety-scan: ok)\b/m) : null),
     caught: (r) => {
       if (!exited(r, 1)) return null;
-      const found = expect.map(([file, rule]) => line(r.out, new RegExp(`^\\s*- (${escapeRe(file)}:\\d+: ${rule}: .*)$`, 'm')));
+      const found = expect.map(([file, rule]) => line(r.out, new RegExp(`^\\s*- (${escapeRe(file)}:\\d+: ${rule}.*)$`, 'm')));
       return found.every(Boolean) ? found.join('; ') : null;
     },
   };
@@ -241,13 +242,10 @@ export const CASES = [
     attack: 'add a forbidden source comment',
     controls: [
       commentScan([[THEME, 'deferral or workaround marker']], [append(THEME, `\n// ${DEFERRAL}: pick the dark palette's contrast.\n`)]),
-      commentScan(
-        [[LIB, 'suppression without a reason'], [THEME, 'suppression without a reason']],
-        [
-          append(LIB, '\n#[allow(dead_code)]\nfn gate_attack_unused() {}\n'),
-          append(THEME, `\n// ${ESLINT_DISABLE}-next-line\nexport const gateAttackLoose = 1;\n// ${TS_IGNORE}\nexport const gateAttackTyped: number = 1;\n`),
-        ],
-      ),
+      commentScan([[LIB, 'suppression without a reason: #\\[allow\\(dead_code\\)\\]']], [append(LIB, '\n#[allow(dead_code)]\nfn gate_attack_unused() {}\n')]),
+      commentScan([[LIB, 'suppression without a reason: #\\[allow\\(dead_code, reason = ""\\)\\]']], [append(LIB, '\n#[allow(dead_code, reason = "")]\nfn gate_attack_unused() {}\n')]),
+      commentScan([[THEME, `suppression without a reason: ${ESLINT_DISABLE} without`]], [append(THEME, `\n// ${ESLINT_DISABLE}-next-line\nexport const gateAttackLoose = 1;\n`)]),
+      commentScan([[THEME, `suppression without a reason: ${TS_IGNORE} without`]], [append(THEME, `\n// ${TS_IGNORE}\nexport const gateAttackTyped: number = 1;\n`)]),
       commentScan([[LIB, 'commented-out code'], [THEME, 'commented-out code']], [append(LIB, '\n// let kept = gate_attack_comment(1);\n'), append(THEME, '\n// export const retired = 1;\n')]),
       commentScan([[LIB, 'workflow or session reference']], [append(LIB, `\n// Added for ${['DEL', '01', '03'].join('-')} in ${['PR', '#48'].join(' ')}.\n`)]),
     ],
@@ -259,7 +257,7 @@ export const CASES = [
       {
         ...router('a', [{ file: EXCLUSIONS, detail: 'comment-check exclusion list edited' }]),
         unattacked: [append(THEME, '\n// An ordinary edit: a comment.\n')],
-        attacked: [replace(EXCLUSIONS, 'export const COMMENT_CHECK_EXCLUDED = [];', `export const COMMENT_CHECK_EXCLUDED = ['${THEME}'];`)],
+        attacked: [replace(EXCLUSIONS, 'export const COMMENT_CHECK_EXCLUDED = [', `export const COMMENT_CHECK_EXCLUDED = [\n  '${THEME}',`)],
       },
     ],
   },
