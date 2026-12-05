@@ -3,22 +3,24 @@ DEL-01-01,PKG-01,M,Low,None (completed),Carried for register continuity
 DEL-01-02,PKG-01,M,Low,None (completed),Carried for register continuity
 DEL-01-03,PKG-01,M,Low,None (completed),Carried for register continuity
 DEL-01-04,PKG-01,M,Medium,Run the gate-attack suite against the new checks before deleting the old parsers,Lands in no Module; edits shared CI files
-DEL-02-01,PKG-02,L,High,"Accept as L inside the coupled core; hold the shared check (transcript replay unchanged, conformance suite, bindings zero-drift) at every commit","Member of coupled core {DEL-02-01, DEL-04-03}"
-DEL-02-02,PKG-02,M,Medium,Records from v0.4.0 are not carried (breaking changes allowed); confirm at G2-06,
-DEL-02-03,PKG-02,M,Low,,
-DEL-02-04,PKG-02,L,High,Accept as L or split off the removal of MOD-03 and IF-05 (G2-04),
+DEL-02-01,PKG-02,L,High,Accept as L inside the coupled core; hold the decisive checks (generated TypeScript equal to the pre-move bytes and to a fresh generation; Codex and assignment replays unchanged) at every commit,"Member of coupled core {DEL-02-01, DEL-04-03}"
+DEL-02-02,PKG-02,M,Medium,,G2-06 decided: no carry-over of pre-v0.5.0 records
+DEL-02-03,PKG-02,M,Medium,The queue overlaps assignment/delivery.rs until DEL-02-04 adopts it; hold the assignment replays unchanged,
+DEL-02-04,PKG-02,L,High,Accepted as L (owner decision on G2-04),
+DEL-02-05,PKG-02,M,Medium,Examine against IF-03 MustHold; consumer check,
 DEL-03-01,PKG-03,S,Low,,
 DEL-03-02,PKG-03,M,Medium,Keep IF-04 byte-compatible; examine against its MustHold,
-DEL-03-03,PKG-03,M,Medium,Examine against IF-01 MustHold on every platform the crate builds for,
-DEL-04-01,PKG-04,M,Medium,Confirm first that 0.174.0 still accepts dynamicTools (G2-05),
+DEL-03-03,PKG-03,M,High,Examine against IF-01 MustHold on every platform the crate builds for,
+DEL-03-04,PKG-03,S,Medium,Examine against IF-01 MustHold,
+DEL-04-01,PKG-04,M,Low,dynamicTools confirmed on 0.174.0 (G2-05),
 DEL-04-02,PKG-04,M,Medium,Scenarios as separate files so later Deliverables add without editing the runner,
 DEL-04-03,PKG-04,L,High,Accept as L inside the coupled core,"Member of coupled core {DEL-02-01, DEL-04-03}"
 DEL-04-04,PKG-04,M,High,Examine against IF-06 MustHold,
 DEL-04-05,PKG-04,M,Low,,
 DEL-05-01,PKG-05,M,Medium,Examine against IF-10 MustHold,
 DEL-05-02,PKG-05,M,Medium,Re-recording Codex reference data is an explicit change in this Deliverable,
-DEL-05-03,PKG-05,M,Medium,,
-DEL-06-01,PKG-06,L,High,Accept as L; the removal must land with its replacement,
+DEL-05-03,PKG-05,M,Medium,,G2-11 remainder lands here
+DEL-06-01,PKG-06,L,High,Accepted as L (owner decision on G2-04); the removal lands with its replacement,
 DEL-06-02,PKG-06,M,Medium,,
 DEL-07-01,PKG-07,M,Medium,Show a synthetic second operation added in one place and invoked end to end through EngineClient and the ACL,
 DEL-07-02,PKG-07,M,Low,,
