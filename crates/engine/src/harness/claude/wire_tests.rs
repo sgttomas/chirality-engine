@@ -86,7 +86,7 @@ async fn a_cli_that_ends_before_it_answers_fails_the_open() {
     let path = script_exe(&dir.0.join("claude"), "exit 0");
     let launch = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease: None, entry: None };
     let project = crate::projects::project_for(&dir.0).unwrap();
-    let opening = super::super::open(crate::harness::start::Start::Launch(launch), &project, None, None, ClaudeToolPolicy::default());
+    let opening = super::super::open(crate::harness::start::Start::launch(launch), &project, None, None, ClaudeToolPolicy::default());
     let failed = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("no wait for an answer that cannot come");
     assert!(failed.is_err());
 }

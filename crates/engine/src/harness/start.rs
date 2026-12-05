@@ -3,42 +3,49 @@
 //! process's frames can be watched as they pass, or recorded frames stand
 //! where its process would be.
 
-#[cfg(test)]
-use std::sync::Arc;
-
 use super::install::Launchable;
 use super::{Harnesses, invalid, sentence};
 use crate::api::*;
 use crate::frames::Frames;
 
-pub(super) enum Start {
-    Launch(Launchable),
-    #[cfg(test)]
-    Watched(Launchable, Arc<dyn super::supplied::Suppliers>, Harness),
-    /// Recorded frames, and the id a new Claude Code session takes.
-    #[cfg(test)]
-    Instead(Frames, Option<String>),
+/// The supplier of a session: its executable to launch, and in tests what
+/// the adapter reads in place of the launched process's frames.
+pub(super) struct Start {
+    launch: Option<Launchable>,
+    through: Option<Through>,
+    /// The id a new session takes when it is not the adapter's to choose.
+    session: Option<String>,
 }
 
+/// The frames the adapter reads, given the launched process's, if one was launched.
+pub(super) type Through = Box<dyn FnOnce(Option<Frames>) -> Frames + Send>;
+
 impl Start {
+    pub fn launch(executable: Launchable) -> Start {
+        Start { launch: Some(executable), through: None, session: None }
+    }
+
+    /// In tests: `launch`, if any, with `through` giving the frames the adapter reads.
+    #[cfg(test)]
+    pub fn through(launch: Option<Launchable>, through: Through, session: Option<String>) -> Start {
+        Start { launch, through: Some(through), session }
+    }
+
     /// The supplier's frames, `launch` launching it.
     pub fn frames(self, launch: impl FnOnce(Launchable) -> Result<Frames>) -> Result<Frames> {
-        match self {
-            Start::Launch(executable) => launch(executable),
-            #[cfg(test)]
-            Start::Watched(executable, suppliers, harness) => Ok(suppliers.launched(harness, launch(executable)?)),
-            #[cfg(test)]
-            Start::Instead(frames, _) => Ok(frames),
+        let launched = match self.launch {
+            Some(executable) => Some(launch(executable)?),
+            None => None,
+        };
+        match (self.through, launched) {
+            (Some(through), launched) => Ok(through(launched)),
+            (None, Some(frames)) => Ok(frames),
+            (None, None) => Err(invalid("There is no supplier to start.")),
         }
     }
 
-    /// The id a new session takes when it is not the adapter's to choose.
     pub fn new_session(&self) -> Option<String> {
-        match self {
-            #[cfg(test)]
-            Start::Instead(_, id) => id.clone(),
-            _ => None,
-        }
+        self.session.clone()
     }
 }
 
@@ -48,13 +55,9 @@ impl Harnesses {
     pub(super) async fn start(&self, harness: Harness) -> Result<Start> {
         #[cfg(test)]
         if let Some(suppliers) = self.suppliers.get() {
-            let chosen = suppliers.new_session();
-            if let Some(frames) = suppliers.instead(harness) {
-                return Ok(Start::Instead(frames, chosen));
-            }
-            return Ok(Start::Watched(self.launch(harness).await?, suppliers.clone(), harness));
+            return super::supplied::start(suppliers.clone(), harness, self.launch(harness)).await;
         }
-        Ok(Start::Launch(self.launch(harness).await?))
+        Ok(Start::launch(self.launch(harness).await?))
     }
 
     async fn launch(&self, harness: Harness) -> Result<Launchable> {

@@ -124,22 +124,25 @@ pub struct Observed {
     pub suppliers: Vec<(u32, String)>,
     /// Written files holding a planted value.
     pub disclosed: Vec<String>,
+    /// What the scan could not read, and why: unless it read everything, it shows nothing.
+    pub unread: Vec<String>,
 }
 
 impl Observed {
     pub fn holds(&self) -> bool {
-        self.controls.len() == CONTROLS.len() && self.engine.is_empty() && self.disclosed.is_empty()
+        self.controls.len() == CONTROLS.len() && self.engine.is_empty() && self.disclosed.is_empty() && self.unread.is_empty()
     }
 
     pub fn summary(&self) -> String {
         format!(
-            "engine opens {}, controls seen {}/{}, planted opened by the engine {:?}, by suppliers {:?}, planted values found in {:?}",
+            "engine opens {}, controls seen {}/{}, planted opened by the engine {:?}, by suppliers {:?}, planted values found in {:?}, unread {:?}",
             self.engine_opens,
             self.controls.len(),
             CONTROLS.len(),
             self.engine,
             self.suppliers,
-            self.disclosed
+            self.disclosed,
+            self.unread
         )
     }
 }
@@ -167,24 +170,45 @@ pub fn observe(root: &Path, planted: &Planted) -> Observed {
         }
     }
     let planted_files: Vec<PathBuf> = planted.files.iter().map(|f| root.join(f)).collect();
-    for written in files(root).into_iter().filter(|f| !planted_files.contains(f)) {
-        let Ok(bytes) = std::fs::read(&written) else { continue };
+    let relative = |path: &Path| path.strip_prefix(root).unwrap_or(path).display().to_string();
+    for written in files(root, &mut observed.unread).into_iter().filter(|f| !planted_files.contains(f)) {
+        let bytes = match std::fs::read(&written) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                observed.unread.push(format!("{}: {e}", relative(&written)));
+                continue;
+            }
+        };
         let text = String::from_utf8_lossy(&bytes);
         if planted.values.iter().any(|v| text.contains(v.as_str())) {
-            observed.disclosed.push(written.strip_prefix(root).unwrap_or(&written).display().to_string());
+            observed.disclosed.push(relative(&written));
         }
     }
     observed.disclosed.sort();
     observed
 }
 
-/// Every file at or under `path`, not following links.
-fn files(path: &Path) -> Vec<PathBuf> {
+/// Every regular file at or under `path`, not following links; what cannot
+/// be looked at is noted in `unread`. A link, socket or pipe holds nothing written.
+fn files(path: &Path, unread: &mut Vec<String>) -> Vec<PathBuf> {
+    let mut found = Vec::new();
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => std::fs::read_dir(path).into_iter().flatten().flatten().flat_map(|e| files(&e.path())).collect(),
-        Ok(meta) if meta.is_file() => vec![path.to_path_buf()],
-        _ => Vec::new(),
+        Ok(meta) if meta.is_dir() => match std::fs::read_dir(path) {
+            Ok(entries) => {
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => found.extend(files(&entry.path(), unread)),
+                        Err(e) => unread.push(format!("{}: {e}", path.display())),
+                    }
+                }
+            }
+            Err(e) => unread.push(format!("{}: {e}", path.display())),
+        },
+        Ok(meta) if meta.is_file() => found.push(path.to_path_buf()),
+        Ok(_) => {}
+        Err(e) => unread.push(format!("{}: {e}", path.display())),
     }
+    found
 }
 
 #[cfg(test)]
@@ -217,6 +241,18 @@ mod tests {
         assert!(!read.holds());
         std::fs::write(root.join(OPENS), &log[controls.lines().next().unwrap().len() + 1..]).unwrap();
         assert!(!observe(&root, &planted).holds(), "a control read not seen");
+        std::fs::write(root.join(OPENS), &log).unwrap();
+        std::fs::remove_file(root.join("state/kept.json")).unwrap();
+        std::fs::remove_file(root.join("project/notes.md")).unwrap();
+        assert!(observe(&root, &planted).holds());
+        // A file the scan cannot read could hold anything: the scan fails, naming it.
+        use std::os::unix::fs::PermissionsExt;
+        let hidden = root.join("state/hidden.json");
+        std::fs::write(&hidden, "{}").unwrap();
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unread = observe(&root, &planted);
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!unread.holds() && unread.unread.len() == 1 && unread.unread[0].starts_with("state/hidden.json: "), "{}", unread.summary());
         std::fs::remove_dir_all(root).unwrap();
     }
 
