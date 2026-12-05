@@ -308,7 +308,7 @@ input in §1.
 
 | ObjectiveID | Statement | Success condition | Source | Scope Items (best effort) |
 |---|---|---|---|---|
-| OBJ-004 | Harnesses are equal | The same engine scenarios pass on each adapter. The core names no harness. Differences are only where a capability flag says the supplier lacks it | Goal 4; REQ-010; REQ-011 | SOW-009, SOW-011–SOW-017, SOW-037 |
+| OBJ-004 | Harnesses are equal | The same engine scenarios pass on each adapter. All harnesses use the same operations; the core depends on no adapter and has no harness-specific behaviour (retaining the public Harness enum and Harness::ALL). Differences are only where a capability flag says the supplier lacks it | Goal 4; REQ-010; REQ-011 | SOW-009, SOW-011–SOW-017, SOW-037 |
 | OBJ-005 | First use and harness lifecycle work | §5 scenario 1 holds for each of the three harnesses, from no harness installed to update, roll back, Apply and restart | §5.1; REQ-003; REQ-004 | SOW-018–SOW-022, SOW-024–SOW-026, SOW-042 |
 | OBJ-006 | A standalone domain application's tools work on every harness | §5 scenario 2 holds: tools are discovered and called on a thread of each installed harness, admitted only during a running turn and refused after Stop, with thread, turn and project on every call | §5.2; REQ-007–REQ-009; REQ-018 | SOW-027–SOW-032, SOW-041, SOW-066, SOW-067 |
 | OBJ-007 | Contained sessions work on every harness on one stack | §5 scenario 3 holds on each harness, on the unified stack, with no separate contained engine left | §5.3; REQ-017 | SOW-023, SOW-038, SOW-039 |
@@ -926,4 +926,15 @@ summarises them, the CSVs govern. There is no derived publication artifact.
 
 ## 18. Group 3
 
-Final audit: Round 1 ran on `5d2b8e2` (Neon: pass with notes; Astra: revise, seven findings). The findings are repaired in this revision (`D-19`), pending Round 2 verification. The owner's Group 2 confirmation of the repaired commit and the Group 3 decision are still to come.
+Final audit:
+
+- **Round 1 on `5d2b8e2`.** Neon: pass with notes. Astra: revise, seven
+  findings. They were repaired in `9f5021c` and `7a1ba26` (`D-19`).
+- **Round 2 on `7a1ba26`.** A fresh Astra confirmed six of the seven
+  findings resolved, and every mechanical validator passed.
+- **Integration.** One wording alignment on `OBJ-004` remained. It is
+  resolved in this revision under Agent 0's integration authority after two
+  rounds.
+
+The package is ready for the owner to confirm the audited commit and decide
+Checkpoint Group 3.
