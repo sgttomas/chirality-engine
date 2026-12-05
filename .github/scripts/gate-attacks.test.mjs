@@ -11,7 +11,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { CASES, applyEdits, editedFiles } from './gate-attack-cases.mjs';
 import { decide, fileTrigger, filesTrigger } from './gate-attack-trigger.mjs';
-import { activeLines, stepFields, wired } from './gate-attack-wiring.mjs';
+import { activeLines, jobFields, stepFields, wired } from './gate-attack-wiring.mjs';
 import { makeCopy, renderText, runSuite, selectCases, suiteEnv, verdicts } from './gate-attacks.mjs';
 import { REPO, cleanup, cloneRepo, commit, makeBaseRepo, read, replaceOnce, write } from './gate-test-repo.mjs';
 import { checkComments } from './comment-check.mjs';
@@ -23,14 +23,16 @@ const CHECKS = '.github/workflows/checks.yml';
 const WORKFLOW = fs.readFileSync(path.join(REPO, CHECKS), 'utf8');
 const CONTROLS = CASES.flatMap((c) => c.controls.map((k) => ({ id: c.id, ...k })));
 
-// `text` with the lines of harness step `name` (from its `- name:` line to the
-// next step's warrant) passed through `edit`.
-function editStep(text, name, edit) {
-  const steps = stepFields(text);
+// `text` with the lines of step `name` of `job` (from its `- name:` line to
+// the next step's warrant) passed through `edit`.
+function editStep(text, name, edit, job = 'harness') {
+  const steps = stepFields(text, job);
   const at = steps.findIndex((s) => s.fields.get('name') === name);
   const lines = text.split('\n');
   const from = steps[at].line - 1;
-  let to = steps[at + 1] ? steps[at + 1].line - 1 : lines.length;
+  // The job's last step ends where the next job begins.
+  let to = steps[at + 1] ? steps[at + 1].line - 1 : lines.findIndex((l, i) => i > from && /^ {0,4}\S/.test(l));
+  if (to === -1) to = lines.length;
   while (to > from + 1 && (lines[to - 1].trim() === '' || lines[to - 1].trim().startsWith('#'))) to -= 1;
   return [...lines.slice(0, from), ...edit(lines.slice(from, to)), ...lines.slice(to)].join('\n');
 }
@@ -82,16 +84,66 @@ describe('workflow wiring (AC-002)', () => {
     for (const k of CONTROLS) {
       const w = wired(WORKFLOW, k.step, k.wiring);
       assert.equal(w.ok, true, `${k.step}: ${w.reason}`);
-      assert.match(w.evidence, /^harness runs /);
+      assert.ok(w.evidence.startsWith(`${k.wiring.job ?? 'harness'} runs `), w.evidence);
     }
+  });
+
+  it('finds diff-scoped mutation in the mutation job alone, which runs on a push to main that changes Rust', () => {
+    const mutants = CONTROLS.filter((k) => k.wiring.job !== undefined);
+    assert.deepEqual(mutants.map((k) => [k.step, k.wiring.job]), [['Diff-scoped mutation', 'mutation']]);
+    assert.equal(wired(WORKFLOW, 'Diff-scoped mutation', { ...mutants[0].wiring, job: 'harness' }).reason, 'harness step Diff-scoped mutation is missing');
+    const job = jobFields(WORKFLOW, 'mutation');
+    assert.equal(job.get('needs'), 'harness');
+    assert.equal(job.get('if'), "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.harness.outputs.rust == 'true' && needs.harness.outputs.base != ''");
+    for (const out of ['rust', 'base', 'head']) assert.match(WORKFLOW, new RegExp(`\\n {6}${out}: \\$\\{\\{ steps\\.route\\.outputs\\.${out} \\}\\}\\n`));
+  });
+
+  it('finds diff-scoped mutation not wired when its job is switched off or gone', () => {
+    const k = CONTROLS.find((c) => c.step === 'Diff-scoped mutation');
+    const jobIf = /(\n {2}mutation:\n(?: {4}.*\n)*? {4}if: ).*/;
+    assert.match(WORKFLOW, jobIf);
+    for (const cond of ['false', "${{ 'false' }}", "github.event_name == 'push' && false"]) {
+      const w = wired(WORKFLOW.replace(jobIf, (_, head) => `${head}${cond}`), k.step, k.wiring);
+      assert.equal(w.ok, false, cond);
+      assert.ok(w.reason.startsWith("mutation step Diff-scoped mutation is disabled: its job's if: "), w.reason);
+    }
+    const gone = wired(WORKFLOW.replace('\n  mutation:\n', '\n  mutated:\n'), k.step, k.wiring);
+    assert.equal(gone.reason, 'mutation step Diff-scoped mutation cannot be read: no job mutation');
+  });
+
+  it('finds a step not wired when its job cannot fail the workflow', () => {
+    const onJob = (job, value) => WORKFLOW.replace(`\n  ${job}:\n`, `\n  ${job}:\n    continue-on-error: ${value}\n`);
+    for (const job of ['harness', 'mutation']) {
+      const inJob = CONTROLS.filter((k) => (k.wiring.job ?? 'harness') === job);
+      assert.ok(inJob.length > 0, job);
+      for (const value of ['true', "'true'", '${{ true }}', "${{ github.event_name == 'push' }}"]) {
+        const text = onJob(job, value);
+        assert.notEqual(text, WORKFLOW, job);
+        for (const k of CONTROLS) {
+          const w = wired(text, k.step, k.wiring);
+          if (!inJob.includes(k)) assert.equal(w.ok, true, `${k.step} with ${job} ${value}: ${w.reason}`);
+          else assert.ok(w.ok === false && w.reason.startsWith(`${job} step ${k.step} cannot fail the workflow: its job's continue-on-error: `), `${k.step} with ${job} ${value}: ${w.reason ?? w.evidence}`);
+        }
+      }
+      for (const k of CONTROLS) assert.equal(wired(onJob(job, 'false'), k.step, k.wiring).ok, true, `${k.step} with ${job} false`);
+    }
+  });
+
+  it('reports a main failure of harness or of mutation, under the failed job\'s name', () => {
+    const job = jobFields(WORKFLOW, 'report-main-failure');
+    assert.equal(job.get('needs'), '[harness, mutation]');
+    assert.equal(job.get('if'), "always() && (needs.harness.result == 'failure' || needs.mutation.result == 'failure') && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    const run = stepFields(WORKFLOW, 'report-main-failure')[0].fields.get('run');
+    assert.match(run, /^PREFIX="Main failure: checks \(\$\{JOB\}\)"$/m);
+    assert.match(run, /^JOB=mutation\nif \[ "\$HARNESS_RESULT" = "failure" \]; then JOB=harness; fi$/m);
   });
 
   for (const [how, disable] of Object.entries(DISABLE)) {
     it(`finds every attacked step not wired when ${how}`, () => {
       for (const k of CONTROLS) {
-        const w = wired(editStep(WORKFLOW, k.step, disable(k.wiring)), k.step, k.wiring);
+        const w = wired(editStep(WORKFLOW, k.step, disable(k.wiring), k.wiring.job), k.step, k.wiring);
         assert.equal(w.ok, false, `${k.step} ${how}`);
-        assert.ok(w.reason.startsWith(`harness step ${k.step} `), w.reason);
+        assert.ok(w.reason.startsWith(`${k.wiring.job ?? 'harness'} step ${k.step} `), w.reason);
       }
     });
   }
