@@ -215,7 +215,7 @@ impl ActiveRead {
 
 /// `path` names an `.exe`, in any case: what the Windows launch requires of
 /// the final path it runs (`crates/embedded/src/probe.rs`).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only the Windows launch calls it"))]
 pub(crate) fn names_an_exe(path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
     bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe")
@@ -383,7 +383,7 @@ pub(crate) fn unseal(root: &Path) -> std::io::Result<()> {
             perms.set_mode(perms.mode() | 0o700);
         }
         #[cfg(not(unix))]
-        #[allow(clippy::permissions_set_readonly_false)]
+        #[allow(clippy::permissions_set_readonly_false, reason = "on Windows this clears the read-only attribute; the lint's world-writable concern is Unix's")]
         perms.set_readonly(false);
         std::fs::set_permissions(path, perms)
     })

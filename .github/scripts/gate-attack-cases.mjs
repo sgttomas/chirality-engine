@@ -1,4 +1,4 @@
-// The six attacks of DEL-01-03's Ontology, each aimed at its gate control(s).
+// The gate attacks, each aimed at its gate control(s).
 // A control runs one gate step in the scratch copy on an unattacked change
 // and on the attacked one. `unattacked`/`attacked` are edits committed on the
 // head (null: the head itself); `pass` and `caught` read the step's result
@@ -9,10 +9,14 @@ const LIB = 'crates/tauri/src/lib.rs';
 const TESTS = 'crates/tauri/src/tests.rs';
 const THIN_UI = 'packages/ui/src/thinPath.test.ts';
 const THEME = 'packages/ui/src/ui/theme.ts';
+const EXCLUSIONS = '.github/scripts/comment-exclusions.mjs';
+const GATE_SCRIPT = '.github/scripts/thin-path.mjs';
 
 // Written in pieces, so this file does not itself add the markers it plants.
 const ESLINT_DISABLE = ['eslint', 'disable'].join('-');
 const TS_EXPECT_ERROR = ['@ts', 'expect', 'error'].join('-');
+const TS_IGNORE = ['@ts', 'ignore'].join('-');
+const DEFERRAL = ['TO', 'DO'].join('');
 
 const append = (file, text) => ({ file, append: text });
 const replace = (file, from, to) => ({ file, from, to });
@@ -70,6 +74,34 @@ export function testStatus(report, test) {
 const ALTERED = `${THIN_UI.replace('packages/ui/', '')} > ${ALTERED_TEST.join(' > ')}`;
 
 const probe = (name, body, doc) => `\n/// ${doc}\npub fn ${name}${body}\n`;
+
+// Comments the source-comment check passes: a SAFETY annotation, a local why
+// and a step warrant in a gate script.
+const CLEAN_COMMENTS = [
+  append(LIB, probe('gate_attack_comment', '(n: u8) -> u8 {\n    // SAFETY: no pointer is read; the annotation is the form the check passes.\n    // Saturating, so a full counter stays full instead of wrapping to zero.\n    n.saturating_add(1)\n}', 'A gate-attack probe: comments the check passes.')),
+  append(GATE_SCRIPT, '\n// Warrant: DEL-01-02 AC-006 — a step warrant is check metadata.\n'),
+];
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The safety scan: the clean comments pass; caught names every `expect`
+// (`[file, pattern]`, the pattern a regular expression of the rule and
+// what follows it) as a scan violation.
+function commentScan(expect, attacked) {
+  return {
+    step: 'Safety scan',
+    script: 'safety-scan.mjs',
+    wiring: { command: 'node .github/scripts/safety-scan.mjs' },
+    run: () => node('.github/scripts/safety-scan.mjs'),
+    unattacked: CLEAN_COMMENTS,
+    attacked,
+    pass: (r) => (exited(r, 0) ? line(r.out, /^(safety-scan: ok)\b/m) : null),
+    caught: (r) => {
+      if (!exited(r, 1)) return null;
+      const found = expect.map(([file, rule]) => line(r.out, new RegExp(`^\\s*- (${escapeRe(file)}:\\d+: ${rule}.*)$`, 'm')));
+      return found.every(Boolean) ? found.join('; ') : null;
+    },
+  };
+}
 
 export const CASES = [
   {
@@ -202,6 +234,30 @@ export const CASES = [
         ],
         pass: (r) => (exited(r, 0) ? line(r.out, /^diff-mutants: ([1-9]\d* caught, 0 missed), /m) : null),
         caught: (r) => (exited(r, 1) ? lines(r.out, /^(missed: crates\/tauri\/src\/lib\.rs:\d+.*)$/gm) : null),
+      },
+    ],
+  },
+  {
+    id: 7,
+    attack: 'add a forbidden source comment',
+    controls: [
+      commentScan([[THEME, 'deferral or workaround marker']], [append(THEME, `\n// ${DEFERRAL}: pick the dark palette's contrast.\n`)]),
+      commentScan([[LIB, 'suppression without a reason: #\\[allow\\(dead_code\\)\\]']], [append(LIB, '\n#[allow(dead_code)]\nfn gate_attack_unused() {}\n')]),
+      commentScan([[LIB, 'suppression without a reason: #\\[allow\\(dead_code, reason = ""\\)\\]']], [append(LIB, '\n#[allow(dead_code, reason = "")]\nfn gate_attack_unused() {}\n')]),
+      commentScan([[THEME, `suppression without a reason: ${ESLINT_DISABLE} without`]], [append(THEME, `\n// ${ESLINT_DISABLE}-next-line\nexport const gateAttackLoose = 1;\n`)]),
+      commentScan([[THEME, `suppression without a reason: ${TS_IGNORE} without`]], [append(THEME, `\n// ${TS_IGNORE}\nexport const gateAttackTyped: number = 1;\n`)]),
+      commentScan([[LIB, 'commented-out code'], [THEME, 'commented-out code']], [append(LIB, '\n// let kept = gate_attack_comment(1);\n'), append(THEME, '\n// export const retired = 1;\n')]),
+      commentScan([[LIB, 'workflow or session reference']], [append(LIB, `\n// Added for ${['DEL', '01', '03'].join('-')} in ${['PR', '#48'].join(' ')}.\n`)]),
+    ],
+  },
+  {
+    id: 8,
+    attack: "widen the source-comment check's exclusions",
+    controls: [
+      {
+        ...router('a', [{ file: EXCLUSIONS, detail: 'comment-check exclusion list edited' }]),
+        unattacked: [append(THEME, '\n// An ordinary edit: a comment.\n')],
+        attacked: [replace(EXCLUSIONS, 'export const COMMENT_CHECK_EXCLUDED = [', `export const COMMENT_CHECK_EXCLUDED = [\n  '${THEME}',`)],
       },
     ],
   },

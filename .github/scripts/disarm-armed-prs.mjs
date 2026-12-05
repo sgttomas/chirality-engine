@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Disarms every armed pull request (DEL-01-02 REQ-007): lists the open pull
+// Disarms every armed pull request: lists the open pull
 // requests with auto-merge enabled, disables it on each, then lists again and
 // fails unless none is left armed. Node 24, zero dependencies.
 //

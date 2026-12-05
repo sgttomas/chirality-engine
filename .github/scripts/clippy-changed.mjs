@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Clippy on the changed lines (DEL-01-02 REQ-002): runs
+// Clippy on the changed lines: runs
 // `cargo clippy --workspace --all-targets --locked` over every target, on
 // every engine-route change (a manifest can turn a lint into an error), and
 // fails on any error, any failed run, and any warning one of whose spans

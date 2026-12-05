@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Thin-path runner (DEL-01-02 REQ-006): drives one recorded Codex turn
+// Thin-path runner: drives one recorded Codex turn
 // through the engine (MOD-02), the Tauri adapter headless (MOD-04) and the
 // interface's store (MOD-05), and writes a compact result naming the commit
 // and each stage's pass or failure.

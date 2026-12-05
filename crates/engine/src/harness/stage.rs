@@ -33,7 +33,7 @@ impl Staging {
         let failed = || Unpack::Failed("The download could not be prepared.".into());
         let _lock = folder::lock_unless(folder, true, halted).map_err(|e| if e == Unlocked::Stopped { Unpack::Halted } else { failed() })?;
         let dir = folder.join(format!(".staging-{}", uuid::Uuid::new_v4().simple()));
-        #[cfg_attr(not(unix), allow(unused_mut))]
+        #[cfg_attr(not(unix), allow(unused_mut, reason = "only Unix sets the mode through it"))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
