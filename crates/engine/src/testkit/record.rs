@@ -153,10 +153,13 @@ struct Cursor {
 }
 
 impl Cursor {
-    fn skip_matched(&mut self) {
+    /// Moves past the frames already matched; whether there were any.
+    fn skip_matched(&mut self) -> bool {
+        let from = self.at;
         while self.matched.remove(&self.at) {
             self.at += 1;
         }
+        self.at != from
     }
 }
 
@@ -206,7 +209,7 @@ impl Replay {
         let target = {
             let cursor = self.cursor.lock().unwrap();
             let mut found = cursor.entries.iter().enumerate().filter(|(_, e)| matches!(e, Entry::ExpectOutbound { frame: f, .. } if same(&without_id(f), &without_id(frame))));
-            found.nth(nth - 1).map(|(n, _)| n).unwrap_or_else(|| panic!("the recording has no frame {nth} like {frame}"))
+            nth.checked_sub(1).and_then(|i| found.nth(i)).map(|(n, _)| n).unwrap_or_else(|| panic!("the recording has no frame {nth} like {frame}"))
         };
         loop {
             let told = self.moved.notified();
@@ -305,11 +308,16 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_
             if c.failure.is_some() {
                 return;
             }
-            c.skip_matched();
-            told.moved.notify_waiters();
+            if c.skip_matched() {
+                told.moved.notify_waiters();
+            }
             c.entries.get(c.at).cloned()
         };
-        let advance = || cursor.lock().unwrap().at += 1;
+        // Moves past the entry once it is played, telling whoever waits on the recording.
+        let advance = || {
+            cursor.lock().unwrap().at += 1;
+            told.moved.notify_waiters();
+        };
         match entry {
             None => {
                 // The transcript is over; anything more the engine sends is extra.
@@ -319,7 +327,6 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_
                 return;
             }
             Some(Entry::EmitInbound { mut frame, .. }) => {
-                advance();
                 if frame.get("method").is_none()
                     && let Some(id) = frame.get("id").map(Value::to_string)
                     && let Some(sent) = ids.remove(&id)
@@ -328,6 +335,7 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_
                 }
                 let frame = places.map_strings(frame, &|p, s| p.to_real(s));
                 stand_in.say(&frame);
+                advance();
             }
             Some(Entry::RuntimeExit) => {
                 advance();
@@ -487,6 +495,29 @@ mod tests {
         let connection = other.connect(None).await.unwrap();
         connection.outgoing.send(json!({"id": 1, "method": "turn/start", "params": {}}).to_string()).unwrap();
         tokio::time::timeout(Duration::from_secs(5), other.reached(2, &like)).await.expect("a run that differed waits for nothing");
+    }
+
+    /// A wait primed before Codex is recorded ending is told when the recording moves past it.
+    #[tokio::test]
+    async fn a_wait_is_told_when_codex_is_recorded_ending() {
+        let replay = Replay::new(vec![Entry::RuntimeExit, out("initialize", 1)], Places::new(vec![]));
+        let waiting = tokio::spawn({
+            let replay = replay.clone();
+            async move { replay.reached(1, &json!({"method": "initialize", "params": {"threadId": "t"}})).await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _connection = replay.connect(None).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("told at once").unwrap();
+    }
+
+    /// When a wait for the frame after one Codex says returns, what Codex said is already on its way.
+    #[tokio::test]
+    async fn a_wait_returns_after_what_codex_said_before_it() {
+        let replay = Replay::new(vec![answer("thread/list", 1), out("turn/start", 2)], Places::new(vec![]));
+        let mut connection = replay.connect(None).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), replay.reached(1, &json!({"method": "turn/start", "params": {"threadId": "t"}}))).await.expect("reached");
+        let line = tokio::time::timeout(Duration::from_secs(5), connection.incoming.recv()).await.expect("said").expect("the connection is open");
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({"id": 1, "result": {"of": "thread/list"}}));
     }
 
     /// Returns once the recording has taken its first `entries` entries.
