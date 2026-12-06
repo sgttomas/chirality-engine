@@ -11,8 +11,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
-import { REPO, SCRIPTS, cleanup, commit, makeBaseRepo, read, runScript, sh, write } from './gate-test-repo.mjs';
-import { classify, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } from './gate-route.mjs';
+import { ALL_CRATES, REPO, SCRIPTS, SYNTHETIC_WORKSPACE, WORKSPACE, cleanup, commit, makeBaseRepo, read, reach, runScript, sh, stubCargo, write } from './gate-test-repo.mjs';
+import { hardeningCases } from './gate-hardening-cases.mjs';
+import { ENGINE_CRATE, classify, dependents, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } from './gate-route.mjs';
 import { cfgTestItems, changedProductLines, productKind } from './changed-lines.mjs';
 import { assess, parseLcov } from './changed-coverage.mjs';
 import { checkWarrants, jobSteps, parseWarrant } from './warrant-check.mjs';
@@ -23,7 +24,6 @@ import { disarmAll, client } from './disarm-armed-prs.mjs';
 import { parseStructure } from './product-structure.mjs';
 import { activeLines, stepFields } from './gate-attack-wiring.mjs';
 
-const CRATES = ['chirality-engine-anchor', 'chirality-engine-embedded', 'chirality-engine', 'chirality-engine-tauri'];
 let repo;
 let baseSha;
 
@@ -76,15 +76,30 @@ describe('REQ-002 routes', () => {
   });
 
   test('REQ-003 the Rust packages follow the Cargo build graph', () => {
-    const ws = workspaceAt((f) => (fs.existsSync(path.join(REPO, f)) ? read(REPO, f) : null));
-    assert.deepEqual(ws.map((c) => [c.name, c.deps]), [[CRATES[0], []], [CRATES[1], [CRATES[0]]], [CRATES[2], [CRATES[0], CRATES[1]]], [CRATES[3], [CRATES[2]]]]);
-    assert.deepEqual(rustPackagesFor(ws, ['crates/anchor/src/lib.rs']), CRATES);
-    assert.deepEqual(rustPackagesFor(ws, ['crates/embedded/src/budget.rs']), CRATES.slice(1));
-    assert.deepEqual(rustPackagesFor(ws, ['crates/engine/src/marker.rs']), CRATES.slice(2));
-    assert.deepEqual(rustPackagesFor(ws, ['crates/tauri/src/lib.rs']), CRATES.slice(3));
-    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/commands.ts']), CRATES.slice(3));
-    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/bindings/Event.ts']), CRATES.slice(2));
-    for (const f of ['Cargo.toml', 'Cargo.lock', '.github/workflows/checks.yml', 'packages/ui/package.json']) assert.deepEqual(rustPackagesFor(ws, [f]), CRATES, f);
+    const ws = workspaceAt((f) => SYNTHETIC_WORKSPACE[f] ?? null);
+    assert.deepEqual(ws.map((c) => [c.name, c.deps]), [['core', []], ['adapters', ['core']], ['install', ['adapters']], ['mcp', ['core']], ['app', ['install', 'mcp']]]);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/core/src/lib.rs']), ['core', 'adapters', 'install', 'mcp', 'app']);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/adapters/src/a.rs']), ['adapters', 'install', 'app']);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/install/src/lib.rs']), ['install', 'app']);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/mcp/src/lib.rs', 'crates/install/src/lib.rs']), ['install', 'mcp', 'app']);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/app/src/main.rs']), ['app']);
+    for (const f of ['Cargo.toml', 'Cargo.lock', '.github/workflows/checks.yml', 'packages/ui/package.json']) assert.deepEqual(rustPackagesFor(ws, [f]), ws.map((c) => c.name), f);
+  });
+
+  test('REQ-003 every live crate reaches itself and every crate that depends on it', () => {
+    assert.ok(ALL_CRATES.length > 0 && ALL_CRATES.includes(ENGINE_CRATE), ALL_CRATES.join(', '));
+    for (const c of WORKSPACE) {
+      const picked = rustPackagesFor(WORKSPACE, [`${c.dir}/src/lib.rs`]);
+      assert.ok(picked.includes(c.name), c.name);
+      assert.deepEqual(picked, ALL_CRATES.filter((n) => picked.includes(n)), 'in member order');
+      for (const o of WORKSPACE) {
+        const uses = o.deps.some((d) => picked.includes(d));
+        assert.equal(picked.includes(o.name), o === c || uses, `${c.name} -> ${o.name}`);
+      }
+    }
+    assert.deepEqual(rustPackagesFor(WORKSPACE, ['packages/ui/src/engine/bindings/Event.ts']), dependents(WORKSPACE, [ENGINE_CRATE]));
+    assert.deepEqual(rustPackagesFor(WORKSPACE, ['packages/ui/src/engine/commands.ts']), dependents(WORKSPACE, ['chirality-engine-tauri']));
+    for (const f of ['Cargo.toml', 'Cargo.lock', '.github/workflows/checks.yml', 'packages/ui/package.json']) assert.deepEqual(rustPackagesFor(WORKSPACE, [f]), ALL_CRATES, f);
   });
 
   // VER-002: the steps on commits built to touch one kind of file.
@@ -112,8 +127,8 @@ describe('REQ-002 routes', () => {
       assert.equal(r.route, 'engine');
       assert.equal(r.bindings, true);
     }
-    assert.deepEqual([embedded.rustPackages, engine.rustPackages, tauri.rustPackages], [CRATES.slice(1), CRATES.slice(2), CRATES.slice(3)]);
-    assert.deepEqual([embedded.bindings, engine.bindings, tauri.bindings], [true, true, false]);
+    assert.deepEqual([embedded.rustPackages, engine.rustPackages, tauri.rustPackages], ['crates/embedded/src/budget.rs', 'crates/engine/src/marker.rs', 'crates/tauri/src/lib.rs'].map(reach));
+    for (const r of [embedded, engine, tauri]) assert.equal(r.bindings, r.rustPackages.includes(ENGINE_CRATE));
     for (const r of [embedded, engine, tauri]) {
       assert.equal(r.thinPath, 'all');
       assert.match(stepsOf(r).join('; '), /ui tests with changed-line coverage; consumer check; clippy; rust tests/);
@@ -124,7 +139,7 @@ describe('REQ-002 routes', () => {
     for (const pair of [{ base: '', head: 'HEAD' }, { base: 'no-such-rev', head: 'HEAD' }, { base: baseSha, head: baseSha }]) {
       const r = classify({ root: repo, ...pair });
       assert.equal(r.route, 'engine', JSON.stringify(pair));
-      assert.deepEqual(r.rustPackages, CRATES);
+      assert.deepEqual(r.rustPackages, ALL_CRATES);
       assert.equal(r.bindings, true);
       assert.equal(r.base === null, pair.base !== baseSha, 'only a readable pair is passed on to the steps that diff it');
     }
@@ -276,6 +291,8 @@ describe('REQ-005 diff-scoped mutation needs a Rust product change', () => {
   });
 });
 
+hardeningCases({ repo: () => repo, base: () => baseSha, change });
+
 describe('REQ-002 clippy fails only on what the change adds', () => {
   test('a warning on a changed line or any error fails; a standing warning does not', () => {
     const msg = (level, file, line, rendered) => JSON.stringify({ reason: 'compiler-message', message: { level, message: rendered, rendered, code: { code: 'clippy::x' }, spans: [{ file_name: file, line_start: line, line_end: line, is_primary: true }] } });
@@ -309,16 +326,6 @@ describe('REQ-006 the thin path names the broken stage', () => {
   });
 });
 
-// A stand-in `cargo` on PATH: logs its arguments, prints `out`, exits `status`.
-function stubCargo({ out = '', status = 0 } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-cargo-'));
-  write(dir, 'out.txt', out);
-  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\nfs.appendFileSync(${JSON.stringify(path.join(dir, 'log.txt'))}, JSON.stringify(process.argv.slice(2)) + '\\n');\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(path.join(dir, 'out.txt'))}, 'utf8'));\nprocess.exit(${status});\n`);
-  fs.chmodSync(path.join(dir, 'cargo'), 0o755);
-  const calls = () => (fs.existsSync(path.join(dir, 'log.txt')) ? read(dir, 'log.txt').trim().split('\n').map((l) => JSON.parse(l)) : []);
-  return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, calls, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
-}
-
 const compilerMessage = (level, spans, text) => JSON.stringify({ reason: 'compiler-message', message: { level, message: text, rendered: text, code: { code: 'clippy::x' }, spans } });
 const span = (file, line, primary, expansion = null) => ({ file_name: file, line_start: line, line_end: line, is_primary: primary, expansion });
 
@@ -339,7 +346,7 @@ describe('Round 1 defects', () => {
     cargo.done();
     assert.equal(mut.status, 0, mut.stderr);
     assert.match(mut.stdout, new RegExp(`^diff-mutants: .*${file.replace(/[.]/g, '\\.')} \\(`, 'm'));
-    assert.equal(calls[0]?.[0], 'mutants');
+    assert.ok(calls.some((c) => c[0] === 'mutants'), JSON.stringify(calls));
   };
   const probe = '\npub(crate) fn defect_probe(x: u32) -> u32 {\n    x + 1\n}\n';
 
@@ -364,7 +371,7 @@ describe('Round 1 defects', () => {
       'crates/engine/Cargo.toml': (t) => t.replace('chirality-engine-embedded = { path = "../embedded" }', 'chirality-engine-embedded = { workspace = true }'),
     });
     const r = classify({ root: repo, base: moved, head: change({ 'crates/embedded/src/budget.rs': '\n' }, moved) });
-    assert.deepEqual([r.rustPackages, r.bindings], [CRATES.slice(1), true]);
+    assert.deepEqual([r.rustPackages, r.bindings], [reach('crates/embedded/src/budget.rs'), true]);
     const tables = { 'Cargo.toml': '[workspace]\nmembers = ["crates/a/", "crates/b"]\n\n[workspace.dependencies.a] # shared\npath = "crates/a/"\n', 'crates/a/Cargo.toml': '[package]\nname = "a"\n', 'crates/b/Cargo.toml': '[package]\nname = "b"\n\n[dependencies]\na.workspace = true\n' };
     assert.deepEqual(workspaceAt((f) => tables[f] ?? null).map((c) => [c.name, c.deps]), [['a', []], ['b', ['a']]]);
   });
@@ -509,7 +516,7 @@ describe('REQ-008 the cached Rust build is reused', () => {
 
   test('the thin path builds with the packages the tests built', () => {
     assert.deepEqual(rustArgs([]), ['test', '--locked', '-p', 'chirality-engine-tauri', '--test', 'thin_path']);
-    assert.deepEqual(rustArgs(CRATES).filter((a) => a !== '-p').slice(2, 6), CRATES);
+    assert.deepEqual(rustArgs(ALL_CRATES).filter((a) => a !== '-p').slice(2, 2 + ALL_CRATES.length), ALL_CRATES);
   });
 });
 

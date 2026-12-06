@@ -80,9 +80,12 @@ things are required:
    of every crate the change reaches with changed-line coverage, bindings
    zero-drift and the whole thin path (`thin-path.mjs --stage all`).
    Diff-scoped mutation testing runs in `checks.yml`'s `mutation` job on each
-   push to `main`; run
-   `node .github/scripts/diff-mutants.mjs --base origin/main` before opening a
-   pull request that changes Rust product code. Every step names in one line
+   push to `main` that takes a Rust route; run
+   `node .github/scripts/diff-mutants.mjs --base origin/main --jobs 2`, alone
+   and never beside another heavy build, before opening a pull request that
+   changes Rust product code, and
+   `node .github/scripts/local-coverage.mjs --base origin/main` to measure
+   Rust changed-line coverage in `harness`'s order. Every step names in one line
    what it holds (`# Warrant:` above it): an acceptance criterion, an
    Interface's `MustHold`, a boundary rule, or a fixed defect's check;
    `warrant-check.mjs` fails a step without one. A check that names none is

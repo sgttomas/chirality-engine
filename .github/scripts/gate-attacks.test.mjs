@@ -16,6 +16,7 @@ import { makeCopy, renderText, runSuite, selectCases, suiteEnv, verdicts } from 
 import { REPO, cleanup, cloneRepo, commit, makeBaseRepo, read, replaceOnce, write } from './gate-test-repo.mjs';
 import { checkComments } from './comment-check.mjs';
 import { triggerA } from './router-triggers.mjs';
+import { wiringCases } from './gate-wiring-cases.mjs';
 
 after(cleanup);
 
@@ -53,6 +54,8 @@ const DISABLE = {
   'exit 0 first': (w) => onCommand(w.command, (l) => l.replace(/^(\s*)(run:\s*)?/, (_, a, b) => `${a}${b ?? ''}exit 0; `)),
   'continue-on-error': () => (block) => [block[0], `${' '.repeat(block[0].indexOf('name:'))}continue-on-error: true`, ...block.slice(1)],
 };
+
+wiringCases({ WORKFLOW, CONTROLS, editStep });
 
 describe('workflow setup (REQ-004)', () => {
   const steps = stepFields(WORKFLOW);
@@ -129,13 +132,13 @@ describe('workflow wiring (AC-002)', () => {
     }
   });
 
-  it('reports a main failure of harness or of mutation, under the failed job\'s name', () => {
+  it('reports a main failure or time-out of harness or of mutation, under the job\'s name and result', () => {
     const job = jobFields(WORKFLOW, 'report-main-failure');
     assert.equal(job.get('needs'), '[harness, mutation]');
-    assert.equal(job.get('if'), "always() && (needs.harness.result == 'failure' || needs.mutation.result == 'failure') && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    assert.equal(job.get('if'), "always() && (needs.harness.result == 'failure' || needs.harness.result == 'cancelled' || needs.mutation.result == 'failure' || needs.mutation.result == 'cancelled') && github.event_name == 'push' && github.ref == 'refs/heads/main'");
     const run = stepFields(WORKFLOW, 'report-main-failure')[0].fields.get('run');
     assert.match(run, /^PREFIX="Main failure: checks \(\$\{JOB\}\)"$/m);
-    assert.match(run, /^JOB=mutation\nif \[ "\$HARNESS_RESULT" = "failure" \]; then JOB=harness; fi$/m);
+    assert.match(run, /^JOB=mutation RESULT="\$MUTATION_RESULT"\nif \[ "\$HARNESS_RESULT" = "failure" \] \|\| \[ "\$HARNESS_RESULT" = "cancelled" \]; then JOB=harness RESULT="\$HARNESS_RESULT"; fi$/m);
   });
 
   for (const [how, disable] of Object.entries(DISABLE)) {

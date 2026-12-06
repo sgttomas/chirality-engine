@@ -4,39 +4,9 @@
 // script behaves when run directly.
 
 import { jobSteps, structuralLines } from './warrant-check.mjs';
+import { indentOf, mappingEntries, mappingFields } from './yaml-fields.mjs';
 
-const indentOf = (line) => line.length - line.trimStart().length;
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const BLOCK = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$/;
-
-// A plain or quoted scalar without its trailing comment or quotes.
-function scalar(raw) {
-  const v = raw.trim();
-  const q = /^(['"])(.*)\1$/.exec(v);
-  if (q) return q[2];
-  return v.replace(/\s+#.*$/, '').trim();
-}
-
-// The fields at `fieldIndent` among lines `from` to `end`: `Map<key, value>`,
-// a block scalar's value being its lines, dedented.
-function mappingFields(lines, isNode, from, end, fieldIndent) {
-  const fields = new Map();
-  for (let i = from; i < end; i += 1) {
-    if (!isNode[i] || indentOf(lines[i]) !== fieldIndent) continue;
-    const m = /^([A-Za-z][\w-]*):(?:\s+(.*))?$/.exec(lines[i].trim());
-    if (!m) continue;
-    const raw = m[2] ?? '';
-    if (!BLOCK.test(raw.trim())) {
-      fields.set(m[1], scalar(raw));
-      continue;
-    }
-    const body = [];
-    for (let j = i + 1; j < end && (lines[j].trim() === '' || indentOf(lines[j]) > fieldIndent); j += 1) body.push(lines[j]);
-    const pad = Math.min(...body.filter((b) => b.trim() !== '').map(indentOf));
-    fields.set(m[1], body.map((b) => b.slice(Number.isFinite(pad) ? pad : 0)).join('\n'));
-  }
-  return fields;
-}
 
 // The fields of every step of `job`: `[{ line, fields: Map<key, value> }]`.
 export function stepFields(text, job = 'harness') {
@@ -55,11 +25,12 @@ export function stepFields(text, job = 'harness') {
   });
 }
 
-// The fields of `job` itself (`if`, `needs`, ...): `Map<key, value>`.
+// The fields of `job` itself (`if`, `needs`, ...): `Map<key, value>`. The
+// top level and `jobs:` are read whole, so a job given twice, or a line there
+// that is no entry, is an error.
 export function jobFields(text, job) {
   const lines = text.split('\n');
   const isNode = structuralLines(lines);
-  const key = (name) => new RegExp(`^${escape(name)}:\\s*(?:#.*)?$`);
   // The lines of the mapping opened at `at`, and its fields' indent.
   const block = (at) => {
     let end = at + 1;
@@ -67,11 +38,11 @@ export function jobFields(text, job) {
     const first = lines.slice(at + 1, end).findIndex((l, k) => isNode[at + 1 + k]);
     return { end, indent: first === -1 ? -1 : indentOf(lines[at + 1 + first]) };
   };
-  const jobsAt = lines.findIndex((l, i) => isNode[i] && indentOf(l) === 0 && key('jobs').test(l));
-  if (jobsAt === -1) throw new Error('no top-level jobs:');
+  const jobsAt = mappingEntries(lines, isNode, 0, lines.length, 0).find((e) => e.key === 'jobs')?.line;
+  if (jobsAt === undefined) throw new Error('no top-level jobs:');
   const jobs = block(jobsAt);
-  const jobAt = lines.findIndex((l, i) => i > jobsAt && i < jobs.end && isNode[i] && indentOf(l) === jobs.indent && key(job).test(l.trim()));
-  if (jobAt === -1) throw new Error(`no job ${job}`);
+  const jobAt = mappingEntries(lines, isNode, jobsAt + 1, jobs.end, jobs.indent).find((e) => e.key === job)?.line;
+  if (jobAt === undefined) throw new Error(`no job ${job}`);
   const body = block(jobAt);
   return mappingFields(lines, isNode, jobAt + 1, body.end, body.indent);
 }
