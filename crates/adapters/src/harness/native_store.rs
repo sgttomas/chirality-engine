@@ -68,6 +68,11 @@ impl NativeStore {
         self.state.lock().unwrap().threads.get(thread).cloned()
     }
 
+    /// The threads it keeps in `project`.
+    pub fn native_ids(&self, project: &ProjectId) -> Vec<ThreadId> {
+        self.state.lock().unwrap().threads.values().filter(|t| &t.project == project).map(|t| t.id.clone()).collect()
+    }
+
     pub fn publish_native(&self, thread: ThreadSummary) {
         let mut state = self.state.lock().unwrap();
         if state.threads.get(&thread.id) != Some(&thread) {

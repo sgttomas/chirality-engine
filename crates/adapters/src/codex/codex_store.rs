@@ -5,7 +5,7 @@
 
 #![deny(clippy::await_holding_lock)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -76,6 +76,8 @@ struct State {
     parents: HashMap<ThreadId, ThreadId>,
     /// Counts renames, so a read sent before one does not undo it.
     renames: u64,
+    /// Threads as the core's routing index recorded them, held until Codex's listing gives what it has of them.
+    held: BTreeMap<ThreadId, ThreadSummary>,
 }
 
 /// What a snapshot shows of the Codex threads and the projects.
@@ -203,7 +205,7 @@ impl CodexStore {
     /// The Codex threads, newest first, and the projects, as a snapshot shows them.
     pub fn snapshot(&self) -> CodexSnapshot {
         let mut threads = self.summaries();
-        threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
+        threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
         CodexSnapshot { threads, projects: self.projects() }
     }
 
@@ -302,6 +304,30 @@ impl CodexStore {
             hit
         });
         found.then_some(taken)
+    }
+
+    /// Holds recorded threads not already taken in, until Codex's listing gives what it has of them.
+    pub fn hold(&self, threads: Vec<ThreadSummary>) {
+        let mut state = self.state.lock().unwrap();
+        for thread in threads {
+            if !state.threads.contains_key(&thread.id) {
+                state.held.insert(thread.id.clone(), thread);
+            }
+        }
+    }
+
+    /// A recorded thread held, no longer held.
+    pub fn unhold(&self, id: &ThreadId) -> Option<ThreadSummary> {
+        self.state.lock().unwrap().held.remove(id)
+    }
+
+    /// Every recorded thread held in `project`, no longer held, newest first.
+    pub fn unhold_in(&self, project: &ProjectId) -> Vec<ThreadSummary> {
+        let mut state = self.state.lock().unwrap();
+        let ids: Vec<ThreadId> = state.held.values().filter(|t| &t.project == project).map(|t| t.id.clone()).collect();
+        let mut threads: Vec<ThreadSummary> = ids.iter().filter_map(|id| state.held.remove(id)).collect();
+        threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+        threads
     }
 
     /// Records a thread's parent, unless that would make a thread its own ancestor.

@@ -110,6 +110,10 @@ impl HarnessAdapter for CodexAdapter {
         self.0.store.set_projects(projects.to_vec());
     }
 
+    fn recorded(&self, threads: Vec<ThreadSummary>) {
+        self.0.take_recorded(threads)
+    }
+
     async fn project_added(&self, project: &Project) -> Result<()> {
         self.0.project_added(project).await
     }

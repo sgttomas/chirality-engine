@@ -36,6 +36,8 @@ async fn a_session_harness_refuses_what_its_supplier_does_not_offer() {
     let (config, root) = config("refusals");
     let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
     let thread = ThreadId("claudeCode:absent".into());
+    let routed = ThreadSummary { harness: Some(Harness::ClaudeCode), harness_settings: None, id: thread.clone(), project: ProjectId("p".into()), title: None, status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 0, settings: None };
+    engine.record_route(Harness::ClaudeCode, routed);
     let message = || Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
     let refused = unavailable().to_string();
     let turn = TurnId("t".into());

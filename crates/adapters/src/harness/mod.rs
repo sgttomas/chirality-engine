@@ -4,7 +4,6 @@ reached! {
     mod antigravity;
     mod claude;
     mod completion;
-    mod index;
     mod native_store;
     mod output;
     mod port;
@@ -21,17 +20,16 @@ pub use native_store::NativeStore;
 pub use port::NativeAdapter;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use crate::api::*;
 use crate::mcp::{Bridge, Endpoint};
+use crate::ports::owner;
 use crate::sink::Fence;
 use chirality_engine_core::now;
 use adapter::NativeSession;
-use index::{Index, Record};
 use crate::installed::{Installed, Launcher, unusable};
 use output::{Live, Replies, TurnOutput};
 
@@ -113,7 +111,6 @@ pub struct Harnesses {
     launcher: Arc<dyn Launcher>,
     runtimes: Arc<runtime::Runtimes>,
     pub store: Arc<NativeStore>,
-    pub index: Arc<Index>,
     registry: Mutex<Registry>,
     replies: Arc<Replies>,
     /// What a test gives a native harness's adapter in place of its launched process's frames.
@@ -128,27 +125,26 @@ impl Harnesses {
         native_options: NativeHarnessOptions,
         app_tools: Option<Arc<AppTools>>,
         store: Arc<NativeStore>,
-        state_dir: &Path,
-    ) -> Result<Self> {
-        Ok(Self {
+    ) -> Self {
+        Self {
             native_options,
             app_tools,
             installs,
             launcher,
             runtimes: runtime::Runtimes::new(store.clone()),
-            index: Arc::new(Index::new(state_dir)?),
             store,
             registry: Mutex::default(),
             replies: Default::default(),
             #[cfg(any(test, feature = "testkit"))]
             suppliers: Default::default(),
-        })
+        }
     }
 
-    pub fn list(&self, project: &ProjectId) {
-        for summary in self.index.summaries(project) {
-            if self.store.native_summary(&summary.id).is_none() {
-                self.store.publish_native(summary);
+    /// Takes in threads as the core's routing index recorded them; one already taken in stays as it is.
+    pub fn take(&self, threads: Vec<ThreadSummary>) {
+        for thread in threads {
+            if self.store.native_summary(&thread.id).is_none() {
+                self.store.publish_native(thread);
             }
         }
     }
@@ -169,7 +165,7 @@ impl Harnesses {
     fn key(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>) -> Result<Key> {
         if let Some(id) = thread {
             let r = self.record(id)?;
-            if r.project != *project || r.harness != harness {
+            if r.project != *project || owner(id) != harness {
                 return Err(invalid("This session belongs to a different harness or project."));
             }
         }
@@ -180,11 +176,8 @@ impl Harnesses {
         })
     }
 
-    fn record(&self, id: &ThreadId) -> Result<Record> {
-        self.store
-            .native_summary(id)
-            .and_then(|_| self.index.get(id))
-            .ok_or_else(|| invalid("Unknown harness thread."))
+    fn record(&self, id: &ThreadId) -> Result<ThreadSummary> {
+        self.store.native_summary(id).ok_or_else(|| invalid("Unknown harness thread."))
     }
 
     fn slot(&self, key: &Key) -> Result<Arc<Slot>> {
@@ -275,7 +268,7 @@ impl Harnesses {
     /// A new session for the key, its saved settings applied.
     async fn open(&self, slot: &Slot, key: &Key) -> Result<Open> {
         let record = key.thread.as_ref().map(|id| self.record(id)).transpose()?;
-        let native = record.as_ref().map(|r| r.native.as_str());
+        let native = key.thread.as_ref().and_then(|id| id.0.split_once(':')).map(|(_, native)| native);
         let project = self.project(&key.project)?;
         let tools = match &self.app_tools {
             Some(app) => Some(slot.during(Bridge::start(app.clone(), project.id.clone())).await?),
@@ -311,7 +304,7 @@ impl Harnesses {
             // Select in the runtime's menu order. Changing a model can introduce an
             // effort selector or choices its initial model did not offer.
             let mut options = open.session.options();
-            let mut remaining = saved.settings.values;
+            let mut remaining = saved.harness_settings.unwrap_or_default().values;
             loop {
                 let choice = options.iter().find_map(|option| {
                     let value = remaining.get(&option.id)?;
@@ -353,10 +346,7 @@ impl Harnesses {
                 }
                 let options = slot.during(open.session.configure(settings)).await?;
                 if let Some(id) = thread {
-                    let mut r = self.record(id)?;
-                    r.settings = current_settings(&options);
-                    self.index.put(id, r.clone())?;
-                    self.store.change_native(id, |t| t.harness_settings = Some(r.settings));
+                    self.store.change_native(id, |t| t.harness_settings = Some(current_settings(&options)));
                 }
                 Ok(options)
             }
@@ -368,11 +358,11 @@ impl Harnesses {
     /// each change of them: every event they hold is before the fence, and every one they lack after it.
     pub async fn history(&self, id: &ThreadId) -> Result<(Vec<Turn>, Option<Fence>)> {
         let r = self.record(id)?;
-        let key = self.key(&r.project, r.harness, Some(id))?;
+        let key = self.key(&r.project, owner(id), Some(id))?;
         let slot = self.slot(&key)?;
         let entry = self.opened(&slot, &key).await?;
         let live = entry.as_ref().unwrap().live.lock().unwrap();
-        let taken = (live.turns.clone(), self.store.fence(r.harness));
+        let taken = (live.turns.clone(), self.store.fence(owner(id)));
         drop(live);
         self.store.native_summary(id).map(|_| taken).ok_or_else(|| invalid("The thread is no longer available."))
     }
@@ -414,30 +404,15 @@ impl Harnesses {
         let id = thread
             .clone()
             .unwrap_or_else(|| ThreadId(format!("{}:{}", harness.prefix(), open.session.id())));
-        let mut record = if thread.is_some() {
-            self.record(&id)?
-        } else {
-            Record {
-                harness,
-                project,
-                native: open.session.id().to_owned(),
-                title: Some(message.text.chars().take(100).collect()),
-                updated_at: now(),
-                settings: Default::default(),
-            }
-        };
-        record.settings = applied.clone();
-        record.updated_at = now();
         {
             let mut registry = self.registry.lock().unwrap();
             // A concurrent first send or a project removal may have consumed the draft.
             if registry.closed || !registry.slots.get(&key).is_some_and(|s| Arc::ptr_eq(s, &slot)) {
                 return Err(invalid("This session is no longer selected."));
             }
-            if thread.is_none() && self.index.get(&id).is_some() {
+            if thread.is_none() && self.store.native_summary(&id).is_some() {
                 return Err(invalid("The harness reused an existing session identifier."));
             }
-            self.index.put(&id, record.clone())?;
             if thread.is_none() {
                 registry.slots.remove(&key);
                 registry.slots.insert(
@@ -447,14 +422,27 @@ impl Harnesses {
                     },
                     slot.clone(),
                 );
-                self.store.publish_native(record.summary(id.clone()));
+                self.store.publish_native(ThreadSummary {
+                    harness: Some(harness),
+                    harness_settings: Some(applied),
+                    id: id.clone(),
+                    project,
+                    title: Some(message.text.chars().take(100).collect()),
+                    status: ThreadStatus::Idle,
+                    unread: false,
+                    forked_from: None,
+                    subagent: None,
+                    assigned_by: None,
+                    updated_at: now(),
+                    settings: None,
+                });
             } else {
                 self.store.change_native(&id, |t| t.harness_settings = Some(applied));
             }
         }
         let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
         let session = open.session.clone();
-        let mut completion = completion::Completion::new(out.clone(), session.clone(), self.index.clone(), record, id.clone());
+        let mut completion = completion::Completion::new(out.clone(), session.clone(), id.clone());
         if let Some(tools) = &open.tools && let Err(error) = completion.admit_tools(tools, out.turn_id()) {
             completion.end(Err(error.clone()));
             return Err(error);
@@ -468,7 +456,7 @@ impl Harnesses {
 
     pub async fn interrupt(&self, id: &ThreadId) -> Result<()> {
         let r = self.record(id)?;
-        let key = self.key(&r.project, r.harness, Some(id))?;
+        let key = self.key(&r.project, owner(id), Some(id))?;
         let slot = self.slot(&key)?;
         let entry = slot.open.lock().await;
         if let Some(open) = &*entry
@@ -537,8 +525,8 @@ impl Harnesses {
         }
         while closing.join_next().await.is_some() {}
         if let Some(project) = project {
-            for summary in self.index.summaries(project) {
-                self.store.remove_native(&summary.id);
+            for id in self.store.native_ids(project) {
+                self.store.remove_native(&id);
             }
         }
     }

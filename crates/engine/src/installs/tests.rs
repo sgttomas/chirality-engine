@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 use chirality_engine_adapters::harness::{Open, adapter::NativeSession, current_settings, invalid};
-use chirality_engine_adapters::harness::{index::{Index, Record}, output::{Live, Replies, TurnOutput}};
+use chirality_engine_adapters::harness::output::{Live, Replies, TurnOutput};
 use chirality_engine_adapters::mcp::{Bridge, Endpoint};
 use crate::{api::*, harness::install::Installs, now};
 
@@ -114,7 +114,7 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     let project = crate::projects::project_for(&root.0).unwrap();
     let (store, native) = native_store::detached();
     native.set_projects(vec![project.clone()]);
-    let hub = Arc::new(over_installs(installs(&root.0), Default::default(), None, native.clone(), &root.0).unwrap());
+    let hub = Arc::new(over_installs(installs(&root.0), Default::default(), None, native.clone()));
     let session = Arc::new(Delayed::default());
     let key = hub.session_key(&project.id, Harness::Antigravity, None).unwrap();
     let slot = hub.session_slot(&key).unwrap();
@@ -192,8 +192,9 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     hub.close(None).await;
 
     let (reopened, reopened_native) = native_store::detached();
-    let new_hub = over_installs(installs(&root.0), Default::default(), None, reopened_native.clone(), &root.0).unwrap();
-    new_hub.list(&project.id);
+    let new_hub = over_installs(installs(&root.0), Default::default(), None, reopened_native.clone());
+    // Told the thread the core recorded, as it tells it after a restart.
+    new_hub.take(store.snapshot().threads);
     assert_eq!(reopened.snapshot().threads[0].id, id);
     assert_eq!(
         reopened_native.native_summary(&id).unwrap().harness_settings.unwrap().values["mode"],
@@ -201,8 +202,6 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
         "reopen keeps the final native mode"
     );
     assert_eq!(reopened.summary(&id).and_then(|t| t.harness), Some(Harness::Antigravity), "the core keeps whose thread it is");
-    let data = std::fs::read_to_string(root.0.join("harness-threads.json")).unwrap();
-    assert!(!data.contains("partial text"));
 }
 
 #[tokio::test]
@@ -306,16 +305,14 @@ fn form_values_preserve_multiple_ids_and_free_text_and_validate_optional_and_req
 async fn identical_supplier_session_ids_stay_on_their_original_harness_after_restart() {
     let dir = Scratch::new();
     let project = crate::projects::project_for(&dir.0).unwrap();
-    let (_store, native) = native_store::detached();
+    let (first, native) = native_store::detached();
     native.set_projects(vec![project.clone()]);
     let hub = over_installs(
         overridden(&dir.0, Some(dir.0.join("no-agy")), Some(dir.0.join("no-claude"))),
         Default::default(),
         None,
         native.clone(),
-        &dir.0,
-    )
-    .unwrap();
+    );
     let mut ids = Vec::new();
     for harness in [Harness::Antigravity, Harness::ClaudeCode] {
         let key = hub.session_key(&project.id, harness, None).unwrap();
@@ -350,10 +347,9 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
         Default::default(),
         None,
         native.clone(),
-        &dir.0,
-    )
-    .unwrap();
-    hub.list(&project.id);
+    );
+    // Told the threads the core recorded, as it tells them after a restart.
+    hub.take(first.snapshot().threads);
     assert_eq!(store.snapshot().harnesses.iter().map(|s| s.harness).collect::<Vec<_>>(), Harness::ALL);
     for (id, harness) in ids.iter().zip([Harness::Antigravity, Harness::ClaudeCode]) {
         assert_eq!(native.native_summary(id).unwrap().harness, Some(harness));
@@ -405,41 +401,38 @@ fn a_custom_answer_can_accompany_only_offered_choices_on_a_question_that_allows_
 }
 
 #[test]
-fn aborting_a_worker_reports_failure_to_save_the_changed_permission_mode() {
+fn aborting_a_worker_tells_the_changed_permission_mode_with_the_stopped_turn() {
     let root = Scratch::new();
     let project = crate::projects::project_for(&root.0).unwrap();
     let session = Arc::new(Delayed::default());
     let id = ThreadId("claudeCode:session".into());
-    let record = Record {
-        harness: Harness::ClaudeCode,
-        native: session.id().into(),
+    let (_store, native) = native_store::detached();
+    native.publish_native(ThreadSummary {
+        harness: Some(Harness::ClaudeCode),
+        harness_settings: Some(current_settings(&session.options())),
+        id: id.clone(),
         project: project.id,
         title: None,
+        status: ThreadStatus::Idle,
+        unread: false,
+        forked_from: None,
+        subagent: None,
+        assigned_by: None,
         updated_at: now(),
-        settings: current_settings(&session.options()),
-    };
-    let (_store, native) = native_store::detached();
-    native.publish_native(record.summary(id.clone()));
-    let index = Arc::new(Index::new(&root.0).unwrap());
-    index.put(&id, record.clone()).unwrap();
+        settings: None,
+    });
     let live = Arc::new(Mutex::new(Live {
         turns: vec![],
         ready: tokio::sync::watch::channel(false).0,
     }));
     let out = TurnOutput::begin(native.clone(), live, Default::default(), id.clone(), message()).unwrap();
-    let completion = completion::Completion::new(out, session.clone(), index.clone(), record, id.clone());
+    let completion = completion::Completion::new(out, session.clone(), id.clone());
 
     session.interrupted.store(true, Ordering::Release);
-    // A directory in place of the temporary file forces the write to fail, even as an administrator.
-    std::fs::create_dir(root.0.join("harness-threads.tmp")).unwrap();
     drop(completion);
     let summary = native.native_summary(&id).unwrap();
     assert_eq!(summary.harness_settings.unwrap().values["mode"], "plan");
-    let ThreadStatus::Failed { message } = summary.status else {
-        panic!("persistence failure was lost")
-    };
-    assert!(message.contains("The turn stopped") && message.contains("Could not save the harness settings"));
-    assert_eq!(index.get(&id).unwrap().settings.values["mode"], "manual");
+    assert_eq!(summary.status, ThreadStatus::Idle, "stopped, with nothing failed");
 }
 
 #[tokio::test]
@@ -461,9 +454,7 @@ async fn restricted_native_launch_requires_a_host_catalog() {
         },
         None,
         native,
-        &root.0,
-    )
-    .unwrap();
+    );
     let err = hub.options(&project.id, Harness::ClaudeCode, None, None).await.unwrap_err();
     assert!(err.to_string().contains("requires application tools"), "{err}");
 }
@@ -509,7 +500,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
             std::future::pending::<ToolOutput>()
         }),
     });
-    let hub = Arc::new(over_installs(installs(&root.0), Default::default(), Some(app.clone()), native.clone(), &root.0).unwrap());
+    let hub = Arc::new(over_installs(installs(&root.0), Default::default(), Some(app.clone()), native.clone()));
     let bridge = Bridge::start(app, project.id.clone()).await.unwrap();
     let endpoint = bridge.endpoint().clone();
     let key = hub.session_key(&project.id, Harness::ClaudeCode, None).unwrap();

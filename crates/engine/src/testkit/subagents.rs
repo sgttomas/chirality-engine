@@ -212,6 +212,7 @@ async fn after_codex_restarts_a_subagent_the_engine_had_not_seen_is_listed_under
         "source": {"subAgent": {"thread_spawn": {"agent_path": "/root/worker", "agent_nickname": "Hume", "depth": 1, "parent_thread_id": "lead"}}}});
     let page = |threads: Vec<&Value>| json!({"data": threads, "nextCursor": null});
     codex.hold("thread/list");
+    super::fake::routed(&engine, &folder, std::slice::from_ref(&lead));
     let adding = tokio::spawn({
         let (engine, folder) = (engine.clone(), folder.clone());
         async move { engine.add_project(folder).await }

@@ -34,6 +34,13 @@ impl Engine {
     pub fn harness_adapter(&self, harness: Harness) -> &Arc<dyn HarnessAdapter> {
         self.adapter(harness)
     }
+
+    /// Records `thread` in the routing index as `harness`'s adapter would have
+    /// told of it in an earlier run: it is routed, and handed to that adapter
+    /// when its project is added.
+    pub fn record_route(&self, harness: Harness, thread: ThreadSummary) {
+        self.inner.store.record_route(harness, thread);
+    }
 }
 
 impl Gate {

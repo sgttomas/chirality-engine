@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 use crate::api::*;
-use crate::ports::{HarnessAdapter, HarnessInstalls, History, SessionSettings, owner};
+use crate::ports::{HarnessAdapter, HarnessInstalls, History, SessionSettings};
 use crate::sink::Gate;
 use crate::store::Store;
 use crate::{Engine, projects, workflows};
@@ -42,8 +42,19 @@ impl Engine {
         result
     }
 
-    fn adapter_for(&self, thread: &ThreadId) -> &Arc<dyn HarnessAdapter> {
-        self.adapter(owner(thread))
+    /// The adapter of the harness the routing index routes the thread to.
+    fn adapter_for(&self, thread: &ThreadId) -> Result<&Arc<dyn HarnessAdapter>> {
+        let harness = self.core().store.routed(thread).ok_or_else(|| EngineError::NotFound { what: format!("thread {}", thread.0) })?;
+        Ok(self.adapter(harness))
+    }
+
+    /// Tells each adapter its threads in `project`, as the routing index recorded them.
+    pub(crate) fn take_recorded(&self, project: &ProjectId) {
+        let recorded = self.core().store.recorded(project);
+        for adapter in self.core().adapters.iter() {
+            let threads = recorded.iter().filter(|(h, _)| *h == adapter.harness()).map(|(_, t)| t.clone()).collect();
+            adapter.recorded(threads);
+        }
     }
 
     /// The adapters in turn, the session harnesses first: their threads are taken in as they were.
@@ -136,6 +147,7 @@ impl Engine {
         for adapter in self.core().adapters.iter() {
             adapter.projects_changed(&projects);
         }
+        self.take_recorded(&project.id);
         for adapter in self.adapters_in_turn() {
             self.flushed(adapter.project_added(&project).await).await?;
         }
@@ -187,7 +199,7 @@ impl Engine {
     /// The thread's history from its supplier, numbered by the last event
     /// before it was asked for: every event after that number is applied over it.
     pub async fn read_thread(&self, thread: &ThreadId) -> Result<ThreadView> {
-        let adapter = self.adapter_for(thread);
+        let adapter = self.adapter_for(thread)?;
         adapter.start().await?;
         self.core().gate.flush().await;
         let seq = self.core().store.seq();
@@ -228,7 +240,7 @@ impl Engine {
     /// Sends a message; starts a turn, or steers the running one. A subagent
     /// takes none: Codex takes its messages only from its parent's agent.
     pub async fn send(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
-        let (adapter, settings) = (self.adapter_for(thread), SessionSettings::Turn(settings));
+        let (adapter, settings) = (self.adapter_for(thread)?, SessionSettings::Turn(settings));
         if self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
             self.flushed(adapter.steer(thread, message, settings).await).await
         } else {
@@ -238,32 +250,34 @@ impl Engine {
 
     /// Stops the thread's running turn; a subagent's too (its parent's agent is not told).
     pub async fn interrupt(&self, thread: &ThreadId) -> Result<()> {
-        self.flushed(self.adapter_for(thread).interrupt(thread).await).await
+        self.flushed(self.adapter_for(thread)?.interrupt(thread).await).await
     }
 
     /// A new thread holding this one's history up to and including `through`.
     pub async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
-        self.flushed(self.adapter_for(thread).fork(thread, through).await).await
+        self.flushed(self.adapter_for(thread)?.fork(thread, through).await).await
     }
 
     /// Removes the turns from `from` onward from the conversation. Codex does
     /// not undo their file changes.
     pub async fn revert(&self, thread: &ThreadId, from: &TurnId) -> Result<()> {
-        self.flushed(self.adapter_for(thread).revert(thread, from).await).await
+        self.flushed(self.adapter_for(thread)?.revert(thread, from).await).await
     }
 
     pub async fn rename(&self, thread: &ThreadId, title: String) -> Result<()> {
-        self.flushed(self.adapter_for(thread).rename(thread, title).await).await
+        self.flushed(self.adapter_for(thread)?.rename(thread, title).await).await
     }
 
     /// Archives the thread; Codex archives its subagents with it.
     pub async fn archive(&self, thread: &ThreadId) -> Result<()> {
-        self.flushed(self.adapter_for(thread).close(thread).await).await
+        self.flushed(self.adapter_for(thread)?.close(thread).await).await
     }
 
     /// The person has looked at the thread.
     pub fn mark_read(&self, thread: &ThreadId) {
-        self.adapter_for(thread).mark_read(thread);
+        if let Ok(adapter) = self.adapter_for(thread) {
+            adapter.mark_read(thread);
+        }
         self.core().gate.flush_now();
     }
 

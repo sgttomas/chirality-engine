@@ -17,8 +17,8 @@ pub(crate) use chirality_engine_adapters::harness::*;
 
 /// The session harnesses' manager over `installs`, as the assembly wires it.
 #[cfg(test)]
-pub(crate) fn over_installs(installs: std::sync::Arc<install::Installs>, options: crate::NativeHarnessOptions, tools: Option<std::sync::Arc<crate::AppTools>>, native: std::sync::Arc<NativeStore>, state_dir: &std::path::Path) -> crate::Result<Harnesses> {
-    Harnesses::new(std::sync::Arc::new(installs_port::Managed(installs.clone())), installs, options, tools, native, state_dir)
+pub(crate) fn over_installs(installs: std::sync::Arc<install::Installs>, options: crate::NativeHarnessOptions, tools: Option<std::sync::Arc<crate::AppTools>>, native: std::sync::Arc<NativeStore>) -> Harnesses {
+    Harnesses::new(std::sync::Arc::new(installs_port::Managed(installs.clone())), installs, options, tools, native)
 }
 
 #[cfg(test)]

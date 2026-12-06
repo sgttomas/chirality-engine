@@ -38,29 +38,43 @@ async fn running_turn(session: &Session, thread: &ThreadId) -> Option<TurnId> {
 }
 
 impl Inner {
-    /// Reads a project's threads from Codex into the snapshot, then each one's
-    /// subagents, which Codex lists only by the thread they descend from.
+    /// Reads what Codex has of a project's threads the engine routes into the
+    /// snapshot, then each one's subagents, which Codex lists only by the
+    /// thread they descend from. A thread another client made is passed over.
+    /// A recorded thread the listing does not give is taken in as recorded.
     pub(crate) async fn list_threads(&self, project: &Project) -> Result<()> {
         let mut roots = Vec::new();
         let folder = Some(vec![project.path.display().to_string()]);
-        self.list_pages(|cursor| p::ThreadListParams { cwd: folder.clone(), ancestor_thread_id: None, limit: PAGE, cursor }, &mut roots).await?;
+        let listed = self.list_pages(|cursor| p::ThreadListParams { cwd: folder.clone(), ancestor_thread_id: None, limit: PAGE, cursor }, Some(&mut roots)).await;
         for root in roots {
             let ancestor = Some(root.0);
             // A thread whose subagents cannot be listed is still listed itself.
-            let _ = self.list_pages(|cursor| p::ThreadListParams { cwd: None, ancestor_thread_id: ancestor.clone(), limit: PAGE, cursor }, &mut Vec::new()).await;
+            let _ = self.list_pages(|cursor| p::ThreadListParams { cwd: None, ancestor_thread_id: ancestor.clone(), limit: PAGE, cursor }, None).await;
         }
-        Ok(())
+        self.take_held(&project.id);
+        listed
     }
 
-    /// Takes in every page of a listing; `taken` gets the threads taken in.
-    async fn list_pages(&self, params: impl Fn(Option<String>) -> p::ThreadListParams, taken: &mut Vec<ThreadId>) -> Result<()> {
+    /// Takes in every page of a listing. With `roots`, a listing of top-level
+    /// threads: only those the engine routes are taken in, and `roots` gets
+    /// them. Without, a listing of a routed thread's descendants, all taken in.
+    async fn list_pages(&self, params: impl Fn(Option<String>) -> p::ThreadListParams, mut roots: Option<&mut Vec<ThreadId>>) -> Result<()> {
         let session = self.session()?;
         let mut cursor = None;
         loop {
             let read_at = self.store.renames();
             let page: p::ThreadListResponse = session.call("thread/list", params(cursor)).await?;
             for thread in &page.data {
-                let Some(id) = self.adopt_listed(thread, read_at) else { continue };
+                let listed = ThreadId(thread.id.clone());
+                let recorded = self.store.unhold(&listed);
+                if roots.is_some() && recorded.is_none() && self.store.thread(&listed).is_none() {
+                    continue;
+                }
+                let Some(id) = self.adopt_listed(thread, read_at, recorded.as_ref()) else {
+                    // In another folder than its project's: taken in as recorded.
+                    self.store.hold(recorded.into_iter().collect());
+                    continue;
+                };
                 if self.needs_confirming(thread) {
                     // Whether it is a fork, which the listing leaves out; a thread that cannot be read is not taken as assigned.
                     let read_at = self.store.renames();
@@ -72,7 +86,9 @@ impl Inner {
                 if unknown_turn && let Some(turn) = running_turn(&session, &id).await {
                     self.take_running(&id, turn);
                 }
-                taken.push(id);
+                if let Some(roots) = roots.as_deref_mut() {
+                    roots.push(id);
+                }
             }
             match page.next_cursor {
                 Some(next) if !page.data.is_empty() => cursor = Some(next),

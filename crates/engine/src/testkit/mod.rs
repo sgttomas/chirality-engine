@@ -55,7 +55,7 @@ mod assignments;
 mod apptools;
 pub(crate) mod catalog;
 mod export;
-mod fake;
+pub(crate) mod fake;
 mod lazy_codex;
 mod launch_checks;
 mod history;

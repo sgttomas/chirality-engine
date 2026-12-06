@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::Reach;
 use crate::Engine;
-use crate::api::{AppTools, EngineConfig};
+use crate::api::{AppTools, EngineConfig, Harness, ThreadId, ThreadStatus, ThreadSummary};
 use crate::transport::{ConnectFuture, Connection, Connector, Ended, Stopper};
 
 /// The fake's end of the connection, and the mark that it has ended.
@@ -197,4 +197,27 @@ pub async fn start_engine_on(name: &str, tools: Option<AppTools>, codex: impl Fn
     let wire = wires.recv().await.expect("a connection");
     std::fs::create_dir_all(root.join("project")).unwrap();
     (engine, wires, wire, connector, root.join("project").canonicalize().unwrap())
+}
+
+/// Records Codex's top-level `threads` (as `thread/list` gives them) in the
+/// routing index, as the engine would have routed them in an earlier run, in
+/// the project at `folder`: the engine takes them in when that project is added.
+pub fn routed(engine: &Engine, folder: &std::path::Path, threads: &[serde_json::Value]) {
+    let project = crate::projects::project_for(folder).expect("the project's folder").id;
+    for thread in threads.iter().filter(|t| t["parentThreadId"].is_null()) {
+        engine.record_route(Harness::Codex, ThreadSummary {
+            harness: None,
+            harness_settings: None,
+            id: ThreadId(thread["id"].as_str().expect("an id").into()),
+            project: project.clone(),
+            title: thread["name"].as_str().map(str::to_string),
+            status: ThreadStatus::Idle,
+            unread: false,
+            forked_from: None,
+            subagent: None,
+            assigned_by: None,
+            updated_at: thread["updatedAt"].as_i64().unwrap_or(0),
+            settings: None,
+        });
+    }
 }

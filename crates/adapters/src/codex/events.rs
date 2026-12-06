@@ -222,19 +222,20 @@ impl Inner {
     /// Records a thread Codex reports if it belongs to one of the projects.
     /// `read_at`: [`crate::codex_store::CodexStore::renames`] when the reply holding `thread` was asked for.
     pub fn adopt_thread(&self, thread: &p::Thread, read_at: Option<u64>) -> Option<ThreadId> {
-        self.take_thread(thread, read_at, false, true)
+        self.take_thread(thread, read_at, false, true, None)
     }
 
-    /// A thread as Codex's listing gives it. The listing does not say whether a
+    /// A thread as Codex's listing gives it, with its settings as `recorded`
+    /// if the engine has none yet. The listing does not say whether a
     /// thread is a fork, so a marked first message is not taken as an
     /// assignment from it (see [`Inner::needs_confirming`]).
-    pub(crate) fn adopt_listed(&self, thread: &p::Thread, read_at: u64) -> Option<ThreadId> {
-        self.take_thread(thread, Some(read_at), false, false)
+    pub(crate) fn adopt_listed(&self, thread: &p::Thread, read_at: u64, recorded: Option<&ThreadSummary>) -> Option<ThreadId> {
+        self.take_thread(thread, Some(read_at), false, false, recorded)
     }
 
     /// What a read says of a thread, for a thread still in the snapshot.
     pub(crate) fn refresh_thread(&self, thread: &p::Thread, read_at: u64) {
-        self.take_thread(thread, Some(read_at), true, true);
+        self.take_thread(thread, Some(read_at), true, true, None);
     }
 
     /// A listed thread whose first message names an assigner, not yet taken as
@@ -281,7 +282,7 @@ impl Inner {
     }
 
     /// `trusted`: the reply says whether the thread is a fork, so its first message's mark can be taken.
-    fn take_thread(&self, thread: &p::Thread, read_at: Option<u64>, known_only: bool, trusted: bool) -> Option<ThreadId> {
+    fn take_thread(&self, thread: &p::Thread, read_at: Option<u64>, known_only: bool, trusted: bool, recorded: Option<&ThreadSummary>) -> Option<ThreadId> {
         let parent = thread.parent_thread_id.clone().map(ThreadId);
         if let Some(parent) = &parent {
             self.store.set_parent(ThreadId(thread.id.clone()), parent.clone());
@@ -306,7 +307,7 @@ impl Inner {
             forked_from: thread.forked_from_id.clone().map(ThreadId).or_else(|| existing.and_then(|e| e.forked_from.clone())),
             updated_at: existing.map(|e| e.updated_at.max(thread.updated_at)).unwrap_or(thread.updated_at),
             access_known: existing.is_some_and(|e| e.access_known),
-            settings: existing.and_then(|e| e.settings.clone()).or_else(|| {
+            settings: existing.and_then(|e| e.settings.clone()).or_else(|| recorded.and_then(|r| r.settings.clone())).or_else(|| {
                 thread.model.clone().map(|model| TurnSettings { model, effort: thread.reasoning_effort.clone().map(Effort), access: Access::default() })
             }),
             starting: existing.and_then(|e| e.starting.clone()),

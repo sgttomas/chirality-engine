@@ -101,7 +101,7 @@ fn assemble(config: EngineConfig, options: NativeHarnessOptions, gate: Arc<Gate>
     let projects = projects::load(&config.state_dir)?;
     let installed: Arc<dyn Installed> = Arc::new(Managed(installs.clone()));
     let native = Arc::new(NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec()));
-    let harnesses = Arc::new(Harnesses::new(installed.clone(), installs.clone(), options, config.tools.clone().map(Arc::new), native, &config.state_dir)?);
+    let harnesses = Arc::new(Harnesses::new(installed.clone(), installs.clone(), options, config.tools.clone().map(Arc::new), native));
     let store = Arc::new(CodexStore::new(gate.sink(Harness::Codex, SinkMode::Standard), Arc::new(Managed(installs.clone()))));
     let inner = make_codex(config.clone(), harnesses.clone(), installed, store, hooks);
     checks::follow_promotions(&installs, &inner);
@@ -111,10 +111,7 @@ fn assemble(config: EngineConfig, options: NativeHarnessOptions, gate: Arc<Gate>
         Arc::new(NativeAdapter::new(Harness::Antigravity, harnesses.clone(), roots.clone())),
         Arc::new(NativeAdapter::new(Harness::ClaudeCode, harnesses.clone(), roots)),
     ];
-    let engine = Engine::assemble(config, gate, adapters, Arc::new(Managed(installs.clone())), &projects);
-    for project in &projects {
-        harnesses.list(&project.id);
-    }
+    let engine = Engine::assemble(config, gate, adapters, Arc::new(Managed(installs.clone())), &projects)?;
     #[cfg(test)]
     let engine = engine.with_reach(Arc::new(Arc::new(Assembly { codex: inner.clone(), installs })));
     Ok((engine, inner))
