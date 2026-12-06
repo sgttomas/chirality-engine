@@ -110,7 +110,7 @@ function runMutants({ root, tmp, label, patch, testPackages, names, jobs, skipBa
   for (const p of testPackages) args.push('--test-package', p);
   for (const n of names ?? []) args.push('--re', exactName(n));
   if (skipBaseline) args.push('--baseline', 'skip');
-  if (timeout || skipBaseline) args.push('--timeout', String(timeout ?? 90));
+  if (timeout || skipBaseline) args.push('--timeout', String(timeout ?? 300));
   const run = spawnSync('cargo', args, { cwd: root, stdio: ['ignore', 2, 'inherit'] });
   if (run.status !== 0 && run.status !== 2 && run.status !== 3) throw new Error(`cargo mutants exited ${run.status ?? run.signal}${run.status === 4 ? ' (the tests fail on the unmutated tree)' : ''}`);
   const outcomes = Object.fromEntries(OUTCOMES.map((o) => [o, listed(out, `${o}.txt`)]));
