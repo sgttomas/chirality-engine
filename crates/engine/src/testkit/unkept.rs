@@ -10,6 +10,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::fake::{Wire, start_engine};
+use crate::Reach;
 use crate::Engine;
 use crate::api::*;
 

@@ -361,13 +361,12 @@ name = "chirality-engine"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chirality-engine-adapters",
  "chirality-engine-anchor",
+ "chirality-engine-core",
  "chirality-engine-embedded",
  "flate2",
  "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
  "regex",
  "reqwest",
  "rustix",
@@ -376,11 +375,28 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "subtle",
  "tar",
- "thiserror 2.0.21",
  "tokio",
- "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "chirality-engine-adapters"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chirality-engine-adapters",
+ "chirality-engine-anchor",
+ "chirality-engine-core",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustix",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
  "unicode-normalization",
  "uuid",
 ]
@@ -395,6 +411,18 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "chirality-engine-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "ts-rs",
 ]
 
 [[package]]

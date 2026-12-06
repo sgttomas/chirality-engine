@@ -185,7 +185,7 @@ jobs:
         run: |
           set -euo pipefail
           # `npm run bindings`, with the tests' package selection so their build is reused.
-          node -e 'const s = require("./package.json").scripts.bindings; const want = "rm -rf src/engine/bindings && TS_RS_EXPORT_DIR=\"$PWD/src/engine/bindings\" cargo test -p chirality-engine export_bindings && node scripts/bindings-index.mjs"; if (s !== want) { console.error(`npm run bindings is now: ${s}`); process.exit(1); }'
+          node -e 'const s = require("./package.json").scripts.bindings; const want = "rm -rf src/engine/bindings && TS_RS_EXPORT_DIR=\"$PWD/src/engine/bindings\" cargo test -p chirality-engine-core export_bindings && node scripts/bindings-index.mjs"; if (s !== want) { console.error(`npm run bindings is now: ${s}`); process.exit(1); }'
           args=()
           for p in $PACKAGES; do args+=(-p "$p"); done
           rm -rf src/engine/bindings

@@ -6,6 +6,7 @@ use serde_json::json;
 use super::apptools::{CHECK, NAMESPACE, WAIT};
 use super::harness::{Ctx, library, settings, text};
 use super::stub::{calls, hangs, patch_call, question_call, says, shell_call, tool_call};
+use crate::Reach;
 use crate::api::*;
 
 pub use super::assignments::{assignment, assignment_access, assignment_exchange, assignment_person, assignment_projects, assignment_waits};

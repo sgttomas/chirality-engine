@@ -10,6 +10,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::fake::{Wire, start_engine};
+use crate::Reach;
 use crate::Engine;
 use crate::api::*;
 
@@ -390,7 +391,7 @@ async fn shutdown_ends_a_codex_still_starting() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.hold("initialize");
     let root = std::env::temp_dir().join(format!("chirality-hung-start-{}", std::process::id()));
-    let engine = Engine { inner: Engine::made_with(config(&root), connector, None).unwrap().inner.clone() };
+    let engine = Engine::made_with(config(&root), connector, None).unwrap();
     let starting = tokio::spawn({
         let engine = engine.clone();
         async move { engine.connect().await }
@@ -414,7 +415,7 @@ async fn a_start_shut_down_while_it_reads_is_not_started() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.hold("account/read");
     let root = std::env::temp_dir().join(format!("chirality-shut-reading-{}", std::process::id()));
-    let engine = Engine { inner: Engine::made_with(config(&root), connector, None).unwrap().inner.clone() };
+    let engine = Engine::made_with(config(&root), connector, None).unwrap();
     let starting = tokio::spawn({
         let engine = engine.clone();
         async move { engine.connect().await }

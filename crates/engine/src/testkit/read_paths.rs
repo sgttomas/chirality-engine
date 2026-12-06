@@ -4,6 +4,7 @@
 use serde_json::json;
 
 use super::assignment_paths::{engine_with, id, thread, turn};
+use crate::Reach;
 use crate::assignment::read::{ReadArgs, View};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -1,0 +1,156 @@
+//! The session harnesses' adapter on the ports: what it changes reaches the
+//! core through its sink, and a turn takes in nothing while the sink is full.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chirality_engine_adapters::harness::port::*;
+use crate::api::*;
+use crate::harness::over_installs;
+use crate::harness::index::Record;
+use crate::harness::install::Installs;
+use crate::harness::native_store::NativeStore;
+use crate::harness::output::{Live, TurnOutput};
+use crate::ports::{HarnessAdapter, History};
+use crate::sink::{Gate, SinkMode};
+
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
+    let dir = std::env::temp_dir().join(format!("chirality-native-port-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    Scratch(dir.canonicalize().unwrap())
+}
+
+fn native(gate: &Arc<Gate>) -> Arc<NativeStore> {
+    Arc::new(NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec()))
+}
+
+#[tokio::test]
+async fn a_projects_threads_come_and_go_and_are_marked_read_through_the_sink() {
+    let root = scratch("projects");
+    let project = crate::projects::project_for(&root.0).unwrap();
+    let gate = Gate::empty();
+    let core = gate.observed();
+    let store = native(&gate);
+    let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, None, None));
+    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone(), &root.0).unwrap());
+    let id = ThreadId("claudeCode:s1".into());
+    let record = Record { harness: Harness::ClaudeCode, native: "s1".into(), project: project.id.clone(), title: Some("Earlier".into()), updated_at: 1, settings: Default::default() };
+    hub.index.put(&id, record).unwrap();
+    let adapter = NativeAdapter::new(Harness::ClaudeCode, hub.clone(), Vec::new());
+    adapter.projects_changed(std::slice::from_ref(&project));
+    adapter.project_added(&project).await.unwrap();
+    assert_eq!(core.summary(&id).and_then(|t| t.title), Some("Earlier".into()), "the project's thread is taken in");
+    store.change_native(&id, |t| t.unread = true);
+    adapter.mark_read(&id);
+    assert!(!core.summary(&id).unwrap().unread, "read");
+    adapter.project_removed(&project.id).await;
+    assert!(core.summary(&id).is_none(), "the project's thread leaves with it");
+}
+
+#[tokio::test]
+async fn a_turn_takes_in_nothing_while_the_sink_is_full() {
+    let gate = Gate::empty_with_capacity(1);
+    let core = gate.observed();
+    let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+    let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let out = TurnOutput::begin(native(&gate), live, Default::default(), ThreadId("antigravity:s".into()), message).unwrap();
+    assert_eq!(core.seq(), 2, "the turn's start and its message, told as they happen");
+    gate.hold();
+    let filler = gate.sink(Harness::ClaudeCode, SinkMode::Contained);
+    filler.commit(vec![crate::sink::Update::Account(Account::SignedOut)]).unwrap();
+    let waiting = tokio::spawn({
+        let out = out.clone();
+        async move { out.ready().await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!waiting.is_finished(), "the next frame waits for room");
+    gate.release();
+    tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("room again, the frame is taken in").unwrap();
+}
+
+/// A session that is open and does nothing of its own.
+struct Quiet;
+
+#[async_trait::async_trait]
+impl crate::harness::adapter::NativeSession for Quiet {
+    fn alive(&self) -> bool {
+        true
+    }
+    fn id(&self) -> &str {
+        "s1"
+    }
+    fn options(&self) -> Vec<HarnessOption> {
+        Vec::new()
+    }
+    fn take_history(&self) -> Vec<Turn> {
+        Vec::new()
+    }
+    async fn configure(&self, _: HarnessSettings) -> Result<Vec<HarnessOption>> {
+        Ok(Vec::new())
+    }
+    async fn prompt(&self, _: String, _: HarnessSettings, _: TurnOutput) -> Result<TurnState> {
+        Ok(TurnState::Completed)
+    }
+    async fn interrupt(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn close(&self) {}
+}
+
+/// A read that waits for its session while text streams holds that text and
+/// is numbered after it: the events after the read's number add it no twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_made_while_text_streams_is_numbered_after_the_text_it_holds() {
+    let root = scratch("read-race");
+    let project = crate::projects::project_for(&root.0).unwrap();
+    let gate = Gate::empty();
+    let core = gate.observed();
+    let store = native(&gate);
+    store.set_projects(vec![project.clone()]);
+    let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, None, None));
+    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone(), &root.0).unwrap());
+    let id = ThreadId("claudeCode:s1".into());
+    let record = Record { harness: Harness::ClaudeCode, native: "s1".into(), project: project.id.clone(), title: None, updated_at: 1, settings: Default::default() };
+    hub.index.put(&id, record.clone()).unwrap();
+    store.publish_native(record.summary(id.clone()));
+    let slot = hub.session_slot(&hub.session_key(&project.id, Harness::ClaudeCode, Some(&id)).unwrap()).unwrap();
+    let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+    *slot.open().lock().await = Some(crate::harness::Open { tools: None, session: Arc::new(Quiet), live: live.clone(), worker: None, running: None });
+    let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let out = TurnOutput::begin(store.clone(), live, Default::default(), id.clone(), message).unwrap();
+    let mut events = core.subscribe();
+    // The read begins while its session is held, as another call would hold it.
+    let held = slot.open().lock().await;
+    let adapter = NativeAdapter::new(Harness::ClaudeCode, hub.clone(), Vec::new());
+    let before = core.seq();
+    let reading = tokio::spawn(async move { adapter.history(&ThreadId("claudeCode:s1".into())).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    out.delta(ItemId("assistant".into()), TextKind::AgentMessage, "partial text".into());
+    drop(held);
+    let (turns, fence) = match reading.await.unwrap().unwrap() {
+        History::Fenced { turns, fence } => (turns, fence),
+        other => panic!("{other:?}"),
+    };
+    let seq = gate.resolve(fence).unwrap();
+    assert!(seq > before, "numbered after the text it holds");
+    let mut text = match &turns.last().unwrap().items.last().unwrap().body {
+        ItemBody::AgentMessage { text } => text.clone(),
+        other => panic!("{other:?}"),
+    };
+    // What an interface does with the read: each delta numbered after it is added.
+    for numbered in std::iter::from_fn(|| events.try_recv().ok()).filter(|n| n.seq > seq) {
+        if let Event::ItemDelta { text: more, .. } = numbered.event {
+            text.push_str(&more);
+        }
+    }
+    assert_eq!(text, "partial text", "the streamed text once");
+}

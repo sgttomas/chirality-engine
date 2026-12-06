@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::fake::{Wire, start_engine};
 use super::harness::{settings, text};
+use crate::Reach;
 use crate::Engine;
 use crate::api::*;
 use crate::assignment::delivery::{Delivery, Posted};

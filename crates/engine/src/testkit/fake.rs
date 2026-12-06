@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::Reach;
 use crate::Engine;
 use crate::api::{AppTools, EngineConfig};
 use crate::transport::{ConnectFuture, Connection, Connector, Ended, Stopper};

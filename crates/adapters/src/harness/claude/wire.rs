@@ -1,0 +1,322 @@
+//! One CLI process per session. Control replies have request IDs; a user turn ends
+//! with a result in stdout order. Interrupts and answers can write during a turn.
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+use super::invalid;
+use crate::frames::{self, FrameError, FrameSink, FrameSource, Frames, Supplier};
+use crate::installed::Launchable;
+use crate::{ClaudeToolPolicy, EngineError, Result};
+use chirality_engine_anchor::{Pipe, SpawnSpec};
+
+/// The most one stream-json message may hold.
+pub const MAX_FRAME: usize = 16 * 1024 * 1024;
+
+#[derive(Deserialize)]
+pub struct Frame {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub subtype: Option<String>,
+    #[serde(rename = "permissionMode")]
+    pub permission_mode: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub session_id: Option<String>,
+    pub request_id: Option<String>,
+    #[serde(default)]
+    pub request: Value,
+    pub response: Option<Reply>,
+    pub parent_tool_use_id: Option<String>,
+    #[serde(default)]
+    pub event: Value,
+    pub api_message_id: Option<String>,
+    #[serde(default)]
+    pub message: Value,
+    pub result: Option<String>,
+    pub is_error: Option<bool>,
+    #[serde(default)]
+    pub errors: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Reply {
+    request_id: String,
+    subtype: String,
+    error: Option<String>,
+    #[serde(default)]
+    response: Value,
+}
+
+#[derive(Clone)]
+pub struct Writer(pub Arc<dyn FrameSink>);
+impl Writer {
+    pub async fn send(&self, value: Value) -> Result<()> {
+        let frame = serde_json::to_vec(&value).map_err(invalid)?;
+        self.0.send(&frame).await.map_err(|error| match error {
+            FrameError::Io(error) => invalid(error),
+            _ => invalid("Claude Code has stopped."),
+        })
+    }
+
+    pub async fn reply(&self, id: &str, result: Result<Value>) -> Result<()> {
+        let reply = match result {
+            Ok(response) => json!({"subtype":"success","request_id":id,"response":response}),
+            Err(error) => json!({"subtype":"error","request_id":id,"error":error.to_string()}),
+        };
+        // Once a reply begins, complete the frame even if Claude withdraws the
+        // request or ends the turn while its stdin pipe is full.
+        let writer = self.clone();
+        tokio::spawn(async move { writer.send(json!({"type":"control_response","response":reply})).await })
+            .await
+            .map_err(invalid)?
+    }
+}
+
+struct Control {
+    answer: oneshot::Sender<Result<Value>>,
+    interrupted: Option<Arc<AtomicBool>>,
+}
+#[allow(clippy::large_enum_variant, reason = "a turn's frames pass one at a time; boxing each would allocate for nothing")]
+pub enum TurnFrame {
+    Message(Frame),
+    /// The CLI withdrew the queued user message before a turn began.
+    Cancelled,
+}
+
+pub struct ActiveTurn {
+    prompt: String,
+    channel: mpsc::Sender<Result<TurnFrame>>,
+}
+
+#[derive(Default)]
+pub struct Dispatch {
+    controls: HashMap<String, Control>,
+    pub turn: Option<ActiveTurn>,
+    ended: Option<EngineError>,
+}
+pub struct Connection {
+    pub state: Arc<Mutex<Dispatch>>,
+    supplier: Supplier,
+    /// Set once this connection has asked for Stop, before the supplier has ended.
+    stopped: AtomicBool,
+    pub writer: Writer,
+}
+
+/// Launches Claude Code for the session `id`, and gives its frames.
+pub fn launch(launch: Launchable, cwd: &Path, id: &str, resume: bool, app_tools: bool, policy: ClaudeToolPolicy) -> Result<Frames> {
+    let mut args: Vec<&OsStr> = Vec::new();
+    let mut env: Vec<(&OsStr, Option<&OsStr>)> = Vec::new();
+    if app_tools {
+        // The MCP endpoint and its authorization header arrive in initialize on stdin.
+        args.push(OsStr::new("--await-initialize"));
+    }
+    if policy == ClaudeToolPolicy::ApplicationCatalog {
+        if !app_tools {
+            return Err(invalid("Claude Code needs an application tool catalog for restricted mode."));
+        }
+        args.extend(["--restricted", "--tools", "", "--strict-mcp-config"].map(OsStr::new));
+        env.push((OsStr::new("ENABLE_TOOL_SEARCH"), Some(OsStr::new("false"))));
+    }
+    if launch.managed() {
+        // A managed version changes only when the person updates it.
+        env.push((OsStr::new("DISABLE_AUTOUPDATER"), Some(OsStr::new("1"))));
+    }
+    args.extend(
+        [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--replay-user-messages",
+            "--permission-prompt-tool",
+            "stdio",
+            "--permission-mode",
+            "manual",
+            if resume { "--resume" } else { "--session-id" },
+            id,
+        ]
+        .map(OsStr::new),
+    );
+    let spec = SpawnSpec { args: &args, env: &env, current_dir: Some(cwd), stdin: Pipe::Piped, stdout: Pipe::Piped, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
+    let child = launch.anchor.spawn(&spec).map_err(|e| invalid(format!("Cannot start {}: {e}", launch.path.display())))?;
+    Ok(frames::piped(child, launch.lease, MAX_FRAME))
+}
+
+
+impl Connection {
+    /// The session `id` over Claude Code's frames.
+    pub fn over(frames: Frames, id: &str) -> Self {
+        let Frames { source, sink, supplier } = frames;
+        let writer = Writer(sink);
+        let state = Arc::new(Mutex::new(Dispatch::default()));
+        tokio::spawn(read(source, id.to_owned(), state.clone(), writer.clone()));
+        Self { state, supplier, stopped: AtomicBool::new(false), writer }
+    }
+
+    /// Resolves once the child has been reaped.
+    pub fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        self.supplier.reaped()
+    }
+
+    pub fn alive(&self) -> bool {
+        self.state.lock().unwrap().ended.is_none() && !self.supplier.is_reaped() && !self.stopped.load(Ordering::Acquire)
+    }
+
+    pub async fn close(&self) {
+        self.supplier.end(self.writer.0.close()).await;
+    }
+
+    pub fn turn(&self, prompt: &str) -> Result<mpsc::Receiver<Result<TurnFrame>>> {
+        let mut state = self.state.lock().unwrap();
+        if let Some(error) = &state.ended {
+            return Err(error.clone());
+        }
+        if state.turn.is_some() {
+            return Err(invalid("Claude Code is already running a turn."));
+        }
+        let (tx, rx) = mpsc::channel(32);
+        state.turn = Some(ActiveTurn {
+            prompt: prompt.to_owned(),
+            channel: tx,
+        });
+        Ok(rx)
+    }
+
+    pub async fn control(&self, request: Value, interrupted: Option<Arc<AtomicBool>>) -> Result<Value> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (answer, done) = oneshot::channel();
+        {
+            let mut state = self.state.lock().unwrap();
+            if let Some(error) = &state.ended {
+                return Err(error.clone());
+            }
+            state.controls.insert(id.clone(), Control { answer, interrupted });
+        }
+        let mut pending = Pending {
+            conn: self,
+            id: &id,
+            acknowledged: false,
+        };
+        let call = async {
+            self.writer
+                .send(json!({"type":"control_request","request_id":id,"request":request}))
+                .await?;
+            done.await.map_err(|_| invalid("Claude Code stopped before answering."))
+        };
+        let result = tokio::time::timeout(Duration::from_secs(15), call)
+            .await
+            .map_err(|_| invalid("Claude Code did not answer the request."))??;
+        pending.acknowledged = true;
+        result
+    }
+}
+
+struct Pending<'a> {
+    conn: &'a Connection,
+    id: &'a str,
+    acknowledged: bool,
+}
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if !self.acknowledged {
+            // A timed-out permission mode or model change may already have taken
+            // effect. Reopen the native session before accepting another turn.
+            self.conn.state.lock().unwrap().controls.remove(self.id);
+            self.conn.stopped.store(true, Ordering::Release);
+            self.conn.supplier.stop();
+        }
+    }
+}
+
+async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mutex<Dispatch>>, writer: Writer) {
+    let error = loop {
+        let line = match source.next().await {
+            Ok(line) => line,
+            Err(FrameError::Ended) => break invalid("Claude Code has stopped."),
+            Err(FrameError::TooLong) => break invalid("Claude Code sent an oversized message."),
+            Err(FrameError::Io(e)) => break invalid(e),
+        };
+        let frame: Frame = match serde_json::from_slice(&line) {
+            Ok(value) => value,
+            Err(_) => break invalid("Claude Code sent an invalid stream-json message."),
+        };
+        if frame.session_id.as_ref().is_some_and(|s| s != &session) {
+            break invalid("Claude Code reported a different session.");
+        }
+        if frame.kind == "control_response" {
+            if let Some(reply) = frame.response {
+                let cancelled = {
+                    let mut state = state.lock().unwrap();
+                    let Some(control) = state.controls.remove(&reply.request_id) else {
+                        continue;
+                    };
+                    let mut cancelled = None;
+                    let result = if reply.subtype == "success" {
+                        if let Some(mark) = control.interrupted {
+                            mark.store(true, Ordering::Release);
+                            if let Some(turn) = &state.turn
+                                && reply.response["cancelled"]
+                                    .as_array()
+                                    .is_some_and(|list| list.iter().any(|id| id.as_str() == Some(&turn.prompt)))
+                            {
+                                cancelled = state.turn.take();
+                            }
+                        }
+                        Ok(reply.response)
+                    } else {
+                        Err(invalid(reply.error.unwrap_or_else(|| "Claude Code refused the request.".into())))
+                    };
+                    let _ = control.answer.send(result);
+                    cancelled
+                };
+                if let Some(turn) = cancelled {
+                    let _ = turn.channel.send(Ok(TurnFrame::Cancelled)).await;
+                }
+            }
+            continue;
+        }
+        let tx = {
+            let mut state = state.lock().unwrap();
+            if frame.kind == "result" {
+                state.turn.take().map(|turn| turn.channel)
+            } else {
+                state.turn.as_ref().map(|turn| turn.channel.clone())
+            }
+        };
+        let orphan = match tx {
+            Some(tx) => tx.send(Ok(TurnFrame::Message(frame))).await.err().and_then(|e| match e.0 {
+                Ok(TurnFrame::Message(frame)) => Some(frame),
+                _ => None,
+            }),
+            None => Some(frame),
+        };
+        if let Some(frame) = orphan
+            && frame.kind == "control_request"
+            && let Some(id) = frame.request_id
+            && let Err(e) = writer.reply(&id, Err(invalid("No active Claude Code turn."))).await
+        {
+            break e;
+        }
+    };
+    let tx = {
+        let mut state = state.lock().unwrap();
+        state.ended = Some(error.clone());
+        for (_, request) in state.controls.drain() {
+            let _ = request.answer.send(Err(error.clone()));
+        }
+        state.turn.take()
+    };
+    if let Some(tx) = tx {
+        let _ = tx.channel.send(Err(error)).await;
+    }
+}

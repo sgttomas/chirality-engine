@@ -410,7 +410,7 @@ describe('Round 1 defects', () => {
   test('defect: a warning whose changed line is only in a child diagnostic fails', () => {
     // clippy::field_reassign_with_default: the primary span is the unchanged
     // reassignment; the changed `Default::default()` line is in a child note.
-    const file = 'crates/engine/src/marker.rs';
+    const file = 'crates/engine/src/lib.rs';
     const head = change({ [file]: '\npub(crate) fn defect_child() -> u32 {\n    let mut c = Choice::default();\n    c.n = 1;\n    c.n\n}\n' });
     const changed = [...changedRustLines(repo, baseSha, head).lines.get(file)];
     const init = changed.find((n) => read(repo, file).split('\n')[n - 1].includes('Choice::default()'));
@@ -421,7 +421,7 @@ describe('Round 1 defects', () => {
     const r = runScript('clippy-changed.mjs', ['--base', baseSha, '--head', head, '--root', repo], REPO, cargo.env);
     cargo.done();
     assert.equal(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stdout, /^warning: crates\/engine\/src\/marker\.rs:1: clippy::field_reassign_with_default field assignment outside of initializer$/m);
+    assert.match(r.stdout, /^warning: crates\/engine\/src\/lib\.rs:1: clippy::field_reassign_with_default field assignment outside of initializer$/m);
     const deep = { level: 'warning', message: 'nested', spans: [span('crates/a.rs', 3, true)], children: [{ spans: [], children: [{ spans: [span('crates/a.rs', 9, false)] }] }] };
     assert.equal(judge(diagnostics(JSON.stringify({ reason: 'compiler-message', message: deep })), new Map([['crates/a.rs', new Set([9])]])).ok, false);
   });

@@ -31,7 +31,7 @@ needs:
   condition: >-
     Live Module, Interface, and departure rows updated in the coupled-core change to register
     crates/core (MOD-02), crates/adapters (MOD-09, hosting interim mcp), crates/engine (MOD-10),
-    IF-13, IF-17, and the staged MOD-10 -> MOD-03 and temporary pub store exceptions.
+    IF-13, IF-17, and the staged MOD-10 -> MOD-03 exception.
   when: In the delivering coupled-core change.
 code_paths:
 - Cargo.toml

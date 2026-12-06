@@ -9,24 +9,22 @@ publish.workspace = true
 async-trait = "0.1"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-http-body-util = "0.1"
-hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
 sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
-subtle = "2"
+chirality-engine-adapters = { path = "../adapters" }
 chirality-engine-anchor = { path = "../anchor" }
+chirality-engine-core = { path = "../core" }
 chirality-engine-embedded = { path = "../embedded" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
-thiserror.workspace = true
 tokio.workspace = true
-ts-rs.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+chirality-engine-adapters = { path = "../adapters", features = ["testkit"] }
 chirality-engine-anchor = { path = "../anchor", features = ["test-double"] }
 regex = "1"
+tokio = { workspace = true, features = ["test-util"] }
 
 [target."cfg(unix)".dependencies]
 rustix = { version = "1", features = ["fs"] }
@@ -39,6 +37,3 @@ rustls-platform-verifier = "0.7"
 
 [target.'cfg(windows)'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-unicode-normalization = "0.1"
