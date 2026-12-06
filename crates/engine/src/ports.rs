@@ -28,9 +28,23 @@ pub(crate) enum History {
     /// hold is before it, and every one they lack after it.
     Fenced { turns: Vec<Turn>, fence: Fence },
     /// The supplier has not kept the thread yet: no turns, and every event
-    /// about it is after `since`, or after the number before it was first
-    /// told of when the adapter does not know one.
-    Unkept { since: Option<u64> },
+    /// about it is after the core's number before it first told of the
+    /// thread. Tests name another number in `since`; no adapter can.
+    Unkept {
+        #[cfg(test)]
+        since: Option<u64>,
+    },
+}
+
+impl History {
+    /// The number a test names for an unkept thread; none outside tests.
+    pub fn named_since(&self) -> Option<u64> {
+        match self {
+            #[cfg(test)]
+            History::Unkept { since } => *since,
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn unavailable() -> EngineError {

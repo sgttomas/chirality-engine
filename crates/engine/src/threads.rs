@@ -140,7 +140,10 @@ impl Inner {
                 Ok(History::Turns(turns))
             }
             Err(e) => match session.unkept_since(thread) {
-                Some(since) if self.known_thread(thread)?.last_ended.is_none() => Ok(History::Unkept { since }),
+                Some(_since) if self.known_thread(thread)?.last_ended.is_none() => Ok(History::Unkept {
+                    #[cfg(test)]
+                    since: _since,
+                }),
                 _ => Err(engine_error(e)),
             },
         }

@@ -36,6 +36,12 @@ impl Engine {
         self.core().adapters.iter().find(|a| a.harness() == harness).expect("an adapter for every harness")
     }
 
+    /// `result`, once every change the call made is applied: what it changed is in the snapshot.
+    async fn flushed<T>(&self, result: T) -> T {
+        self.core().gate.flush().await;
+        result
+    }
+
     fn adapter_for(&self, thread: &ThreadId) -> &Arc<dyn HarnessAdapter> {
         self.adapter(owner(thread))
     }
@@ -51,35 +57,35 @@ impl Engine {
     /// channel: `update_available` is set where a newer version is offered. A
     /// channel that cannot be read changes nothing. `Invalid` with update checks off.
     pub async fn check_harness_updates(&self) -> Result<()> {
-        self.core().installs.check_updates().await
+        self.flushed(self.core().installs.check_updates().await).await
     }
 
     /// Installs a managed harness from its official channel; returns once
     /// accepted, its progress and result arriving as `Event::Harness`.
     pub async fn install_harness(&self, harness: Harness) -> Result<()> {
-        self.core().installs.install(harness, false).await
+        self.flushed(self.core().installs.install(harness, false).await).await
     }
 
     /// Updates a managed harness to its channel's newest version, as [`Engine::install_harness`].
     pub async fn update_harness(&self, harness: Harness) -> Result<()> {
-        self.core().installs.install(harness, true).await
+        self.flushed(self.core().installs.install(harness, true).await).await
     }
 
     /// Cancels an install or update in flight; the installation is as it was.
     pub async fn cancel_harness_install(&self, harness: Harness) -> Result<()> {
-        self.core().installs.cancel(harness).await
+        self.flushed(self.core().installs.cancel(harness).await).await
     }
 
     /// Makes the previous version active again, checked and probed first.
     pub async fn rollback_harness(&self, harness: Harness) -> Result<()> {
-        self.core().installs.rollback(harness).await
+        self.flushed(self.core().installs.rollback(harness).await).await
     }
 
     /// Codex: restarts it on the active version when no Codex work runs
     /// (`Invalid`, stopping nothing, while some does). Antigravity and Claude
     /// Code: nothing (a new session runs the active version).
     pub async fn apply_harness_update(&self, harness: Harness) -> Result<()> {
-        self.adapter(harness).apply_update().await
+        self.flushed(self.adapter(harness).apply_update().await).await
     }
 
     /// Ends Codex (one still starting too) and every turn in it, once; every
@@ -102,15 +108,15 @@ impl Engine {
 
     /// Starts a ChatGPT sign-in; the account becomes `SigningIn { url }`.
     pub async fn sign_in(&self) -> Result<()> {
-        self.adapter(Harness::Codex).sign_in().await
+        self.flushed(self.adapter(Harness::Codex).sign_in().await).await
     }
 
     pub async fn cancel_sign_in(&self) -> Result<()> {
-        self.adapter(Harness::Codex).cancel_sign_in().await
+        self.flushed(self.adapter(Harness::Codex).cancel_sign_in().await).await
     }
 
     pub async fn sign_out(&self) -> Result<()> {
-        self.adapter(Harness::Codex).sign_out().await
+        self.flushed(self.adapter(Harness::Codex).sign_out().await).await
     }
 
     // Projects
@@ -129,7 +135,7 @@ impl Engine {
             adapter.projects_changed(&projects);
         }
         for adapter in self.adapters_in_turn() {
-            adapter.project_added(&project).await?;
+            self.flushed(adapter.project_added(&project).await).await?;
         }
         Ok(project)
     }
@@ -149,6 +155,7 @@ impl Engine {
         }
         for adapter in self.adapters_in_turn() {
             adapter.project_removed(project).await;
+            self.core().gate.flush().await;
         }
         Ok(())
     }
@@ -180,14 +187,16 @@ impl Engine {
     pub async fn read_thread(&self, thread: &ThreadId) -> Result<ThreadView> {
         let adapter = self.adapter_for(thread);
         adapter.start().await?;
-        self.core().gate.settled().await;
+        self.core().gate.flush().await;
         let seq = self.core().store.seq();
-        let (turns, seq) = match adapter.history(thread).await? {
+        let history = adapter.history(thread).await?;
+        self.core().gate.flush().await;
+        let named = history.named_since();
+        let (turns, seq) = match history {
             History::Turns(turns) => (turns, seq),
             History::Fenced { turns, fence } => (turns, self.core().gate.resolve(fence).unwrap_or(seq)),
-            History::Unkept { since } => (Vec::new(), since.or_else(|| self.core().store.born(thread)).unwrap_or(seq)),
+            History::Unkept { .. } => (Vec::new(), named.or_else(|| self.core().store.born(thread)).unwrap_or(seq)),
         };
-        self.core().gate.settled().await;
         let summary = self.core().store.summary(thread).ok_or_else(|| EngineError::NotFound { what: format!("thread {}", thread.0) })?;
         Ok(ThreadView { summary, turns, seq })
     }
@@ -195,23 +204,23 @@ impl Engine {
     /// The model and settings the runtime offers for this project draft or existing thread.
     /// Passing a selection applies it and returns the resulting (possibly different) choices.
     pub async fn harness_options(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>, settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
-        self.adapter(harness).options(project, thread, settings).await
+        self.flushed(self.adapter(harness).options(project, thread, settings).await).await
     }
 
     /// Starts a thread with a session-oriented harness, taking the project's prepared session if present.
     pub async fn start_harness_thread(&self, project: &ProjectId, harness: Harness, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
-        self.adapter(harness).open(project, message, SessionSettings::Harness(settings)).await
+        self.flushed(self.adapter(harness).open(project, message, SessionSettings::Harness(settings)).await).await
     }
 
     /// Sends through the harness that owns the thread.
     pub async fn send_harness(&self, thread: &ThreadId, message: Message, settings: HarnessSettings) -> Result<()> {
         let harness = self.core().store.summary(thread).and_then(|s| s.harness).ok_or_else(|| EngineError::NotFound { what: format!("harness thread {}", thread.0) })?;
-        self.adapter(harness).prompt(thread, message, SessionSettings::Harness(settings)).await
+        self.flushed(self.adapter(harness).prompt(thread, message, SessionSettings::Harness(settings)).await).await
     }
 
     /// Starts a thread in a project and sends its first message.
     pub async fn start_thread(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
-        self.adapter(Harness::Codex).open(project, message, SessionSettings::Turn(settings)).await
+        self.flushed(self.adapter(Harness::Codex).open(project, message, SessionSettings::Turn(settings)).await).await
     }
 
     /// Sends a message; starts a turn, or steers the running one. A subagent
@@ -219,49 +228,50 @@ impl Engine {
     pub async fn send(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         let (adapter, settings) = (self.adapter_for(thread), SessionSettings::Turn(settings));
         if self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
-            adapter.steer(thread, message, settings).await
+            self.flushed(adapter.steer(thread, message, settings).await).await
         } else {
-            adapter.prompt(thread, message, settings).await
+            self.flushed(adapter.prompt(thread, message, settings).await).await
         }
     }
 
     /// Stops the thread's running turn; a subagent's too (its parent's agent is not told).
     pub async fn interrupt(&self, thread: &ThreadId) -> Result<()> {
-        self.adapter_for(thread).interrupt(thread).await
+        self.flushed(self.adapter_for(thread).interrupt(thread).await).await
     }
 
     /// A new thread holding this one's history up to and including `through`.
     pub async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
-        self.adapter_for(thread).fork(thread, through).await
+        self.flushed(self.adapter_for(thread).fork(thread, through).await).await
     }
 
     /// Removes the turns from `from` onward from the conversation. Codex does
     /// not undo their file changes.
     pub async fn revert(&self, thread: &ThreadId, from: &TurnId) -> Result<()> {
-        self.adapter_for(thread).revert(thread, from).await
+        self.flushed(self.adapter_for(thread).revert(thread, from).await).await
     }
 
     pub async fn rename(&self, thread: &ThreadId, title: String) -> Result<()> {
-        self.adapter_for(thread).rename(thread, title).await
+        self.flushed(self.adapter_for(thread).rename(thread, title).await).await
     }
 
     /// Archives the thread; Codex archives its subagents with it.
     pub async fn archive(&self, thread: &ThreadId) -> Result<()> {
-        self.adapter_for(thread).close(thread).await
+        self.flushed(self.adapter_for(thread).close(thread).await).await
     }
 
     /// The person has looked at the thread.
     pub fn mark_read(&self, thread: &ThreadId) {
-        self.adapter_for(thread).mark_read(thread)
+        self.adapter_for(thread).mark_read(thread);
+        self.core().gate.flush_now();
     }
 
     // The person's part
 
     /// The person's answer, passed to the supplier that asked as it is given.
     pub async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()> {
-        self.core().gate.settled().await;
+        self.core().gate.flush().await;
         let harness = self.core().store.request_owner(request).ok_or_else(|| EngineError::NotFound { what: format!("request {}", request.0) })?;
-        self.adapter(harness).answer(request, answer).await
+        self.flushed(self.adapter(harness).answer(request, answer).await).await
     }
 
     /// A text file inside the project folder, for a preview; a path outside it is refused.

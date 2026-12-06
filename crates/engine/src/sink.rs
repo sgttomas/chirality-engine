@@ -4,11 +4,11 @@
 //! sink and applied in that order, one batch at a time.
 //!
 //! At most [`CAPACITY`] batches are admitted and not yet applied. In standard
-//! mode a commit waits for room and returns once its batch is applied, so
-//! the snapshot holds it and nothing is dropped; an adapter also waits at
-//! [`EventSink::ready`] before it takes in more of what its supplier sends. In
-//! contained mode a commit never waits: one that finds no room is refused as
-//! [`Exhausted`], which the session's terminal cause reports.
+//! mode a commit waits only for room, so nothing is dropped; an adapter also
+//! waits at [`EventSink::ready`] before it takes in more of what its supplier
+//! sends, and the core flushes before it reads what an adapter's call changed.
+//! In contained mode a commit never waits: one that finds no room is refused
+//! as [`Exhausted`], which the session's terminal cause reports.
 
 #![deny(clippy::await_holding_lock)]
 
@@ -185,41 +185,42 @@ impl Gate {
         queue.draining |= drains;
         drop(queue);
         match (drains, mode) {
-            (true, SinkMode::Standard) => self.drain(),
+            // No one applies yet: this commit applies through its own batch, so it is in the snapshot when it returns.
+            (true, SinkMode::Standard) => self.drain(Some(ticket)),
             // A contained session never waits on the store: its batch is applied on a thread of its own.
-            (true, SinkMode::Contained) => {
-                let gate = self.clone();
-                std::thread::spawn(move || gate.drain());
-            }
+            (true, SinkMode::Contained) => self.drain_apart(),
+            // Another caller applies, in order, and takes this batch in its turn.
             (false, _) => {}
-        }
-        if mode == SinkMode::Standard {
-            let mut queue = self.lock();
-            while queue.applied < ticket {
-                queue = self.changed.wait(queue).unwrap();
-            }
         }
         Ok(())
     }
 
-    /// Applies the waiting batches in order until none waits or the core is paused.
-    fn drain(&self) {
+    fn drain_apart(self: &Arc<Self>) {
+        let gate = self.clone();
+        std::thread::spawn(move || gate.drain(None));
+    }
+
+    /// Applies the waiting batches in order until none waits, the core is
+    /// paused, or the batch `until` is applied; what still waits then is
+    /// applied on a thread of its own, so a committer never applies for long.
+    fn drain(self: &Arc<Self>, until: Option<u64>) {
         loop {
             let (owner, updates) = {
                 let mut queue = self.lock();
-                let next = if queue.paused { None } else { queue.waiting.pop_front() };
-                match next {
-                    Some(batch) => {
-                        queue.applying = true;
-                        batch
-                    }
-                    None => {
-                        queue.draining = false;
-                        drop(queue);
-                        self.wake();
-                        return;
-                    }
+                let done = until.is_some_and(|ticket| queue.applied >= ticket);
+                if queue.paused || queue.waiting.is_empty() {
+                    queue.draining = false;
+                    drop(queue);
+                    self.wake();
+                    return;
                 }
+                if done {
+                    drop(queue);
+                    self.drain_apart();
+                    return;
+                }
+                queue.applying = true;
+                queue.waiting.pop_front().expect("a batch waits")
             };
             self.store.apply(owner, updates);
             {
@@ -231,14 +232,29 @@ impl Gate {
         }
     }
 
-    /// Returns once every batch admitted before the call has been applied.
-    pub async fn settled(&self) {
+    /// Returns once every batch admitted before the call has been applied, or at once while the core is paused.
+    pub async fn flush(&self) {
+        let target = self.lock().admitted;
         loop {
             let room = self.room.notified();
-            if self.lock().held() == 0 {
+            if self.flushed(target) {
                 return;
             }
             room.await;
+        }
+    }
+
+    fn flushed(&self, target: u64) -> bool {
+        let queue = self.lock();
+        queue.applied >= target || queue.paused
+    }
+
+    /// [`Gate::flush`] for a caller that cannot wait asynchronously; it holds no adapter's lock.
+    pub fn flush_now(&self) {
+        let mut queue = self.lock();
+        let target = queue.admitted;
+        while queue.applied < target && !queue.paused {
+            queue = self.changed.wait(queue).unwrap();
         }
     }
 
@@ -255,14 +271,14 @@ impl Gate {
 
     /// Applies every batch held, in order, and takes changes as they come again.
     #[cfg(test)]
-    pub fn release(&self) {
+    pub fn release(self: &Arc<Self>) {
         let mut queue = self.lock();
         queue.paused = false;
         let drains = !queue.draining && !queue.waiting.is_empty();
         queue.draining |= drains;
         drop(queue);
         if drains {
-            self.drain();
+            self.drain(None);
         }
         self.wake();
     }
@@ -288,8 +304,10 @@ impl EventSink {
 
     /// Hands one batch to the core, in the order of every other commit. An
     /// adapter commits under its own lock, so the core's order is the order
-    /// its state changed. Standard: waits for room, and returns once the batch
-    /// is applied. Contained: refused when there is no room, and never waits.
+    /// its state changed. Standard: waits only for room; the batch is applied
+    /// before the commit returns unless another caller is applying, in which
+    /// case that caller applies it in its turn. Contained: refused when there
+    /// is no room, and never waits.
     pub fn commit(&self, updates: Vec<Update>) -> std::result::Result<(), Exhausted> {
         self.gate.commit(self.harness, self.mode, updates)
     }

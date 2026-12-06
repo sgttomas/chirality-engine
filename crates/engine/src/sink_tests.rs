@@ -69,21 +69,55 @@ async fn a_full_sink_holds_standard_commits_and_never_holds_more_than_its_capaci
 }
 
 #[test]
-fn every_sink_keeps_one_order_and_a_standard_commit_waits_until_applied() {
+fn while_the_core_is_held_every_sink_keeps_one_order_and_a_flush_returns() {
     let store = Arc::new(Store::new());
     let gate = Gate::new(store.clone());
     let (contained, standard) = (gate.sink(Harness::Codex, SinkMode::Contained), gate.sink(Harness::ClaudeCode, SinkMode::Standard));
     let mut events = store.subscribe();
     gate.hold();
     contained.commit(vec![delta(0)]).unwrap();
-    let committing = std::thread::spawn(move || standard.commit(vec![delta(1), delta(2)]).unwrap());
-    until("the standard batch is admitted", || gate.waiting() == 2);
-    std::thread::sleep(Duration::from_millis(50));
-    assert!(!committing.is_finished(), "a standard commit returns once applied");
+    standard.commit(vec![delta(1), delta(2)]).unwrap();
+    gate.flush_now();
+    assert_eq!((gate.waiting(), store.seq()), (2, 0), "held: admitted, below capacity, nothing told");
     gate.release();
-    committing.join().unwrap();
+    gate.flush_now();
     let order: Vec<String> = texts(&mut events).into_iter().map(|(_, t)| t).collect();
     assert_eq!(order, ["0", "1", "2"]);
+}
+
+/// A commit made under an adapter's lock while another caller applies returns
+/// at once: it neither waits on the store nor holds up the runtime's one thread.
+#[tokio::test]
+async fn a_commit_below_capacity_never_waits_while_another_caller_applies() {
+    let (store, native) = {
+        let store = Arc::new(Store::new());
+        let gate = Gate::new(store.clone());
+        let native = crate::harness::native_store::NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec());
+        (store, (gate, native))
+    };
+    let (gate, native) = native;
+    let mut events = store.subscribe();
+    let busy = store.busy();
+    let applying = std::thread::spawn({
+        let sink = gate.sink(Harness::Codex, SinkMode::Standard);
+        move || sink.commit(vec![delta(0)]).unwrap()
+    });
+    until("another caller applies, waiting on the busy store", || gate.waiting() == 1);
+    native.emit(StreamEvent::ItemDelta { thread: ThreadId("claudeCode:s".into()), turn: TurnId("u".into()), item: ItemId("i".into()), kind: TextKind::AgentMessage, text: "1".into() });
+    assert_eq!(gate.waiting(), 2, "admitted, and returned without waiting");
+    assert_eq!(tokio::spawn(async { 7 }).await.unwrap(), 7, "the runtime's one thread goes on");
+    let flushing = std::thread::spawn({
+        let gate = gate.clone();
+        move || gate.flush_now()
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!flushing.is_finished(), "a flush waits until both are applied");
+    drop(busy);
+    applying.join().unwrap();
+    flushing.join().unwrap();
+    assert_eq!(store.seq(), 2);
+    let order: Vec<String> = texts(&mut events).into_iter().map(|(_, t)| t).collect();
+    assert_eq!(order, ["0", "1"], "applied in the order admitted");
 }
 
 #[tokio::test]
@@ -98,7 +132,7 @@ async fn a_full_sink_refuses_a_contained_session_and_keeps_what_it_holds() {
     gate.release();
     assert_eq!(store.seq(), 1, "what it held is told; what it refused never entered");
     sink.commit(vec![delta(2)]).unwrap();
-    tokio::time::timeout(Duration::from_secs(5), gate.settled()).await.expect("applied on a thread of its own");
+    until("applied on a thread of its own", || store.seq() == 2);
     assert_eq!(store.seq(), 2);
 }
 
@@ -160,4 +194,30 @@ fn one_drainer_applies_at_a_time_in_order() {
     second.join().unwrap();
     let order: Vec<String> = texts(&mut events).into_iter().map(|(_, t)| t).collect();
     assert_eq!(order, ["0", "1"]);
+}
+
+/// A flush returns once what was admitted before it is applied, and at once while the core is held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flush_waits_for_what_another_caller_applies() {
+    let store = Arc::new(Store::new());
+    let gate = Gate::new(store.clone());
+    let busy = store.busy();
+    let applying = std::thread::spawn({
+        let sink = gate.sink(Harness::Codex, SinkMode::Standard);
+        move || sink.commit(vec![delta(0)]).unwrap()
+    });
+    until("another caller applies", || gate.waiting() == 1);
+    let flushing = tokio::spawn({
+        let gate = gate.clone();
+        async move { gate.flush().await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!flushing.is_finished(), "the flush waits for the batch being applied");
+    drop(busy);
+    tokio::time::timeout(Duration::from_secs(5), flushing).await.expect("applied, the flush returns").unwrap();
+    assert_eq!(store.seq(), 1);
+    applying.join().unwrap();
+    gate.hold();
+    gate.sink(Harness::Codex, SinkMode::Contained).commit(vec![delta(1)]).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), gate.flush()).await.expect("held: a flush does not wait");
 }
