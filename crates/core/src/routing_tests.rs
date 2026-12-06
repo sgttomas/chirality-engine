@@ -130,7 +130,7 @@ fn a_change_that_alters_no_route_writes_nothing() {
 /// The index on disk after `a` and `b` are recorded, and the routes it holds.
 fn recorded_two(dir: &Path) -> Routes {
     let routes = Routes::load(dir).unwrap();
-    routes.apply(vec![Change::Record(Harness::Codex, thread("a", "p", 1)), Change::Record(Harness::Codex, thread("b", "p", 2))]);
+    routes.apply(vec![Change::Record(Harness::Codex, Box::new(thread("a", "p", 1))), Change::Record(Harness::Codex, Box::new(thread("b", "p", 2)))]);
     routes
 }
 
@@ -152,7 +152,7 @@ fn a_write_interrupted_at_each_step_loses_no_thread_recorded_before_it() {
         stage(&dir.0, staged).unwrap();
         assert_eq!(ids_on_disk(&dir.0), ["b", "a"], "stopped once the staged file was {step}");
         let routes = Routes::load(&dir.0).unwrap();
-        routes.apply(vec![Change::Record(Harness::Codex, thread("c", "p", 3))]);
+        routes.apply(vec![Change::Record(Harness::Codex, Box::new(thread("c", "p", 3)))]);
         assert_eq!(ids_on_disk(&dir.0), ["c", "b", "a"], "the next write, after the staged file was {step}");
     }
     let dir = scratch("interrupted-replaced");
@@ -169,7 +169,7 @@ fn a_write_that_fails_leaves_the_index_as_it_was_and_the_next_change_writes_it()
     let routes = recorded_two(&dir.0);
     // A folder where the staged file goes makes the write fail, even for an administrator.
     std::fs::create_dir(dir.0.join(STAGED)).unwrap();
-    routes.apply(vec![Change::Record(Harness::Codex, thread("c", "p", 3))]);
+    routes.apply(vec![Change::Record(Harness::Codex, Box::new(thread("c", "p", 3)))]);
     assert_eq!(ids_on_disk(&dir.0), ["b", "a"]);
     assert_eq!(routes.harness(&ThreadId("c".into())), Some(Harness::Codex), "routed while the engine runs");
     std::fs::remove_dir(dir.0.join(STAGED)).unwrap();

@@ -97,7 +97,7 @@ impl Route {
 /// A change of the index, made as the store applies an adapter's changes.
 pub(crate) enum Change {
     /// A thread `Harness`'s adapter told of, in a project the engine has.
-    Record(Harness, ThreadSummary),
+    Record(Harness, Box<ThreadSummary>),
     /// A thread that has ended, in a project the engine still has.
     Forget(ThreadId),
 }
@@ -148,7 +148,7 @@ impl Routes {
             changed |= match change {
                 Change::Record(harness, thread) => match Route::of(harness, &thread) {
                     Some(route) if held.routes.get(&thread.id) != Some(&route) => {
-                        held.routes.insert(thread.id, route);
+                        held.routes.insert(thread.id.clone(), route);
                         true
                     }
                     _ => false,

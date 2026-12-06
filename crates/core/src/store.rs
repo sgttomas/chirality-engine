@@ -73,7 +73,7 @@ impl Store {
     /// Records a route as an earlier run would have.
     #[cfg(feature = "testkit")]
     pub fn record_route(&self, harness: Harness, thread: ThreadSummary) {
-        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Record(harness, thread)]);
+        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Record(harness, Box::new(thread))]);
     }
 
     /// Each harness's threads in `project`, as the routing index recorded them.
@@ -181,7 +181,7 @@ impl Store {
             match update {
                 Update::Thread(thread) => {
                     if has(&state, &thread.project) {
-                        routing.push(Change::Record(owner, thread.clone()));
+                        routing.push(Change::Record(owner, Box::new(thread.clone())));
                     }
                     let at = state.seq;
                     state.born.entry(thread.id.clone()).or_insert(at);
