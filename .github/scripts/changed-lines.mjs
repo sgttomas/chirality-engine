@@ -9,7 +9,6 @@ import { cfgTestItems, declaredFiles, moduleItems, productionFiles } from './rus
 
 export { cfgTestItems };
 
-const RUST_MODULES = new Set(['MOD-01', 'MOD-02', 'MOD-03', 'MOD-04']);
 const UI_MODULE = 'MOD-05';
 const UI_CODE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
 // Type declarations only: held by bindings zero-drift and the typecheck.
@@ -51,6 +50,14 @@ export function rustTestOnlyFiles(root, rev, files = lsTree(root, rev)) {
   return (file) => !production.has(file) && (testOnly.has(file) || prefixes.some((p) => file.startsWith(p)));
 }
 
+// The Modules whose Locations name a crate or the `crates` root: every one
+// but the interface package's. External Modules have no Locations and so are
+// never here.
+const namesCrates = (token) => token === 'crates' || token.startsWith('crates/');
+export function rustModules(structure) {
+  return new Set(structure.modules.filter((m) => m.id && m.id !== UI_MODULE && m.includes.some(namesCrates)).map((m) => m.id));
+}
+
 function moduleOf(structure, file) {
   const homes = homesOf(structure, file);
   return homes.length === 1 && homes[0].module ? homes[0].module : null;
@@ -61,7 +68,7 @@ function moduleOf(structure, file) {
 export function productKind(structure, file, rustTestOnly = () => false) {
   const module = moduleOf(structure, file);
   if (!module) return null;
-  if (RUST_MODULES.has(module) && file.endsWith('.rs')) {
+  if (rustModules(structure).has(module) && file.endsWith('.rs')) {
     return isRustTestFile(file) || rustTestOnly(file) ? null : 'rust';
   }
   if (module === UI_MODULE && UI_CODE.test(file) && !file.endsWith('.d.ts')) {

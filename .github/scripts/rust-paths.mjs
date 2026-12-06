@@ -245,7 +245,6 @@ export function relativeAliases(code) {
 function namesModule(segments, moduleSegments, aliases) {
   let i = 0;
   while (i < segments.length && (RELATIVE_HEADS.has(segments[i]) || aliases.has(segments[i]))) i += 1;
-  if (segments.length < 2) return false;
   return moduleSegments.every((seg, k) => stripRaw(segments[i + k] ?? '') === seg);
 }
 
@@ -255,7 +254,8 @@ function escapeRe(text) {
 
 // Every reference in stripped Rust `code` to the crate module `moduleSegments`
 // (e.g. ['assignment']), by any relative head or a local alias of one: `use`
-// trees (nested braces, aliases, `crate`/`super`/`self`),
+// trees (nested braces, aliases, `crate`/`super`/`self`, and the module
+// alone, as `use <module> as <alias>;` names it),
 // `crate|super|self::<module>` and bare `<module>::`. With ['assignment'] this is the safety scan's core-layering rule.
 export function findModuleReferences(code, moduleSegments) {
   const found = [];
