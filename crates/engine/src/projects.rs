@@ -78,7 +78,7 @@ impl Inner {
 
     /// Antigravity or Claude Code is ready, or still being checked.
     fn native_in_use(&self) -> bool {
-        [Harness::Antigravity, Harness::ClaudeCode].into_iter().any(|h| matches!(self.store.harness(h).install, InstallState::Ready { .. } | InstallState::Checking))
+        Harness::ALL.into_iter().filter(|h| *h != Harness::Codex).any(|h| matches!(self.store.harness(h).install, InstallState::Ready { .. } | InstallState::Checking))
     }
 
     /// A project was removed: its Codex threads leave the snapshot.

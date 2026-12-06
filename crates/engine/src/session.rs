@@ -194,9 +194,10 @@ impl Inner {
             let given = if harness == Harness::Codex { codex.clone() } else { None };
             let known = given.or_else(|| self.installs.quick(harness));
             let managed = self.installs.managed(harness);
-            self.installs.store().change_harness(harness, |s| {
+            let install = known.clone().unwrap_or(InstallState::Checking);
+            self.installs.store().change_harness(harness, move |s| {
                 s.managed = managed;
-                s.install = known.clone().unwrap_or(InstallState::Checking);
+                s.install = install;
             });
             if known.is_some() {
                 // Read as absent, so a later read that differs (one that cannot be read) is checked and published.

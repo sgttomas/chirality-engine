@@ -179,9 +179,10 @@ impl Inner {
             dynamic_tools: Some(crate::tools::specs(self.hooks.tool_spec(), self.config.tools.as_ref())),
         };
         let started: p::ThreadResponse = session.call("thread/start", params).await?;
+        // Unkept before anyone hears of it: a read made on the news of it is the empty one.
+        session.mark_unborn(&ThreadId(started.thread.id.clone()));
         let id = self.adopt_thread(&started.thread, None).ok_or_else(|| EngineError::Codex { message: "Codex started the thread in another folder".into() })?;
         session.mark_loaded(&id, None);
-        session.mark_unborn(&id);
         if let Some((from, title)) = &assigned {
             self.store.update_thread(&id, |e| {
                 e.assigned_by = Some(from.from.clone());

@@ -20,7 +20,7 @@ impl Engine {
         let core = &self.inner.core;
         core.store.declare(adapter.harness(), adapter.capabilities());
         let adapters = core.adapters.iter().map(|a| if a.harness() == adapter.harness() { adapter.clone() } else { a.clone() }).collect();
-        let core = Core { store: core.store.clone(), gate: core.gate.clone(), adapters, installs: core.installs.clone(), config: core.config.clone() };
+        let core = Core { store: core.store.clone(), gate: core.gate.clone(), adapters, installs: core.installs.clone(), config: core.config.clone(), projects: Default::default() };
         let codex: Arc<Inner> = self.inner.codex.clone();
         Engine { inner: Arc::new(Assembly { core, codex }) }
     }
@@ -47,6 +47,11 @@ struct Synthetic {
     received: Received,
     /// Each message as it was sent: a new turn, or the running one steered.
     sent: Mutex<Vec<&'static str>>,
+    /// Each list of projects the core told it of.
+    projects: Mutex<Vec<Vec<ProjectId>>>,
+    /// Taking a project in waits until the test lets it go on.
+    taking: tokio::sync::Semaphore,
+    entered: tokio::sync::Notify,
 }
 
 const THREAD: &str = "antigravity:synthetic";
@@ -134,9 +139,13 @@ impl HarnessAdapter for Synthetic {
         Ok(Vec::new())
     }
 
-    fn projects_changed(&self, _projects: &[Project]) {}
+    fn projects_changed(&self, projects: &[Project]) {
+        self.projects.lock().unwrap().push(projects.iter().map(|p| p.id.clone()).collect());
+    }
 
     async fn project_added(&self, _project: &Project) -> Result<()> {
+        self.entered.notify_one();
+        self.taking.acquire().await.expect("open").forget();
         Ok(())
     }
 
@@ -163,7 +172,16 @@ fn synthetic(name: &str, asks: Vec<Request>) -> (Engine, Arc<Synthetic>, std::pa
     let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
     let received = Arc::new(Mutex::new(Vec::new()));
     let sink = engine.gate().sink(Harness::Antigravity, SinkMode::Standard);
-    let adapter = Arc::new(Synthetic { sink, asks: Mutex::new(asks), waiting: Mutex::default(), received, sent: Mutex::default() });
+    let adapter = Arc::new(Synthetic {
+        sink,
+        asks: Mutex::new(asks),
+        waiting: Mutex::default(),
+        received,
+        sent: Mutex::default(),
+        projects: Mutex::default(),
+        taking: tokio::sync::Semaphore::new(0),
+        entered: tokio::sync::Notify::new(),
+    });
     (engine.with_adapter(adapter.clone()), adapter, root)
 }
 
@@ -195,7 +213,10 @@ async fn a_new_adapter_passes_its_suppliers_requests_and_the_persons_answers_una
     got.sort_by(|a, b| a.0.0.cmp(&b.0.0));
     assert_eq!(got, ids.into_iter().zip(answers).collect::<Vec<_>>(), "each answer reaches the supplier as the person gave it");
     assert!(engine.snapshot().pending.is_empty());
-    assert!(engine.answer(&RequestId("synthetic-0".into()), Answer::Decline).await.is_err(), "nothing is answered twice");
+    let twice = engine.answer(&RequestId("synthetic-0".into()), Answer::Decline).await;
+    assert!(matches!(twice, Err(EngineError::NotFound { .. })), "nothing is answered twice: {twice:?}");
+    let unknown = engine.answer(&RequestId("harness-request-9".into()), Answer::Decline).await;
+    assert!(matches!(unknown, Err(EngineError::NotFound { .. })), "a request no harness told of is no one's: {unknown:?}");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -261,5 +282,57 @@ async fn a_message_to_a_working_thread_steers_it_and_any_other_starts_a_turn() {
     engine.send(&working, message(), settings()).await.unwrap();
     engine.send(&ThreadId("antigravity:idle".into()), message(), settings()).await.unwrap();
     assert_eq!(*synthetic.sent.lock().unwrap(), ["steer", "prompt"]);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_change_reaches_every_adapter_before_the_next_begins() {
+    let (engine, synthetic, root) = synthetic("projects", Vec::new());
+    std::fs::create_dir_all(root.join("folder")).unwrap();
+    let adding = tokio::spawn({
+        let (engine, folder) = (engine.clone(), root.join("folder"));
+        async move { engine.add_project(folder).await }
+    });
+    synthetic.entered.notified().await;
+    let project = engine.snapshot().projects[0].id.clone();
+    let removing = tokio::spawn({
+        let (engine, project) = (engine.clone(), project.clone());
+        async move { engine.remove_project(&project).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!removing.is_finished(), "the removal waits for the addition to reach every adapter");
+    synthetic.taking.add_permits(1);
+    adding.await.unwrap().unwrap();
+    removing.await.unwrap().unwrap();
+    assert!(engine.snapshot().projects.is_empty());
+    assert_eq!(*synthetic.projects.lock().unwrap(), vec![vec![project], vec![]], "the adapter's last list is the newest");
+    assert!(projects::load(&root.join("state")).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_installs_change_harness_state_in_the_cores_one_order() {
+    let (config, root) = config("installs-order");
+    let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
+    engine.checked().await;
+    let (gate, before) = (engine.gate().clone(), engine.snapshot().seq);
+    gate.hold();
+    let checking = std::thread::spawn({
+        let (codex, runtime) = (engine.inner().codex.clone(), tokio::runtime::Handle::current());
+        move || {
+            let _entered = runtime.enter();
+            codex.check_harnesses(None);
+        }
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while gate.waiting() == 0 {
+        assert!(std::time::Instant::now() < deadline, "the check's change reaches the sink");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(engine.snapshot().seq, before, "nothing changes while the core holds its changes");
+    gate.release();
+    checking.join().unwrap();
+    assert!(engine.snapshot().seq > before, "applied once the core takes changes again");
+    engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }

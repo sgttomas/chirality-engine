@@ -23,12 +23,8 @@ pub(crate) struct Core {
     pub adapters: Vec<Arc<dyn HarnessAdapter>>,
     pub installs: Arc<dyn HarnessInstalls>,
     pub config: Arc<EngineConfig>,
-}
-
-/// Where a request the core no longer holds is answered: a session harness's
-/// requests are named `harness-request-<n>`, and they share one reply table.
-fn request_owner(request: &RequestId) -> Harness {
-    if request.0.starts_with("harness-request-") { Harness::ClaudeCode } else { Harness::Codex }
+    /// One change of the projects at a time, told to every adapter before the next.
+    pub projects: tokio::sync::Mutex<()>,
 }
 
 impl Engine {
@@ -121,6 +117,7 @@ impl Engine {
 
     pub async fn add_project(&self, path: PathBuf) -> Result<Project> {
         let project = projects::project_for(&path)?;
+        let _one = self.core().projects.lock().await;
         let mut projects = self.core().store.projects();
         if let Some(existing) = projects.iter().find(|p| p.id == project.id) {
             return Ok(existing.clone());
@@ -138,6 +135,7 @@ impl Engine {
     }
 
     pub async fn remove_project(&self, project: &ProjectId) -> Result<()> {
+        let _one = self.core().projects.lock().await;
         let mut projects = self.core().store.projects();
         let before = projects.len();
         projects.retain(|p| &p.id != project);
@@ -186,6 +184,7 @@ impl Engine {
         let seq = self.core().store.seq();
         let (turns, seq) = match adapter.history(thread).await? {
             History::Turns(turns) => (turns, seq),
+            History::Fenced { turns, fence } => (turns, self.core().gate.resolve(fence).unwrap_or(seq)),
             History::Unkept { since } => (Vec::new(), since.or_else(|| self.core().store.born(thread)).unwrap_or(seq)),
         };
         self.core().gate.settled().await;
@@ -260,7 +259,8 @@ impl Engine {
 
     /// The person's answer, passed to the supplier that asked as it is given.
     pub async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()> {
-        let harness = self.core().store.request_owner(request).unwrap_or_else(|| request_owner(request));
+        self.core().gate.settled().await;
+        let harness = self.core().store.request_owner(request).ok_or_else(|| EngineError::NotFound { what: format!("request {}", request.0) })?;
         self.adapter(harness).answer(request, answer).await
     }
 

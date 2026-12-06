@@ -65,7 +65,7 @@ async fn turn(root: &Path, harness: Harness, session: Arc<dyn NativeSession>) ->
         }
     };
     let state = tokio::time::timeout(Duration::from_secs(60), ended).await.expect("the turn ended in time");
-    let turns = hub.history(&id).await.unwrap();
+    let (turns, _) = hub.history(&id).await.unwrap();
     let said = |item: &Item| match &item.body {
         ItemBody::AgentMessage { text } => Some(text.clone()),
         _ => None,

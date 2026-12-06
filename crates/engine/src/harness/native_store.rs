@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use crate::api::*;
 use crate::ports::owner;
-use crate::sink::{EventSink, RuntimePatch, StreamEvent, Update};
+use crate::sink::{EventSink, Fence, RuntimePatch, StreamEvent, Update};
 
 #[derive(Default)]
 struct State {
@@ -42,6 +42,12 @@ impl NativeStore {
     /// Waits while the core holds a full queue of changes.
     pub async fn ready(&self, harness: Harness) {
         self.sink(harness).ready().await
+    }
+
+    /// A place in the core's order after every change this store has handed over;
+    /// `None` when a contained session's sink is full.
+    pub fn fence(&self, harness: Harness) -> Option<Fence> {
+        self.sink(harness).fence().ok()
     }
 
     pub fn projects(&self) -> Vec<Project> {

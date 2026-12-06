@@ -64,7 +64,11 @@ impl HarnessAdapter for NativeAdapter {
     }
 
     async fn history(&self, thread: &ThreadId) -> Result<History> {
-        self.harnesses.history(thread).await.map(History::Turns)
+        let (turns, fence) = self.harnesses.history(thread).await?;
+        Ok(match fence {
+            Some(fence) => History::Fenced { turns, fence },
+            None => History::Turns(turns),
+        })
     }
 
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()> {

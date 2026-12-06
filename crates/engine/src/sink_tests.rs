@@ -16,6 +16,15 @@ fn texts(events: &mut tokio::sync::broadcast::Receiver<Numbered>) -> Vec<(u64, S
         .collect()
 }
 
+/// Waits, off the runtime, until `done` holds.
+fn until(what: &str, done: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn a_commit_is_in_the_snapshot_when_it_returns() {
     let store = Arc::new(Store::new());
@@ -26,64 +35,129 @@ fn a_commit_is_in_the_snapshot_when_it_returns() {
     assert_eq!(store.seq(), 2, "nothing to tell, no number");
 }
 
-#[tokio::test]
-async fn a_full_sink_makes_a_standard_adapter_wait_and_loses_nothing() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_sink_holds_standard_commits_and_never_holds_more_than_its_capacity() {
     let store = Arc::new(Store::new());
-    let gate = Gate::with_capacity(store.clone(), 2);
-    let sink = gate.sink(Harness::Antigravity, SinkMode::Standard);
+    let gate = Gate::with_capacity(store.clone(), 4);
+    let (filler, standard) = (gate.sink(Harness::ClaudeCode, SinkMode::Contained), gate.sink(Harness::Antigravity, SinkMode::Standard));
     let mut events = store.subscribe();
     gate.hold();
-    let adapter = tokio::spawn({
-        let sink = sink.clone();
-        async move {
-            for n in 0..6 {
-                sink.ready().await;
-                sink.commit(vec![delta(n)]).unwrap();
-            }
-        }
+    for n in 0..4 {
+        filler.commit(vec![delta(n)]).unwrap();
+    }
+    let waiter = tokio::spawn({
+        let standard = standard.clone();
+        async move { standard.ready().await }
     });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!adapter.is_finished(), "the adapter waits while the sink is full");
-    assert_eq!((gate.waiting(), store.seq()), (2, 0), "held, nothing told and nothing dropped");
+    let committers: Vec<_> = (4..9)
+        .map(|n| {
+            let standard = standard.clone();
+            std::thread::spawn(move || standard.commit(vec![delta(n)]).unwrap())
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!((gate.waiting(), store.seq()), (4, 0), "full, nothing more admitted and nothing told");
+    assert!(!waiter.is_finished() && committers.iter().all(|c| !c.is_finished()), "every standard producer waits");
     gate.release();
-    tokio::time::timeout(Duration::from_secs(5), adapter).await.expect("released, the adapter goes on").unwrap();
+    for committer in committers {
+        committer.join().unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(5), waiter).await.expect("room again").unwrap();
     let told = texts(&mut events);
-    assert_eq!(told, (0..6).map(|n| (n as u64 + 1, n.to_string())).collect::<Vec<_>>(), "every change, in order, numbered");
-}
-
-#[tokio::test]
-async fn while_the_core_holds_every_sink_keeps_one_order() {
-    let store = Arc::new(Store::new());
-    let gate = Gate::new(store.clone());
-    let (codex, claude) = (gate.sink(Harness::Codex, SinkMode::Standard), gate.sink(Harness::ClaudeCode, SinkMode::Standard));
-    let mut events = store.subscribe();
-    gate.hold();
-    codex.commit(vec![delta(0)]).unwrap();
-    claude.commit(vec![delta(1), delta(2)]).unwrap();
-    let settled = tokio::spawn({
-        let gate = gate.clone();
-        async move { gate.settled().await }
-    });
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!settled.is_finished(), "a read waits for what was committed before it");
-    gate.release();
-    // Released, a commit is applied in its own step again.
-    codex.commit(vec![delta(3)]).unwrap();
-    settled.await.unwrap();
-    let order: Vec<String> = texts(&mut events).into_iter().map(|(_, t)| t).collect();
-    assert_eq!(order, ["0", "1", "2", "3"]);
+    assert_eq!(told.iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), (1..=9).collect::<Vec<_>>(), "every change told, numbered without a gap");
+    assert_eq!(told[..4].iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["0", "1", "2", "3"], "in the order admitted");
 }
 
 #[test]
-fn a_full_sink_refuses_a_contained_session_and_keeps_what_it_holds() {
+fn every_sink_keeps_one_order_and_a_standard_commit_waits_until_applied() {
+    let store = Arc::new(Store::new());
+    let gate = Gate::new(store.clone());
+    let (contained, standard) = (gate.sink(Harness::Codex, SinkMode::Contained), gate.sink(Harness::ClaudeCode, SinkMode::Standard));
+    let mut events = store.subscribe();
+    gate.hold();
+    contained.commit(vec![delta(0)]).unwrap();
+    let committing = std::thread::spawn(move || standard.commit(vec![delta(1), delta(2)]).unwrap());
+    until("the standard batch is admitted", || gate.waiting() == 2);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!committing.is_finished(), "a standard commit returns once applied");
+    gate.release();
+    committing.join().unwrap();
+    let order: Vec<String> = texts(&mut events).into_iter().map(|(_, t)| t).collect();
+    assert_eq!(order, ["0", "1", "2"]);
+}
+
+#[tokio::test]
+async fn a_full_sink_refuses_a_contained_session_and_keeps_what_it_holds() {
     let store = Arc::new(Store::new());
     let gate = Gate::with_capacity(store.clone(), 1);
     let sink = gate.sink(Harness::ClaudeCode, SinkMode::Contained);
     gate.hold();
     sink.commit(vec![delta(0)]).unwrap();
     assert_eq!(sink.commit(vec![delta(1)]), Err(Exhausted));
+    assert!(sink.fence().is_err(), "a fence needs room too");
     gate.release();
     assert_eq!(store.seq(), 1, "what it held is told; what it refused never entered");
     sink.commit(vec![delta(2)]).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), gate.settled()).await.expect("applied on a thread of its own");
     assert_eq!(store.seq(), 2);
+}
+
+#[test]
+fn a_contained_session_never_waits_on_a_busy_store() {
+    let store = Arc::new(Store::new());
+    let gate = Gate::with_capacity(store.clone(), 1);
+    let busy = store.busy();
+    let producers: Vec<_> = (0..3)
+        .map(|n| {
+            let sink = gate.sink(Harness::ClaudeCode, SinkMode::Contained);
+            std::thread::spawn(move || sink.commit(vec![delta(n)]))
+        })
+        .collect();
+    until("every producer returns while the store is busy", || producers.iter().all(|p| p.is_finished()));
+    let results: Vec<_> = producers.into_iter().map(|p| p.join().unwrap()).collect();
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "{results:?}");
+    assert_eq!(results.iter().filter(|r| **r == Err(Exhausted)).count(), 2, "{results:?}");
+    drop(busy);
+    until("the one admitted is applied", || store.seq() == 1);
+}
+
+#[test]
+fn a_fence_numbers_what_was_committed_before_it() {
+    let store = Arc::new(Store::new());
+    let gate = Gate::new(store.clone());
+    let sink = gate.sink(Harness::Antigravity, SinkMode::Standard);
+    sink.commit(vec![delta(0), delta(1)]).unwrap();
+    let fence = sink.fence().unwrap();
+    sink.commit(vec![delta(2)]).unwrap();
+    assert_eq!(gate.resolve(fence), Some(2));
+    assert_eq!(store.seq(), 3);
+}
+
+#[test]
+fn an_install_change_shows_what_it_is_and_not_what_it_does() {
+    assert_eq!(format!("{:?}", Update::Install(InstallChange::new(|s| s.managed = true))), "Install(InstallChange)");
+}
+
+/// One caller applies at a time: a commit made while another is applying waits behind it, in order.
+#[test]
+fn one_drainer_applies_at_a_time_in_order() {
+    let store = Arc::new(Store::new());
+    let gate = Gate::new(store.clone());
+    let mut events = store.subscribe();
+    let busy = store.busy();
+    let first = std::thread::spawn({
+        let sink = gate.sink(Harness::Codex, SinkMode::Standard);
+        move || sink.commit(vec![delta(0)]).unwrap()
+    });
+    until("the first batch is being applied", || gate.waiting() == 1);
+    let second = std::thread::spawn({
+        let sink = gate.sink(Harness::ClaudeCode, SinkMode::Standard);
+        move || sink.commit(vec![delta(1)]).unwrap()
+    });
+    until("the second batch waits behind the first", || gate.waiting() == 2);
+    drop(busy);
+    first.join().unwrap();
+    second.join().unwrap();
+    let order: Vec<String> = texts(&mut events).into_iter().map(|(_, t)| t).collect();
+    assert_eq!(order, ["0", "1"]);
 }

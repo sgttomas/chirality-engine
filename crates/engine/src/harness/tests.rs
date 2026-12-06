@@ -5,7 +5,7 @@ use tokio::sync::Notify;
 impl Harnesses {
     /// The thread as its open session and the store hold it.
     async fn read(&self, id: &ThreadId) -> Result<ThreadView> {
-        let turns = self.history(id).await?;
+        let (turns, _) = self.history(id).await?;
         let summary = self.store.native_summary(id).ok_or_else(|| invalid("The thread is no longer available."))?;
         Ok(ThreadView { summary, turns, seq: 0 })
     }
@@ -438,8 +438,9 @@ async fn restricted_native_launch_requires_a_host_catalog() {
     let (_store, native) = native_store::tests::detached();
     native.set_projects(vec![project.clone()]);
     let installs = overridden(&root.0, None, Some(root.0.join("unexpected-executable")));
-    installs.store().change_harness(Harness::ClaudeCode, |s| {
-        s.install = InstallState::Ready { version: "2.1.332".into(), path: root.0.join("unexpected-executable"), update_available: None, rollback_version: None }
+    let executable = root.0.join("unexpected-executable");
+    installs.store().change_harness(Harness::ClaudeCode, move |s| {
+        s.install = InstallState::Ready { version: "2.1.332".into(), path: executable, update_available: None, rollback_version: None }
     });
     let hub = Harnesses::new(
         installs,

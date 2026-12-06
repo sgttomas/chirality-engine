@@ -1,17 +1,20 @@
 //! The typed, bounded event sink through which an adapter hands its changes
 //! to the core (`IF-13`). An adapter holds a sink, never the store: each
-//! commit is one batch of typed changes, applied in commit order and numbered
-//! by the core. While the core takes changes, a batch is applied in the
-//! commit itself, so the snapshot holds it when the commit returns. While the
-//! core holds its changes, batches wait in order: in standard mode a full
-//! queue makes the adapter wait at [`EventSink::ready`], so no change is
-//! dropped and no session ends; in contained mode a commit to a full queue is
-//! refused as [`Exhausted`], which the session's terminal cause reports.
+//! commit is one batch of typed changes, admitted in one order for every
+//! sink and applied in that order, one batch at a time.
+//!
+//! At most [`CAPACITY`] batches are admitted and not yet applied. In standard
+//! mode a commit waits for room and returns once its batch is applied, so
+//! the snapshot holds it and nothing is dropped; an adapter also waits at
+//! [`EventSink::ready`] before it takes in more of what its supplier sends. In
+//! contained mode a commit never waits: one that finds no room is refused as
+//! [`Exhausted`], which the session's terminal cause reports.
 
 #![deny(clippy::await_holding_lock)]
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use tokio::sync::Notify;
 
@@ -19,7 +22,7 @@ use crate::api::*;
 use crate::store::Store;
 
 /// What one change of the snapshot or the event stream is, as an adapter tells it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum Update {
     /// A thread's summary, whole.
     Thread(ThreadSummary),
@@ -32,6 +35,10 @@ pub(crate) enum Update {
     Models(Vec<Model>),
     /// The adapter's own harness's runtime.
     Runtime(RuntimePatch),
+    /// The managed installs' part of a harness's state.
+    Install(InstallChange),
+    /// A point in the order: the core keeps the number of the last event before it.
+    Fence(u64),
 }
 
 /// A turn's progress, told as it happens and kept by no snapshot.
@@ -61,6 +68,31 @@ pub(crate) struct RuntimePatch {
     pub running_version: Option<Option<String>>,
 }
 
+/// A change the managed installs make to a harness's state; the core keeps
+/// only what it does to the install, whether it is managed, and the operation.
+pub(crate) struct InstallChange(Box<dyn FnOnce(&mut HarnessState) + Send>);
+
+impl InstallChange {
+    pub fn new(change: impl FnOnce(&mut HarnessState) + Send + 'static) -> InstallChange {
+        InstallChange(Box::new(change))
+    }
+
+    /// Applies the change to `state`'s install, managed and operation only.
+    pub fn apply(self, state: &mut HarnessState) {
+        let mut changed = state.clone();
+        (self.0)(&mut changed);
+        state.managed = changed.managed;
+        state.install = changed.install;
+        state.operation = changed.operation;
+    }
+}
+
+impl std::fmt::Debug for InstallChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InstallChange")
+    }
+}
+
 /// How a full sink is met: standard sessions wait, contained sessions end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SinkMode {
@@ -72,19 +104,39 @@ pub(crate) enum SinkMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Exhausted;
 
-/// The batches a sink holds while the core holds its changes; each waits in order.
+/// A place in the order of every sink's changes, which only the core can read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Fence(u64);
+
+/// The batches admitted and not yet applied, at most.
 pub(crate) const CAPACITY: usize = 1024;
 
+static FENCES: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
 struct Queue {
-    held: bool,
     waiting: VecDeque<(Harness, Vec<Update>)>,
+    /// A batch taken from `waiting` and being applied.
+    applying: bool,
+    /// One caller applies the waiting batches, in order, at a time.
+    draining: bool,
+    paused: bool,
+    admitted: u64,
+    applied: u64,
 }
 
-/// The core's side of every adapter's sink: one order for all of them.
+impl Queue {
+    fn held(&self) -> usize {
+        self.waiting.len() + usize::from(self.applying)
+    }
+}
+
+/// The core's side of every sink: one order for all of them.
 pub(crate) struct Gate {
     store: Arc<Store>,
     capacity: usize,
     queue: Mutex<Queue>,
+    changed: Condvar,
     room: Notify,
 }
 
@@ -94,7 +146,11 @@ impl Gate {
     }
 
     pub fn with_capacity(store: Arc<Store>, capacity: usize) -> Arc<Gate> {
-        Arc::new(Gate { store, capacity, queue: Mutex::new(Queue { held: false, waiting: VecDeque::new() }), room: Notify::new() })
+        Arc::new(Gate { store, capacity, queue: Mutex::default(), changed: Condvar::new(), room: Notify::new() })
+    }
+
+    pub fn store(&self) -> &Arc<Store> {
+        &self.store
     }
 
     /// A sink for `harness`'s adapter.
@@ -102,37 +158,118 @@ impl Gate {
         EventSink { harness, mode, gate: self.clone() }
     }
 
-    /// Returns once every batch committed before the call has been applied.
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap()
+    }
+
+    fn wake(&self) {
+        self.changed.notify_all();
+        self.room.notify_waiters();
+    }
+
+    fn commit(self: &Arc<Self>, harness: Harness, mode: SinkMode, updates: Vec<Update>) -> std::result::Result<(), Exhausted> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let mut queue = self.lock();
+        while queue.held() >= self.capacity {
+            if mode == SinkMode::Contained {
+                return Err(Exhausted);
+            }
+            queue = self.changed.wait(queue).unwrap();
+        }
+        queue.waiting.push_back((harness, updates));
+        queue.admitted += 1;
+        let ticket = queue.admitted;
+        let drains = !queue.draining && !queue.paused;
+        queue.draining |= drains;
+        drop(queue);
+        match (drains, mode) {
+            (true, SinkMode::Standard) => self.drain(),
+            // A contained session never waits on the store: its batch is applied on a thread of its own.
+            (true, SinkMode::Contained) => {
+                let gate = self.clone();
+                std::thread::spawn(move || gate.drain());
+            }
+            (false, _) => {}
+        }
+        if mode == SinkMode::Standard {
+            let mut queue = self.lock();
+            while queue.applied < ticket {
+                queue = self.changed.wait(queue).unwrap();
+            }
+        }
+        Ok(())
+    }
+
+    /// Applies the waiting batches in order until none waits or the core is paused.
+    fn drain(&self) {
+        loop {
+            let (owner, updates) = {
+                let mut queue = self.lock();
+                let next = if queue.paused { None } else { queue.waiting.pop_front() };
+                match next {
+                    Some(batch) => {
+                        queue.applying = true;
+                        batch
+                    }
+                    None => {
+                        queue.draining = false;
+                        drop(queue);
+                        self.wake();
+                        return;
+                    }
+                }
+            };
+            self.store.apply(owner, updates);
+            {
+                let mut queue = self.lock();
+                queue.applying = false;
+                queue.applied += 1;
+            }
+            self.wake();
+        }
+    }
+
+    /// Returns once every batch admitted before the call has been applied.
     pub async fn settled(&self) {
         loop {
             let room = self.room.notified();
-            if self.queue.lock().unwrap().waiting.is_empty() {
+            if self.lock().held() == 0 {
                 return;
             }
             room.await;
         }
     }
 
-    /// The core holds its changes: batches wait, in order, until [`Gate::release`].
+    /// The number of the last event before `fence`, once it is applied.
+    pub fn resolve(&self, fence: Fence) -> Option<u64> {
+        self.store.take_fence(fence.0)
+    }
+
+    /// The core takes no batch until [`Gate::release`]: admitted batches wait, in order.
     #[cfg(test)]
     pub fn hold(&self) {
-        self.queue.lock().unwrap().held = true;
+        self.lock().paused = true;
     }
 
     /// Applies every batch held, in order, and takes changes as they come again.
     #[cfg(test)]
     pub fn release(&self) {
-        let mut queue = self.queue.lock().unwrap();
-        while let Some((owner, updates)) = queue.waiting.pop_front() {
-            self.store.apply(owner, updates);
+        let mut queue = self.lock();
+        queue.paused = false;
+        let drains = !queue.draining && !queue.waiting.is_empty();
+        queue.draining |= drains;
+        drop(queue);
+        if drains {
+            self.drain();
         }
-        queue.held = false;
-        self.room.notify_waiters();
+        self.wake();
     }
 
     #[cfg(test)]
     pub fn waiting(&self) -> usize {
-        self.queue.lock().unwrap().waiting.len()
+        self.lock().held()
     }
 }
 
@@ -151,32 +288,25 @@ impl EventSink {
 
     /// Hands one batch to the core, in the order of every other commit. An
     /// adapter commits under its own lock, so the core's order is the order
-    /// its state changed. Never waits: in standard mode a batch the core
-    /// cannot take yet waits in the queue; in contained mode a full queue
-    /// refuses it.
+    /// its state changed. Standard: waits for room, and returns once the batch
+    /// is applied. Contained: refused when there is no room, and never waits.
     pub fn commit(&self, updates: Vec<Update>) -> std::result::Result<(), Exhausted> {
-        if updates.is_empty() {
-            return Ok(());
-        }
-        let mut queue = self.gate.queue.lock().unwrap();
-        if !queue.held && queue.waiting.is_empty() {
-            self.gate.store.apply(self.harness, updates);
-            return Ok(());
-        }
-        if self.mode == SinkMode::Contained && queue.waiting.len() >= self.gate.capacity {
-            return Err(Exhausted);
-        }
-        queue.waiting.push_back((self.harness, updates));
-        Ok(())
+        self.gate.commit(self.harness, self.mode, updates)
     }
 
-    /// Waits while the queue is full; an adapter waits here before it takes in
-    /// more of what its supplier sends, so a full sink holds the supplier back
-    /// and drops nothing.
+    /// A place in the order after every change committed before it, for a
+    /// history read in the same step as the fence is taken.
+    pub fn fence(&self) -> std::result::Result<Fence, Exhausted> {
+        let id = FENCES.fetch_add(1, Ordering::Relaxed);
+        self.commit(vec![Update::Fence(id)]).map(|()| Fence(id))
+    }
+
+    /// Waits while the sink is full; an adapter waits here before it takes in
+    /// more of what its supplier sends, so a full sink holds the supplier back.
     pub async fn ready(&self) {
         loop {
             let room = self.gate.room.notified();
-            if self.gate.queue.lock().unwrap().waiting.len() < self.gate.capacity {
+            if self.gate.lock().held() < self.gate.capacity {
                 return;
             }
             room.await;

@@ -24,9 +24,11 @@ fn codex_settings() -> EngineError {
 pub(crate) struct CodexAdapter(pub Arc<Inner>);
 
 impl CodexAdapter {
-    /// A call addressed to Codex starts it first (or waits for its start);
-    /// with Codex not installed, too old or unusable, it fails at once.
+    /// A call addressed to Codex waits while the sink is full, then starts
+    /// Codex first (or waits for its start); with Codex not installed, too old
+    /// or unusable, it fails at once.
     async fn ready(&self) -> Result<()> {
+        self.0.store.ready().await;
         self.0.connect().await
     }
 }
@@ -137,8 +139,13 @@ impl HarnessAdapter for CodexAdapter {
         self.0.apply_codex().await
     }
 
+    /// The assigner's access where the engine knows it, else read only: a
+    /// listed thread's access is a stand-in until the engine starts a turn.
     fn access_ceiling(&self, assigner: &ThreadId) -> Option<Access> {
-        self.0.store.thread(assigner).and_then(|e| e.starting.or(e.settings)).map(|s| s.access)
+        let entry = self.0.store.thread(assigner)?;
+        let known = entry.access_known || entry.starting.is_some();
+        let access = entry.starting.or(entry.settings)?.access;
+        Some(if known { access } else { Access::ReadOnly })
     }
 
     fn subagent_caller(&self, thread: &ThreadId) -> Option<ThreadId> {

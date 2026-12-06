@@ -106,24 +106,24 @@ impl Engine {
     /// [`Engine::new`], with host-selected launch settings for its native harnesses.
     pub fn new_with_native_options(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine> {
         in_runtime()?;
-        let store = Arc::new(Store::new());
-        let installs = Arc::new(Installs::new(&config.harnesses, store.clone()));
+        let gate = Gate::new(Arc::new(Store::new()));
+        let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
         let launch = Launch { home: config.codex_home.clone(), settings: transport::settings(&config), env: None, cwd: None };
         let connector = Arc::new(ProcessConnector { launch, installs: installs.clone() });
-        let engine = Self::assemble(config, options, store, installs, connector, None)?;
+        let engine = Self::assemble(config, options, gate, installs, connector, None)?;
         engine.inner.codex.check_harnesses(None);
         Ok(engine)
     }
 
     /// The core, each harness's adapter beneath it, and the one wiring of thread
     /// assignment into the Codex adapter.
-    fn assemble(config: EngineConfig, options: NativeHarnessOptions, store: Arc<Store>, installs: Arc<Installs>, connector: Arc<dyn Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
+    fn assemble(config: EngineConfig, options: NativeHarnessOptions, gate: Arc<Gate>, installs: Arc<Installs>, connector: Arc<dyn Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
         let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
         if let Some(tools) = &config.tools {
             tools::validate(tools, hooks.namespace())?;
         }
         let projects = projects::load(&config.state_dir)?;
-        let gate = Gate::new(store.clone());
+        let store = gate.store().clone();
         let native = Arc::new(NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec()));
         let harnesses = Arc::new(Harnesses::new(installs.clone(), options, config.tools.clone().map(Arc::new), native, &config.state_dir)?);
         let codex = Arc::new(CodexStore::new(gate.sink(Harness::Codex, SinkMode::Standard), Arc::new(installs.clone())));
@@ -144,7 +144,7 @@ impl Engine {
         for project in &projects {
             harnesses.list(&project.id);
         }
-        let core = Core { store, gate, adapters, installs: Arc::new(installs.clone()), config: Arc::new(config) };
+        let core = Core { store, gate, adapters, installs: Arc::new(installs.clone()), config: Arc::new(config), projects: Default::default() };
         Ok(Engine { inner: Arc::new(Assembly { core, codex: inner }) })
     }
 
@@ -163,10 +163,10 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn made_with(config: EngineConfig, connector: Arc<dyn transport::Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
         in_runtime()?;
-        let store = Arc::new(Store::new());
-        let installs = Arc::new(Installs::new(&config.harnesses, store.clone()));
+        let gate = Gate::new(Arc::new(Store::new()));
+        let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
         let codex = InstallState::Ready { version: harness::install::CODEX_MINIMUM.into(), path: "codex".into(), update_available: None, rollback_version: None };
-        let engine = Self::assemble(config, NativeHarnessOptions::default(), store, installs, connector, tap)?;
+        let engine = Self::assemble(config, NativeHarnessOptions::default(), gate, installs, connector, tap)?;
         engine.inner.codex.check_harnesses(Some(codex));
         Ok(engine)
     }

@@ -122,7 +122,8 @@ fn the_core_holds_each_summary_the_adapter_announces_and_none_it_does_not() {
 #[test]
 fn codex_runtime_is_the_adapters_and_install_state_the_installs() {
     let (core, store) = detached();
-    core.change_harness(Harness::Codex, |s| s.install = InstallState::Ready { version: "2".into(), path: "codex".into(), update_available: None, rollback_version: None });
+    let ready = InstallState::Ready { version: "2".into(), path: "codex".into(), update_available: None, rollback_version: None };
+    core.apply(Harness::Codex, vec![crate::sink::Update::Install(crate::sink::InstallChange::new(move |s| s.install = ready))]);
     store.change_harness(Harness::Codex, |s| {
         s.runtime = HarnessRuntime::Running;
         s.running_version = Some("1".into());

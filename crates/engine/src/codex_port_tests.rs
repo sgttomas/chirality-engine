@@ -135,44 +135,61 @@ async fn until(what: &str, done: impl Fn() -> bool) {
     .unwrap_or_else(|_| panic!("{what}"));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_full_sink_makes_codex_wait_with_nothing_lost_and_its_answers_still_come() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_full_sink_makes_codex_wait_with_nothing_lost_and_never_holds_more_than_its_capacity() {
     let (engine, mut wire, root) = engine("full-sink").await;
     let (gate, before) = (engine.gate().clone(), engine.snapshot().seq);
     let mut events = engine.subscribe();
     gate.hold();
-    let sent = CAPACITY + 40;
+    // Another session's changes fill the sink while the core holds them.
+    let filler = gate.sink(Harness::ClaudeCode, crate::sink::SinkMode::Contained);
+    let filled = |n: usize| crate::sink::Update::Stream(crate::sink::StreamEvent::ItemDelta { thread: ThreadId("filler".into()), turn: TurnId("f".into()), item: ItemId("f".into()), kind: TextKind::AgentMessage, text: n.to_string() });
+    for n in 0..CAPACITY {
+        filler.commit(vec![filled(n)]).unwrap();
+    }
+    let sent = 40;
     for n in 0..sent {
         wire.send(delta(n));
     }
-    until("the sink fills", || gate.waiting() == CAPACITY).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(gate.waiting(), CAPACITY, "Codex waits: no more is taken in while the sink is full");
+    // Renames asked for while the sink is full each wait for room before they reach Codex.
+    let renames: Vec<_> = (0..5)
+        .map(|n| {
+            let engine = engine.clone();
+            tokio::spawn(async move { engine.rename(&ThreadId("t".into()), format!("Piles {n}")).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(tokio::time::timeout(Duration::from_millis(100), wire.from_engine.recv()).await.is_err(), "no rename reached Codex");
+    assert_eq!(gate.waiting(), CAPACITY, "never more than the sink holds");
     assert_eq!(engine.snapshot().seq, before, "nothing is told while the core holds its changes");
-    // A call whose answer comes while the sink is full returns: the wire is still read.
-    let renaming = tokio::spawn({
-        let engine = engine.clone();
-        async move { engine.rename(&ThreadId("t".into()), "Piles".into()).await }
-    });
-    wire.answer("thread/name/set", json!({})).await;
-    tokio::time::timeout(Duration::from_secs(5), renaming).await.expect("the call returns while the sink is full").unwrap().unwrap();
+    assert!(renames.iter().all(|r| !r.is_finished()), "each rename waits for room");
     assert!(engine.inner().session().is_ok(), "the session goes on");
     gate.release();
-    let mut deltas = Vec::new();
-    let mut last = before;
-    let mut renamed_at = None;
-    while deltas.len() < sent {
+    for _ in 0..5 {
+        wire.answer("thread/name/set", json!({})).await;
+    }
+    for rename in renames {
+        tokio::time::timeout(Duration::from_secs(10), rename).await.expect("released, each rename returns").unwrap().unwrap();
+    }
+    let (mut deltas, mut last, mut filler_seen, mut renamed) = (Vec::new(), before, 0, 0);
+    while deltas.len() < sent || renamed < 5 {
         let numbered = tokio::time::timeout(Duration::from_secs(10), events.recv()).await.expect("every event arrives").unwrap();
         assert_eq!(numbered.seq, last + 1, "numbered without a gap");
         last = numbered.seq;
         match numbered.event {
-            Event::ItemDelta { text, .. } => deltas.push(text.parse::<usize>().unwrap()),
-            Event::Thread { thread } if thread.title.as_deref() == Some("Piles") => renamed_at = Some(deltas.len()),
+            Event::ItemDelta { thread, text, .. } if thread.0 == "filler" => {
+                assert_eq!(text.parse::<usize>().unwrap(), filler_seen, "the held batches first, in order");
+                filler_seen += 1;
+            }
+            Event::ItemDelta { text, .. } => {
+                assert_eq!(filler_seen, CAPACITY, "Codex's waited behind the held batches");
+                deltas.push(text.parse::<usize>().unwrap());
+            }
+            Event::Thread { thread } if thread.title.as_deref().is_some_and(|t| t.starts_with("Piles")) => renamed += 1,
             other => panic!("{other:?}"),
         }
     }
     assert_eq!(deltas, (0..sent).collect::<Vec<_>>(), "every delta, in the order Codex sent it");
-    assert_eq!(renamed_at, Some(CAPACITY), "the rename is told in the order it was made");
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
@@ -198,7 +215,7 @@ async fn codex_tells_its_requests_through_the_port_and_takes_the_answer_as_given
     assert_eq!(reply["result"]["answers"]["pick"]["answers"], json!(["A"]), "{reply}");
     answering.await.unwrap().unwrap();
     assert!(engine.snapshot().pending.is_empty(), "answered once, gone");
-    assert_eq!(codex.access_ceiling(&ThreadId("t".into())), Some(Access::default()), "the listed thread's access stands for its own");
+    assert_eq!(codex.access_ceiling(&ThreadId("t".into())), Some(Access::ReadOnly), "the listed thread's access is unknown");
     assert_eq!(codex.subagent_caller(&ThreadId("t".into())), None, "a top-level thread is its own caller");
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
@@ -326,9 +343,19 @@ async fn an_unkept_thread_whose_turn_ended_reads_codexs_refusal() {
 async fn an_assigned_thread_starts_no_higher_than_its_assigners_access() {
     let (engine, _wire, root) = engine("port-ceiling").await;
     let thread = ThreadId("t".into());
+    let codex = engine.adapter(Harness::Codex);
+    assert_eq!(codex.access_ceiling(&thread), Some(Access::ReadOnly), "a listed thread's access is a stand-in: read only");
     let settings = TurnSettings { model: "m".into(), effort: None, access: Access::FullAccess };
-    engine.inner().store.update_thread(&thread, |e| e.settings = Some(settings));
-    assert_eq!(engine.adapter(Harness::Codex).access_ceiling(&thread), Some(Access::FullAccess));
+    engine.inner().store.update_thread(&thread, |e| e.settings = Some(settings.clone()));
+    assert_eq!(codex.access_ceiling(&thread), Some(Access::ReadOnly), "not known until the engine starts a turn");
+    engine.inner().store.update_thread(&thread, |e| e.starting = Some(settings.clone()));
+    assert_eq!(codex.access_ceiling(&thread), Some(Access::FullAccess), "a turn being started has its access");
+    engine.inner().store.update_thread(&thread, |e| {
+        e.starting = None;
+        e.access_known = true;
+    });
+    assert_eq!(codex.access_ceiling(&thread), Some(Access::FullAccess), "known once a turn was started with it");
+    assert_eq!(codex.access_ceiling(&ThreadId("unknown".into())), None);
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }

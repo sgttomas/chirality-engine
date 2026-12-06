@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
 use crate::api::*;
-use crate::sink::{RuntimePatch, Update};
+use crate::sink::{Gate, InstallChange, RuntimePatch, SinkMode, Update};
 
 #[derive(Default)]
 struct State {
@@ -23,6 +23,8 @@ struct State {
     account: Account,
     models: Vec<Model>,
     projects: Vec<Project>,
+    /// The number of the last event before each fence, until it is read.
+    fences: HashMap<u64, u64>,
     /// The number of the last event sent.
     seq: u64,
 }
@@ -71,6 +73,12 @@ impl Store {
         let _ = self.events.send(Numbered { seq: state.seq, event });
     }
 
+    /// Holds the store as a long read would, until the guard is dropped.
+    #[cfg(test)]
+    pub fn busy(&self) -> impl Drop + '_ {
+        self.state.lock().unwrap()
+    }
+
     /// The number of the last event sent.
     pub fn seq(&self) -> u64 {
         self.state.lock().unwrap().seq
@@ -98,11 +106,6 @@ impl Store {
     /// Changes one harness's state, and says so if it changed. A restart is
     /// pending while the version installed is `Ready` and differs from the
     /// one running: an incompatible or failed one is never moved to.
-    pub fn change_harness(&self, harness: Harness, change: impl FnOnce(&mut HarnessState)) {
-        let mut state = self.state.lock().unwrap();
-        self.change_harness_in(&mut state, harness, change);
-    }
-
     fn change_harness_in(&self, state: &mut State, harness: Harness, change: impl FnOnce(&mut HarnessState)) {
         let entry = &mut state.harnesses[harness as usize];
         let before = entry.clone();
@@ -131,6 +134,11 @@ impl Store {
     /// The harness whose adapter told of the request.
     pub fn request_owner(&self, id: &RequestId) -> Option<Harness> {
         self.state.lock().unwrap().requests.iter().find(|(_, r)| &r.id == id).map(|(h, _)| *h)
+    }
+
+    /// The number of the last event before a fence, once; `None` for a fence not applied or already read.
+    pub fn take_fence(&self, id: u64) -> Option<u64> {
+        self.state.lock().unwrap().fences.remove(&id)
     }
 
     /// The number of the last event before the thread was first told of.
@@ -172,33 +180,37 @@ impl Store {
                     self.send(&mut state, Event::Models { models });
                 }
                 Update::Runtime(RuntimePatch { runtime, running_version }) => self.change_harness_in(&mut state, owner, |s| {
-                    if let Some(runtime) = runtime {
-                        s.runtime = runtime;
-                    }
-                    if let Some(running_version) = running_version {
-                        s.running_version = running_version;
-                    }
+                    s.runtime = runtime.unwrap_or_else(|| s.runtime.clone());
+                    s.running_version = running_version.unwrap_or_else(|| s.running_version.clone());
                 }),
+                Update::Install(change) => self.change_harness_in(&mut state, owner, |s| change.apply(s)),
+                Update::Fence(id) => {
+                    let at = state.seq;
+                    state.fences.insert(id, at);
+                }
             }
         }
     }
 }
 
-/// The harnesses' part of the store, which managed installs read and change:
-/// install state, never threads, requests or the stream's other events.
-pub(crate) struct HarnessBoard(Arc<Store>);
+/// The harnesses' part of the store, which managed installs read and change
+/// through the core's one order of changes: install state, never threads,
+/// requests or the stream's other events.
+pub(crate) struct HarnessBoard(Arc<Gate>);
 
 impl HarnessBoard {
-    pub fn new(store: Arc<Store>) -> HarnessBoard {
-        HarnessBoard(store)
+    pub fn new(gate: Arc<Gate>) -> HarnessBoard {
+        HarnessBoard(gate)
     }
 
     pub fn harness(&self, harness: Harness) -> HarnessState {
-        self.0.harness(harness)
+        self.0.store().harness(harness)
     }
 
-    pub fn change_harness(&self, harness: Harness, change: impl FnOnce(&mut HarnessState)) {
-        self.0.change_harness(harness, change)
+    /// Changes the harness's install, whether it is managed, and its operation, in the core's order.
+    pub fn change_harness(&self, harness: Harness, change: impl FnOnce(&mut HarnessState) + Send + 'static) {
+        // The installs' changes are standard ones, which wait for room and are never refused.
+        let _ = self.0.sink(harness, SinkMode::Standard).commit(vec![Update::Install(InstallChange::new(change))]);
     }
 }
 
@@ -212,16 +224,19 @@ mod tests {
         let store = Store::new();
         let mut events = store.subscribe();
         assert_eq!(store.snapshot().seq, 0);
-        store.change_harness(Harness::Codex, |s| s.runtime = HarnessRuntime::Running);
+        let running = || vec![Update::Runtime(RuntimePatch { runtime: Some(HarnessRuntime::Running), running_version: None })];
+        store.apply(Harness::Codex, running());
         store.apply(Harness::Codex, vec![Update::Account(Account::SignedOut)]);
         store.apply(Harness::Codex, vec![Update::ThreadRemoved(ThreadId("t".into()))]);
         let seqs: Vec<u64> = std::iter::from_fn(|| events.try_recv().ok()).map(|n| n.seq).collect();
         assert_eq!(seqs, [1, 2, 3]);
         assert_eq!(store.snapshot().seq, 3);
-        store.change_harness(Harness::Codex, |s| s.runtime = HarnessRuntime::Running);
         // No change, no event, no number.
-        store.apply(Harness::Codex, vec![Update::Runtime(RuntimePatch { runtime: Some(HarnessRuntime::Running), running_version: None })]);
+        store.apply(Harness::Codex, running());
+        store.apply(Harness::Codex, vec![Update::Runtime(RuntimePatch { runtime: None, running_version: Some(None) })]);
         assert_eq!(store.snapshot().seq, 3);
+        store.apply(Harness::Codex, vec![Update::Runtime(RuntimePatch { runtime: None, running_version: Some(Some("1".into())) })]);
+        assert_eq!((store.harness(Harness::Codex).runtime, store.harness(Harness::Codex).running_version), (HarnessRuntime::Running, Some("1".into())), "each field the patch leaves out stays");
     }
 
     #[test]
@@ -257,8 +272,25 @@ mod tests {
         let store = Store::new();
         store.declare(Harness::Antigravity, vec![HarnessAction::Send]);
         let mut events = store.subscribe();
-        store.change_harness(Harness::Antigravity, |s| s.managed = true);
+        store.apply(Harness::Antigravity, vec![Update::Install(InstallChange::new(|s| s.managed = true))]);
         let Ok(Numbered { event: Event::Harness { state }, .. }) = events.try_recv() else { panic!("a harness event") };
         assert_eq!(state.capabilities, vec![HarnessAction::Send]);
+    }
+
+    #[test]
+    fn an_install_change_keeps_to_the_install_and_a_fence_is_read_once() {
+        let store = Store::new();
+        store.apply(Harness::Codex, vec![Update::Install(InstallChange::new(|s| {
+            s.managed = true;
+            s.runtime = HarnessRuntime::Running;
+            s.capabilities = vec![HarnessAction::Send];
+        }))]);
+        let state = store.harness(Harness::Codex);
+        assert!(state.managed);
+        assert_eq!((state.runtime, state.capabilities), (HarnessRuntime::Idle, vec![]), "the installs set no runtime and no actions");
+        store.apply(Harness::Codex, vec![Update::Fence(7)]);
+        assert_eq!(store.take_fence(7), Some(1));
+        assert_eq!(store.take_fence(7), None);
+        assert_eq!(store.seq(), 1, "a fence is told to no one");
     }
 }

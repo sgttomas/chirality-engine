@@ -29,6 +29,7 @@ use tokio::task::JoinHandle;
 
 use crate::api::*;
 use crate::mcp::{Bridge, Endpoint};
+use crate::sink::Fence;
 use crate::store::now;
 use native_store::NativeStore;
 use adapter::NativeSession;
@@ -363,14 +364,17 @@ impl Harnesses {
         }
     }
 
-    /// The thread's turns as its open session holds them.
-    pub async fn history(&self, id: &ThreadId) -> Result<Vec<Turn>> {
+    /// The thread's turns as its open session holds them, and a fence taken under the same lock as
+    /// each change of them: every event they hold is before the fence, and every one they lack after it.
+    pub async fn history(&self, id: &ThreadId) -> Result<(Vec<Turn>, Option<Fence>)> {
         let r = self.record(id)?;
         let key = self.key(&r.project, r.harness, Some(id))?;
         let slot = self.slot(&key)?;
         let entry = self.opened(&slot, &key).await?;
-        let turns = entry.as_ref().unwrap().live.lock().unwrap().turns.clone();
-        self.store.native_summary(id).map(|_| turns).ok_or_else(|| invalid("The thread is no longer available."))
+        let live = entry.as_ref().unwrap().live.lock().unwrap();
+        let taken = (live.turns.clone(), self.store.fence(r.harness));
+        drop(live);
+        self.store.native_summary(id).map(|_| taken).ok_or_else(|| invalid("The thread is no longer available."))
     }
 
     /// The person has looked at the thread.

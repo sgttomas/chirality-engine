@@ -10,6 +10,7 @@
 use async_trait::async_trait;
 
 use crate::api::*;
+use crate::sink::Fence;
 
 /// The settings a message is sent with: a Codex turn's, or a session harness's selection.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,11 +19,14 @@ pub(crate) enum SessionSettings {
     Harness(HarnessSettings),
 }
 
-/// What a thread's supplier holds of it. The core reads its own number
-/// before it asks, and every event after that number is applied over this.
-#[derive(Clone, Debug, PartialEq)]
+/// What a thread's supplier holds of it. Unless fenced, the core reads its
+/// own number before it asks, and every event after that number is applied over this.
+#[derive(Debug, PartialEq)]
 pub(crate) enum History {
     Turns(Vec<Turn>),
+    /// Turns read in the same step as `fence` was taken: every event they
+    /// hold is before it, and every one they lack after it.
+    Fenced { turns: Vec<Turn>, fence: Fence },
     /// The supplier has not kept the thread yet: no turns, and every event
     /// about it is after `since`, or after the number before it was first
     /// told of when the adapter does not know one.
@@ -146,7 +150,7 @@ pub(crate) trait HarnessInstalls: Send + Sync {
 /// `<harness>:<its session>`, and any other thread is Codex's.
 pub(crate) fn owner(thread: &ThreadId) -> Harness {
     let prefix = thread.0.split_once(':').map(|(prefix, _)| prefix);
-    [Harness::Antigravity, Harness::ClaudeCode].into_iter().find(|h| Some(h.prefix()) == prefix).unwrap_or(Harness::Codex)
+    Harness::ALL.into_iter().filter(|h| *h != Harness::Codex).find(|h| Some(h.prefix()) == prefix).unwrap_or(Harness::Codex)
 }
 
 impl Harness {
