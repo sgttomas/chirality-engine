@@ -443,3 +443,15 @@ pub(crate) mod managed {
         assert!(started.elapsed() < std::time::Duration::from_secs(3), "took {:?}", started.elapsed());
     }
 }
+
+/// Settling waits for a first check at most its limit, then ends it.
+#[tokio::test(start_paused = true)]
+async fn settling_ends_a_first_check_that_does_not_end_in_time() {
+    let dir = Scratch::new();
+    let installs = Installs::alone(&crate::testkit::harness::harnesses(&dir.0, None, None, None));
+    installs.track(tokio::spawn(std::future::pending::<()>()));
+    let began = tokio::time::Instant::now();
+    installs.settle().await;
+    assert!(began.elapsed() >= std::time::Duration::from_secs(5), "{:?}", began.elapsed());
+}
+

@@ -24,6 +24,7 @@ uuid = { version = "1", features = ["v4"] }
 chirality-engine-adapters = { path = "../adapters", features = ["testkit"] }
 chirality-engine-anchor = { path = "../anchor", features = ["test-double"] }
 regex = "1"
+tokio = { workspace = true, features = ["test-util"] }
 
 [target."cfg(unix)".dependencies]
 rustix = { version = "1", features = ["fs"] }

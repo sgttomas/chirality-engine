@@ -396,3 +396,128 @@ async fn a_killed_codex_takes_no_more_frames() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The scripted Codex's engine, made but not started.
+fn made(name: &str, connector: Arc<dyn Connector>) -> (Engine, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("chirality-port-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let config = EngineConfig {
+        harnesses: crate::testkit::harness::harnesses(&root, None, None, None),
+        codex_home: Some(root.join("home")),
+        state_dir: root.join("state"),
+        workflow_roots: Vec::new(),
+        codex_settings: Vec::new(),
+        tools: None,
+    };
+    (Engine::made_with(config, connector, None).expect("the engine is made"), root)
+}
+
+fn scripted(to_engine: &Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>) -> Scripted {
+    Scripted { to_engine: to_engine.clone(), from_engine: Mutex::new(None) }
+}
+
+/// Connects only once the test lets it.
+struct Gated {
+    codex: Scripted,
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl Connector for Gated {
+    fn connect(&self, prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+        let (connecting, entered, release) = (self.codex.connect(prepared), self.entered.clone(), self.release.clone());
+        Box::pin(async move {
+            entered.notify_one();
+            release.notified().await;
+            connecting.await
+        })
+    }
+}
+
+/// A Codex that connects as the engine shuts down is ended, and its start fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_codex_that_connects_as_the_engine_shuts_down_is_ended() {
+    let to_engine = Arc::new(Mutex::new(None));
+    let (entered, release) = (Arc::new(tokio::sync::Notify::new()), Arc::new(tokio::sync::Notify::new()));
+    let (engine, root) = made("shut-connecting", Arc::new(Gated { codex: scripted(&to_engine), entered: entered.clone(), release: release.clone() }));
+    let connecting = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.connect().await }
+    });
+    entered.notified().await;
+    let shutting = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.shutdown().await }
+    });
+    let shut = HarnessRuntime::Failed { message: "the engine has shut down".into() };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while engine.snapshot().harnesses[Harness::Codex as usize].runtime != shut {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the shutdown begins");
+    release.notify_one();
+    assert!(connecting.await.unwrap().is_err(), "the start fails");
+    tokio::time::timeout(Duration::from_secs(5), shutting).await.expect("the shutdown ends").unwrap();
+    assert!(to_engine.lock().unwrap().is_none(), "the Codex that connected is ended");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Codex that never answers `initialize` has not started when its time is up.
+#[tokio::test(start_paused = true)]
+async fn a_codex_that_never_answers_initialize_has_not_started_in_time() {
+    struct Silent(Mutex<Vec<mpsc::UnboundedReceiver<String>>>);
+    impl Connector for Silent {
+        fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+            let (outgoing, unread) = mpsc::unbounded_channel();
+            let (to_engine, incoming) = mpsc::unbounded_channel();
+            self.0.lock().unwrap().push(unread);
+            let ended = Ended::default();
+            let stopper = Box::new(Stop(Arc::new(Mutex::new(Some(to_engine))), ended.clone()));
+            Box::pin(async move { Ok(Connection { outgoing, incoming, stopper, ended }) })
+        }
+    }
+    let (engine, root) = made("initialize-timeout", Arc::new(Silent(Mutex::default())));
+    let started = engine.connect().await;
+    assert!(matches!(&started, Err(EngineError::CodexUnavailable { message }) if message == "Codex did not start in time"), "{started:?}");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Codex retired to move to another version acts on nothing it still sends.
+#[tokio::test]
+async fn a_retired_codex_acts_on_nothing_it_still_sends() {
+    let to_engine = Arc::new(Mutex::new(None));
+    let (engine, root) = made("retired", Arc::new(scripted(&to_engine)));
+    let (session, incoming) = engine.inner().open(None).await.expect("Codex opens");
+    let signed_in = json!({ "method": "account/updated", "params": { "authMode": "chatgpt", "planType": "plus" } });
+    to_engine.lock().unwrap().as_ref().expect("Codex runs").send(signed_in.to_string()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while session.client.routed() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("Codex's notification waits to be handled");
+    let before = engine.snapshot().account;
+    session.retired.store(true, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), engine.inner().clone().run(session, incoming)).await.expect("its loop ends");
+    assert_eq!(engine.snapshot().account, before, "what it sent is not acted on");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Codex that ends after another took its place is left ended: the newer
+/// one stays the running Codex.
+#[tokio::test]
+async fn a_codex_that_ends_after_another_took_its_place_is_left_ended() {
+    let to_engine = Arc::new(Mutex::new(None));
+    let (engine, root) = made("superseded", Arc::new(scripted(&to_engine)));
+    let (first, first_incoming) = engine.inner().open(None).await.expect("Codex opens");
+    let (second, _second_incoming) = engine.inner().open(None).await.expect("another opens");
+    tokio::time::timeout(Duration::from_secs(5), engine.inner().clone().run(first, first_incoming)).await.expect("the first one's loop ends");
+    assert!(Arc::ptr_eq(&engine.inner().session().unwrap(), &second), "the newer Codex still runs");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}

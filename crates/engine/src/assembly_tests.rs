@@ -116,3 +116,49 @@ async fn a_connection_after_an_ended_start_checks_the_active_codex_again() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A regular, runnable file too large to read at once: its check is still
+/// reading it while the test goes on.
+#[cfg(unix)]
+fn slow_to_read(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(root).unwrap();
+    let path = root.join(name);
+    std::fs::File::create(&path).unwrap().set_len(1 << 30).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// A first check that ends after its engine is gone is still published, and
+/// its harness is checked.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_check_that_outlives_its_engine_is_still_published() {
+    let (mut config, root) = config("outlived");
+    config.harnesses = crate::testkit::harness::harnesses(&root, None, Some(slow_to_read(&root, "agy")), None);
+    let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
+    let installs = engine.inner().installs.clone();
+    drop(engine);
+    tokio::time::timeout(std::time::Duration::from_secs(60), installs.checked(Harness::Antigravity)).await.expect("checked");
+    assert_ne!(installs.store().harness(Harness::Antigravity).install, InstallState::Checking, "what the check found is published");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A first check whose `active.json` changed while it read checks the version
+/// `active.json` names now.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_check_overtaken_by_a_promotion_checks_the_version_promoted() {
+    use crate::harness::install::tests::managed::install;
+    let (config, root) = config("overtaken");
+    let managed = config.harnesses.managed_dir.clone().expect("a scratch managed folder");
+    install(&managed, Harness::Antigravity, "1.0.0", "agy 1.0.0'; sleep 2; echo '", None);
+    let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    install(&managed, Harness::Antigravity, "2.0.0", "agy 2.0.0", Some("1.0.0"));
+    tokio::time::timeout(std::time::Duration::from_secs(30), engine.checked()).await.expect("checked");
+    let install = engine.snapshot().harnesses[Harness::Antigravity as usize].install.clone();
+    assert!(matches!(&install, InstallState::Ready { version, .. } if version == "2.0.0"), "{install:?}");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
