@@ -297,7 +297,7 @@ jobs:
     needs: harness
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.harness.outputs.rust == 'true' && needs.harness.outputs.base != ''
     runs-on: macos-15
-    timeout-minutes: 180
+    timeout-minutes: 240
     permissions:
       contents: read
     env:
@@ -343,7 +343,7 @@ jobs:
           set -euo pipefail
           # Mutants build in their own target directory, outside the restored target/.
           CARGO_TARGET_DIR="$RUNNER_TEMP/mutants-target" node .github/scripts/diff-mutants.mjs \
-            --base "${{ needs.harness.outputs.base }}" --head "${{ needs.harness.outputs.head }}" --skip-baseline --timeout 300 --jobs 2
+            --base "${{ needs.harness.outputs.base }}" --head "${{ needs.harness.outputs.head }}" --skip-baseline --timeout 90 --jobs 2
 
   report-main-failure:
     name: report-main-failure

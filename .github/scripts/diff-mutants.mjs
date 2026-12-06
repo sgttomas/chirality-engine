@@ -100,20 +100,23 @@ export function mutationPlan(workspace, files, rustPackages = null) {
   return plan;
 }
 
-// One cargo-mutants run: its outcomes by name. Exits 0 (all caught), 2 (some
-// missed) and 3 (some timed out, none missed) are verdicts; any other fails,
-// as does an exit its outcome files do not bear out.
+// One cargo-mutants run: its outcomes by name. Exits 0 (none missed or timed
+// out), 2 (some missed, none timed out) and 3 (some timed out, any missed: in
+// 27.1.0 a timeout outranks a miss) are verdicts; any other fails, as does an
+// exit its outcome files do not bear out.
 function runMutants({ root, tmp, label, patch, testPackages, names, jobs, skipBaseline, timeout }) {
   const out = path.join(tmp, label);
   const args = ['mutants', '--in-diff', patch, '--output', out, '--no-shuffle', '--jobs', String(jobs), '--colors', 'never', '--cargo-arg=--locked'];
   for (const p of testPackages) args.push('--test-package', p);
   for (const n of names ?? []) args.push('--re', exactName(n));
   if (skipBaseline) args.push('--baseline', 'skip');
-  if (timeout || skipBaseline) args.push('--timeout', String(timeout ?? 300));
+  if (timeout || skipBaseline) args.push('--timeout', String(timeout ?? 90));
   const run = spawnSync('cargo', args, { cwd: root, stdio: ['ignore', 2, 'inherit'] });
   if (run.status !== 0 && run.status !== 2 && run.status !== 3) throw new Error(`cargo mutants exited ${run.status ?? run.signal}${run.status === 4 ? ' (the tests fail on the unmutated tree)' : ''}`);
   const outcomes = Object.fromEntries(OUTCOMES.map((o) => [o, listed(out, `${o}.txt`)]));
-  if ((run.status === 2) !== (outcomes.missed.length > 0)) throw new Error(`cargo mutants exited ${run.status} but listed ${outcomes.missed.length} missed`);
+  const [missed, timedOut] = [outcomes.missed.length, outcomes.timeout.length];
+  const borne = { 0: missed === 0 && timedOut === 0, 2: missed > 0 && timedOut === 0, 3: timedOut > 0 }[run.status];
+  if (!borne) throw new Error(`cargo mutants exited ${run.status} but listed ${missed} missed and ${timedOut} timed out`);
   return outcomes;
 }
 
