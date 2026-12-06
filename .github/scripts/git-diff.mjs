@@ -20,13 +20,17 @@ const PINNED = [
   '-c', 'diff.external=',
 ];
 
+// Git's messages in English, so a warning reads the same under any locale;
+// the character type (and so UTF-8 paths) is left as it is.
 function isolatedEnv() {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (/^GIT_(?:CONFIG(?:_.*)?|DIFF_OPTS|EXTERNAL_DIFF|ATTR_SOURCE|REPLACE_REF_BASE)$/.test(k)) continue;
+    if (k === 'LC_ALL' || k === 'LANGUAGE') continue;
     env[k] = v;
   }
-  return { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1' };
+  if (process.env.LC_ALL && !env.LC_CTYPE) env.LC_CTYPE = process.env.LC_ALL;
+  return { ...env, LC_MESSAGES: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1' };
 }
 
 export function git(root, args, options = {}) {
@@ -161,19 +165,21 @@ const RENAME_LIMIT = 10000;
 export const RENAME_SIMILARITY = 90;
 
 // Files git finds moved from `from` to `to` at RENAME_SIMILARITY% or more:
-// `[{ from: oldPath, path, added }]`, `added` the lines the move added (head
-// line numbers), none when the file moved unchanged.
-export function renames(root, from, to) {
+// `[{ from: oldPath, path, removed, added, binary }]`, `removed`/`added` the
+// lines the move changed (none when it moved the file unchanged); `binary`
+// when that change holds a NUL byte, which leaves its lines unread.
+export function renames(root, from, to, { limit = RENAME_LIMIT } = {}) {
   const run = spawnSync('git', [
     ...PINNED,
     '-c', 'diff.renames=true',
-    '-c', `diff.renameLimit=${RENAME_LIMIT}`,
+    '-c', `diff.renameLimit=${limit}`,
     'diff', ...DIFF_FLAGS.filter((f) => f !== '--no-renames'),
-    `--find-renames=${RENAME_SIMILARITY}%`, `-l${RENAME_LIMIT}`,
+    `--find-renames=${RENAME_SIMILARITY}%`, `-l${limit}`,
     '--name-status', '-z', from, to, '--',
   ], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: isolatedEnv() });
-  if (run.status !== 0) throw new Error(`git diff (renames) exited ${run.status ?? run.signal}: ${run.stderr.trim()}`);
-  if (/rename detection was skipped|too many files/i.test(run.stderr)) throw new Error(`git skipped rename detection: ${run.stderr.trim()}`);
+  const stderr = (run.stderr ?? '').trim();
+  if (run.status !== 0) throw new Error(`git diff (renames) exited ${run.status ?? run.signal}: ${stderr}`);
+  if (/rename detection was skipped|too many files|renameLimit/i.test(stderr)) throw new Error(`git skipped rename detection: ${stderr}`);
   const tokens = run.stdout.split('\0');
   const out = [];
   for (let i = 0; i < tokens.length && tokens[i] !== '';) {
@@ -185,5 +191,8 @@ export function renames(root, from, to) {
       i += 2;
     }
   }
-  return out.map((r) => ({ ...r, added: parseHunks(git(root, ['diff', ...DIFF_FLAGS, '-U0', `${from}:${r.from}`, `${to}:${r.path}`])).added }));
+  return out.map((r) => {
+    const section = git(root, ['diff', ...DIFF_FLAGS, '-U0', `${from}:${r.from}`, `${to}:${r.path}`]);
+    return { ...r, ...parseHunks(section), binary: section.includes('\0') };
+  });
 }

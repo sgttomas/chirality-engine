@@ -1,6 +1,7 @@
 // Cases for the gate's reading of moved files: changed product lines count
 // only what a move of a product file to a product file of the same kind
-// adds; any other move, a copy, a split or a rewrite counts every line.
+// adds; any other move, a copy, the unpaired part of a split or a rewrite
+// below the threshold counts every line.
 // `renameCases` runs in gate-del0102.test.mjs on scratch repositories (with
 // cargo-mutants itself where it is installed); `renameAttacks` runs in
 // gate-attacks.test.mjs on a copy of this repository.
@@ -12,8 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { commit, makeBaseRepo, read, runScript, sh, write } from './gate-test-repo.mjs';
-import { cfgTestItems, changedProductLines } from './changed-lines.mjs';
-import { patchOf } from './diff-mutants.mjs';
+import { cfgTestItems, changedProductLines, rustTestOnlyFiles } from './changed-lines.mjs';
+import { patchOf, patchPath } from './diff-mutants.mjs';
 import { classify } from './gate-route.mjs';
 import { changedFiles, renames } from './git-diff.mjs';
 
@@ -118,10 +119,10 @@ const rustLines = (dir, base, head) => Object.fromEntries(changedProductLines({ 
 const declare = (mods) => ({ write: ['crates/b/src/lib.rs', (t) => `${mods.map((m) => `pub mod ${m};\n`).join('')}${t}`] });
 
 const hasCargoMutants = spawnSync('cargo', ['mutants', '--version'], { encoding: 'utf8' }).status === 0;
-// `cargo mutants --list` of the checked-out `dir`, with `--in-diff` when
-// given a patch: `[file:line ...]` of every mutant listed.
+// `cargo mutants --list --json` of the checked-out `dir`, with `--in-diff`
+// when given a patch: `[{ file, line, name }]` of every mutant listed.
 function listMutants(dir, patch) {
-  const args = ['mutants', '--list', '--colors', 'never'];
+  const args = ['mutants', '--list', '--json', '--colors', 'never'];
   if (patch !== undefined) {
     const file = path.join(tempDir('gate-rename-patch-'), 'changed.diff');
     fs.writeFileSync(file, patch);
@@ -129,11 +130,12 @@ function listMutants(dir, patch) {
   }
   const r = spawnSync('cargo', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, CARGO_NET_OFFLINE: 'true', CARGO_TARGET_DIR: path.join(dir, 'target') } });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.doesNotMatch(r.stderr, /doesn't match source file/);
-  return r.stdout.split('\n').filter(Boolean);
+  assert.doesNotMatch(r.stderr, /doesn't match source file|no Rust source files/);
+  if (r.stdout.trim() === '') return [];
+  return JSON.parse(r.stdout).map((m) => ({ file: m.file, line: Number(m.name.slice(m.file.length + 1).split(':')[0]), name: m.name }));
 }
-const onFile = (mutants, file) => mutants.filter((m) => m.startsWith(`${file}:`));
-const lineOf = (m) => Number(m.split(':')[1]);
+const onFile = (mutants, file) => mutants.filter((m) => m.file === file);
+const lineOf = (m) => m.line;
 
 export function renameCases() {
   after(() => {
@@ -197,9 +199,9 @@ export function renameCases() {
 
     test('the mutation patch adds exactly the counted lines', () => {
       const patch = patchOf([files['crates/b/src/edited.rs']], (f) => read(dir, f));
-      assert.equal(patch, `--- a/crates/b/src/edited.rs\n+++ b/crates/b/src/edited.rs\n@@ -${editLine - 1},0 +${editLine},1 @@\n+${EDIT}\n`);
+      assert.equal(patch, `--- "a/crates/b/src/edited.rs"\t\n+++ "b/crates/b/src/edited.rs"\t\n@@ -${editLine - 1},0 +${editLine},1 @@\n+${EDIT}\n`);
       const runs = patchOf([{ path: 'x.rs', lines: [1, 2, 4] }], () => 'a\nb\nc\nd\n');
-      assert.equal(runs, '--- a/x.rs\n+++ b/x.rs\n@@ -0,0 +1,2 @@\n+a\n+b\n@@ -1,0 +4,1 @@\n+d\n');
+      assert.equal(runs, '--- "a/x.rs"\t\n+++ "b/x.rs"\t\n@@ -0,0 +1,2 @@\n+a\n+b\n@@ -1,0 +4,1 @@\n+d\n');
     });
 
     test('cargo-mutants lists mutants of the counted lines only', { skip: !hasCargoMutants && 'cargo-mutants is not installed' }, () => {
@@ -210,7 +212,7 @@ export function renameCases() {
       assert.deepEqual(onFile(listed, 'crates/b/src/moved.rs'), [], 'a pure move');
       assert.ok(onFile(all, 'crates/b/src/moved.rs').length > 0);
       const edited = onFile(listed, 'crates/b/src/edited.rs');
-      assert.ok(edited.length > 0 && edited.every((m) => lineOf(m) === editLine), edited.join('\n'));
+      assert.ok(edited.length > 0 && edited.every((m) => lineOf(m) === editLine), edited.map((m) => m.name).join('\n'));
       assert.ok(onFile(all, 'crates/b/src/edited.rs').some((m) => lineOf(m) !== editLine));
       for (const file of ['crates/b/src/probe.rs', 'crates/b/src/outside.rs', 'crates/b/src/copy.rs']) {
         assert.ok(onFile(all, file).length > 0, file);
@@ -229,7 +231,7 @@ export function renameCases() {
       assert.deepEqual(rustLines(dir, base, head)['crates/b/src/moved.rs'].lines, every(rewrite));
     });
 
-    test('a file split in two', () => {
+    test('a file split in halves, neither paired with it, counts every line of both', () => {
       const { dir, base } = scratchRepo();
       const half = MOVED.split('\n\n');
       const one = `${half.slice(0, 3).join('\n\n')}\n`;
@@ -263,6 +265,117 @@ export function renameCases() {
       const { dir, base } = scratchRepo(files);
       const head = moveCommit(dir, base, [['tools/gen.rs', 'crates/b/src/gen.rs'], declare(['gen'])]);
       assert.deepEqual(rustLines(dir, base, head)['crates/b/src/gen.rs'].lines, every(files['tools/gen.rs']));
+    });
+  });
+
+  describe('a move takes no credit for test code or a change it cannot read', () => {
+    const scenario = (extra, steps) => {
+      const { dir, base } = scratchRepo({ ...BASE, ...extra });
+      return { dir, base, head: moveCommit(dir, base, steps) };
+    };
+    const A_LIB = BASE['crates/a/src/lib.rs'];
+
+    test('a file only a #[cfg(test)] module reaches, by #[path], is test-only and counts every line moved', () => {
+      const deep = fns('deep', 6);
+      const { dir, base, head } = scenario(
+        { 'crates/a/src/lib.rs': `${A_LIB}#[cfg(test)]\nmod harness;\n`, 'crates/a/src/harness.rs': '#[path = "fixtures/deep.rs"]\nmod deep;\n', 'crates/a/src/fixtures/deep.rs': deep },
+        [['crates/a/src/fixtures/deep.rs', 'crates/b/src/deep.rs'], declare(['deep'])],
+      );
+      assert.ok(rustTestOnlyFiles(dir, base)('crates/a/src/fixtures/deep.rs'));
+      assert.ok(renames(dir, base, head).some((r) => r.path === 'crates/b/src/deep.rs'));
+      assert.deepEqual(rustLines(dir, base, head)['crates/b/src/deep.rs'].lines, every(deep));
+    });
+
+    test('an uncompiled file moved into a crate counts every line', () => {
+      const { dir, base, head } = scenario({ 'crates/a/src/orphan.rs': fns('orphan', 6) }, [['crates/a/src/orphan.rs', 'crates/b/src/orphan.rs'], declare(['orphan'])]);
+      assert.deepEqual(rustLines(dir, base, head)['crates/b/src/orphan.rs'].lines, every(fns('orphan', 6)));
+    });
+
+    test('lines a move takes out of an inline #[cfg(test)] item count', () => {
+      const mixed = `${fns('mixed', 4)}\n#[cfg(test)]\npub mod helpers {\n    pub fn helper_a(x: u32) -> u32 {\n        x + 11\n    }\n}\n`;
+      const { dir, base, head } = scenario(
+        { 'crates/a/src/lib.rs': `pub mod mixed;\n${A_LIB}`, 'crates/a/src/mixed.rs': mixed },
+        [['crates/a/src/mixed.rs', 'crates/b/src/mixed.rs'], { write: ['crates/b/src/mixed.rs', (t) => t.replace('#[cfg(test)]\n', '')] }, declare(['mixed'])],
+      );
+      const at = read(dir, 'crates/b/src/mixed.rs').split('\n').indexOf('pub mod helpers {') + 1;
+      const f = rustLines(dir, base, head)['crates/b/src/mixed.rs'];
+      assert.equal(f.from, 'crates/a/src/mixed.rs');
+      assert.deepEqual(f.lines, [at, at + 1, at + 2, at + 3, at + 4]);
+    });
+
+    test('a file gated on test as a whole and ungated by the move counts every line', () => {
+      for (const attr of ['#![cfg(test)]', '#![cfg(all(unix, test))]']) {
+        const gated = `${attr}\n\n${fns('gated', 6)}`;
+        const { dir, base, head } = scenario(
+          { 'crates/a/src/lib.rs': `pub mod gated;\n${A_LIB}`, 'crates/a/src/gated.rs': gated },
+          [['crates/a/src/gated.rs', 'crates/b/src/gated.rs'], { write: ['crates/b/src/gated.rs', (t) => t.replace(`${attr}\n\n`, '')] }, declare(['gated'])],
+        );
+        assert.ok(renames(dir, base, head).some((r) => r.path === 'crates/b/src/gated.rs'), attr);
+        assert.deepEqual(rustLines(dir, base, head)['crates/b/src/gated.rs'].lines, every(fns('gated', 6)), attr);
+      }
+    });
+
+    test('a move whose change holds a NUL byte counts every line', () => {
+      const nul = `// a marker \0 byte\n${fns('nul', 16)}`;
+      const { dir, base, head } = scenario(
+        { 'crates/a/src/lib.rs': `pub mod nul;\n${A_LIB}`, 'crates/a/src/nul.rs': nul },
+        [['crates/a/src/nul.rs', 'crates/b/src/nul.rs'], { write: ['crates/b/src/nul.rs', (t) => t.replace('// a marker \0 byte\n', '').replace('x * 4 + 3', 'x * 4 + 30')] }, declare(['nul'])],
+      );
+      assert.equal(renames(dir, base, head).find((r) => r.path === 'crates/b/src/nul.rs')?.binary, true);
+      assert.deepEqual(rustLines(dir, base, head)['crates/b/src/nul.rs'].lines, every(read(dir, 'crates/b/src/nul.rs')));
+    });
+
+    test('an uneven split counts only the extracted lines: the paired part takes credit, the unpaired part counts every line', () => {
+      const long = fns('long', 20);
+      const tail = 'pub fn long_19(x: u32) -> u32 {\n    x * 21 + 4\n}\n';
+      const { dir, base, head } = scenario(
+        { 'crates/a/src/lib.rs': `pub mod long;\n${A_LIB}`, 'crates/a/src/long.rs': long },
+        [['crates/a/src/long.rs', 'crates/b/src/long.rs'], { write: ['crates/b/src/long.rs', (t) => t.replace(`\n${tail}`, '')] }, { write: ['crates/b/src/tail.rs', tail] }, declare(['long', 'tail'])],
+      );
+      const files = rustLines(dir, base, head);
+      assert.ok(renames(dir, base, head).some((r) => r.path === 'crates/b/src/long.rs'));
+      assert.equal(files['crates/b/src/long.rs'], undefined);
+      assert.deepEqual(files['crates/b/src/tail.rs'].lines, every(tail));
+    });
+
+    test('git skipping rename detection fails under any locale, and UTF-8 names still pair', () => {
+      const edit = (file, from, to) => ({ write: [file, (t) => t.replace(from, to)] });
+      const { dir, base, head } = scenario({ 'crates/a/src/\u00fcn\u00ef.rs': fns('uni', 6) }, [
+        ['crates/a/src/moved.rs', 'crates/b/src/moved.rs'], edit('crates/b/src/moved.rs', 'x * 2 + 5', 'x * 2 + 50'),
+        ['crates/a/src/kept.rs', 'crates/b/src/kept.rs'], edit('crates/b/src/kept.rs', 'x * 2 + 4', 'x * 2 + 40'),
+        ['crates/a/src/\u00fcn\u00ef.rs', 'crates/b/src/\u00fcn\u00ef.rs'], edit('crates/b/src/\u00fcn\u00ef.rs', 'x * 2 + 3', 'x * 2 + 30'),
+      ]);
+      const keys = ['LANG', 'LC_ALL', 'LANGUAGE', 'LC_MESSAGES'];
+      const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+      try {
+        Object.assign(process.env, { LANG: 'fr_FR.UTF-8', LC_ALL: 'fr_FR.UTF-8', LANGUAGE: 'fr', LC_MESSAGES: 'fr_FR.UTF-8' });
+        assert.throws(() => renames(dir, base, head, { limit: 1 }), /^Error: git skipped rename detection: .*rename detection was skipped/s);
+        assert.deepEqual(renames(dir, base, head).map((r) => r.path).sort(), ['crates/b/src/kept.rs', 'crates/b/src/moved.rs', 'crates/b/src/\u00fcn\u00ef.rs']);
+      } finally {
+        for (const k of keys) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+      }
+    });
+
+    test('a patch names every file as cargo-mutants reads it, and refuses a name it cannot', () => {
+      assert.equal(patchPath('a/x.rs'), '"a/x.rs"\t');
+      assert.equal(patchPath('a/q"b\\c\td\ne f\u00fc.rs'), '"a/q\\"b\\\\c\\td\\ne f\u00fc.rs"\t');
+      for (const bad of ['a/x\ry.rs', 'a/x\u0001y.rs', 'a/x\u007fy.rs']) assert.throws(() => patchPath(bad), /control character/, JSON.stringify(bad));
+    });
+
+    test('cargo-mutants mutates every counted line of a file whatever its name', { skip: !hasCargoMutants && 'cargo-mutants is not installed' }, () => {
+      const names = ['new module', 'q"uote', 'back\\slash', 'tab\tx', '\u00fcn\u00ef', 'line\nbreak', 'plain'];
+      const files = names.map((n) => `crates/b/src/${n}.rs`);
+      const decls = names.map((n, i) => `#[path = ${JSON.stringify(`${n}.rs`)}]\npub mod odd${i};\n`).join('');
+      const { dir, base, head } = scenario({}, [...names.map((n, i) => ({ write: [files[i], fns(`odd${i}`, 2)] })), { write: ['crates/b/src/lib.rs', (t) => decls + t] }]);
+      sh(dir, ['checkout', '-q', '--detach', head]);
+      const changed = changedProductLines({ root: dir, base, head, kinds: ['rust'] });
+      for (const f of files) assert.ok(changed.files.some((c) => c.path === f), JSON.stringify(f));
+      const listed = listMutants(dir, patchOf(changed.files, (f) => read(dir, f)));
+      const all = listMutants(dir);
+      for (const f of files) {
+        assert.ok(onFile(all, f).length > 0, JSON.stringify(f));
+        assert.deepEqual(onFile(listed, f), onFile(all, f), JSON.stringify(f));
+      }
     });
   });
 }
@@ -305,7 +418,7 @@ export function renameAttacks() {
     };
     const patchLines = (patch, file) => {
       const out = [];
-      for (const section of patch.split(/^(?=--- a\/)/m).filter((s) => s.startsWith(`--- a/${file}\n`))) {
+      for (const section of patch.split(/^(?=--- )/m).filter((s) => s.startsWith(`--- ${patchPath(`a/${file}`)}\n`))) {
         for (const m of section.matchAll(/^@@ -\d+,0 \+(\d+),(\d+) @@$/gm)) for (let n = 0; n < Number(m[2]); n += 1) out.push(Number(m[1]) + n);
       }
       return out;
@@ -353,4 +466,3 @@ export function renameAttacks() {
     });
   });
 }
-

@@ -48,6 +48,15 @@ function listed(dir, name) {
 // syntax cargo-mutants reads.
 export const exactName = (name) => `^${name.replace(/[\\.+*?()|[\]{}^$#&\-~]/g, '\\$&')}$`;
 
+// A patch header's path as cargo-mutants 27.1.0 reads every name: quoted,
+// with `\\`, `"`, tab and newline escaped, other text as it is, and ended by
+// a tab. A name holding another control character is refused, so no file's
+// lines can silently go unmutated.
+export function patchPath(file) {
+  if (/[\0-\x08\x0b-\x1f\x7f]/.test(file)) throw new Error(`${JSON.stringify(file)}: a control character cargo-mutants cannot be given`);
+  return `"${file.replace(/[\\"\t\n]/g, (c) => ({ '\\': '\\\\', '"': '\\"', '\t': '\\t', '\n': '\\n' })[c])}"\t`;
+}
+
 // A patch that adds exactly the changed product lines of `files` (`{ path,
 // lines }`, their text read from the head through `read`), so cargo-mutants
 // mutates only code those lines touch: a moved file adds only what the move
@@ -58,7 +67,7 @@ export function patchOf(files, read) {
     const text = read(f.path);
     if (text === null) throw new Error(`${f.path} cannot be read`);
     const source = text.split('\n');
-    out += `--- a/${f.path}\n+++ b/${f.path}\n`;
+    out += `--- ${patchPath(`a/${f.path}`)}\n+++ ${patchPath(`b/${f.path}`)}\n`;
     let before = 0;
     for (let i = 0; i < f.lines.length;) {
       let j = i;
