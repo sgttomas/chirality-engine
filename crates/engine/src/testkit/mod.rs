@@ -68,6 +68,7 @@ mod tool_calls;
 pub(crate) mod harness;
 mod record;
 mod replay_runs;
+mod routing_found;
 mod scenarios;
 mod shared_app_server;
 #[cfg(unix)]

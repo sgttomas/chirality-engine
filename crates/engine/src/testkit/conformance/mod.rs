@@ -24,6 +24,7 @@ mod drive;
 pub(crate) mod interface;
 mod models;
 mod observe;
+mod restart_routes;
 mod run;
 mod scenario;
 mod supply;
