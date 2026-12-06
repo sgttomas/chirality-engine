@@ -590,4 +590,3 @@ pub fn current_settings(options: &[HarnessOption]) -> HarnessSettings {
         values: options.iter().map(|o| (o.id.clone(), o.current.clone())).collect(),
     }
 }
-

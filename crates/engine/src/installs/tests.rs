@@ -655,4 +655,3 @@ async fn an_ended_session_is_closed_before_its_slot_opens_another() {
     assert!(ended.0.load(Ordering::Acquire), "the ended session is closed");
     assert!(slot.open.lock().await.is_none());
 }
-

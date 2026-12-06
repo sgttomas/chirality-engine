@@ -454,4 +454,3 @@ async fn settling_ends_a_first_check_that_does_not_end_in_time() {
     installs.settle().await;
     assert!(began.elapsed() >= std::time::Duration::from_secs(5), "{:?}", began.elapsed());
 }
-
