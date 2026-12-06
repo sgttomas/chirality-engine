@@ -253,6 +253,75 @@ async fn subagents_of_a_recorded_thread_are_found_whatever_codexs_listing_and_th
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The project each thread has in the routing index on disk.
+fn projects_on_disk(root: &Path) -> Vec<(String, String)> {
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(root.join("state/routing.json")).unwrap()).unwrap();
+    let mut found: Vec<(String, String)> = stored["threads"].as_array().unwrap().iter().map(|t| (t["native"].as_str().unwrap().into(), t["project"].as_str().unwrap().into())).collect();
+    found.sort();
+    found
+}
+
+/// A subagent Codex lists before the one that started it, in another folder,
+/// is still in the routed thread's tree and project.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagent_listed_before_its_parent_is_found_in_the_trees_project() {
+    let root = super::harness::Run::new(&super::harness::scratch(), "routing-order").root;
+    let folder = root.join("project");
+    let project = crate::projects::project_for(&folder).unwrap().id;
+    let (engine, mut wires, _codex) = over(&root).await;
+    engine.connect().await.expect("Codex starts");
+    let mut wire = wires.recv().await.expect("a connection");
+    super::fake::routed(&engine, &folder, &[json!({"id": "lead", "name": "Lead", "updatedAt": 3})]);
+    let adding = tokio::spawn({
+        let (engine, folder) = (engine.clone(), folder.clone());
+        async move { engine.add_project(folder).await }
+    });
+    wire.answer("thread/list", page(Vec::new())).await;
+    let grandchild = json!({"id": "grandchild", "status": {"type": "idle"}, "cwd": root.join("elsewhere").display().to_string(), "parentThreadId": "child"});
+    let child = json!({"id": "child", "status": {"type": "idle"}, "cwd": folder.display().to_string(), "parentThreadId": "lead"});
+    let frame = wire.next().await;
+    assert_eq!(frame["params"]["ancestorThreadId"], "lead", "{frame}");
+    wire.send(json!({"id": frame["id"], "result": page(vec![grandchild, child])}));
+    adding.await.unwrap().expect("the project is added");
+    until("the whole tree is listed", || listed(&engine) == ["child", "grandchild", "lead"]).await;
+    assert!(engine.snapshot().threads.iter().all(|t| t.project == project));
+    engine.shutdown().await;
+    assert_eq!(projects_on_disk(&root), ["child", "grandchild", "lead"].map(|id| (id.to_string(), project.0.clone())));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A subagent the engine has stays in its project when Codex later tells of
+/// it in another project's folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagent_stays_in_its_project_whatever_folder_codex_later_gives() {
+    let root = super::harness::Run::new(&super::harness::scratch(), "routing-stays").root;
+    let (here, there) = (root.join("project"), root.join("other"));
+    std::fs::create_dir_all(&there).unwrap();
+    let project = crate::projects::project_for(&here).unwrap().id;
+    let (engine, mut wires, _codex) = over(&root).await;
+    engine.connect().await.expect("Codex starts");
+    let mut wire = wires.recv().await.expect("a connection");
+    super::fake::routed(&engine, &here, &[json!({"id": "lead", "name": "Lead", "updatedAt": 3})]);
+    let worker = |cwd: &Path| json!({"id": "worker", "status": {"type": "idle"}, "cwd": cwd.display().to_string(), "parentThreadId": "lead"});
+    for (folder, descendants) in [(&here, vec![worker(&here)]), (&there, Vec::new())] {
+        let adding = tokio::spawn({
+            let (engine, folder) = (engine.clone(), folder.clone());
+            async move { engine.add_project(folder).await }
+        });
+        answer_listings(&mut wire, Vec::new(), descendants).await;
+        adding.await.unwrap().expect("the project is added");
+    }
+    until("the worker is listed", || listed(&engine) == ["lead", "worker"]).await;
+    wire.send(json!({"method": "thread/started", "params": {"thread": worker(&there)}}));
+    wire.send(json!({"method": "thread/name/updated", "params": {"threadId": "worker", "threadName": "Told after"}}));
+    let titled = || engine.snapshot().threads.into_iter().find(|t| t.id.0 == "worker").unwrap();
+    until("Codex's later news is taken in", || titled().title.as_deref() == Some("Told after")).await;
+    assert_eq!(titled().project, project);
+    engine.shutdown().await;
+    assert_eq!(projects_on_disk(&root), ["lead", "worker"].map(|id| (id.to_string(), project.0.clone())));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// Every source file under `dirs`, from the repository's top.
 fn sources(dirs: &[&str]) -> Vec<PathBuf> {
     let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

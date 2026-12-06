@@ -69,6 +69,12 @@ impl Inner {
         loop {
             let read_at = self.store.renames();
             let page: p::ThreadListResponse = session.call("thread/list", params(cursor)).await?;
+            // Every parent first: a subagent can come before the one that started it.
+            for thread in &page.data {
+                if let Some(parent) = &thread.parent_thread_id {
+                    self.store.set_parent(ThreadId(thread.id.clone()), ThreadId(parent.clone()));
+                }
+            }
             for thread in &page.data {
                 if roots.is_some() && self.store.thread(&ThreadId(thread.id.clone())).is_none() {
                     continue;

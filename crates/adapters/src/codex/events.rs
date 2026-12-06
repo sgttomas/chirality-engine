@@ -294,17 +294,18 @@ impl Inner {
     }
 
     /// `trusted`: the reply says whether the thread is a fork, so its first message's mark can be taken.
-    /// A subagent is in its nearest known ancestor's project, whatever its folder.
+    /// A thread the engine has stays in its project, and a subagent is in its
+    /// nearest known ancestor's, whatever its folder.
     fn take_thread(&self, thread: &p::Thread, read_at: Option<u64>, known_only: bool, trusted: bool) -> Option<ThreadId> {
         let parent = thread.parent_thread_id.clone().map(ThreadId);
         let id = ThreadId(thread.id.clone());
         if let Some(parent) = &parent {
             self.store.set_parent(id.clone(), parent.clone());
         }
-        let ancestor = parent.as_ref().map(|_| self.store.shown_on(id.clone())).filter(|a| a != &id).and_then(|a| self.store.thread(&a));
+        let known = self.store.thread(&self.store.shown_on(id.clone()));
         let projects = self.store.projects();
-        let project = match ancestor {
-            Some(ancestor) => projects.into_iter().find(|p| p.id == ancestor.project)?,
+        let project = match known {
+            Some(known) => projects.into_iter().find(|p| p.id == known.project)?,
             None => projects.into_iter().find(|p| mapping::same_folder(&thread.cwd, &p.path))?,
         };
         // An assignment is read from the first message's mark; a fork has that message too, and is none.
