@@ -18,7 +18,8 @@ import { rustArgs } from './thin-path.mjs';
 
 // A stand-in `cargo`. `cargo mutants` reports the outcomes `plan.mutants`
 // gives its test packages (joined by spaces), narrowed to the names its
-// `--re` match, and exits as they say unless `plan.exit` names its code;
+// `--re` match, and exits as 27.1.0 would (a timeout outranking a miss)
+// unless `plan.exit` names its code;
 // `cargo tree` prints what `plan.tree` gives its `-p` packages.
 function stubMutants(plan) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-mutants-'));
@@ -39,13 +40,13 @@ const key = values('--test-package').join(' ');
 const got = (plan.mutants ?? {})[key] ?? {};
 const out = path.join(values('--output')[0], 'mutants.out');
 fs.mkdirSync(out, { recursive: true });
-let missed = 0;
+const count = {};
 for (const o of ['caught', 'missed', 'timeout', 'unviable']) {
   const names = (got[o] ?? []).filter((n) => res.length === 0 || res.some((r) => r.test(n)));
-  if (o === 'missed') missed = names.length;
+  count[o] = names.length;
   fs.writeFileSync(path.join(out, o + '.txt'), names.map((n) => n + '\\n').join(''));
 }
-process.exit((plan.exit ?? {})[key] ?? (missed > 0 ? 2 : 0));
+process.exit((plan.exit ?? {})[key] ?? (count.timeout > 0 ? 3 : count.missed > 0 ? 2 : 0));
 `;
   write(dir, 'cargo', script);
   fs.chmodSync(path.join(dir, 'cargo'), 0o755);
@@ -139,8 +140,24 @@ export function hardeningCases(ctx) {
       assert.deepEqual(r.runs.map((c) => flag(c, '--test-package')), [[own], [ownerOf(TAURI)]]);
     });
 
+    test('an own run exiting 3 with a timeout and a miss passes its survivor on to the dependents', () => {
+      for (const [later, status] of [[{ caught: [A2] }, 0], [{ missed: [A2] }, 1]]) {
+        const r = run({ mutants: { [own]: { caught: [A1], missed: [A2], timeout: [A5] }, [below.join(' ')]: later, [ownerOf(TAURI)]: { caught: [T1] } }, exit: { [own]: 3 } });
+        assert.equal(r.status, status, r.stdout + r.stderr);
+        assert.deepEqual(r.runs.map((c) => flag(c, '--re')), [[], [exactName(A2)], []]);
+        assert.deepEqual(r.stdout.split('\n').filter((l) => l.startsWith('missed: ')), status === 1 ? [`missed: ${A2}`] : []);
+      }
+    });
+
     test('an exit its outcome files do not bear out fails the run', () => {
-      for (const [plan, said] of [[{ mutants: { [own]: { caught: [A1] } }, exit: { [own]: 2 } }, 'exited 2 but listed 0 missed'], [{ mutants: { [own]: { missed: [A2] } }, exit: { [own]: 0 } }, 'exited 0 but listed 1 missed']]) {
+      const exits = [
+        [{ caught: [A1] }, 2, 'exited 2 but listed 0 missed and 0 timed out'],
+        [{ missed: [A2], timeout: [A5] }, 2, 'exited 2 but listed 1 missed and 1 timed out'],
+        [{ missed: [A2] }, 0, 'exited 0 but listed 1 missed and 0 timed out'],
+        [{ timeout: [A5] }, 0, 'exited 0 but listed 0 missed and 1 timed out'],
+        [{ missed: [A2] }, 3, 'exited 3 but listed 1 missed and 0 timed out'],
+      ];
+      for (const [plan, said] of exits.map(([got, code, said]) => [{ mutants: { [own]: got }, exit: { [own]: code } }, said])) {
         const r = run(plan);
         assert.equal(r.status, 2, r.stdout + r.stderr);
         assert.match(r.stderr, new RegExp(said));
