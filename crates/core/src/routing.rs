@@ -2,8 +2,10 @@
 //! what it takes to find and open the thread again after a restart (its
 //! harness, project, the supplier's own id, settings, title and recency) and
 //! nothing said in it. It is kept in the state folder, and read and written
-//! only here. A write goes whole to a file beside the index, which then
-//! replaces it, so a write that is interrupted leaves the index as it was.
+//! only here. Engines that share the folder each write only their own changes,
+//! over the index as it is on disk, one at a time under a lock file. A write
+//! goes whole to a file beside the index, which then replaces it, so a write
+//! that is interrupted leaves the index as it was.
 
 #![deny(clippy::await_holding_lock)]
 
@@ -17,8 +19,10 @@ use serde::{Deserialize, Serialize};
 use crate::api::*;
 
 const FILE: &str = "routing.json";
-/// Where a write is made whole before it replaces the index.
+/// Where a write is made whole before it replaces the index; one writer at a time holds the lock.
 const STAGED: &str = "routing.json.tmp";
+/// The lock every engine sharing the folder takes to write.
+const LOCK: &str = "routing.lock";
 
 /// The settings a thread was made with, or the person last chose for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -102,11 +106,10 @@ pub(crate) enum Change {
     Forget(ThreadId),
 }
 
-#[derive(Default)]
 struct Held {
     routes: BTreeMap<ThreadId, Route>,
-    /// A change not yet on disk: the last write failed.
-    unsaved: bool,
+    /// This engine's changes not yet on disk: a route, or `None` for one removed.
+    pending: BTreeMap<ThreadId, Option<Route>>,
 }
 
 pub(crate) struct Routes {
@@ -117,13 +120,8 @@ pub(crate) struct Routes {
 impl Routes {
     /// The index in `dir`; none yet is an empty one. A file left from an interrupted write is not read.
     pub fn load(dir: &Path) -> Result<Routes> {
-        let routes = match std::fs::read(dir.join(FILE)) {
-            Ok(bytes) => serde_json::from_slice::<Stored>(&bytes).map_err(|e| unreadable(&e))?.threads,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(unreadable(&e)),
-        };
-        let routes = routes.into_iter().map(|r| (r.id(), r)).collect();
-        Ok(Routes { dir: dir.to_path_buf(), held: Mutex::new(Held { routes, unsaved: false }) })
+        let routes = read(dir).map_err(|e| EngineError::Invalid { message: format!("{FILE} cannot be read: {e}") })?;
+        Ok(Routes { dir: dir.to_path_buf(), held: Mutex::new(Held { routes, pending: BTreeMap::new() }) })
     }
 
     /// The harness a thread is routed to.
@@ -131,46 +129,77 @@ impl Routes {
         self.held.lock().unwrap().routes.get(id).map(|r| r.harness)
     }
 
-    /// Each harness's threads in `project`, as recorded, newest first.
+    /// Each harness's threads in `project`, as recorded, newest first; at the
+    /// same recency (whole seconds), the later id first, as Codex's ids rise with time.
     pub fn recorded(&self, project: &ProjectId) -> Vec<(Harness, ThreadSummary)> {
         let held = self.held.lock().unwrap();
         let mut routes: Vec<&Route> = held.routes.values().filter(|r| &r.project == project).collect();
-        routes.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
+        routes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| b.native.cmp(&a.native)));
         routes.into_iter().map(|r| (r.harness, r.summary())).collect()
     }
 
-    /// Applies `changes`, and writes the index once if they changed it (or a write before failed).
-    /// A write that fails leaves the index on disk as it was; the next change writes it again.
+    /// Applies `changes`, and writes those that changed a route, with any a
+    /// write before could not. A write that fails leaves the index on disk as
+    /// it was; the next change, or [`Routes::save`], writes it again.
     pub fn apply(&self, changes: Vec<Change>) {
         let mut held = self.held.lock().unwrap();
-        let mut changed = held.unsaved;
         for change in changes {
-            changed |= match change {
-                Change::Record(harness, thread) => match Route::of(harness, &thread) {
-                    Some(route) if held.routes.get(&thread.id) != Some(&route) => {
-                        held.routes.insert(thread.id.clone(), route);
-                        true
+            match change {
+                Change::Record(harness, thread) => {
+                    if let Some(route) = Route::of(harness, &thread).filter(|r| held.routes.get(&thread.id) != Some(r)) {
+                        held.routes.insert(thread.id.clone(), route.clone());
+                        held.pending.insert(thread.id, Some(route));
                     }
-                    _ => false,
-                },
-                Change::Forget(id) => held.routes.remove(&id).is_some(),
-            };
+                }
+                Change::Forget(id) => {
+                    if held.routes.remove(&id).is_some() {
+                        held.pending.insert(id, None);
+                    }
+                }
+            }
         }
-        if changed {
-            held.unsaved = self.save(&held.routes).is_err();
+        self.write(&mut held);
+    }
+
+    /// Writes what a write before could not, if anything.
+    pub fn save(&self) {
+        let mut held = self.held.lock().unwrap();
+        self.write(&mut held);
+    }
+
+    fn write(&self, held: &mut Held) {
+        if !held.pending.is_empty() && self.merge(&held.pending).is_ok() {
+            held.pending.clear();
         }
     }
 
-    fn save(&self, routes: &BTreeMap<ThreadId, Route>) -> std::io::Result<()> {
-        let stored = Stored { threads: routes.values().cloned().collect() };
-        let bytes = serde_json::to_vec_pretty(&stored).expect("routes serialise");
+    /// Under the lock, the index on disk with `pending` over it, written
+    /// whole in its place: what other engines wrote of their own threads stays.
+    fn merge(&self, pending: &BTreeMap<ThreadId, Option<Route>>) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        let lock = std::fs::File::options().create(true).truncate(false).write(true).open(self.dir.join(LOCK))?;
+        lock.lock()?;
+        let mut routes = read(&self.dir)?;
+        for (id, route) in pending {
+            match route {
+                Some(route) => routes.insert(id.clone(), route.clone()),
+                None => routes.remove(id),
+            };
+        }
+        let bytes = serde_json::to_vec_pretty(&Stored { threads: routes.into_values().collect() }).expect("routes serialise");
         stage(&self.dir, &bytes)?;
         replace(&self.dir)
     }
 }
 
-fn unreadable(e: &dyn std::fmt::Display) -> EngineError {
-    EngineError::Invalid { message: format!("{FILE} cannot be read: {e}") }
+/// The index on disk in `dir`, by thread; none yet is an empty one.
+fn read(dir: &Path) -> std::io::Result<BTreeMap<ThreadId, Route>> {
+    let routes = match std::fs::read(dir.join(FILE)) {
+        Ok(bytes) => serde_json::from_slice::<Stored>(&bytes).map_err(std::io::Error::other)?.threads,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    Ok(routes.into_iter().map(|r| (r.id(), r)).collect())
 }
 
 /// Writes `bytes` whole to the staged file and to the disk.

@@ -191,3 +191,51 @@ fn an_index_that_cannot_be_read_is_refused_and_none_yet_is_empty() {
     std::fs::create_dir(dir.0.join(FILE)).unwrap();
     assert!(Routes::load(&dir.0).err().unwrap().to_string().contains("routing.json cannot be read"));
 }
+
+/// Two engines on one state folder: each writes only its own changes over the
+/// index on disk, so neither loses the other's threads, and one's removal
+/// removes only a thread it holds.
+#[test]
+fn engines_sharing_a_folder_keep_each_others_threads() {
+    let dir = scratch("shared");
+    let first = Routes::load(&dir.0).unwrap();
+    let second = Routes::load(&dir.0).unwrap();
+    first.apply(vec![Change::Record(Harness::Codex, Box::new(thread("lead", "p", 1)))]);
+    second.apply(vec![Change::Record(Harness::Codex, Box::new(thread("second", "p", 2)))]);
+    assert_eq!(ids_on_disk(&dir.0), ["second", "lead"]);
+    second.apply(vec![Change::Forget(ThreadId("lead".into()))]);
+    assert_eq!(ids_on_disk(&dir.0), ["second", "lead"], "the second engine never held the lead");
+    first.apply(vec![Change::Record(Harness::Codex, Box::new(thread("lead", "p", 3)))]);
+    first.apply(vec![Change::Forget(ThreadId("lead".into()))]);
+    assert_eq!(ids_on_disk(&dir.0), ["second"]);
+}
+
+/// A write that cannot take the lock, or finds the index on disk unreadable,
+/// writes nothing; [`Routes::save`] writes it once it can.
+#[test]
+fn a_write_without_the_lock_or_over_an_unreadable_index_writes_nothing_until_it_can() {
+    let dir = scratch("locked");
+    let routes = recorded_two(&dir.0);
+    std::fs::remove_file(dir.0.join(LOCK)).unwrap();
+    std::fs::create_dir(dir.0.join(LOCK)).unwrap();
+    routes.apply(vec![Change::Record(Harness::Codex, Box::new(thread("c", "p", 3)))]);
+    assert_eq!(ids_on_disk(&dir.0), ["b", "a"]);
+    std::fs::remove_dir(dir.0.join(LOCK)).unwrap();
+    let whole = std::fs::read(dir.0.join(FILE)).unwrap();
+    std::fs::write(dir.0.join(FILE), b"{").unwrap();
+    routes.save();
+    assert_eq!(std::fs::read(dir.0.join(FILE)).unwrap(), b"{", "an index it cannot read is not overwritten");
+    std::fs::write(dir.0.join(FILE), whole).unwrap();
+    routes.save();
+    assert_eq!(ids_on_disk(&dir.0), ["c", "b", "a"]);
+}
+
+#[test]
+fn threads_of_the_same_second_come_later_id_first() {
+    let dir = scratch("same-second");
+    let routes = Routes::load(&dir.0).unwrap();
+    routes.apply(["019a-1", "019a-3", "019a-2"].into_iter().map(|id| Change::Record(Harness::Codex, Box::new(thread(id, "p", 5)))).collect());
+    routes.apply(vec![Change::Record(Harness::Codex, Box::new(thread("019a-0", "p", 6)))]);
+    let ids: Vec<String> = routes.recorded(&ProjectId("p".into())).into_iter().map(|(_, t)| t.id.0).collect();
+    assert_eq!(ids, ["019a-0", "019a-3", "019a-2", "019a-1"]);
+}

@@ -34,6 +34,7 @@ async fn a_turn_sent_as_codex_is_retired_is_never_shown() {
     let project = std::env::temp_dir().join(format!("chirality-freeze-turn-project-{}", std::process::id()));
     std::fs::create_dir_all(&project).unwrap();
     let project = project.canonicalize().unwrap();
+    super::fake::routed(&engine, &project, &[json!({"id": "t1"})]);
     let adding = tokio::spawn({
         let (engine, project) = (engine.clone(), project.clone());
         async move { engine.add_project(project).await }

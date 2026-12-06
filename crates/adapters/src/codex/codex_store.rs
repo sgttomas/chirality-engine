@@ -5,7 +5,7 @@
 
 #![deny(clippy::await_holding_lock)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -76,8 +76,6 @@ struct State {
     parents: HashMap<ThreadId, ThreadId>,
     /// Counts renames, so a read sent before one does not undo it.
     renames: u64,
-    /// Threads as the core's routing index recorded them, held until Codex's listing gives what it has of them.
-    held: BTreeMap<ThreadId, ThreadSummary>,
 }
 
 /// What a snapshot shows of the Codex threads and the projects.
@@ -306,28 +304,12 @@ impl CodexStore {
         found.then_some(taken)
     }
 
-    /// Holds recorded threads not already taken in, until Codex's listing gives what it has of them.
-    pub fn hold(&self, threads: Vec<ThreadSummary>) {
-        let mut state = self.state.lock().unwrap();
-        for thread in threads {
-            if !state.threads.contains_key(&thread.id) {
-                state.held.insert(thread.id.clone(), thread);
-            }
-        }
-    }
-
-    /// A recorded thread held, no longer held.
-    pub fn unhold(&self, id: &ThreadId) -> Option<ThreadSummary> {
-        self.state.lock().unwrap().held.remove(id)
-    }
-
-    /// Every recorded thread held in `project`, no longer held, newest first.
-    pub fn unhold_in(&self, project: &ProjectId) -> Vec<ThreadSummary> {
-        let mut state = self.state.lock().unwrap();
-        let ids: Vec<ThreadId> = state.held.values().filter(|t| &t.project == project).map(|t| t.id.clone()).collect();
-        let mut threads: Vec<ThreadSummary> = ids.iter().filter_map(|id| state.held.remove(id)).collect();
-        threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
-        threads
+    /// The top-level threads the engine has in `project`, newest first.
+    pub fn roots_in(&self, project: &ProjectId) -> Vec<ThreadId> {
+        let state = self.state.lock().unwrap();
+        let mut roots: Vec<(&ThreadId, &ThreadEntry)> = state.threads.iter().filter(|(_, e)| &e.project == project && e.subagent.is_none()).collect();
+        roots.sort_by(|a, b| b.1.updated_at.cmp(&a.1.updated_at).then_with(|| a.0.cmp(b.0)));
+        roots.into_iter().map(|(id, _)| id.clone()).collect()
     }
 
     /// Records a thread's parent, unless that would make a thread its own ancestor.

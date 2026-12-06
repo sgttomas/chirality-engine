@@ -76,6 +76,11 @@ impl Store {
         self.routes.get().expect("an assembled engine routes").apply(vec![Change::Record(harness, Box::new(thread))]);
     }
 
+    /// Writes what the routing index could not write before.
+    pub fn save_routes(&self) {
+        self.routes.get().iter().for_each(|routes| routes.save());
+    }
+
     /// Each harness's threads in `project`, as the routing index recorded them.
     pub fn recorded(&self, project: &ProjectId) -> Vec<(Harness, ThreadSummary)> {
         self.routes.get().map(|r| r.recorded(project)).unwrap_or_default()

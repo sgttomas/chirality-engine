@@ -159,25 +159,96 @@ async fn foreign_roots_and_old_entries_are_not_found_and_engine_forks_and_subage
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A recorded thread Codex now lists in another folder than its project's is
-/// still the engine's: it is taken in as recorded, with nothing of Codex's.
+/// A project added back while Codex runs: its recorded thread is there and
+/// opens at once, though Codex's listing is late; what Codex then tells of it,
+/// unnamed, older and with its own model, keeps the recorded title, recency
+/// and settings, in the snapshot and on disk.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_recorded_thread_codex_lists_elsewhere_is_taken_in_as_recorded() {
-    let root = super::harness::Run::new(&super::harness::scratch(), "routing-elsewhere").root;
+async fn a_project_added_back_has_its_recorded_threads_at_once_as_recorded() {
+    let root = super::harness::Run::new(&super::harness::scratch(), "routing-readd").root;
     let folder = root.join("project");
     let (engine, mut wires, _codex) = over(&root).await;
     engine.connect().await.expect("Codex starts");
     let mut wire = wires.recv().await.expect("a connection");
-    super::fake::routed(&engine, &folder, &[json!({"id": "moved", "name": "Recorded title", "updatedAt": 7})]);
+    let project = crate::projects::project_for(&folder).unwrap().id;
+    let settings = TurnSettings { model: "gpt-6.2-astra".into(), effort: Some(Effort("high".into())), access: Access::FullAccess };
+    let kept = ThreadSummary { harness: None, harness_settings: None, id: ThreadId("kept".into()), project, title: Some("Reviewed title".into()), status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 50, settings: Some(settings.clone()) };
+    engine.record_route(Harness::Codex, kept.clone());
     let adding = tokio::spawn({
         let (engine, folder) = (engine.clone(), folder.clone());
         async move { engine.add_project(folder).await }
     });
-    answer_listings(&mut wire, vec![root_thread("moved", &root.join("elsewhere"), "Codex's preview")], Vec::new()).await;
+    let listing = wire.next().await;
+    assert_eq!(listing["method"], "thread/list", "{listing}");
+    let shown = || engine.snapshot().threads.into_iter().find(|t| t.id == kept.id);
+    until("the recorded thread is listed before Codex's listing", || shown().is_some()).await;
+    let reading = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.read_thread(&ThreadId("kept".into())).await }
+    });
+    let codex_row = json!({"id": "kept", "status": {"type": "idle"}, "cwd": folder.display().to_string(), "preview": "Codex's preview", "model": "gpt-5", "reasoningEffort": "low", "updatedAt": 1});
+    wire.answer("thread/read", json!({"thread": codex_row})).await;
+    wire.answer("thread/turns/list", page(Vec::new())).await;
+    assert_eq!(reading.await.unwrap().expect("it opens while the listing is late").summary.id, kept.id);
+    wire.send(json!({"method": "thread/started", "params": {"thread": codex_row}}));
+    wire.send(json!({"id": listing["id"], "result": page(vec![codex_row.clone()])}));
+    wire.answer("thread/list", page(Vec::new())).await;
     adding.await.unwrap().expect("the project is added");
-    until("the recorded thread is listed", || listed(&engine) == ["moved"]).await;
-    let moved = engine.snapshot().threads.remove(0);
-    assert_eq!((moved.title.as_deref(), moved.updated_at), (Some("Recorded title"), 7));
+    let after = shown().unwrap();
+    assert_eq!((after.title.as_deref(), after.updated_at, after.settings.clone()), (Some("Reviewed title"), 50, Some(settings)));
+    engine.shutdown().await;
+    let index = std::fs::read_to_string(root.join("state/routing.json")).unwrap();
+    assert!(index.contains("Reviewed title") && index.contains("gpt-6.2-astra") && !index.contains("gpt-5\""), "{index}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Codex telling of a top-level thread the engine neither routes nor asked for
+/// takes in nothing: not into the snapshot, not into the index.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unasked_top_level_thread_codex_tells_of_is_not_taken_in() {
+    let root = super::harness::Run::new(&super::harness::scratch(), "routing-unasked").root;
+    let folder = root.join("project");
+    let (engine, mut wires, _codex) = over(&root).await;
+    engine.connect().await.expect("Codex starts");
+    let mut wire = wires.recv().await.expect("a connection");
+    let adding = tokio::spawn({
+        let (engine, folder) = (engine.clone(), folder.clone());
+        async move { engine.add_project(folder).await }
+    });
+    answer_listings(&mut wire, Vec::new(), Vec::new()).await;
+    adding.await.unwrap().expect("the project is added");
+    let lead = start_lead(&engine, &mut wire, &crate::projects::project_for(&folder).unwrap().id, &folder).await;
+    wire.send(json!({"method": "thread/started", "params": {"thread": root_thread(FOREIGN, &folder, "Someone else's")}}));
+    let child = json!({"id": "child", "status": {"type": "idle"}, "cwd": folder.display().to_string(), "parentThreadId": lead.0});
+    wire.send(json!({"method": "thread/started", "params": {"thread": child}}));
+    until("the lead's subagent is taken in", || listed(&engine).contains(&"child".to_string())).await;
+    assert_eq!(listed(&engine), ["child", "lead"]);
+    engine.shutdown().await;
+    let index = std::fs::read_to_string(root.join("state/routing.json")).unwrap();
+    assert!(!index.contains(FOREIGN) && index.contains("child"), "{index}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A recorded thread Codex's listing leaves out still has its subagents
+/// listed, and one in another folder is in its ancestor's project.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subagents_of_a_recorded_thread_are_found_whatever_codexs_listing_and_their_folder() {
+    let root = super::harness::Run::new(&super::harness::scratch(), "routing-descendants").root;
+    let folder = root.join("project");
+    let (engine, mut wires, _codex) = over(&root).await;
+    engine.connect().await.expect("Codex starts");
+    let mut wire = wires.recv().await.expect("a connection");
+    super::fake::routed(&engine, &folder, &[json!({"id": "lead", "name": "Lead", "updatedAt": 3})]);
+    let worker = json!({"id": "worker", "status": {"type": "idle"}, "cwd": root.join("elsewhere").display().to_string(), "parentThreadId": "lead", "agentNickname": "Hume"});
+    let adding = tokio::spawn({
+        let (engine, folder) = (engine.clone(), folder.clone());
+        async move { engine.add_project(folder).await }
+    });
+    answer_listings(&mut wire, Vec::new(), vec![worker]).await;
+    adding.await.unwrap().expect("the project is added");
+    until("the subagent is listed", || listed(&engine) == ["lead", "worker"]).await;
+    let worker = engine.snapshot().threads.into_iter().find(|t| t.id.0 == "worker").unwrap();
+    assert_eq!((worker.project, worker.subagent.map(|s| s.parent)), (crate::projects::project_for(&folder).unwrap().id, Some(ThreadId("lead".into()))));
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }

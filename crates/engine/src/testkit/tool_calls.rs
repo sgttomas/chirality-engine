@@ -273,6 +273,7 @@ async fn a_refused_request_sent_again_is_answered_once() {
 async fn a_call_queued_behind_an_archive_is_refused() {
     let probe = Arc::new(Probe::default());
     let (engine, _wires, mut wire, codex, folder) = start_with(&probe).await;
+    super::fake::routed(&engine, &folder, &[json!({"id": "t1"})]);
     let adding = tokio::spawn({
         let engine = engine.clone();
         let folder = folder.clone();
@@ -343,8 +344,9 @@ async fn shutdowns_overlapping_a_restart_end_its_codex_and_both_return() {
     assert!(engine.inner().session().is_err(), "no session after shutdown");
 }
 
-/// Adds the project and has Codex report thread `id` in it.
+/// Adds the project, with thread `id` routed in it as an earlier run would have, and has Codex report it.
 async fn known_thread(engine: &Engine, wire: &mut Wire, folder: &std::path::Path, id: &str) {
+    super::fake::routed(engine, folder, &[json!({"id": id})]);
     let adding = tokio::spawn({
         let (engine, folder) = (engine.clone(), folder.to_path_buf());
         async move { engine.add_project(folder).await }
@@ -389,7 +391,7 @@ async fn calls_delivered_just_before_codex_dies_are_not_run() {
 }
 
 /// After archive, Codex no longer has the thread loaded: if it comes back
-/// (unarchived elsewhere and listed again), the engine resumes it before a turn.
+/// (unarchived elsewhere, and routed again), the engine resumes it before a turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_archived_thread_that_comes_back_is_resumed_before_its_next_turn() {
     let probe = Arc::new(Probe::default());
@@ -412,7 +414,9 @@ async fn an_archived_thread_that_comes_back_is_resumed_before_its_next_turn() {
     archiving.await.unwrap().expect("the thread is archived");
     wire.send(json!({"method": "thread/archived", "params": {"threadId": "t1"}}));
     wire.send(json!({"method": "thread/unarchived", "params": {"threadId": "t1"}}));
-    started(&wire, &folder, "t1");
+    let project = engine.snapshot().projects[0].id.clone();
+    engine.remove_project(&project).await.unwrap();
+    known_thread(&engine, &mut wire, &folder, "t1").await;
     probe.settle(|_| engine.snapshot().threads.iter().any(|t| t.id.0 == "t1")).await;
     let sending = tokio::spawn({
         let engine = engine.clone();

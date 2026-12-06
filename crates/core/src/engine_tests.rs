@@ -92,7 +92,7 @@ struct Synthetic {
     asks: Mutex<Vec<Request>>,
     waiting: Mutex<Vec<(RequestId, oneshot::Sender<Answer>)>>,
     received: Received,
-    /// Each message as it was sent: a new turn, or the running one steered.
+    /// Each message as it was sent (a new turn, or the running one steered), and each read.
     sent: Mutex<Vec<&'static str>>,
     /// Each list of projects the core told it of.
     projects: Mutex<Vec<Vec<ProjectId>>>,
@@ -182,7 +182,9 @@ impl HarnessAdapter for Synthetic {
         Ok(())
     }
 
-    fn mark_read(&self, _thread: &ThreadId) {}
+    fn mark_read(&self, _thread: &ThreadId) {
+        self.sent.lock().unwrap().push("read");
+    }
 
     async fn options(&self, _project: &ProjectId, _thread: Option<&ThreadId>, _settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
         Ok(Vec::new())
@@ -373,5 +375,63 @@ async fn a_restarted_engine_tells_each_adapter_its_recorded_threads_and_routes_t
     engine.add_project(root.join("q")).await.unwrap();
     assert_eq!(synthetic.recorded.lock().unwrap().len(), 2, "and again for a project added");
     assert!(synthetic.recorded.lock().unwrap()[1].is_empty(), "which has none");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A thread whose route could not be written while the engine ran is written
+/// when it shuts down, and the next engine has it.
+#[tokio::test]
+async fn a_route_not_written_while_running_is_written_at_shutdown() {
+    let (config, root) = config("shutdown-routes");
+    let (engine, _) = synthetic_over(config.clone(), &root, Vec::new());
+    // A folder where the index's write is staged makes the write fail.
+    let blocked = root.join("state/routing.json.tmp");
+    std::fs::create_dir_all(&blocked).unwrap();
+    let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message, HarnessSettings::default()).await.unwrap();
+    assert!(!root.join("state/routing.json").exists());
+    std::fs::remove_dir(&blocked).unwrap();
+    engine.shutdown().await;
+    drop(engine);
+    let (_engine, synthetic) = synthetic_over(config, &root, Vec::new());
+    assert_eq!(synthetic.recorded.lock().unwrap()[0].iter().map(|t| &t.id).collect::<Vec<_>>(), [&thread]);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Two engines on one state folder each keep their own threads in the index,
+/// and the next engine opens both.
+#[tokio::test]
+async fn two_engines_on_one_state_folder_both_keep_their_threads() {
+    let (config, root) = config("two-engines");
+    let (first, _) = synthetic_over(config.clone(), &root, Vec::new());
+    let (second, other) = synthetic_over(config.clone(), &root, Vec::new());
+    let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let lead = first.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message, HarnessSettings::default()).await.unwrap();
+    let id = ThreadId("antigravity:second".into());
+    other.sink.commit(vec![Update::Thread(ThreadSummary { id: id.clone(), ..summary(&ProjectId("p".into()), ThreadStatus::Idle) })]).unwrap();
+    first.shutdown().await;
+    second.shutdown().await;
+    drop((first, second));
+    let (third, synthetic) = synthetic_over(config, &root, Vec::new());
+    let mut told: Vec<ThreadId> = synthetic.recorded.lock().unwrap()[0].iter().map(|t| t.id.clone()).collect();
+    told.sort();
+    assert_eq!(told, [id.clone(), lead]);
+    let settings = TurnSettings { model: "m".into(), effort: None, access: Access::Ask };
+    third.send(&id, Message { text: "again".into(), attachments: vec![], workflow: None, threads: vec![] }, settings).await.unwrap();
+    assert_eq!(*synthetic.sent.lock().unwrap(), ["prompt"], "routed to its harness");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Marking a thread read reaches its harness; a thread no harness has is nothing to mark.
+#[tokio::test]
+async fn only_a_routed_thread_is_marked_read() {
+    let (engine, synthetic, root) = synthetic("mark-read", Vec::new());
+    let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message, HarnessSettings::default()).await.unwrap();
+    let before = engine.snapshot().seq;
+    engine.mark_read(&ThreadId("antigravity:unknown".into()));
+    engine.mark_read(&thread);
+    assert_eq!(engine.snapshot().seq, before, "the synthetic adapter tells nothing of a read");
+    assert_eq!(*synthetic.sent.lock().unwrap(), ["read"], "once, for the routed thread");
     let _ = std::fs::remove_dir_all(root);
 }

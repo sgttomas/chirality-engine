@@ -100,11 +100,14 @@ impl Engine {
     }
 
     /// Ends Codex (one still starting too) and every turn in it, once; every
-    /// caller returns when that is done.
+    /// caller returns when that is done, and what the routing index could not
+    /// write before is written once more.
     pub async fn shutdown(&self) {
         for adapter in self.core().adapters.iter() {
             adapter.shutdown().await;
         }
+        self.core().gate.flush().await;
+        self.core().store.save_routes();
     }
 
     pub fn snapshot(&self) -> Snapshot {

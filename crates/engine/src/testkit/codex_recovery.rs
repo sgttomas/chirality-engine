@@ -123,6 +123,7 @@ async fn an_incompatible_active_version_is_never_restarted_to() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_thread_closed_mid_turn_no_longer_holds_the_restart() {
     let (engine, mut wires, mut wire, connector, folder) = start_engine("restart-closed", None).await;
+    super::fake::routed(&engine, &folder, &[json!({"id": "t1"})]);
     let adding = tokio::spawn({
         let (engine, folder) = (engine.clone(), folder.clone());
         async move { engine.add_project(folder).await }

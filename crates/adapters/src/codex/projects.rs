@@ -6,20 +6,10 @@ use crate::codex_store::ThreadEntry;
 use crate::session::Inner;
 
 impl Inner {
-    /// Threads as the core's routing index recorded them. While Codex runs,
-    /// they are held for its listing, which follows, to give what it has of
-    /// each; otherwise they are taken in as recorded at once.
+    /// Threads as the core's routing index recorded them, taken in at once;
+    /// Codex's listing, once it runs, adds what it has of each.
     pub(crate) fn take_recorded(&self, threads: Vec<ThreadSummary>) {
-        if self.live_session().is_some() {
-            self.store.hold(threads);
-        } else {
-            threads.into_iter().for_each(|thread| self.take_as_recorded(thread));
-        }
-    }
-
-    /// Takes in, as recorded, the threads of `project` still held.
-    pub(crate) fn take_held(&self, project: &ProjectId) {
-        self.store.unhold_in(project).into_iter().for_each(|thread| self.take_as_recorded(thread));
+        threads.into_iter().for_each(|thread| self.take_as_recorded(thread));
     }
 
     /// A thread as recorded, unless the engine has it already: in its project's
@@ -51,10 +41,6 @@ impl Inner {
 
     /// A project was added: its Codex threads are listed, or Codex is started to list them.
     pub(crate) async fn project_added(self: &std::sync::Arc<Self>, project: &Project) -> Result<()> {
-        if self.session().is_err() {
-            // No listing follows now: what was held for one is taken in as recorded.
-            self.take_held(&project.id);
-        }
         if self.session().is_ok() && self.native_in_use() {
             // Discovery in one harness never holds up another, even if Codex stops replying.
             let (inner, listed) = (self.clone(), project.clone());
@@ -77,7 +63,6 @@ impl Inner {
 
     /// A project was removed: its Codex threads leave the snapshot.
     pub(crate) fn project_removed(&self, project: &ProjectId) {
-        self.store.unhold_in(project);
         let session = self.session().ok();
         for id in self.store.thread_ids() {
             if self.store.thread(&id).is_some_and(|e| &e.project == project) {

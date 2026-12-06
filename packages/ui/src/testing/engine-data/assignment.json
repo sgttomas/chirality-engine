@@ -236,7 +236,7 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 52,
+    "seq": 53,
     "threads": [
       {
         "assignedBy": null,
@@ -254,7 +254,7 @@
         "subagent": null,
         "title": "STUB[lead] Assign the piles.",
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       },
       {
         "assignedBy": "00000000-0000-0000-0000-000000000002",
@@ -272,7 +272,7 @@
         "subagent": null,
         "title": "Piles",
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       }
     ]
   },
@@ -1210,7 +1210,7 @@
     },
     {
       "thread": {
-        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "assignedBy": null,
         "forkedFrom": null,
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
@@ -1225,7 +1225,7 @@
         "subagent": null,
         "title": "Piles",
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1246,7 +1246,28 @@
         "subagent": null,
         "title": "STUB[lead] Assign the piles.",
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "id": "00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "effort": "medium",
+          "model": "gpt-6.2-sol"
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": false,
+        "updatedAt": 1795000000
       },
       "type": "thread"
     }

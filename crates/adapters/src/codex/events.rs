@@ -35,7 +35,7 @@ impl Inner {
             "thread/started" => {
                 if let Some(note) = decode::<p::ThreadResponse>(params) {
                     self.tool_calls.thread_live(&note.thread.id);
-                    self.adopt_thread(&note.thread, None);
+                    self.adopt_started(&note.thread);
                 }
             }
             "thread/unarchived" => {
@@ -222,20 +222,32 @@ impl Inner {
     /// Records a thread Codex reports if it belongs to one of the projects.
     /// `read_at`: [`crate::codex_store::CodexStore::renames`] when the reply holding `thread` was asked for.
     pub fn adopt_thread(&self, thread: &p::Thread, read_at: Option<u64>) -> Option<ThreadId> {
-        self.take_thread(thread, read_at, false, true, None)
+        self.take_thread(thread, read_at, false, true)
     }
 
-    /// A thread as Codex's listing gives it, with its settings as `recorded`
-    /// if the engine has none yet. The listing does not say whether a
+    /// A thread Codex says has started: one the engine routes, or a subagent
+    /// of one. Codex tells of a top-level thread another client started too;
+    /// a thread the engine starts or forks it takes in from Codex's answer.
+    fn adopt_started(&self, thread: &p::Thread) {
+        let id = ThreadId(thread.id.clone());
+        if let Some(parent) = &thread.parent_thread_id {
+            self.store.set_parent(id.clone(), ThreadId(parent.clone()));
+        }
+        if self.store.thread(&id).is_some() || self.store.shown_on(id.clone()) != id {
+            self.adopt_thread(thread, None);
+        }
+    }
+
+    /// A thread as Codex's listing gives it. The listing does not say whether a
     /// thread is a fork, so a marked first message is not taken as an
     /// assignment from it (see [`Inner::needs_confirming`]).
-    pub(crate) fn adopt_listed(&self, thread: &p::Thread, read_at: u64, recorded: Option<&ThreadSummary>) -> Option<ThreadId> {
-        self.take_thread(thread, Some(read_at), false, false, recorded)
+    pub(crate) fn adopt_listed(&self, thread: &p::Thread, read_at: u64) -> Option<ThreadId> {
+        self.take_thread(thread, Some(read_at), false, false)
     }
 
     /// What a read says of a thread, for a thread still in the snapshot.
     pub(crate) fn refresh_thread(&self, thread: &p::Thread, read_at: u64) {
-        self.take_thread(thread, Some(read_at), true, true, None);
+        self.take_thread(thread, Some(read_at), true, true);
     }
 
     /// A listed thread whose first message names an assigner, not yet taken as
@@ -282,13 +294,19 @@ impl Inner {
     }
 
     /// `trusted`: the reply says whether the thread is a fork, so its first message's mark can be taken.
-    fn take_thread(&self, thread: &p::Thread, read_at: Option<u64>, known_only: bool, trusted: bool, recorded: Option<&ThreadSummary>) -> Option<ThreadId> {
+    /// A subagent is in its nearest known ancestor's project, whatever its folder.
+    fn take_thread(&self, thread: &p::Thread, read_at: Option<u64>, known_only: bool, trusted: bool) -> Option<ThreadId> {
         let parent = thread.parent_thread_id.clone().map(ThreadId);
-        if let Some(parent) = &parent {
-            self.store.set_parent(ThreadId(thread.id.clone()), parent.clone());
-        }
-        let project = self.store.projects().into_iter().find(|p| mapping::same_folder(&thread.cwd, &p.path))?;
         let id = ThreadId(thread.id.clone());
+        if let Some(parent) = &parent {
+            self.store.set_parent(id.clone(), parent.clone());
+        }
+        let ancestor = parent.as_ref().map(|_| self.store.shown_on(id.clone())).filter(|a| a != &id).and_then(|a| self.store.thread(&a));
+        let projects = self.store.projects();
+        let project = match ancestor {
+            Some(ancestor) => projects.into_iter().find(|p| p.id == ancestor.project)?,
+            None => projects.into_iter().find(|p| mapping::same_folder(&thread.cwd, &p.path))?,
+        };
         // An assignment is read from the first message's mark; a fork has that message too, and is none.
         let forked = thread.forked_from_id.is_some() || existing_forked(&self.store, &id);
         let assigned_by = match marker::from_preview(&thread.preview).0 {
@@ -307,7 +325,7 @@ impl Inner {
             forked_from: thread.forked_from_id.clone().map(ThreadId).or_else(|| existing.and_then(|e| e.forked_from.clone())),
             updated_at: existing.map(|e| e.updated_at.max(thread.updated_at)).unwrap_or(thread.updated_at),
             access_known: existing.is_some_and(|e| e.access_known),
-            settings: existing.and_then(|e| e.settings.clone()).or_else(|| recorded.and_then(|r| r.settings.clone())).or_else(|| {
+            settings: existing.and_then(|e| e.settings.clone()).or_else(|| {
                 thread.model.clone().map(|model| TurnSettings { model, effort: thread.reasoning_effort.clone().map(Effort), access: Access::default() })
             }),
             starting: existing.and_then(|e| e.starting.clone()),
