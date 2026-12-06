@@ -364,13 +364,14 @@ then is checked instead, unless a check of it was published meanwhile.
 killed and reaped before `shutdown` returns, and nothing a check found is
 published once shutdown has begun.
 - **Codex is `NotInstalled`, `Incompatible` or `Failed`:** Codex is never
-  started. Projects, Antigravity and Claude Code threads (from the routing
-  index) and the snapshot are usable at once.
+  started. Projects, every harness's threads (from the core's routing index,
+  Codex's as they were recorded) and the snapshot are usable at once.
 - **Codex is `Ready` and projects exist:** the engine starts `connect()` in
   the background as soon as its check finishes. Everything else is usable at once.
-  Codex's runtime shows `Starting`. When it is running, each project's
-  Codex threads are listed (`thread/list`) and the account is read, as after
-  a restart today.
+  Codex's runtime shows `Starting`. When it is running, the account is read
+  and Codex's listing (`thread/list`) refreshes what Codex has of the threads
+  the engine routes, and finds their subagents; a thread another client of
+  the same Codex profile made is not taken in.
 - **Codex is `Ready` and no project exists:** Codex stays `Idle` until a
   project is added, the person presses **Sign in**, or a Codex thread is
   started; each starts `connect()` first.
