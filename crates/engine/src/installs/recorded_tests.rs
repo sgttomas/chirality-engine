@@ -60,9 +60,9 @@ async fn turn(root: &Path, harness: Harness, session: Arc<dyn NativeSession>) ->
     native.set_projects(vec![project.clone()]);
     let installs = Installs::alone(&crate::testkit::harness::harnesses(root, None, None, None));
     let hub = over_installs(installs, Default::default(), None, native, root).unwrap();
-    let slot = hub.slot(&hub.key(&project.id, harness, None).unwrap()).unwrap();
+    let slot = hub.session_slot(&hub.session_key(&project.id, harness, None).unwrap()).unwrap();
     let live = Live { turns: session.take_history(), ready: tokio::sync::watch::channel(false).0 };
-    *slot.open.lock().await = Some(Open { tools: None, session, live: Arc::new(Mutex::new(live)), worker: None, running: None });
+    *slot.open().lock().await = Some(Open { tools: None, session, live: Arc::new(Mutex::new(live)), worker: None, running: None });
     let mut events = store.subscribe();
     let message = Message { text: SENT.into(), attachments: vec![], workflow: None, threads: vec![] };
     let id = hub.send(project.id.clone(), harness, None, message, Default::default(), SENT.into()).await.unwrap();

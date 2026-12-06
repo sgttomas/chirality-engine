@@ -14,6 +14,9 @@ reached! {
     mod supplied;
 }
 
+#[cfg(feature = "testkit")]
+mod reach;
+
 pub use native_store::NativeStore;
 pub use port::NativeAdapter;
 
@@ -55,8 +58,8 @@ pub struct Open {
 }
 
 pub struct Slot {
-    pub closed: tokio::sync::watch::Sender<bool>,
-    pub open: tokio::sync::Mutex<Option<Open>>,
+    closed: tokio::sync::watch::Sender<bool>,
+    open: tokio::sync::Mutex<Option<Open>>,
 }
 
 impl Default for Slot {
@@ -163,7 +166,7 @@ impl Harnesses {
             .ok_or_else(|| invalid("The project is no longer available."))
     }
 
-    pub fn key(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>) -> Result<Key> {
+    fn key(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>) -> Result<Key> {
         if let Some(id) = thread {
             let r = self.record(id)?;
             if r.project != *project || r.harness != harness {
@@ -184,7 +187,7 @@ impl Harnesses {
             .ok_or_else(|| invalid("Unknown harness thread."))
     }
 
-    pub fn slot(&self, key: &Key) -> Result<Arc<Slot>> {
+    fn slot(&self, key: &Key) -> Result<Arc<Slot>> {
         let mut registry = self.registry.lock().unwrap();
         if registry.closed {
             return Err(invalid("The engine has shut down."));

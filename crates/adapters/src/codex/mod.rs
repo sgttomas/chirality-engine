@@ -26,7 +26,10 @@ reached! {
 pub use codex_port::CodexAdapter;
 pub use codex_store::CodexStore;
 pub use restart::PASSES;
+#[cfg(feature = "testkit")]
 pub use rpc::Tap;
 pub use session::Inner;
 pub use tools::validate;
-pub use transport::{Connector, Launch, ProcessConnector, settings};
+#[cfg(feature = "testkit")]
+pub use transport::Connector;
+pub use transport::{Launch, ProcessConnector, settings};

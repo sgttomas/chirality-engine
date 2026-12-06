@@ -24,6 +24,8 @@ pub(crate) fn over_installs(installs: std::sync::Arc<install::Installs>, options
 #[cfg(test)]
 pub(crate) mod recorded_tests;
 #[cfg(test)]
+mod slot_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

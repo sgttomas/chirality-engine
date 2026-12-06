@@ -1,18 +1,13 @@
 use super::*;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
-
-use chirality_engine_adapters::harness::adapter::NativeSession;
-use chirality_engine_adapters::harness::index::{Index, Record};
-use chirality_engine_adapters::harness::output::{Live, Replies, TurnOutput};
-use chirality_engine_adapters::harness::{Open, current_settings, invalid};
-use chirality_engine_adapters::mcp::{Bridge, Endpoint};
-use crate::api::*;
-use crate::harness::install::Installs;
-use crate::now;
-use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
+
+use chirality_engine_adapters::harness::{Open, adapter::NativeSession, current_settings, invalid};
+use chirality_engine_adapters::harness::{index::{Index, Record}, output::{Live, Replies, TurnOutput}};
+use chirality_engine_adapters::mcp::{Bridge, Endpoint};
+use crate::{api::*, harness::install::Installs, now};
 
 /// The thread as its open session and the store hold it.
 trait Read {
@@ -121,9 +116,9 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     native.set_projects(vec![project.clone()]);
     let hub = Arc::new(over_installs(installs(&root.0), Default::default(), None, native.clone(), &root.0).unwrap());
     let session = Arc::new(Delayed::default());
-    let key = hub.key(&project.id, Harness::Antigravity, None).unwrap();
-    let slot = hub.slot(&key).unwrap();
-    *slot.open.lock().await = Some(Open {
+    let key = hub.session_key(&project.id, Harness::Antigravity, None).unwrap();
+    let slot = hub.session_slot(&key).unwrap();
+    *slot.open().lock().await = Some(Open {
         session: session.clone(),
         tools: None,
         live: Arc::new(Mutex::new(Live {
@@ -217,7 +212,7 @@ async fn close_cancels_an_open_or_configuration_wait_without_waiting_for_its_tim
         let slot = slot.clone();
         tokio::spawn(async move { slot.during(std::future::pending::<Result<()>>()).await })
     };
-    slot.closed.send_replace(true);
+    slot.closed().send_replace(true);
     let result = tokio::time::timeout(Duration::from_secs(1), work).await.unwrap().unwrap();
     assert!(result.is_err());
 }
@@ -323,9 +318,9 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
     .unwrap();
     let mut ids = Vec::new();
     for harness in [Harness::Antigravity, Harness::ClaudeCode] {
-        let key = hub.key(&project.id, harness, None).unwrap();
-        let slot = hub.slot(&key).unwrap();
-        *slot.open.lock().await = Some(Open {
+        let key = hub.session_key(&project.id, harness, None).unwrap();
+        let slot = hub.session_slot(&key).unwrap();
+        *slot.open().lock().await = Some(Open {
             // Both suppliers choose the same native ID.
             session: Arc::new(Delayed::default()),
             tools: None,
@@ -517,10 +512,10 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
     let hub = Arc::new(over_installs(installs(&root.0), Default::default(), Some(app.clone()), native.clone(), &root.0).unwrap());
     let bridge = Bridge::start(app, project.id.clone()).await.unwrap();
     let endpoint = bridge.endpoint().clone();
-    let key = hub.key(&project.id, Harness::ClaudeCode, None).unwrap();
-    let slot = hub.slot(&key).unwrap();
+    let key = hub.session_key(&project.id, Harness::ClaudeCode, None).unwrap();
+    let slot = hub.session_slot(&key).unwrap();
     let session = Arc::new(Delayed::default());
-    *slot.open.lock().await = Some(Open {
+    *slot.open().lock().await = Some(Open {
         tools: Some(bridge),
         session: session.clone(),
         live: Arc::new(Mutex::new(Live {
@@ -602,56 +597,4 @@ async fn a_turn_that_ends_withdraws_its_open_requests_once() {
         .collect();
     assert_eq!(resolved, vec![asked]);
     assert!(store.snapshot().pending.is_empty());
-}
-
-/// A session that has ended.
-#[derive(Default)]
-struct Ended(AtomicBool);
-
-#[async_trait::async_trait]
-impl NativeSession for Ended {
-    fn alive(&self) -> bool {
-        false
-    }
-    fn id(&self) -> &str {
-        "ended"
-    }
-    fn options(&self) -> Vec<HarnessOption> {
-        Vec::new()
-    }
-    fn take_history(&self) -> Vec<Turn> {
-        Vec::new()
-    }
-    async fn configure(&self, _: HarnessSettings) -> Result<Vec<HarnessOption>> {
-        Ok(Vec::new())
-    }
-    async fn prompt(&self, _: String, _: HarnessSettings, _: TurnOutput) -> Result<TurnState> {
-        Ok(TurnState::Completed)
-    }
-    async fn interrupt(&self) -> Result<()> {
-        Ok(())
-    }
-    async fn close(&self) {
-        self.0.store(true, Ordering::Release);
-    }
-}
-
-/// A session that has ended, with no turn running, is closed before its
-/// slot opens another.
-#[tokio::test]
-async fn an_ended_session_is_closed_before_its_slot_opens_another() {
-    let root = Scratch::new();
-    let project = crate::projects::project_for(&root.0).unwrap();
-    let (_store, native) = native_store::detached();
-    native.set_projects(vec![project.clone()]);
-    let installs = overridden(&root.0, Some(root.0.join("no-agy")), None);
-    let hub = Arc::new(over_installs(installs, Default::default(), None, native, &root.0).unwrap());
-    let key = hub.key(&project.id, Harness::Antigravity, None).unwrap();
-    let slot = hub.slot(&key).unwrap();
-    let ended = Arc::new(Ended::default());
-    let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
-    *slot.open.lock().await = Some(Open { tools: None, session: ended.clone(), live, worker: None, running: None });
-    assert!(hub.options(&project.id, Harness::Antigravity, None, None).await.is_err(), "no Antigravity to open again");
-    assert!(ended.0.load(Ordering::Acquire), "the ended session is closed");
-    assert!(slot.open.lock().await.is_none());
 }

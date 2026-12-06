@@ -63,6 +63,7 @@ async fn a_full_sink_holds_standard_commits_and_never_holds_more_than_its_capaci
         committer.join().unwrap();
     }
     tokio::time::timeout(Duration::from_secs(5), waiter).await.expect("room again").unwrap();
+    gate.flush().await;
     let told = texts(&mut events);
     assert_eq!(told.iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), (1..=9).collect::<Vec<_>>(), "every change told, numbered without a gap");
     assert_eq!(told[..4].iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["0", "1", "2", "3"], "in the order admitted");
@@ -157,6 +158,7 @@ fn one_drainer_applies_at_a_time_in_order() {
     drop(busy);
     first.join().unwrap();
     second.join().unwrap();
+    gate.flush_now();
     let order: Vec<String> = texts(&mut events).into_iter().map(|(_, t)| t).collect();
     assert_eq!(order, ["0", "1"]);
 }

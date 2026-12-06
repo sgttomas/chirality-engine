@@ -154,6 +154,11 @@ impl CodexStore {
         self.commit(&mut state, vec![Update::Stream(event)]);
     }
 
+    /// An item of a thread's turn, told as it happens.
+    pub fn emit_item(&self, thread: ThreadId, turn: TurnId, item: Item) {
+        self.emit(StreamEvent::Item { thread, turn, item });
+    }
+
     pub fn set_account(&self, account: Account) {
         let mut state = self.state.lock().unwrap();
         if state.account.as_ref().unwrap_or(&Account::default()) != &account {

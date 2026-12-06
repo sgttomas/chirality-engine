@@ -34,7 +34,7 @@ OBJ-008 and OBJ-010 (`execution/_Decomposition/DECOMPOSITION.md`, §8, §11,
 **Terms.**
 
 - *Engine Core, Harness Ports, Coupled core, Harness, Adapter*: as the Vocabulary Map of `execution/_Decomposition/DECOMPOSITION.md` §2 defines them.
-- *API-preserving move.* Code moves between crates and the public Rust API and its generated TypeScript keep their items and their bytes, except that the constructors `Engine::new` and `Engine::new_with_native_options` are replaced by `chirality_engine::new` and `start` (`IF-17`).
+- *API-preserving move.* Code moves between crates and the public Rust API and its generated TypeScript keep their items and their bytes, except that the constructors `Engine::new`, `Engine::new_with_native_options` and `Engine::start` are replaced by `chirality_engine::new` and `start` (`IF-17`).
 - *Event sink.* The typed channel through which an adapter hands events and supplier requests to the core. It is bounded in both modes: in standard mode a full sink makes the adapter wait, so no event is dropped and no session ends; in contained mode exhaustion is reported as a `TerminationCause`.
 - *Shared edit.* An edit a new adapter needs outside its own directory in `crates/adapters`: the `Harness` enum in `IF-03`, configuration and `Harness::ALL`.
 - *Interim home.* `crates/adapters` holds the `mcp` module (`MOD-07`) until `DEL-05-01` carves `crates/mcp` out of it.

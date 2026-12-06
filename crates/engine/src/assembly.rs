@@ -92,7 +92,8 @@ impl Reach for Engine {
         let gate = Gate::empty();
         let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
         let codex = InstallState::Ready { version: CODEX_MINIMUM.into(), path: "codex".into(), update_available: None, rollback_version: None };
-        let (engine, inner) = assemble(config, NativeHarnessOptions::default(), gate, installs.clone(), connector, tap)?;
+        let make_codex = move |config, harnesses, installed, store, hooks| Inner::tapped(config, harnesses, installed, store, connector, tap, hooks);
+        let (engine, inner) = assemble(config, NativeHarnessOptions::default(), gate, installs.clone(), make_codex)?;
         checks::check_harnesses(&installs, &inner, Some(codex));
         Ok(engine)
     }

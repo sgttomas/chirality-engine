@@ -68,7 +68,7 @@ It serves SOW-009 under OBJ-004 (`execution/_Decomposition/DECOMPOSITION.md`
 - **AC-004** — `cargo metadata` shows no dependency of the core crate on `crates/adapters`, and the core's source holds no Codex code outside the staged `IF-03` naming exception.
 - **AC-005** — In the Codex adapter, no code path writes engine state except through the event sink, and a sink held full makes the adapter wait without losing an event, shown by a test.
 - **AC-006** — A Codex approval and a Codex question reach the person through the port, and the person's answers reach Codex unaltered, in recorded replay.
-- **AC-007** — The Codex adapter names `MOD-03` only through `IF-05`, the assembly wires `IF-05` in exactly one place, and the live `execution/PRODUCT_STRUCTURE.md` records the staged edge and departure and passes the boundary check.
+- **AC-007** — The Codex adapter names `MOD-03` only through `IF-05`, the assembly wires `IF-05` in exactly one place, and the live `execution/PRODUCT_STRUCTURE.md` records the staged edge and passes the boundary check.
 - **AC-008** — The independent review of the coupled core finds the move preserves the shape of `IF-06` (`assign`, `message`, `threads`, `read`, `close`) and its `MustHold` on Codex.
 - **AC-009** — No module the move writes exceeds about 600 lines, and on a joint integration PR of the coupled core {`DEL-02-01`, `DEL-04-03`}, the diff performs no act outside the union of both scopes (each member's CLM-001 exclusions apply to its own contribution and never reject its coupled partner's required half).
 

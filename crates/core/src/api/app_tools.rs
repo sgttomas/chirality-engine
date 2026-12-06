@@ -14,7 +14,7 @@ use super::{ItemId, ProjectId, ThreadId, TurnId};
 /// the current catalog through a private MCP endpoint for each native session;
 /// reopening a thread creates a fresh endpoint.
 ///
-/// [`crate::Engine::start`] refuses names Codex refuses, its own
+/// `chirality_engine::start` refuses names Codex refuses, its own
 /// namespaces, and the engine's (`chirality`). A catalog Codex refuses otherwise (an argument schema it
 /// cannot use) makes [`crate::Engine::start_thread`] fail with Codex's own
 /// message. Under some Codex settings Codex has further tools of its own in

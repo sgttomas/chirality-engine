@@ -144,7 +144,17 @@ impl Inner {
     /// The Codex adapter with the assembly's harnesses and installs, before any
     /// harness is checked: the assembly checks them, and [`Inner::checked`]
     /// starts Codex when it is due.
-    pub fn new(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
+    pub fn new(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
+        Self::made(config, harnesses, installs, store, connector, None, hooks)
+    }
+
+    /// [`Inner::new`], every frame its connections carry told to `tap` (tests record them).
+    #[cfg(feature = "testkit")]
+    pub fn tapped(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
+        Self::made(config, harnesses, installs, store, connector, tap, hooks)
+    }
+
+    fn made(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
         Arc::new(Inner {
             store, harnesses, installs,
             config,

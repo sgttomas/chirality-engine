@@ -122,14 +122,14 @@ async fn a_read_made_while_text_streams_is_numbered_after_the_text_it_holds() {
     let record = Record { harness: Harness::ClaudeCode, native: "s1".into(), project: project.id.clone(), title: None, updated_at: 1, settings: Default::default() };
     hub.index.put(&id, record.clone()).unwrap();
     store.publish_native(record.summary(id.clone()));
-    let slot = hub.slot(&hub.key(&project.id, Harness::ClaudeCode, Some(&id)).unwrap()).unwrap();
+    let slot = hub.session_slot(&hub.session_key(&project.id, Harness::ClaudeCode, Some(&id)).unwrap()).unwrap();
     let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
-    *slot.open.lock().await = Some(crate::harness::Open { tools: None, session: Arc::new(Quiet), live: live.clone(), worker: None, running: None });
+    *slot.open().lock().await = Some(crate::harness::Open { tools: None, session: Arc::new(Quiet), live: live.clone(), worker: None, running: None });
     let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
     let out = TurnOutput::begin(store.clone(), live, Default::default(), id.clone(), message).unwrap();
     let mut events = core.subscribe();
     // The read begins while its session is held, as another call would hold it.
-    let held = slot.open.lock().await;
+    let held = slot.open().lock().await;
     let adapter = NativeAdapter::new(Harness::ClaudeCode, hub.clone(), Vec::new());
     let before = core.seq();
     let reading = tokio::spawn(async move { adapter.history(&ThreadId("claudeCode:s1".into())).await });

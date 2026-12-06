@@ -435,7 +435,7 @@ fn not_reported(inner: &Inner, thread: &ThreadId, turn: &TurnId, why: &str) {
     if inner.store.thread(thread).is_some() {
         let body = ItemBody::Error { message: format!("This turn's reply was not reported back: {why}.") };
         let item = Item { id: ItemId(format!("report-{}", turn.0)), body, done: true };
-        inner.store.emit(crate::sink::StreamEvent::Item { thread: thread.clone(), turn: turn.clone(), item });
+        inner.store.emit_item(thread.clone(), turn.clone(), item);
     }
 }
 

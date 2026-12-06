@@ -27,7 +27,7 @@ mod transport_tests;
 use std::sync::Arc;
 
 use chirality_engine_adapters::assignment::Assignments;
-use chirality_engine_adapters::codex::{self, CodexAdapter, CodexStore, Connector, Inner, Launch, ProcessConnector, Tap};
+use chirality_engine_adapters::codex::{self, CodexAdapter, CodexStore, Inner, Launch, ProcessConnector};
 use chirality_engine_adapters::harness::{Harnesses, NativeAdapter, NativeStore};
 use chirality_engine_adapters::hooks::EngineHooks;
 use chirality_engine_adapters::installed::Installed;
@@ -84,15 +84,16 @@ pub fn new(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine
     let gate = Gate::empty();
     let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
     let launch = Launch { home: config.codex_home.clone(), settings: codex::settings(&config), env: None, cwd: None };
-    let connector = Arc::new(ProcessConnector { launch, installs: installs.clone() });
-    let (engine, codex) = assemble(config, options, gate, installs.clone(), connector, None)?;
+    let connector = ProcessConnector { launch, installs: installs.clone() };
+    let make_codex = move |config, harnesses, installed, store, hooks| Inner::new(config, harnesses, installed, store, Arc::new(connector), hooks);
+    let (engine, codex) = assemble(config, options, gate, installs.clone(), make_codex)?;
     checks::check_harnesses(&installs, &codex, None);
     Ok(engine)
 }
 
 /// The core, each harness's adapter beneath it, and the one wiring of thread
 /// assignment into the Codex adapter.
-fn assemble(config: EngineConfig, options: NativeHarnessOptions, gate: Arc<Gate>, installs: Arc<Installs>, connector: Arc<dyn Connector>, tap: Option<Tap>) -> Result<(Engine, Arc<Inner>)> {
+fn assemble(config: EngineConfig, options: NativeHarnessOptions, gate: Arc<Gate>, installs: Arc<Installs>, make_codex: impl FnOnce(EngineConfig, Arc<Harnesses>, Arc<dyn Installed>, Arc<CodexStore>, Arc<dyn EngineHooks>) -> Arc<Inner>) -> Result<(Engine, Arc<Inner>)> {
     let hooks: Arc<dyn EngineHooks> = Arc::new(Assignments::default());
     if let Some(tools) = &config.tools {
         codex::validate(tools, hooks.namespace())?;
@@ -102,7 +103,7 @@ fn assemble(config: EngineConfig, options: NativeHarnessOptions, gate: Arc<Gate>
     let native = Arc::new(NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec()));
     let harnesses = Arc::new(Harnesses::new(installed.clone(), installs.clone(), options, config.tools.clone().map(Arc::new), native, &config.state_dir)?);
     let store = Arc::new(CodexStore::new(gate.sink(Harness::Codex, SinkMode::Standard), Arc::new(Managed(installs.clone()))));
-    let inner = Inner::new(config.clone(), harnesses.clone(), installed, store, connector, tap, hooks);
+    let inner = make_codex(config.clone(), harnesses.clone(), installed, store, hooks);
     checks::follow_promotions(&installs, &inner);
     let roots = config.workflow_roots.clone();
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![
