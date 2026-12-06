@@ -15,7 +15,8 @@ import { activeLines, jobFields, stepFields, wired } from './gate-attack-wiring.
 import { makeCopy, renderText, runSuite, selectCases, suiteEnv, verdicts } from './gate-attacks.mjs';
 import { REPO, cleanup, cloneRepo, commit, makeBaseRepo, read, replaceOnce, write } from './gate-test-repo.mjs';
 import { checkComments } from './comment-check.mjs';
-import { triggerA, triggerB } from './router-triggers.mjs';
+import { triggerA } from './router-triggers.mjs';
+import { wiringCases } from './gate-wiring-cases.mjs';
 
 after(cleanup);
 
@@ -53,6 +54,8 @@ const DISABLE = {
   'exit 0 first': (w) => onCommand(w.command, (l) => l.replace(/^(\s*)(run:\s*)?/, (_, a, b) => `${a}${b ?? ''}exit 0; `)),
   'continue-on-error': () => (block) => [block[0], `${' '.repeat(block[0].indexOf('name:'))}continue-on-error: true`, ...block.slice(1)],
 };
+
+wiringCases({ WORKFLOW, CONTROLS, editStep });
 
 describe('workflow setup (REQ-004)', () => {
   const steps = stepFields(WORKFLOW);
@@ -126,31 +129,6 @@ describe('workflow wiring (AC-002)', () => {
         }
       }
       for (const k of CONTROLS) assert.equal(wired(onJob(job, 'false'), k.step, k.wiring).ok, true, `${k.step} with ${job} false`);
-    }
-  });
-
-  it('finds a step not wired when its job is switched off by a quoted key', () => {
-    for (const job of ['harness', 'mutation']) {
-      const inJob = CONTROLS.filter((k) => (k.wiring.job ?? 'harness') === job);
-      for (const field of ['"continue-on-error": true', "'continue-on-error': true", '"if": false', "'if': false"]) {
-        const text = WORKFLOW.replace(`\n  ${job}:\n`, `\n  ${job}:\n    ${field}\n`);
-        assert.notEqual(text, WORKFLOW, job);
-        for (const k of inJob) {
-          const w = wired(text, k.step, k.wiring);
-          assert.equal(w.ok, false, `${k.step} with ${job} ${field}`);
-          assert.match(w.reason, new RegExp(`^${job} step ${k.step} (?:cannot fail the workflow: its job's continue-on-error: true|is disabled: its job's if: false|cannot be read: if is given twice at line \\d+)$`));
-        }
-      }
-    }
-  });
-
-  it('finds every attacked step not wired when it is switched off by a quoted key', () => {
-    for (const field of ['"continue-on-error": true', "'continue-on-error': true", '"if": false', "'if': false"]) {
-      for (const k of CONTROLS) {
-        const add = (block) => [block[0], `${' '.repeat(block[0].indexOf('name:'))}${field}`, ...block.slice(1)];
-        const w = wired(editStep(WORKFLOW, k.step, add, k.wiring.job), k.step, k.wiring);
-        assert.equal(w.ok, false, `${k.step} with ${field}`);
-      }
     }
   });
 
@@ -542,25 +520,6 @@ describe('source-comment check', () => {
     const file = '.github/scripts/comment-exclusions.mjs';
     const reasons = triggerA({ path: file, status: 'M', added: [{ line: 7, text: "export const COMMENT_CHECK_EXCLUDED = ['x.ts'];" }], removed: [] });
     assert.ok(reasons.some((r) => r.trigger === 'a' && r.detail === 'comment-check exclusion list edited'), JSON.stringify(reasons));
-  });
-});
-
-describe('router (b): a mutant switched off', () => {
-  // `text` as the head of a Rust file, its lines `added` new.
-  const b = (text, added) => {
-    const lines = text.split('\n');
-    const change = { path: 'crates/anchor/src/lib.rs', status: 'M', added: added.map((n) => ({ line: n, text: lines[n - 1] })), removed: [] };
-    return triggerB(change, { head: () => text }).map((r) => r.detail);
-  };
-
-  it('routes an added mutants::skip, as an attribute or under cfg_attr across lines', () => {
-    assert.deepEqual(b('fn a() {}\n#[mutants::skip]\nfn b() {}\n', [2]), ['adds mutants::skip at line 2']);
-    assert.deepEqual(b('#[cfg(windows)]\n#[cfg_attr(\n    false,\n    mutants :: skip\n)]\nmod group;\n', [2, 3, 4, 5]), ['adds mutants::skip at line 4']);
-  });
-
-  it('stays silent on one already there, or named in a comment or string', () => {
-    assert.deepEqual(b('#[cfg_attr(false, mutants::skip)]\nfn a() {}\nfn b() {}\n', [3]), []);
-    assert.deepEqual(b('// mutants::skip is never applied here.\nconst S: &str = "mutants::skip";\n', [1, 2]), []);
   });
 });
 

@@ -3,9 +3,11 @@
 // commit pair, a crate at a time, in two stages. Each mutant runs first
 // against the fast tests of its own crate; only the ones those tests miss run
 // again, by name, against the crates that depend on it. A mutant every test
-// survives fails the check, named. Uses cargo-mutants in a scratch copy of the
-// tree, so tracked files are never changed. `--rust-packages` runs every
-// mutant once against the packages it names instead.
+// survives fails the check, named. A crate is staged only when each stage
+// builds every workspace crate with the features testing them all together
+// gives it; otherwise its mutants run once against all of them. Uses cargo-mutants in a
+// scratch copy of the tree, so tracked files are never changed.
+// `--rust-packages` runs every mutant once against the packages it names.
 //
 //   node .github/scripts/diff-mutants.mjs --base <rev> [--head <rev>] [--root <dir>]
 //     [--rust-packages "<pkg> ..."] [--jobs <n>] [--skip-baseline] [--timeout <s>] [--json]
@@ -17,6 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { featureDifferences, featureSets } from './cargo-features.mjs';
 import { changedProductLines } from './changed-lines.mjs';
 import { dependents, workspaceAt } from './gate-route.mjs';
 import { git, resolveCommit } from './git-diff.mjs';
@@ -63,7 +66,8 @@ export function mutationPlan(workspace, files, rustPackages = null) {
 }
 
 // One cargo-mutants run: its outcomes by name. Exits 0 (all caught), 2 (some
-// missed) and 3 (some timed out, none missed) are verdicts; any other fails.
+// missed) and 3 (some timed out, none missed) are verdicts; any other fails,
+// as does an exit its outcome files do not bear out.
 function runMutants({ root, tmp, label, patch, testPackages, names, jobs, skipBaseline, timeout }) {
   const out = path.join(tmp, label);
   const args = ['mutants', '--in-diff', patch, '--output', out, '--no-shuffle', '--jobs', String(jobs), '--colors', 'never', '--cargo-arg=--locked'];
@@ -73,7 +77,18 @@ function runMutants({ root, tmp, label, patch, testPackages, names, jobs, skipBa
   if (timeout || skipBaseline) args.push('--timeout', String(timeout ?? 300));
   const run = spawnSync('cargo', args, { cwd: root, stdio: ['ignore', 2, 'inherit'] });
   if (run.status !== 0 && run.status !== 2 && run.status !== 3) throw new Error(`cargo mutants exited ${run.status ?? run.signal}${run.status === 4 ? ' (the tests fail on the unmutated tree)' : ''}`);
-  return Object.fromEntries(OUTCOMES.map((o) => [o, listed(out, `${o}.txt`)]));
+  const outcomes = Object.fromEntries(OUTCOMES.map((o) => [o, listed(out, `${o}.txt`)]));
+  if ((run.status === 2) !== (outcomes.missed.length > 0)) throw new Error(`cargo mutants exited ${run.status} but listed ${outcomes.missed.length} missed`);
+  return outcomes;
+}
+
+// Whether `step`'s two stages build each workspace crate with the features
+// one run of all its test packages gives it: null when they do, else the
+// crates built otherwise.
+function stagesDiffer(root, step, names) {
+  const whole = featureSets(root, [...step.own, ...step.dependents]);
+  const differ = [...featureDifferences(featureSets(root, step.own), whole, names), ...featureDifferences(featureSets(root, step.dependents), whole, names)];
+  return differ.length > 0 ? [...new Set(differ)] : null;
 }
 
 export function diffMutants({ root = process.cwd(), base, head = 'HEAD', rustPackages = null, jobs = 1, skipBaseline = false, timeout = null }) {
@@ -85,7 +100,9 @@ export function diffMutants({ root = process.cwd(), base, head = 'HEAD', rustPac
   const dirty = git(root, ['status', '--porcelain', '--untracked-files=no', '--', ...changed.files.map((f) => f.path)]).trim();
   if (dirty) throw new Error(`the changed files differ from the head in the working tree:\n${dirty}`);
 
-  const plan = mutationPlan(workspaceAt(readTree(root)), changed.files.map((f) => f.path), rustPackages);
+  const workspace = workspaceAt(readTree(root));
+  const plan = mutationPlan(workspace, changed.files.map((f) => f.path), rustPackages);
+  const names = new Set(workspace.map((c) => c.name));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'diff-mutants-'));
   const started = Date.now();
   try {
@@ -94,11 +111,13 @@ export function diffMutants({ root = process.cwd(), base, head = 'HEAD', rustPac
       const patch = path.join(tmp, `changed-${i}.diff`);
       fs.writeFileSync(patch, git(root, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', changed.mergeBase, changed.head, '--', ...step.files]));
       const opts = { root, tmp, patch, jobs, skipBaseline, timeout };
-      const own = runMutants({ ...opts, label: `own-${i}`, testPackages: step.own });
-      const record = { crate: step.crate, own: step.own, dependents: step.dependents, ownMissed: own.missed.length, dependentsKilled: 0 };
+      const joint = step.dependents.length > 0 ? stagesDiffer(root, step, names) : null;
+      const first = joint ? [...step.own, ...step.dependents] : step.own;
+      const own = runMutants({ ...opts, label: `own-${i}`, testPackages: first });
+      const record = { crate: step.crate, own: step.own, dependents: step.dependents, joint, ownMissed: own.missed.length, later: { caught: 0, timeout: 0, unviable: 0 } };
       let missed = own.missed;
       const later = { caught: [], timeout: [], unviable: [] };
-      if (missed.length > 0 && step.dependents.length > 0) {
+      if (!joint && missed.length > 0 && step.dependents.length > 0) {
         const again = runMutants({ ...opts, label: `dependents-${i}`, testPackages: step.dependents, names: missed });
         const survivors = new Set(missed);
         const seen = new Set(OUTCOMES.flatMap((o) => again[o]));
@@ -106,13 +125,13 @@ export function diffMutants({ root = process.cwd(), base, head = 'HEAD', rustPac
         if (unexamined.length > 0) throw new Error(`the dependents' run did not examine: ${unexamined.join('; ')}`);
         for (const o of Object.keys(later)) later[o] = again[o].filter((n) => survivors.has(n));
         missed = again.missed.filter((n) => survivors.has(n));
-        record.dependentsKilled = later.caught.length + later.timeout.length + later.unviable.length;
+        for (const o of Object.keys(later)) record.later[o] = later[o].length;
       }
       m.caught += own.caught.length + later.caught.length;
       m.timeout += own.timeout.length + later.timeout.length;
       m.unviable += own.unviable.length + later.unviable.length;
       m.missed.push(...missed);
-      for (const p of [...step.own, ...(own.missed.length > 0 ? step.dependents : [])]) if (!m.tested.includes(p)) m.tested.push(p);
+      for (const p of [...first, ...(own.missed.length > 0 ? step.dependents : [])]) if (!m.tested.includes(p)) m.tested.push(p);
       m.crates.push(record);
     });
     result.mutants = m;
@@ -133,7 +152,8 @@ export function renderText(result) {
     lines.push(`diff-mutants: ${result.files.join(', ')}`);
     lines.push(`diff-mutants: ${m.caught} caught, ${m.missed.length} missed, ${m.timeout} timed out, ${m.unviable} unviable in ${result.seconds}s (tests of ${m.tested.join(', ')})`);
     for (const c of m.crates) {
-      if (c.ownMissed > 0 && c.dependents.length > 0) lines.push(`  ${c.crate}: ${c.ownMissed} survived its own tests; ${c.dependentsKilled} of them killed by the tests of ${c.dependents.join(', ')}`);
+      if (c.joint) lines.push(`  ${c.crate}: tested once with ${c.dependents.join(', ')}, as alone it builds ${c.joint.join(', ')} with other features`);
+      else if (c.ownMissed > 0 && c.dependents.length > 0) lines.push(`  ${c.crate}: ${c.ownMissed} survived its own tests; then ${c.later.caught} caught, ${c.later.timeout} timed out, ${c.later.unviable} unviable with ${c.dependents.join(', ')}`);
     }
     for (const name of m.missed) lines.push(`missed: ${name}`);
   }

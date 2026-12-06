@@ -23,10 +23,14 @@ const SCRIPTS = path.dirname(fileURLToPath(import.meta.url));
 
 class StepFailed extends Error {}
 
-// The environment `cargo llvm-cov show-env` gives, as `eval` in a shell sets it.
+// The environment `cargo llvm-cov show-env` gives, as `eval` in a shell sets
+// it, over harness's own job environment.
 function coverageEnv(root) {
-  const r = spawnSync('bash', ['-c', 'set -euo pipefail; eval "$(cargo llvm-cov show-env --sh 2>/dev/null)"; node -e "process.stdout.write(JSON.stringify(process.env))"'], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  if (r.status !== 0) throw new StepFailed(`cargo llvm-cov show-env exited ${r.status ?? r.signal}: ${r.stderr.trim()}`);
+  const env = { ...process.env, CARGO_TERM_COLOR: 'never', CARGO_INCREMENTAL: '0' };
+  const shown = spawnSync('cargo', ['llvm-cov', 'show-env', '--sh'], { cwd: root, env, encoding: 'utf8' });
+  if (shown.status !== 0) throw new StepFailed(`cargo llvm-cov show-env exited ${shown.status ?? shown.signal}: ${(shown.stderr ?? '').trim()}`);
+  const r = spawnSync('bash', ['-c', 'set -euo pipefail; eval "$1"; node -e "process.stdout.write(JSON.stringify(process.env))"', 'show-env', shown.stdout], { cwd: root, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (r.status !== 0) throw new StepFailed(`the environment cargo llvm-cov show-env gives does not evaluate: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout);
 }
 
@@ -48,7 +52,7 @@ export function localCoverage({ root = process.cwd(), base, head = 'HEAD' }) {
     return 0;
   }
 
-  const env = { ...process.env, ...coverageEnv(root) };
+  const env = coverageEnv(root);
   const opts = { root, env };
   const packages = route.rustPackages.flatMap((p) => ['-p', p]);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'local-coverage-'));

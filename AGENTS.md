@@ -80,7 +80,7 @@ things are required:
    of every crate the change reaches with changed-line coverage, bindings
    zero-drift and the whole thin path (`thin-path.mjs --stage all`).
    Diff-scoped mutation testing runs in `checks.yml`'s `mutation` job on each
-   push to `main`; run
+   push to `main` that takes a Rust route; run
    `node .github/scripts/diff-mutants.mjs --base origin/main --jobs 2`, alone
    and never beside another heavy build, before opening a pull request that
    changes Rust product code, and

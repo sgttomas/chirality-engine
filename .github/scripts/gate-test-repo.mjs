@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { trackedFiles } from './boundary-check.mjs';
+import { dependents, workspaceAt } from './gate-route.mjs';
 
 export const SCRIPTS = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = path.resolve(SCRIPTS, '../..');
@@ -96,4 +97,32 @@ export function commit(dir, message) {
 
 export function runScript(script, args, cwd = REPO, env = {}) {
   return spawnSync(process.execPath, [path.join(SCRIPTS, script), ...args], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
+}
+
+// The live workspace, read as the gate reads it: every crate in member order,
+// the crate holding a file, and the crates a change to that file reaches.
+export const WORKSPACE = workspaceAt((f) => (fs.existsSync(path.join(REPO, f)) ? read(REPO, f) : null));
+export const ALL_CRATES = WORKSPACE.map((c) => c.name);
+export const ownerOf = (file) => WORKSPACE.find((c) => file.startsWith(`${c.dir}/`)).name;
+export const reach = (file) => dependents(WORKSPACE, [ownerOf(file)]);
+
+// A workspace of five crates, each kind of edge among them: a path dependency,
+// a development dependency, and one inherited from [workspace.dependencies].
+export const SYNTHETIC_WORKSPACE = {
+  'Cargo.toml': '[workspace]\nmembers = ["crates/core", "crates/adapters", "crates/install", "crates/mcp", "crates/app/"]\n\n[workspace.dependencies]\ncore = { path = "crates/core" }\n',
+  'crates/core/Cargo.toml': '[package]\nname = "core"\n',
+  'crates/adapters/Cargo.toml': '[package]\nname = "adapters"\n\n[dependencies]\ncore = { path = "../core" }\n',
+  'crates/install/Cargo.toml': '[package]\nname = "install"\n\n[dev-dependencies]\nadapters = { path = "../adapters" }\n',
+  'crates/mcp/Cargo.toml': '[package]\nname = "mcp"\n\n[dependencies]\ncore.workspace = true\n',
+  'crates/app/Cargo.toml': '[package]\nname = "app"\n\n[dependencies]\ninstall = { path = "../install" }\nmcp = { path = "../mcp" }\n',
+};
+
+// A stand-in `cargo` on PATH: logs its arguments, prints `out`, exits `status`.
+export function stubCargo({ out = '', status = 0 } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-cargo-'));
+  write(dir, 'out.txt', out);
+  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\nfs.appendFileSync(${JSON.stringify(path.join(dir, 'log.txt'))}, JSON.stringify(process.argv.slice(2)) + '\\n');\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(path.join(dir, 'out.txt'))}, 'utf8'));\nprocess.exit(${status});\n`);
+  fs.chmodSync(path.join(dir, 'cargo'), 0o755);
+  const calls = () => (fs.existsSync(path.join(dir, 'log.txt')) ? read(dir, 'log.txt').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, calls, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }

@@ -43,8 +43,11 @@ const RUST_MARKERS = [
   { name: '#[cfg_attr(..., ignore)]', re: /#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\bignore\b/g },
   { name: '#![allow(...)]', re: /#\s*!\s*\[\s*(?:allow|expect)\s*\(/g },
   { name: '#[allow(...)]', re: /#\s*\[\s*(?:allow|expect)\s*\(|#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\b(?:allow|expect)\s*\(/g },
-  // A mutant cargo-mutants never generates is one no test is asked to catch.
-  { name: 'mutants::skip', re: /\bmutants\s*::\s*skip\b/g },
+];
+// Read in Rust code only: a mutant cargo-mutants never generates is one no
+// test is asked to catch.
+const RUST_ONLY_MARKERS = [
+  { name: 'mutants::skip', re: /#\s*!?\s*\[\s*(?:cfg_attr\s*\([^\]]*?)?\bmutants\s*::\s*skip\b/g },
 ];
 // A test runner's skip, focus or pending marker, read across line breaks in code.
 const JS_MARKER = /(?<![A-Za-z0-9_$])(?:it|test|describe|suite|bench|context|specify)(?:\s*\.\s*[A-Za-z_$][\w$]*)*?\s*\.\s*(skip|only|todo)\b/g;
@@ -247,11 +250,11 @@ export function triggerB(change, texts = {}) {
   }
   const code = RUST.test(file) || JS.test(file) ? codeOf(file, lazy(texts.head)()) : null;
   const addedLines = new Set(added.map((l) => l.line));
-  if (code !== null && RUST.test(file)) hits.push(...spanHits(code, RUST_MARKERS, addedLines));
+  if (code !== null && RUST.test(file)) hits.push(...spanHits(code, [...RUST_MARKERS, ...RUST_ONLY_MARKERS], addedLines));
   else if (code !== null) hits.push(...spanHits(code, [{ re: JS_MARKER }], addedLines));
   else if (!JS.test(file)) {
     for (const l of added) {
-      for (const s of RUST_MARKERS) if (new RegExp(s.re.source).test(l.text)) hits.push({ name: s.name, line: l.line });
+      for (const s of RUST.test(file) ? [...RUST_MARKERS, ...RUST_ONLY_MARKERS] : RUST_MARKERS) if (new RegExp(s.re.source).test(l.text)) hits.push({ name: s.name, line: l.line });
     }
   }
   return hits.sort((x, y) => x.line - y.line).map((h) => reason('b', file, `adds ${h.name} at line ${h.line}`, h.line));
