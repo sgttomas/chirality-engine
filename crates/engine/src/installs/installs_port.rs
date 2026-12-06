@@ -113,6 +113,16 @@ mod tests {
         managed.mark_checked(Harness::Antigravity);
         tokio::time::timeout(std::time::Duration::from_secs(1), managed.checked(Harness::Antigravity)).await.expect("checked");
         assert!(!managed.is_shut() && !*managed.stop_signal().borrow());
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        managed.0.track(tokio::spawn({
+            let ended = ended.clone();
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                ended.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }));
+        managed.settle().await;
+        assert!(ended.load(std::sync::atomic::Ordering::SeqCst), "settling waits for a check in flight");
         managed.shut();
         assert!(managed.is_shut() && *managed.stop_signal().borrow());
     }
