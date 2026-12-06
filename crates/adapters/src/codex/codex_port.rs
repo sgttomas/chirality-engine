@@ -12,9 +12,10 @@ use crate::ports::{HarnessAdapter, History, SessionSettings, unavailable};
 use crate::session::Inner;
 
 /// What a Codex thread offers.
-pub(crate) fn capabilities() -> Vec<HarnessAction> {
+pub(crate) fn capabilities() -> HarnessCapabilities {
     use HarnessAction::*;
-    vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive]
+    let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive];
+    HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access] }
 }
 
 fn codex_settings() -> EngineError {
@@ -39,7 +40,7 @@ impl HarnessAdapter for CodexAdapter {
         Harness::Codex
     }
 
-    fn capabilities(&self) -> Vec<HarnessAction> {
+    fn capabilities(&self) -> HarnessCapabilities {
         capabilities()
     }
 

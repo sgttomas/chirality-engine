@@ -11,8 +11,9 @@ use std::sync::{Mutex, OnceLock};
 use tokio::sync::broadcast;
 
 use crate::api::*;
+use crate::queue::TurnQueue;
 use crate::routing::{Change, Routes};
-use crate::sink::{RuntimePatch, Update};
+use crate::sink::{RuntimePatch, StreamEvent, Update};
 
 #[derive(Default)]
 struct State {
@@ -35,11 +36,20 @@ pub(crate) struct Store {
     events: broadcast::Sender<Numbered>,
     /// The routing index, which every thread an adapter tells of is recorded in.
     routes: OnceLock<Routes>,
+    /// What waits for a thread's running turn to end, told of each turn and thread as they are applied.
+    turns: TurnQueue,
+}
+
+/// What an applied change did to a thread's turns.
+enum Turned {
+    Started(ThreadId),
+    Ended(ThreadId),
+    Removed(ThreadId),
 }
 
 /// A harness before the engine has looked: not installed, idle, with no actions until its adapter declares them, and no version record until the installs give it.
 fn initial(harness: Harness) -> HarnessState {
-    HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: Vec::new(), minimum_version: String::new(), tested_version: String::new() }
+    HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: HarnessCapabilities::default(), minimum_version: String::new(), tested_version: String::new() }
 }
 
 /// A restart is pending while the version installed is `Ready` and differs from the one running.
@@ -57,7 +67,11 @@ pub fn now() -> i64 {
 impl Store {
     pub fn new() -> Store {
         let state = State { harnesses: Harness::ALL.into_iter().map(initial).collect(), ..State::default() };
-        Store { state: Mutex::new(state), events: broadcast::channel(4096).0, routes: OnceLock::new() }
+        Store { state: Mutex::new(state), events: broadcast::channel(4096).0, routes: OnceLock::new(), turns: TurnQueue::new() }
+    }
+
+    pub fn turns(&self) -> &TurnQueue {
+        &self.turns
     }
 
     /// Records every thread told from now on in `routes`.
@@ -86,8 +100,8 @@ impl Store {
         self.routes.get().map(|r| r.recorded(project)).unwrap_or_default()
     }
 
-    /// The actions a harness's threads offer, as its adapter declares them; told with its next change.
-    pub fn declare(&self, harness: Harness, capabilities: Vec<HarnessAction>) {
+    /// What a harness's threads offer, as its adapter declares it; told with its next change.
+    pub fn declare(&self, harness: Harness, capabilities: HarnessCapabilities) {
         self.state.lock().unwrap().harnesses[harness as usize].capabilities = capabilities;
     }
 
@@ -181,6 +195,7 @@ impl Store {
     pub(crate) fn apply(&self, owner: Harness, updates: Vec<Update>) {
         let mut state = self.state.lock().unwrap();
         let mut routing = Vec::new();
+        let mut turned = Vec::new();
         let has = |state: &State, project: &ProjectId| state.projects.iter().any(|p| &p.id == project);
         for update in updates {
             match update {
@@ -199,6 +214,7 @@ impl Store {
                     }
                     state.threads.remove(&thread);
                     state.born.remove(&thread);
+                    turned.push(Turned::Removed(thread.clone()));
                     self.send(&mut state, Event::ThreadRemoved { thread });
                 }
                 Update::Pending(request) => {
@@ -209,7 +225,14 @@ impl Store {
                     state.requests.retain(|(_, r)| r.id != request);
                     self.send(&mut state, Event::Resolved { request });
                 }
-                Update::Stream(event) => self.send(&mut state, event.into()),
+                Update::Stream(event) => {
+                    match &event {
+                        StreamEvent::TurnStarted { thread, .. } => turned.push(Turned::Started(thread.clone())),
+                        StreamEvent::TurnEnded { thread, .. } => turned.push(Turned::Ended(thread.clone())),
+                        _ => {}
+                    }
+                    self.send(&mut state, event.into());
+                }
                 Update::Account(account) => {
                     state.account = account.clone();
                     self.send(&mut state, Event::Account { account });
@@ -230,6 +253,15 @@ impl Store {
             }
         }
         drop(state);
+        for turn in turned {
+            match turn {
+                Turned::Started(thread) => self.turns.started(&thread),
+                Turned::Ended(thread) => {
+                    self.turns.ended(&thread);
+                }
+                Turned::Removed(thread) => self.turns.archived(&thread),
+            }
+        }
         if let Some(routes) = self.routes.get().filter(|_| !routing.is_empty()) {
             routes.apply(routing);
         }
@@ -239,7 +271,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sink::{InstallChange, StreamEvent};
+    use crate::sink::InstallChange;
 
     #[test]
     fn events_are_numbered_in_order_and_a_snapshot_knows_the_last_it_holds() {
@@ -292,11 +324,11 @@ mod tests {
     #[test]
     fn declared_actions_are_told_with_the_harness() {
         let store = Store::new();
-        store.declare(Harness::Antigravity, vec![HarnessAction::Send]);
+        store.declare(Harness::Antigravity, HarnessCapabilities { actions: vec![HarnessAction::Send], settings: vec![HarnessSetting::Model] });
         let mut events = store.subscribe();
         store.apply(Harness::Antigravity, vec![Update::Install(InstallChange::new(|s| s.managed = true))]);
         let Ok(Numbered { event: Event::Harness { state }, .. }) = events.try_recv() else { panic!("a harness event") };
-        assert_eq!(state.capabilities, vec![HarnessAction::Send]);
+        assert_eq!((state.capabilities.actions, state.capabilities.settings), (vec![HarnessAction::Send], vec![HarnessSetting::Model]));
     }
 
     #[test]
@@ -305,11 +337,11 @@ mod tests {
         store.apply(Harness::Codex, vec![Update::Install(InstallChange::new(|s| {
             s.managed = true;
             s.runtime = HarnessRuntime::Running;
-            s.capabilities = vec![HarnessAction::Send];
+            s.capabilities.actions = vec![HarnessAction::Send];
         }))]);
         let state = store.harness(Harness::Codex);
         assert!(state.managed);
-        assert_eq!((state.runtime, state.capabilities), (HarnessRuntime::Idle, vec![]), "the installs set no runtime and no actions");
+        assert_eq!((state.runtime, state.capabilities), (HarnessRuntime::Idle, HarnessCapabilities::default()), "the installs set no runtime and no actions");
         store.apply(Harness::Codex, vec![Update::Fence(7)]);
         assert_eq!(store.take_fence(7), Some(1));
         assert_eq!(store.take_fence(7), None);

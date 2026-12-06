@@ -5,20 +5,27 @@
     },
     "harnesses": [
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume",
-          "steer",
-          "attach",
-          "mention",
-          "fork",
-          "revert",
-          "rename",
-          "archive"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ]
+        },
         "harness": "codex",
         "install": {
           "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
@@ -35,13 +42,20 @@
         "testedVersion": "0.174.0"
       },
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ]
+        },
         "harness": "antigravity",
         "install": {
           "path": "/work/antigravity",
@@ -61,13 +75,20 @@
         "testedVersion": "1.5.22"
       },
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ]
+        },
         "harness": "claudeCode",
         "install": {
           "message": "Claude Code at /work/run/absent-Claude-Code cannot be used: the file cannot be read.",
@@ -125,20 +146,27 @@
     },
     "harnesses": [
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume",
-          "steer",
-          "attach",
-          "mention",
-          "fork",
-          "revert",
-          "rename",
-          "archive"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ]
+        },
         "harness": "codex",
         "install": {
           "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
@@ -155,13 +183,20 @@
         "testedVersion": "0.174.0"
       },
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ]
+        },
         "harness": "antigravity",
         "install": {
           "path": "/work/antigravity",
@@ -181,13 +216,20 @@
         "testedVersion": "1.5.22"
       },
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ]
+        },
         "harness": "claudeCode",
         "install": {
           "message": "Claude Code at /work/run/absent-Claude-Code cannot be used: the file cannot be read.",

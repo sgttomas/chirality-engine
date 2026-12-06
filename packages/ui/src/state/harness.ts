@@ -84,7 +84,7 @@ export function rememberHarness(harness: Harness) {
 }
 
 export function supports(snapshot: Snapshot, harness: Harness, action: HarnessAction) {
-  return harnessState(snapshot, harness)?.capabilities.includes(action) ?? false;
+  return harnessState(snapshot, harness)?.capabilities.actions.includes(action) ?? false;
 }
 
 /** The harness runs now: its threads can be followed and controlled whatever its installation says of a later start. */

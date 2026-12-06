@@ -59,8 +59,10 @@ pub fn unavailable() -> EngineError {
 pub trait HarnessAdapter: Send + Sync {
     fn harness(&self) -> Harness;
 
-    /// The actions its threads offer.
-    fn capabilities(&self) -> Vec<HarnessAction>;
+    /// What its threads offer: only what its supplier offers at its Tested
+    /// Version and the adapter carries out end to end. The core forwards no
+    /// other action.
+    fn capabilities(&self) -> HarnessCapabilities;
 
     /// Starts the supplier ahead of a call that needs it.
     async fn start(&self) -> Result<()> {

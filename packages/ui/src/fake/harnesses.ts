@@ -1,11 +1,14 @@
 // Harness states as the engine gives them, for the fake engine, scenes and tests.
-import type { Harness, HarnessAction, HarnessState, InstallState } from "../engine/types";
+import type { Harness, HarnessCapabilities, HarnessState, InstallState } from "../engine/types";
 import { harnessNames } from "../state/harness";
 
-const capabilities: Record<Harness, HarnessAction[]> = {
-  codex: ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive"],
-  antigravity: ["send", "stop", "approve", "question", "resume"],
-  claudeCode: ["send", "stop", "approve", "question", "resume"],
+const capabilities: Record<Harness, HarnessCapabilities> = {
+  codex: {
+    actions: ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive"],
+    settings: ["model", "effort", "access"],
+  },
+  antigravity: { actions: ["send", "stop", "approve", "question", "resume"], settings: ["model", "effort", "mode"] },
+  claudeCode: { actions: ["send", "stop", "approve", "question", "resume"], settings: ["model", "effort", "permissionMode"] },
 };
 
 const versions: Record<Harness, string> = { codex: "0.174.0", antigravity: "1.5.22", claudeCode: "2.1.337" };

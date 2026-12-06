@@ -98,6 +98,15 @@ pub enum Step {
     Read,
     /// Taping ends; what was kept is written out.
     Export,
+    /// The harness declares what it offers, and offers each setting it declares, no other.
+    Declared,
+    /// The action works on the thread where the harness declares it; where it
+    /// does not, the engine refuses it and nothing reaches the supplier.
+    Tries(crate::api::HarnessAction),
+    /// The messages sent while the turn ran, which has ended: where the harness
+    /// declares steer, they joined that turn; where it does not, each started a
+    /// turn of its own after it, in the order sent.
+    Arrives(Vec<String>),
 }
 
 #[derive(Clone, Debug, Deserialize)]

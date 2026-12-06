@@ -14,8 +14,8 @@ impl Engine {
     /// The engine over `adapters`, one for each harness, and `installs`,
     /// whose changes all take `gate`'s order, with `projects` as
     /// [`crate::projects::load`] read them from `config.state_dir`, and the
-    /// routing index kept there. Each adapter declares the actions its threads
-    /// offer, is told the projects, then each project's threads it has in the
+    /// routing index kept there. Each adapter declares what its threads offer,
+    /// is told the projects, then each project's threads it has in the
     /// index. `Invalid` when the index cannot be read.
     pub fn assemble(config: EngineConfig, gate: Arc<Gate>, adapters: Vec<Arc<dyn HarnessAdapter>>, installs: Arc<dyn HarnessInstalls>, projects: &[Project]) -> Result<Engine> {
         let store = gate.store().clone();
@@ -27,7 +27,7 @@ impl Engine {
         for adapter in adapters.iter() {
             adapter.projects_changed(projects);
         }
-        let engine = Engine::of(Core { store, gate, adapters, installs, config: Arc::new(config), projects: Default::default() });
+        let engine = Engine::of(Core { store, gate, adapters, installs, config: Arc::new(config), projects: Default::default(), deliverer: Default::default() });
         for project in projects {
             engine.take_recorded(&project.id);
         }

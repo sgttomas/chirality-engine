@@ -10,6 +10,7 @@ use tokio::sync::broadcast;
 
 use crate::api::*;
 use crate::ports::{HarnessAdapter, HarnessInstalls, History, SessionSettings};
+use crate::queue::{Delivery, Queued, Sender};
 use crate::sink::Gate;
 use crate::store::Store;
 use crate::{Engine, projects, workflows};
@@ -25,6 +26,22 @@ pub(crate) struct Core {
     pub config: Arc<EngineConfig>,
     /// One change of the projects at a time, told to every adapter before the next.
     pub projects: tokio::sync::Mutex<()>,
+    /// The task that makes the turn-delivery queue's deliveries, from the first message on.
+    pub deliverer: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl Core {
+    pub(crate) fn adapter(&self, harness: Harness) -> &Arc<dyn HarnessAdapter> {
+        self.adapters.iter().find(|a| a.harness() == harness).expect("an adapter for every harness")
+    }
+
+    /// `Unsupported` unless the harness's adapter declares `action`.
+    fn declares(&self, harness: Harness, action: HarnessAction) -> Result<()> {
+        match self.store.harness(harness).capabilities.offers(action) {
+            true => Ok(()),
+            false => Err(EngineError::unsupported(harness, action)),
+        }
+    }
 }
 
 impl Engine {
@@ -33,7 +50,7 @@ impl Engine {
     }
 
     pub(crate) fn adapter(&self, harness: Harness) -> &Arc<dyn HarnessAdapter> {
-        self.core().adapters.iter().find(|a| a.harness() == harness).expect("an adapter for every harness")
+        self.core().adapter(harness)
     }
 
     /// `result`, once every change the call made is applied: what it changed is in the snapshot.
@@ -46,6 +63,14 @@ impl Engine {
     fn adapter_for(&self, thread: &ThreadId) -> Result<&Arc<dyn HarnessAdapter>> {
         let harness = self.core().store.routed(thread).ok_or_else(|| EngineError::NotFound { what: format!("thread {}", thread.0) })?;
         Ok(self.adapter(harness))
+    }
+
+    /// The adapter of the thread's harness, which declares `action`; nothing
+    /// reaches a supplier for an action its harness does not declare.
+    fn offering(&self, thread: &ThreadId, action: HarnessAction) -> Result<&Arc<dyn HarnessAdapter>> {
+        let adapter = self.adapter_for(thread)?;
+        self.core().declares(adapter.harness(), action)?;
+        Ok(adapter)
     }
 
     /// Tells each adapter its threads in `project`, as the routing index recorded them.
@@ -103,6 +128,10 @@ impl Engine {
     /// caller returns when that is done, and what the routing index could not
     /// write before is written once more.
     pub async fn shutdown(&self) {
+        self.core().store.turns().shutdown();
+        if let Some(deliverer) = self.core().deliverer.lock().unwrap().take() {
+            deliverer.abort();
+        }
         for adapter in self.core().adapters.iter() {
             adapter.shutdown().await;
         }
@@ -226,54 +255,85 @@ impl Engine {
 
     /// Starts a thread with a session-oriented harness, taking the project's prepared session if present.
     pub async fn start_harness_thread(&self, project: &ProjectId, harness: Harness, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
+        self.core().declares(harness, HarnessAction::Send)?;
         self.flushed(self.adapter(harness).open(project, message, SessionSettings::Harness(settings)).await).await
     }
 
-    /// Sends through the harness that owns the thread.
+    /// Sends through the harness that owns the thread, as [`Engine::send`].
     pub async fn send_harness(&self, thread: &ThreadId, message: Message, settings: HarnessSettings) -> Result<()> {
         let harness = self.core().store.summary(thread).and_then(|s| s.harness).ok_or_else(|| EngineError::NotFound { what: format!("harness thread {}", thread.0) })?;
-        self.flushed(self.adapter(harness).prompt(thread, message, SessionSettings::Harness(settings)).await).await
+        self.message(thread, harness, message, SessionSettings::Harness(settings)).await
     }
 
     /// Starts a thread in a project and sends its first message.
     pub async fn start_thread(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
+        self.core().declares(Harness::Codex, HarnessAction::Send)?;
         self.flushed(self.adapter(Harness::Codex).open(project, message, SessionSettings::Turn(settings)).await).await
     }
 
-    /// Sends a message; starts a turn, or steers the running one. A subagent
-    /// takes none: Codex takes its messages only from its parent's agent.
+    /// Sends a message; starts a turn, or steers the running one where the
+    /// thread's harness declares steer. Without it, the message waits in
+    /// memory for the running turn to end and then starts a turn of its own,
+    /// after any that wait before it; one still waiting when the engine stops
+    /// is not delivered. A subagent takes none: Codex takes its messages only
+    /// from its parent's agent.
     pub async fn send(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
-        let (adapter, settings) = (self.adapter_for(thread)?, SessionSettings::Turn(settings));
-        if self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
-            self.flushed(adapter.steer(thread, message, settings).await).await
-        } else {
-            self.flushed(adapter.prompt(thread, message, settings).await).await
+        let harness = self.adapter_for(thread)?.harness();
+        self.message(thread, harness, message, SessionSettings::Turn(settings)).await
+    }
+
+    async fn message(&self, thread: &ThreadId, harness: Harness, message: Message, settings: SessionSettings) -> Result<()> {
+        self.core().declares(harness, HarnessAction::Send)?;
+        let adapter = self.adapter(harness);
+        if self.core().declares(harness, HarnessAction::Steer).is_ok() {
+            return match self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
+                true => self.flushed(adapter.steer(thread, message, settings).await).await,
+                false => self.flushed(adapter.prompt(thread, message, settings).await).await,
+            };
+        }
+        self.start_deliverer();
+        let queued = Queued { to: thread.clone(), harness, from: Sender::Person, kind: Delivery::Message, message, settings };
+        let Some((entry, token)) = self.core().store.turns().offer(queued) else { return Ok(()) };
+        let result = adapter.prompt(thread, entry.message, entry.settings).await;
+        self.core().gate.flush().await;
+        self.core().store.turns().delivered(thread, token);
+        result
+    }
+
+    /// Starts the task that makes the queue's deliveries, once.
+    fn start_deliverer(&self) {
+        if let Some(due) = self.core().store.turns().deliveries() {
+            let task = tokio::spawn(crate::queue::deliver(Arc::downgrade(&self.inner), due));
+            *self.core().deliverer.lock().unwrap() = Some(task);
         }
     }
 
     /// Stops the thread's running turn; a subagent's too (its parent's agent is not told).
     pub async fn interrupt(&self, thread: &ThreadId) -> Result<()> {
-        self.flushed(self.adapter_for(thread)?.interrupt(thread).await).await
+        self.flushed(self.offering(thread, HarnessAction::Stop)?.interrupt(thread).await).await
     }
 
     /// A new thread holding this one's history up to and including `through`.
     pub async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
-        self.flushed(self.adapter_for(thread)?.fork(thread, through).await).await
+        self.flushed(self.offering(thread, HarnessAction::Fork)?.fork(thread, through).await).await
     }
 
     /// Removes the turns from `from` onward from the conversation. Codex does
     /// not undo their file changes.
     pub async fn revert(&self, thread: &ThreadId, from: &TurnId) -> Result<()> {
-        self.flushed(self.adapter_for(thread)?.revert(thread, from).await).await
+        self.flushed(self.offering(thread, HarnessAction::Revert)?.revert(thread, from).await).await
     }
 
     pub async fn rename(&self, thread: &ThreadId, title: String) -> Result<()> {
-        self.flushed(self.adapter_for(thread)?.rename(thread, title).await).await
+        self.flushed(self.offering(thread, HarnessAction::Rename)?.rename(thread, title).await).await
     }
 
-    /// Archives the thread; Codex archives its subagents with it.
+    /// Archives the thread; Codex archives its subagents with it. What waits
+    /// for it, and what it sent that waits, is dropped.
     pub async fn archive(&self, thread: &ThreadId) -> Result<()> {
-        self.flushed(self.adapter_for(thread)?.close(thread).await).await
+        self.flushed(self.offering(thread, HarnessAction::Archive)?.close(thread).await).await?;
+        self.core().store.turns().archived(thread);
+        Ok(())
     }
 
     /// The person has looked at the thread.
@@ -303,3 +363,7 @@ impl Engine {
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "engine_queue_tests.rs"]
+mod queue_tests;

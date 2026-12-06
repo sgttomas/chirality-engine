@@ -1,0 +1,17 @@
+{
+  "model": {
+    "greet": { "say": "Hello from the stub." },
+    "again": { "say": "Once more." }
+  },
+  "steps": [
+    "declared",
+    { "start": { "text": "STUB[greet] Say hello." } },
+    { "turn_ends": "completed" },
+    { "send": { "text": "STUB[again] Once more." } },
+    { "turn_ends": "completed" },
+    { "tries": "fork" },
+    { "tries": "rename" },
+    { "tries": "revert" },
+    { "tries": "archive" }
+  ]
+}
