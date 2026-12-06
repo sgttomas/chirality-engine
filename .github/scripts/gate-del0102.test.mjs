@@ -14,6 +14,7 @@ import { after, before, describe, test } from 'node:test';
 import { ALL_CRATES, REPO, SCRIPTS, SYNTHETIC_WORKSPACE, WORKSPACE, cleanup, commit, makeBaseRepo, read, reach, runScript, sh, stubCargo, write } from './gate-test-repo.mjs';
 import { hardeningCases } from './gate-hardening-cases.mjs';
 import { precutCases } from './gate-precut-cases.mjs';
+import { renameCases } from './gate-rename-cases.mjs';
 import { ENGINE_CRATE, bindingsCrate, classify, dependents, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } from './gate-route.mjs';
 import { cfgTestItems, changedProductLines, productKind } from './changed-lines.mjs';
 import { assess, parseLcov } from './changed-coverage.mjs';
@@ -294,6 +295,7 @@ describe('REQ-005 diff-scoped mutation needs a Rust product change', () => {
 
 hardeningCases({ repo: () => repo, base: () => baseSha, change });
 precutCases({ repo: () => repo, base: () => baseSha, change });
+renameCases();
 
 describe('REQ-002 clippy fails only on what the change adds', () => {
   test('a warning on a changed line or any error fails; a standing warning does not', () => {

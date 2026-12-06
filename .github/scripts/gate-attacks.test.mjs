@@ -17,6 +17,7 @@ import { REPO, cleanup, cloneRepo, commit, makeBaseRepo, read, replaceOnce, writ
 import { checkComments } from './comment-check.mjs';
 import { triggerA } from './router-triggers.mjs';
 import { wiringCases } from './gate-wiring-cases.mjs';
+import { renameAttacks } from './gate-rename-cases.mjs';
 
 after(cleanup);
 
@@ -56,6 +57,7 @@ const DISABLE = {
 };
 
 wiringCases({ WORKFLOW, CONTROLS, editStep });
+renameAttacks();
 
 describe('workflow setup (REQ-004)', () => {
   const steps = stepFields(WORKFLOW);
