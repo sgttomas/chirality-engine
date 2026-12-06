@@ -205,7 +205,7 @@ impl CodexStore {
     /// The Codex threads, newest first, and the projects, as a snapshot shows them.
     pub fn snapshot(&self) -> CodexSnapshot {
         let mut threads = self.summaries();
-        threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+        threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
         CodexSnapshot { threads, projects: self.projects() }
     }
 
