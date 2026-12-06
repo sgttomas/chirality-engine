@@ -165,6 +165,8 @@ pub struct Replay {
     places: Places,
     /// Told when the run first departs from the recording.
     differed: Arc<Notify>,
+    /// Told each time the recording moves on, or differs.
+    moved: Arc<Notify>,
     /// At a `runtime_exit`, Codex ends once the engine closes its input, as
     /// it does when the engine shuts down, rather than ending by itself.
     ended_by_engine: bool,
@@ -179,7 +181,7 @@ impl Replay {
     /// each `runtime_exit` because the engine shut down.
     pub fn ending(entries: Vec<Entry>, places: Places, ended_by_engine: bool) -> Arc<Replay> {
         let entries = entries.into_iter().filter(|e| !matches!(e, Entry::TranscriptStart { .. })).collect();
-        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places, differed: Arc::default(), ended_by_engine })
+        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places, differed: Arc::default(), moved: Arc::default(), ended_by_engine })
     }
 
     pub fn failure(&self) -> Option<String> {
@@ -193,6 +195,26 @@ impl Replay {
             let told = self.differed.notified();
             if let Some(failure) = self.failure() {
                 return failure;
+            }
+            told.await;
+        }
+    }
+
+    /// Returns once the recording stands at its `nth` (from 1) expected frame that is `frame`
+    /// whatever its id, every frame before it played or matched, or once the run has differed.
+    pub async fn reached(&self, nth: usize, frame: &Value) {
+        let target = {
+            let cursor = self.cursor.lock().unwrap();
+            let mut found = cursor.entries.iter().enumerate().filter(|(_, e)| matches!(e, Entry::ExpectOutbound { frame: f, .. } if same(&without_id(f), &without_id(frame))));
+            found.nth(nth - 1).map(|(n, _)| n).unwrap_or_else(|| panic!("the recording has no frame {nth} like {frame}"))
+        };
+        loop {
+            let told = self.moved.notified();
+            {
+                let cursor = self.cursor.lock().unwrap();
+                if cursor.failure.is_some() || cursor.at >= target {
+                    return;
+                }
             }
             told.await;
         }
@@ -253,20 +275,27 @@ fn matches(expected: &Value, actual: &Value) -> bool {
 
 impl Connector for Replay {
     fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
-        let (cursor, places, differed, ended_by_engine) = (self.cursor.clone(), self.places.clone(), self.differed.clone(), self.ended_by_engine);
+        let (cursor, places, differed, moved, ended_by_engine) = (self.cursor.clone(), self.places.clone(), self.differed.clone(), self.moved.clone(), self.ended_by_engine);
         Box::pin(async move {
             // The recording stands where Codex's process would: at the frame transport seam.
             let (frames, stand_in) = super::frames::stand_in();
-            tokio::spawn(play(cursor, places, differed, stand_in, ended_by_engine));
+            tokio::spawn(play(cursor, places, Told { differed, moved }, stand_in, ended_by_engine));
             Ok(Connection::over(frames))
         })
     }
 }
 
-async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, differed: Arc<Notify>, mut stand_in: super::frames::StandIn, ended_by_engine: bool) {
+/// Who is told when the recording differs, and when it moves on.
+struct Told {
+    differed: Arc<Notify>,
+    moved: Arc<Notify>,
+}
+
+async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_in: super::frames::StandIn, ended_by_engine: bool) {
     let fail = |message: String| {
         cursor.lock().unwrap().failure.get_or_insert(message);
-        differed.notify_waiters();
+        told.differed.notify_waiters();
+        told.moved.notify_waiters();
     };
     // The id each recorded request of the engine's was sent with, for Codex's answer.
     let mut ids: HashMap<String, Value> = HashMap::new();
@@ -277,6 +306,7 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, differed: Arc<Notify>,
                 return;
             }
             c.skip_matched();
+            told.moved.notify_waiters();
             c.entries.get(c.at).cloned()
         };
         let advance = || cursor.lock().unwrap().at += 1;
@@ -436,6 +466,27 @@ mod tests {
         connection.outgoing.send(json!({"id": 1, "method": "turn/start", "params": {"threadId": "t"}}).to_string()).unwrap();
         taken(&whole, 1).await;
         assert_eq!(whole.stands(), "its recording is over");
+    }
+
+    /// A wait for the recording to reach a frame returns only once every frame before it is sent,
+    /// though the frame it waits for is like one before; it ends at once if the run differs.
+    #[tokio::test]
+    async fn a_wait_for_a_frame_ends_once_the_engine_has_sent_all_before_it() {
+        let listing = |id: u64| Entry::ExpectOutbound { label: "thread/list".into(), frame: json!({"id": id, "method": "thread/list", "params": {"threadId": "t"}}) };
+        let replay = Replay::new(vec![listing(1), out("thread/read", 2), listing(3)], Places::new(vec![]));
+        let connection = replay.connect(None).await.unwrap();
+        let send = |id: u64, method: &str| connection.outgoing.send(json!({"id": id, "method": method, "params": {"threadId": "t"}}).to_string()).unwrap();
+        let like = json!({"method": "thread/list", "params": {"threadId": "t"}});
+        let reached = || tokio::time::timeout(Duration::from_millis(100), replay.reached(2, &like));
+        assert!(reached().await.is_err(), "nothing is sent");
+        send(1, "thread/list");
+        assert!(reached().await.is_err(), "the read is not sent");
+        send(2, "thread/read");
+        assert!(reached().await.is_ok());
+        let other = Replay::new(vec![listing(1), out("thread/read", 2), listing(3)], Places::new(vec![]));
+        let connection = other.connect(None).await.unwrap();
+        connection.outgoing.send(json!({"id": 1, "method": "turn/start", "params": {}}).to_string()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), other.reached(2, &like)).await.expect("a run that differed waits for nothing");
     }
 
     /// Returns once the recording has taken its first `entries` entries.
