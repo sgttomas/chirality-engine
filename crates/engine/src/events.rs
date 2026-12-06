@@ -11,7 +11,9 @@ use crate::mapping;
 use crate::marker;
 use crate::protocol as p;
 use crate::session::Inner;
-use crate::store::{Pending, now};
+use crate::codex_store::{Pending, ThreadEntry};
+use crate::sink::StreamEvent;
+use crate::store::now;
 
 fn decode<T: DeserializeOwned>(params: Value) -> Option<T> {
     serde_json::from_value(params).ok()
@@ -88,7 +90,7 @@ impl Inner {
                     e.updated_at = now();
                 });
                 if known.is_some() {
-                    self.store.emit(Event::TurnStarted { thread, turn });
+                    self.store.emit(StreamEvent::TurnStarted { thread, turn });
                 }
             }
             "turn/completed" => {
@@ -110,7 +112,7 @@ impl Inner {
                     e.updated_at = now();
                 });
                 if known.is_some() {
-                    self.store.emit(Event::TurnEnded { thread: thread.clone(), turn: turn.clone(), state: state.clone() });
+                    self.store.emit(StreamEvent::TurnEnded { thread: thread.clone(), turn: turn.clone(), state: state.clone() });
                 }
                 self.hooks.turn_ended(self, thread, turn, state, known.is_some());
             }
@@ -141,7 +143,7 @@ impl Inner {
                     _ => {}
                 }
                 let Some(item) = mapping::item(&note.item, method == "item/completed", &*self.hooks) else { return };
-                self.emit_for(note.thread_id, note.turn_id, |thread, turn| Event::Item { thread, turn, item });
+                self.emit_for(note.thread_id, note.turn_id, |thread, turn| StreamEvent::Item { thread, turn, item });
             }
             "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" | "item/commandExecution/outputDelta" | "item/plan/delta" => {
                 let Some(note) = decode::<p::DeltaNote>(params) else { return };
@@ -152,12 +154,12 @@ impl Inner {
                     "item/commandExecution/outputDelta" => TextKind::Command,
                     _ => TextKind::Plan,
                 };
-                self.emit_for(note.thread_id, note.turn_id, |thread, turn| Event::ItemDelta { thread, turn, item, kind, text: note.delta });
+                self.emit_for(note.thread_id, note.turn_id, |thread, turn| StreamEvent::ItemDelta { thread, turn, item, kind, text: note.delta });
             }
             "turn/plan/updated" => {
                 let Some(note) = decode::<p::PlanNote>(params) else { return };
                 let item = mapping::plan(&note.turn_id, &note.plan);
-                self.emit_for(note.thread_id, note.turn_id, |thread, turn| Event::Item { thread, turn, item });
+                self.emit_for(note.thread_id, note.turn_id, |thread, turn| StreamEvent::Item { thread, turn, item });
             }
             "error" => {
                 let Some(note) = decode::<p::ErrorNote>(params) else { return };
@@ -165,7 +167,7 @@ impl Inner {
                     return;
                 }
                 let item = Item { id: ItemId(format!("error-{}", note.turn_id)), body: ItemBody::Error { message: note.error.message }, done: true };
-                self.emit_for(note.thread_id, note.turn_id, |thread, turn| Event::Item { thread, turn, item });
+                self.emit_for(note.thread_id, note.turn_id, |thread, turn| StreamEvent::Item { thread, turn, item });
             }
             "serverRequest/resolved" => {
                 let Some(note) = decode::<p::ResolvedNote>(params) else { return };
@@ -187,7 +189,7 @@ impl Inner {
         }
     }
 
-    fn emit_for(&self, thread: String, turn: String, event: impl FnOnce(ThreadId, TurnId) -> Event) {
+    fn emit_for(&self, thread: String, turn: String, event: impl FnOnce(ThreadId, TurnId) -> StreamEvent) {
         let thread = ThreadId(thread);
         if self.store.thread(&thread).is_some() {
             self.store.emit(event(thread, TurnId(turn)));
@@ -218,7 +220,7 @@ impl Inner {
     }
 
     /// Records a thread Codex reports if it belongs to one of the projects.
-    /// `read_at`: [`crate::store::Store::renames`] when the reply holding `thread` was asked for.
+    /// `read_at`: [`crate::codex_store::CodexStore::renames`] when the reply holding `thread` was asked for.
     pub(crate) fn adopt_thread(&self, thread: &p::Thread, read_at: Option<u64>) -> Option<ThreadId> {
         self.take_thread(thread, read_at, false, true)
     }
@@ -250,15 +252,14 @@ impl Inner {
         let (parent, child) = (ThreadId(parent.to_string()), ThreadId(child.to_string()));
         self.store.set_parent(child.clone(), parent.clone());
         let (Some(of), None) = (self.store.thread(&parent), self.store.thread(&child)) else { return };
-        let before = self.store.seq();
         // Unkept before anyone hears of it: a read made on the news of it is the empty one.
         if let Ok(session) = self.session() {
-            session.mark_unkept(&child, before);
+            session.mark_unborn(&child);
         }
         let subagent = Subagent { parent, path: path.to_string(), nickname: None };
         self.store.upsert_thread(child.clone(), None, false, |existing| match existing {
             Some(existing) => existing.clone(),
-            None => crate::store::ThreadEntry {
+            None => ThreadEntry {
                 project: of.project,
                 cwd: of.cwd,
                 title: None,
@@ -297,7 +298,7 @@ impl Inner {
             p::ThreadStatus::Active => thread.turns.iter().rev().find(|t| t.status == p::TurnStatus::InProgress).map(|t| TurnId(t.id.clone())),
             _ => None,
         };
-        self.store.upsert_thread(id.clone(), read_at, known_only, |existing| crate::store::ThreadEntry {
+        self.store.upsert_thread(id.clone(), read_at, known_only, |existing| ThreadEntry {
             project: project.id,
             cwd: thread.cwd.clone(),
             title: thread.name.clone().or_else(|| existing.and_then(|e| e.title.clone())).or_else(|| mapping::title_from_preview(&thread.preview)),
@@ -325,7 +326,7 @@ impl Inner {
     }
 }
 
-fn existing_forked(store: &crate::store::Store, id: &ThreadId) -> bool {
+fn existing_forked(store: &crate::codex_store::CodexStore, id: &ThreadId) -> bool {
     store.thread(id).is_some_and(|e| e.forked_from.is_some())
 }
 

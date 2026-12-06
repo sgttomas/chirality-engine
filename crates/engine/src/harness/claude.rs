@@ -173,6 +173,7 @@ impl NativeSession for Session {
                     continue;
                 }
             };
+            out.ready().await;
             let TurnFrame::Message(frame) = frame else {
                 return Ok(TurnState::Interrupted);
             };

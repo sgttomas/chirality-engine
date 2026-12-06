@@ -13,6 +13,9 @@ use tokio::sync::watch;
 
 use crate::api::*;
 use chirality_engine_anchor::{Anchor, AnchorError, parse_sha256};
+use crate::sink::Gate;
+use crate::store::HarnessBoard;
+#[cfg(test)]
 use crate::store::Store;
 
 pub(crate) use super::folder::package_tools;
@@ -71,7 +74,7 @@ pub(crate) type Promoted = Box<dyn Fn(Harness) + Send + Sync>;
 pub(crate) struct Installs {
     pub(super) config: HarnessesConfig,
     dir: Option<PathBuf>,
-    store: Arc<Store>,
+    store: HarnessBoard,
     /// Each harness's executable as last probed: its digest and the version it reported.
     probed: Mutex<HashMap<Harness, ([u8; 32], String)>>,
     /// What each published check read of `active.json`, and whether the entry it read was ready.
@@ -92,15 +95,15 @@ pub(crate) struct Installs {
 }
 
 impl Installs {
-    /// Each harness's state is published to `store`.
-    pub fn new(config: &HarnessesConfig, store: Arc<Store>) -> Installs {
+    /// Each harness's state is published through the core's `gate`.
+    pub fn new(config: &HarnessesConfig, gate: Arc<Gate>) -> Installs {
         #[cfg(test)]
         assert!(config.managed_dir.is_some(), "a test names a scratch managed folder, never the person's own");
         let dir = config.managed_dir.clone().or_else(default_dir);
         Installs {
             config: config.clone(),
             dir,
-            store,
+            store: HarnessBoard::new(gate),
             probed: Mutex::default(),
             found: Mutex::default(),
             checked: Harness::ALL.map(|_| watch::channel(false).0),
@@ -115,8 +118,8 @@ impl Installs {
 
     /// Installs publishing to `store`, every first check done.
     #[cfg(test)]
-    pub fn checked_into(config: &HarnessesConfig, store: Arc<Store>) -> Arc<Installs> {
-        let installs = Installs::new(config, store);
+    pub fn checked_into(config: &HarnessesConfig, gate: Arc<Gate>) -> Arc<Installs> {
+        let installs = Installs::new(config, gate);
         for harness in Harness::ALL {
             installs.mark_checked(harness);
         }
@@ -126,10 +129,11 @@ impl Installs {
     /// [`Installs::checked_into`] a store of their own.
     #[cfg(test)]
     pub fn alone(config: &HarnessesConfig) -> Arc<Installs> {
-        Installs::checked_into(config, Arc::new(Store::new()))
+        Installs::checked_into(config, Gate::new(Arc::new(Store::new())))
     }
 
-    pub fn store(&self) -> &Arc<Store> {
+    /// The harnesses' part of the store these installs publish to.
+    pub fn store(&self) -> &HarnessBoard {
         &self.store
     }
 
@@ -218,7 +222,7 @@ impl Installs {
     }
 
     /// Changes the harness's state unless the engine has shut down.
-    pub(super) fn change(&self, harness: Harness, change: impl FnOnce(&mut HarnessState)) {
+    pub(super) fn change(&self, harness: Harness, change: impl FnOnce(&mut HarnessState) + Send + 'static) {
         let shut = self.shut.lock().unwrap();
         if !*shut {
             self.store.change_harness(harness, change);

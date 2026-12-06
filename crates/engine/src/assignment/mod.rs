@@ -230,3 +230,11 @@ impl Inner {
         self.assignments().read_for(self, caller, args).await
     }
 }
+
+/// Tests post through the assembly as the Codex adapter does.
+#[cfg(test)]
+impl crate::assembly::Assembly {
+    pub async fn post(&self, thread: ThreadId, delivery: delivery::Delivery) -> delivery::Posted {
+        self.codex.post(thread, delivery).await
+    }
+}

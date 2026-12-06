@@ -150,12 +150,6 @@ impl crate::session::Inner {
         let project = self.project(project)?;
         Ok(crate::workflows::list(&self.config.workflow_roots, &project.path))
     }
-
-    /// A workflow and its `WORKFLOW.md` from one read, if it is one of the project's workflows.
-    pub(crate) fn read_workflow(&self, project: &ProjectId, workflow: &WorkflowId) -> Result<WorkflowDocument> {
-        let project = self.project(project)?;
-        crate::workflows::document(workflow, &self.config.workflow_roots, &project.path)
-    }
 }
 
 #[cfg(test)]

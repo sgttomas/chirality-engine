@@ -95,11 +95,13 @@ impl Connection {
 
     /// The engine admits one configuration change, replay or prompt on this
     /// connection at once. Stop and permission responses write independently.
-    pub async fn call(
+    /// Each frame is taken in once `room` says the core has room for what it says.
+    pub async fn call<R: Future<Output = ()> + Send>(
         &self,
         method: &str,
         params: Value,
         started: impl FnOnce() + Send,
+        room: impl Fn() -> R + Send,
         mut update: impl FnMut(Frame) -> Result<()> + Send,
     ) -> Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -120,6 +122,7 @@ impl Connection {
             .await?;
         started();
         while let Some(frame) = rx.recv().await {
+            room().await;
             let frame = frame?;
             if frame.method.is_some() {
                 if let Err(error) = update(frame) {
@@ -143,7 +146,7 @@ impl Connection {
     }
 
     pub async fn setup(&self, method: &str, params: Value, update: impl FnMut(Frame) -> Result<()> + Send) -> Result<Value> {
-        tokio::time::timeout(SETUP_TIMEOUT, self.call(method, params, || {}, update))
+        tokio::time::timeout(SETUP_TIMEOUT, self.call(method, params, || {}, || std::future::ready(()), update))
             .await
             .map_err(|_| invalid(format!("Antigravity did not answer {method}")))?
     }

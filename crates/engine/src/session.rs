@@ -1,5 +1,7 @@
-//! The engine's running core: one Codex session at a time, started,
+//! The Codex adapter's app-server: one Codex session at a time, started,
 //! initialised, watched, restarted when it dies, and stopped.
+
+#![deny(clippy::await_holding_lock)]
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,7 +20,8 @@ use crate::once::Once;
 use crate::restart::Handled;
 use crate::protocol as p;
 use crate::rpc::{Incoming, RpcClient, RpcError, Tap};
-use crate::store::Store;
+use crate::codex_store::CodexStore;
+use crate::harness::Harnesses;
 use crate::transport::{Connector, Stopper};
 
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -43,9 +46,10 @@ pub(crate) struct Session {
     /// Codex reported when it resumed or forked one.
     loaded: Mutex<HashMap<ThreadId, Option<Access>>>,
     /// Threads the engine started in this process and has not yet read, with
-    /// the number of the last event before each started: Codex may not have
-    /// kept their first message.
-    unkept: Mutex<HashMap<ThreadId, u64>>,
+    /// the number of the last event before each started where it is known,
+    /// else the core's number before it first told of the thread: Codex may
+    /// not have kept their first message.
+    unkept: Mutex<HashMap<ThreadId, Option<u64>>>,
 }
 
 impl Session {
@@ -65,12 +69,18 @@ impl Session {
     }
 
     /// The engine has started the thread, after event number `seq`.
+    #[cfg(test)]
     pub fn mark_unkept(&self, thread: &ThreadId, seq: u64) {
-        self.unkept.lock().unwrap().insert(thread.clone(), seq);
+        self.unkept.lock().unwrap().insert(thread.clone(), Some(seq));
     }
 
-    /// The number before the thread started, while it has not been read.
-    pub fn unkept_since(&self, thread: &ThreadId) -> Option<u64> {
+    /// The engine has started the thread, after the event before the core first tells of it.
+    pub fn mark_unborn(&self, thread: &ThreadId) {
+        self.unkept.lock().unwrap().insert(thread.clone(), None);
+    }
+
+    /// While the thread has not been read: the number before it started, where known.
+    pub fn unkept_since(&self, thread: &ThreadId) -> Option<Option<u64>> {
         self.unkept.lock().unwrap().get(thread).copied()
     }
 
@@ -95,8 +105,8 @@ pub(crate) fn engine_error(error: RpcError) -> EngineError {
 }
 
 pub(crate) struct Inner {
-    pub store: Arc<Store>,
-    pub harnesses: crate::harness::Harnesses,
+    pub store: Arc<CodexStore>,
+    pub harnesses: Arc<Harnesses>,
     pub installs: Arc<Installs>,
     pub config: EngineConfig,
     pub(crate) connector: Arc<dyn Connector>,
@@ -133,12 +143,10 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
-    /// The engine with its projects, before any harness is checked:
-    /// [`Inner::check_harnesses`] checks them, and starts Codex when it is due.
-    pub fn new(config: EngineConfig, native_options: NativeHarnessOptions, installs: Arc<Installs>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Result<Arc<Inner>> {
-        let projects = crate::projects::load(&config.state_dir)?;
-        let store = installs.store().clone();
-        let harnesses = crate::harness::Harnesses::new(installs.clone(), native_options, config.tools.clone().map(Arc::new), store.clone(), &config.state_dir)?;
+    /// The Codex adapter with the assembly's harnesses and installs, before any
+    /// harness is checked: [`Inner::check_harnesses`] checks them, and starts
+    /// Codex when it is due.
+    pub fn new(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<Installs>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
         let inner = Arc::new(Inner {
             store, harnesses, installs,
             config,
@@ -173,9 +181,7 @@ impl Inner {
                 tokio::spawn(async move { inner.notice_codex().await });
             }
         }));
-        inner.store.set_projects(projects);
-        for p in inner.store.projects() { inner.harnesses.list(&p.id); }
-        Ok(inner)
+        inner
     }
 
     /// Checks each harness's installation without waiting: what needs nothing
@@ -188,9 +194,10 @@ impl Inner {
             let given = if harness == Harness::Codex { codex.clone() } else { None };
             let known = given.or_else(|| self.installs.quick(harness));
             let managed = self.installs.managed(harness);
-            self.store.change_harness(harness, |s| {
+            let install = known.clone().unwrap_or(InstallState::Checking);
+            self.installs.store().change_harness(harness, move |s| {
                 s.managed = managed;
-                s.install = known.clone().unwrap_or(InstallState::Checking);
+                s.install = install;
             });
             if known.is_some() {
                 // Read as absent, so a later read that differs (one that cannot be read) is checked and published.
@@ -498,6 +505,8 @@ impl Inner {
         let ended = |session: &Session| self.shutting_down.load(Ordering::SeqCst) || session.retired.load(Ordering::SeqCst);
         loop {
             while let Some(message) = incoming.recv().await {
+                // What Codex sent is taken in once the core has room for what it says.
+                self.store.ready().await;
                 // A Codex stopped to move to another version, confirmed idle first: what it still sends is not acted on.
                 if session.retired.load(Ordering::SeqCst) {
                     break;

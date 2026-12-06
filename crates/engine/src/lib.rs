@@ -7,9 +7,13 @@ pub mod api;
 pub use chirality_engine_embedded as embedded;
 
 mod account;
+mod assembly;
 mod assignment;
 mod calls;
+mod codex_port;
+mod codex_store;
 mod codex_work;
+mod engine;
 mod events;
 mod frames;
 mod harness;
@@ -18,11 +22,13 @@ mod hooks;
 mod mapping;
 mod marker;
 mod once;
+mod ports;
 mod projects;
 mod protocol;
 mod restart;
 mod rpc;
 mod session;
+mod sink;
 mod store;
 mod threads;
 mod tools;
@@ -35,19 +41,26 @@ mod testkit;
 
 pub use api::*;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use tokio::sync::broadcast;
-
+use assembly::Assembly;
+use codex_port::CodexAdapter;
+use engine::Core;
+use codex_store::CodexStore;
+use harness::Harnesses;
 use harness::install::Installs;
+use harness::native_store::NativeStore;
+use harness::port::NativeAdapter;
+use ports::HarnessAdapter;
 use session::Inner;
-use transport::{Launch, ProcessConnector};
+use sink::{Gate, SinkMode};
+use store::Store;
+use transport::{Connector, Launch, ProcessConnector};
 
 /// The running engine. Cheap to clone; every clone is the same engine.
 #[derive(Clone)]
 pub struct Engine {
-    inner: Arc<Inner>,
+    inner: Arc<Assembly>,
 }
 
 /// An engine still starting that no caller has yet: shut down if dropped so.
@@ -93,22 +106,52 @@ impl Engine {
     /// [`Engine::new`], with host-selected launch settings for its native harnesses.
     pub fn new_with_native_options(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine> {
         in_runtime()?;
+        let gate = Gate::new(Arc::new(Store::new()));
+        let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
+        let launch = Launch { home: config.codex_home.clone(), settings: transport::settings(&config), env: None, cwd: None };
+        let connector = Arc::new(ProcessConnector { launch, installs: installs.clone() });
+        let engine = Self::assemble(config, options, gate, installs, connector, None)?;
+        engine.inner.codex.check_harnesses(None);
+        Ok(engine)
+    }
+
+    /// The core, each harness's adapter beneath it, and the one wiring of thread
+    /// assignment into the Codex adapter.
+    fn assemble(config: EngineConfig, options: NativeHarnessOptions, gate: Arc<Gate>, installs: Arc<Installs>, connector: Arc<dyn Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
         let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
         if let Some(tools) = &config.tools {
             tools::validate(tools, hooks.namespace())?;
         }
-        let installs = Arc::new(Installs::new(&config.harnesses, Arc::new(store::Store::new())));
-        let launch = Launch { home: config.codex_home.clone(), settings: transport::settings(&config), env: None, cwd: None };
-        let connector = Arc::new(ProcessConnector { launch, installs: installs.clone() });
-        let engine = Engine { inner: Inner::new(config, options, installs, connector, None, hooks)? };
-        engine.inner.check_harnesses(None);
-        Ok(engine)
+        let projects = projects::load(&config.state_dir)?;
+        let store = gate.store().clone();
+        let native = Arc::new(NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec()));
+        let harnesses = Arc::new(Harnesses::new(installs.clone(), options, config.tools.clone().map(Arc::new), native, &config.state_dir)?);
+        let codex = Arc::new(CodexStore::new(gate.sink(Harness::Codex, SinkMode::Standard), Arc::new(installs.clone())));
+        let inner = Inner::new(config.clone(), harnesses.clone(), installs.clone(), codex, connector, tap, hooks);
+        let roots = config.workflow_roots.clone();
+        let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![
+            Arc::new(CodexAdapter(inner.clone())) as Arc<dyn HarnessAdapter>,
+            Arc::new(NativeAdapter::new(Harness::Antigravity, harnesses.clone(), roots.clone())),
+            Arc::new(NativeAdapter::new(Harness::ClaudeCode, harnesses.clone(), roots)),
+        ];
+        for adapter in adapters.iter() {
+            store.declare(adapter.harness(), adapter.capabilities());
+        }
+        store.set_projects(projects.clone());
+        for adapter in adapters.iter() {
+            adapter.projects_changed(&projects);
+        }
+        for project in &projects {
+            harnesses.list(&project.id);
+        }
+        let core = Core { store, gate, adapters, installs: Arc::new(installs.clone()), config: Arc::new(config), projects: Default::default() };
+        Ok(Engine { inner: Arc::new(Assembly { core, codex: inner }) })
     }
 
     /// Starts Codex and reads the account, models and threads, once: every
     /// caller waits for the same start, and has its result.
     pub async fn connect(&self) -> Result<()> {
-        self.inner.connect().await
+        self.adapter(Harness::Codex).start().await
     }
 
     #[cfg(test)]
@@ -120,11 +163,11 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn made_with(config: EngineConfig, connector: Arc<dyn transport::Connector>, tap: Option<rpc::Tap>) -> Result<Engine> {
         in_runtime()?;
-        let hooks: Arc<dyn hooks::EngineHooks> = Arc::new(assignment::Assignments::default());
-        let installs = Arc::new(Installs::new(&config.harnesses, Arc::new(store::Store::new())));
+        let gate = Gate::new(Arc::new(Store::new()));
+        let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
         let codex = InstallState::Ready { version: harness::install::CODEX_MINIMUM.into(), path: "codex".into(), update_available: None, rollback_version: None };
-        let engine = Engine { inner: Inner::new(config, NativeHarnessOptions::default(), installs, connector, tap, hooks)? };
-        engine.inner.check_harnesses(Some(codex));
+        let engine = Self::assemble(config, NativeHarnessOptions::default(), gate, installs, connector, tap)?;
+        engine.inner.codex.check_harnesses(Some(codex));
         Ok(engine)
     }
 
@@ -138,217 +181,14 @@ impl Engine {
     }
 
     #[cfg(test)]
-    pub(crate) fn inner(&self) -> &Arc<Inner> {
+    pub(crate) fn inner(&self) -> &Arc<Assembly> {
         &self.inner
     }
 
-    // Harnesses
-
-    /// Reads each managed harness's `active.json` again, then its release
-    /// channel: `update_available` is set where a newer version is offered. A
-    /// channel that cannot be read changes nothing. `Invalid` with update checks off.
-    pub async fn check_harness_updates(&self) -> Result<()> {
-        self.inner.installs.check_updates().await
-    }
-
-    /// Installs a managed harness from its official channel; returns once
-    /// accepted, its progress and result arriving as `Event::Harness`.
-    pub async fn install_harness(&self, harness: Harness) -> Result<()> {
-        self.inner.installs.install(harness, false).await
-    }
-
-    /// Updates a managed harness to its channel's newest version, as [`Engine::install_harness`].
-    pub async fn update_harness(&self, harness: Harness) -> Result<()> {
-        self.inner.installs.install(harness, true).await
-    }
-
-    /// Cancels an install or update in flight; the installation is as it was.
-    pub async fn cancel_harness_install(&self, harness: Harness) -> Result<()> {
-        self.inner.installs.cancel(harness).await
-    }
-
-    /// Makes the previous version active again, checked and probed first.
-    pub async fn rollback_harness(&self, harness: Harness) -> Result<()> {
-        self.inner.installs.rollback(harness).await
-    }
-
-    /// Codex: restarts it on the active version when no Codex work runs
-    /// (`Invalid`, stopping nothing, while some does). Antigravity and Claude
-    /// Code: nothing (a new session runs the active version).
-    pub async fn apply_harness_update(&self, harness: Harness) -> Result<()> {
-        match harness {
-            Harness::Codex => self.inner.apply_codex().await,
-            _ => Ok(()),
-        }
-    }
-
-    /// Ends Codex (one still starting too) and every turn in it, once; every
-    /// caller returns when that is done.
-    pub async fn shutdown(&self) {
-        self.inner.shutdown().await
-    }
-
-    pub fn snapshot(&self) -> Snapshot {
-        self.inner.store.snapshot()
-    }
-
-    /// Every change from now on, in order and numbered ([`Numbered`]); a
-    /// receiver that lags has missed some and reads the snapshot again.
-    pub fn subscribe(&self) -> broadcast::Receiver<Numbered> {
-        self.inner.store.subscribe()
-    }
-
-    /// A call addressed to Codex starts it first (or waits for its start);
-    /// with Codex not installed, too old or unusable, it fails at once.
-    async fn codex_ready(&self) -> Result<()> {
-        self.connect().await
-    }
-
-    // Account
-
-    /// Starts a ChatGPT sign-in; the account becomes `SigningIn { url }`.
-    pub async fn sign_in(&self) -> Result<()> {
-        self.codex_ready().await?;
-        self.inner.sign_in().await
-    }
-
-    pub async fn cancel_sign_in(&self) -> Result<()> {
-        self.codex_ready().await?;
-        self.inner.cancel_sign_in().await
-    }
-
-    pub async fn sign_out(&self) -> Result<()> {
-        self.codex_ready().await?;
-        self.inner.sign_out().await
-    }
-
-    // Projects
-
-    pub async fn add_project(&self, path: PathBuf) -> Result<Project> {
-        self.inner.add_project(path).await
-    }
-
-    pub async fn remove_project(&self, project: &ProjectId) -> Result<()> {
-        self.inner.remove_project(project).await
-    }
-
-    // Workflows
-
-    /// The workflows available in a project: the configured roots and its own.
-    pub async fn workflows(&self, project: &ProjectId) -> Result<Vec<Workflow>> {
-        self.inner.workflows(project)
-    }
-
-    /// A workflow's instructions, its `WORKFLOW.md`, for the person to read, with its name, summary
-    /// and source from the same read; only one of the project's workflows (the configured roots and
-    /// its own) is read.
-    pub async fn read_workflow(&self, project: &ProjectId, workflow: &WorkflowId) -> Result<WorkflowDocument> {
-        self.inner.read_workflow(project, workflow)
-    }
-
-    // Threads
-
-    pub async fn read_thread(&self, thread: &ThreadId) -> Result<ThreadView> {
-        if harness::is_native(thread) { return self.inner.harnesses.read(thread).await; }
-        self.codex_ready().await?;
-        self.inner.read_thread(thread).await
-    }
-
-    /// The model and settings the runtime offers for this project draft or existing thread.
-    /// Passing a selection applies it and returns the resulting (possibly different) choices.
-    pub async fn harness_options(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>, settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
-        self.inner.harnesses.options(project, harness, thread, settings).await
-    }
-
-    /// Starts a thread with a session-oriented harness, taking the project's prepared session if present.
-    pub async fn start_harness_thread(&self, project: &ProjectId, harness: Harness, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
-        self.native_send(project.clone(), harness, None, message, settings).await
-    }
-
-    /// Sends through the harness that owns the thread.
-    pub async fn send_harness(&self, thread: &ThreadId, message: Message, settings: HarnessSettings) -> Result<()> {
-        let summary = self.inner.store.native_summary(thread).ok_or_else(|| EngineError::NotFound { what: format!("harness thread {}", thread.0) })?;
-        self.native_send(summary.project, summary.harness.expect("native thread"), Some(thread.clone()), message, settings).await.map(|_| ())
-    }
-
-    async fn native_send(&self, project: ProjectId, harness: Harness, thread: Option<ThreadId>, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
-        let inner = self.inner.clone();
-        let task = tokio::spawn(async move {
-            let input = harness::prompt(&inner, &project, &message)?;
-            inner.harnesses.send(project, harness, thread, message, settings, input).await
-        });
-        task.await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
-    }
-
-    /// Starts a thread in a project and sends its first message.
-    pub async fn start_thread(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
-        self.codex_ready().await?;
-        self.inner.start_thread(project, message, settings).await
-    }
-
-    /// Sends a message; starts a turn, or steers the running one. A subagent
-    /// takes none: Codex takes its messages only from its parent's agent.
-    pub async fn send(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
-        harness::require_codex(thread)?;
-        self.codex_ready().await?;
-        self.inner.send(thread, message, settings).await
-    }
-
-    /// Stops the thread's running turn; a subagent's too (its parent's agent is not told).
-    pub async fn interrupt(&self, thread: &ThreadId) -> Result<()> {
-        if harness::is_native(thread) { return self.inner.harnesses.interrupt(thread).await; }
-        self.codex_ready().await?;
-        self.inner.interrupt(thread).await
-    }
-
-    /// A new thread holding this one's history up to and including `through`.
-    pub async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
-        harness::require_codex(thread)?;
-        self.codex_ready().await?;
-        self.inner.fork(thread, through).await
-    }
-
-    /// Removes the turns from `from` onward from the conversation. Codex does
-    /// not undo their file changes.
-    pub async fn revert(&self, thread: &ThreadId, from: &TurnId) -> Result<()> {
-        harness::require_codex(thread)?;
-        self.codex_ready().await?;
-        self.inner.revert(thread, from).await
-    }
-
-    pub async fn rename(&self, thread: &ThreadId, title: String) -> Result<()> {
-        harness::require_codex(thread)?;
-        self.codex_ready().await?;
-        self.inner.rename(thread, title).await
-    }
-
-    /// Archives the thread; Codex archives its subagents with it.
-    pub async fn archive(&self, thread: &ThreadId) -> Result<()> {
-        harness::require_codex(thread)?;
-        self.codex_ready().await?;
-        self.inner.archive(thread).await
-    }
-
-    /// The person has looked at the thread.
-    pub fn mark_read(&self, thread: &ThreadId) {
-        if harness::is_native(thread) {
-            self.inner.store.change_native(thread, |t| t.unread = false);
-            return;
-        }
-        self.inner.mark_read(thread)
-    }
-
-    // The person's part
-
-    pub async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()> {
-        if request.0.starts_with("harness-request-") { return self.inner.harnesses.answer(request, answer); }
-        self.codex_ready().await?;
-        self.inner.answer(request, answer).await
-    }
-
-    /// A text file inside the project folder, for a preview; a path outside it is refused.
-    pub async fn read_file(&self, project: &ProjectId, path: PathBuf) -> Result<String> {
-        self.inner.read_file(project, path)
+    /// The core's side of every adapter's sink.
+    #[cfg(test)]
+    pub(crate) fn gate(&self) -> &Arc<Gate> {
+        &self.inner.core.gate
     }
 }
 

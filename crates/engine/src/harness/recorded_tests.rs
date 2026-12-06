@@ -47,10 +47,10 @@ fn project(root: &Path) -> Project {
 /// project under `root`: the agent's text, and how the turn ended.
 async fn turn(root: &Path, harness: Harness, session: Arc<dyn NativeSession>) -> (String, TurnState) {
     let project = project(root);
-    let store = Arc::new(Store::new());
-    store.set_projects(vec![project.clone()]);
+    let (store, native) = super::native_store::tests::detached();
+    native.set_projects(vec![project.clone()]);
     let installs = Installs::alone(&crate::testkit::harness::harnesses(root, None, None, None));
-    let hub = Harnesses::new(installs, Default::default(), None, store.clone(), root).unwrap();
+    let hub = Harnesses::new(installs, Default::default(), None, native, root).unwrap();
     let slot = hub.slot(&hub.key(&project.id, harness, None).unwrap()).unwrap();
     let live = Live { turns: session.take_history(), ready: tokio::sync::watch::channel(false).0 };
     *slot.open.lock().await = Some(Open { tools: None, session, live: Arc::new(Mutex::new(live)), worker: None, running: None });
@@ -65,12 +65,12 @@ async fn turn(root: &Path, harness: Harness, session: Arc<dyn NativeSession>) ->
         }
     };
     let state = tokio::time::timeout(Duration::from_secs(60), ended).await.expect("the turn ended in time");
-    let view = hub.read(&id).await.unwrap();
+    let (turns, _) = hub.history(&id).await.unwrap();
     let said = |item: &Item| match &item.body {
         ItemBody::AgentMessage { text } => Some(text.clone()),
         _ => None,
     };
-    let text = view.turns.iter().flat_map(|turn| &turn.items).filter_map(said).collect();
+    let text = turns.iter().flat_map(|turn| &turn.items).filter_map(said).collect();
     hub.close(None).await;
     (text, state)
 }

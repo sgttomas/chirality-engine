@@ -1,4 +1,6 @@
 //! Translate a supplier's turn into the shared event stream and the open thread view.
+
+#![deny(clippy::await_holding_lock)]
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6,7 +8,9 @@ use tokio::sync::oneshot;
 
 use super::invalid;
 use crate::api::*;
-use crate::store::{Store, now};
+use super::native_store::NativeStore;
+use crate::sink::StreamEvent;
+use crate::store::now;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 pub(super) fn next_id(prefix: &str) -> String {
@@ -82,7 +86,7 @@ impl Live {
 
 #[derive(Clone)]
 pub(super) struct TurnOutput {
-    store: Arc<Store>,
+    store: Arc<NativeStore>,
     live: Arc<Mutex<Live>>,
     replies: Arc<Replies>,
     thread: ThreadId,
@@ -94,7 +98,13 @@ impl TurnOutput {
         &self.turn
     }
 
-    pub fn begin(store: Arc<Store>, live: Arc<Mutex<Live>>, replies: Arc<Replies>, thread: ThreadId, message: Message) -> Result<Self> {
+    /// Waits while the core holds a full queue of changes: a supplier's next
+    /// frame is taken in once there is room for what it says.
+    pub async fn ready(&self) {
+        self.store.ready(crate::ports::owner(&self.thread)).await
+    }
+
+    pub fn begin(store: Arc<NativeStore>, live: Arc<Mutex<Live>>, replies: Arc<Replies>, thread: ThreadId, message: Message) -> Result<Self> {
         let mut view = live.lock().unwrap();
         if view.running() {
             return Err(invalid("A turn is already running."));
@@ -127,11 +137,11 @@ impl TurnOutput {
             t.status = ThreadStatus::Working;
             t.updated_at = now();
         });
-        store.emit(Event::TurnStarted {
+        store.emit(StreamEvent::TurnStarted {
             thread: thread.clone(),
             turn: turn.clone(),
         });
-        store.emit(Event::Item {
+        store.emit(StreamEvent::Item {
             thread: thread.clone(),
             turn: turn.clone(),
             item,
@@ -166,7 +176,7 @@ impl TurnOutput {
         } else {
             turn.items.push(item.clone());
         }
-        self.store.emit(Event::Item {
+        self.store.emit(StreamEvent::Item {
             thread: self.thread.clone(),
             turn: self.turn.clone(),
             item,
@@ -201,7 +211,7 @@ impl TurnOutput {
             }
             _ => {}
         }
-        self.store.emit(Event::ItemDelta {
+        self.store.emit(StreamEvent::ItemDelta {
             thread: self.thread.clone(),
             turn: self.turn.clone(),
             item: id,
@@ -247,7 +257,7 @@ impl TurnOutput {
         turn.state = state.clone();
         for item in turn.items.iter_mut().filter(|item| !item.done) {
             item.done = true;
-            self.store.emit(Event::Item {
+            self.store.emit(StreamEvent::Item {
                 thread: self.thread.clone(),
                 turn: self.turn.clone(),
                 item: item.clone(),
@@ -257,7 +267,7 @@ impl TurnOutput {
         // A process may exit before answering or withdrawing a request.
         self.replies.0.lock().unwrap().retain(|id, (thread, _, _)| {
             if *thread == self.thread {
-                self.store.resolve_native(id);
+                self.store.resolve_native(thread, id);
                 false
             } else {
                 true
@@ -272,7 +282,7 @@ impl TurnOutput {
             t.unread = true;
             t.updated_at = now();
         });
-        self.store.emit(Event::TurnEnded {
+        self.store.emit(StreamEvent::TurnEnded {
             thread: self.thread.clone(),
             turn: self.turn.clone(),
             state,
@@ -290,7 +300,7 @@ impl Drop for OpenRequest<'_> {
         let mut view = self.out.live.lock().unwrap();
         let mut replies = self.out.replies.0.lock().unwrap();
         replies.remove(&self.id);
-        self.out.store.resolve_native(&self.id);
+        self.out.store.resolve_native(&self.out.thread, &self.id);
         if self.out.current(&mut view).is_some() {
             let status = replies
                 .values()
