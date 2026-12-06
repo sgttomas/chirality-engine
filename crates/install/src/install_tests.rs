@@ -11,14 +11,15 @@ use std::path::Path;
 #[test]
 fn versions_are_read_from_what_each_harness_prints() {
     assert_eq!(parse_version("codex-cli 0.171.0").as_deref(), Some("0.171.0"));
-    assert_eq!(parse_version("2.1.332 (Claude Code)").as_deref(), Some("2.1.332"));
+    assert_eq!(parse_version("2.1.338 (Claude Code)").as_deref(), Some("2.1.338"));
     assert_eq!(parse_version("agy v1.5.23\n").as_deref(), Some("1.5.23"));
     assert_eq!(parse_version("x86_64 build 12 then 3.4.5.").as_deref(), Some("3.4.5"));
     assert_eq!(parse_version("no version here 1.2"), None);
-    assert!(older("0.173.9", CODEX_MINIMUM));
-    assert!(!older("0.174.0", CODEX_MINIMUM));
-    assert!(!older("1.0.0", CODEX_MINIMUM));
-    assert!(older("garbage", CODEX_MINIMUM), "a version that cannot be compared is not enough");
+    assert!(older("0.173.9", "0.174.0"));
+    assert!(!older("0.174.0", "0.174.0"));
+    assert!(!older("1.0.0", "0.174.0"));
+    assert!(older("garbage", "0.174.0"), "a version that cannot be compared is not enough");
+    assert!(older("0.174.0", "garbage"));
 }
 
 /// Only a path whose name ends in `.exe`, in any case, is one the Windows
@@ -151,10 +152,10 @@ mod managed {
     #[tokio::test]
     async fn the_active_version_is_verified_probed_and_offered_with_its_rollback() {
         let dir = Scratch::new();
-        let exe = install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332 (Claude Code)", Some("2.1.300"));
+        let exe = install(&dir.0, Harness::ClaudeCode, "2.1.338", "2.1.338 (Claude Code)", Some("2.1.337"));
         let installs = Installs::alone(&config(&dir.0));
         assert!(installs.managed(Harness::ClaudeCode));
-        let ready = InstallState::Ready { version: "2.1.332".into(), path: exe, update_available: None, rollback_version: Some("2.1.300".into()) };
+        let ready = InstallState::Ready { version: "2.1.338".into(), path: exe, update_available: None, rollback_version: Some("2.1.337".into()) };
         assert_eq!(installs.quick(Harness::ClaudeCode), None, "it has to be checked");
         assert_eq!(installs.inspect(Harness::ClaudeCode).await, ready);
         assert_eq!(installs.quick(Harness::Antigravity), Some(InstallState::NotInstalled), "no active.json, known at once");
@@ -211,14 +212,14 @@ mod managed {
     async fn a_path_override_is_probed_and_never_managed() {
         let dir = Scratch::new();
         let exe = dir.0.join("own/claude");
-        script(&exe, "echo '2.1.336 (Claude Code)'");
+        script(&exe, "echo '2.1.339 (Claude Code)'");
         let mut harnesses = config(&dir.0);
         harnesses.claude_code.path_override = Some(exe.clone());
         harnesses.antigravity.path_override = Some(dir.0.join("missing-agy"));
         let installs = Installs::alone(&harnesses);
         assert!(!installs.managed(Harness::ClaudeCode));
         assert!(installs.managed(Harness::Codex));
-        assert_eq!(installs.inspect(Harness::ClaudeCode).await, InstallState::Ready { version: "2.1.336".into(), path: exe, update_available: None, rollback_version: None });
+        assert_eq!(installs.inspect(Harness::ClaudeCode).await, InstallState::Ready { version: "2.1.339".into(), path: exe, update_available: None, rollback_version: None });
         let InstallState::Failed { message } = installs.inspect(Harness::Antigravity).await else { panic!("not failed") };
         assert!(message.contains("cannot be used"), "{message}");
         assert_eq!(installs.quick(Harness::Antigravity), Some(InstallState::Failed { message }), "known at once, in the same words");
@@ -232,7 +233,7 @@ mod managed {
     #[test]
     fn a_harness_folder_whose_lock_cannot_be_taken_is_failed_not_missing() {
         let dir = Scratch::new();
-        install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332", None);
+        install(&dir.0, Harness::ClaudeCode, "2.1.338", "2.1.338", None);
         std::fs::create_dir_all(dir.0.join("claude-code/.lock")).unwrap();
         let InstallState::Failed { message } = Installs::alone(&config(&dir.0)).resolve(Harness::ClaudeCode, &watch::channel(false).1).err().unwrap() else { panic!("not failed") };
         assert!(message.contains("cannot be read"), "{message}");
@@ -245,23 +246,23 @@ mod managed {
     #[tokio::test]
     async fn a_managed_version_probe_holds_the_lease() {
         let dir = Scratch::new();
-        let exe = install(&dir.0, Harness::ClaudeCode, "2.1.332", "unused", None);
-        let in_use = dir.0.join("claude-code/2.1.332/.in-use");
+        let exe = install(&dir.0, Harness::ClaudeCode, "2.1.338", "unused", None);
+        let in_use = dir.0.join("claude-code/2.1.338/.in-use");
         let source = dir.0.join("leased.c");
         std::fs::write(
             &source,
             format!(
-                "#include <stdio.h>\n#include <sys/stat.h>\nint main(void) {{\n  struct stat want, open;\n  if (stat(\"{}\", &want) != 0) return 2;\n  for (int fd = 3; fd < 1024; fd++)\n    if (fstat(fd, &open) == 0 && open.st_dev == want.st_dev && open.st_ino == want.st_ino) {{ puts(\"2.1.332 (Claude Code)\"); return 0; }}\n  return 3;\n}}\n",
+                "#include <stdio.h>\n#include <sys/stat.h>\nint main(void) {{\n  struct stat want, open;\n  if (stat(\"{}\", &want) != 0) return 2;\n  for (int fd = 3; fd < 1024; fd++)\n    if (fstat(fd, &open) == 0 && open.st_dev == want.st_dev && open.st_ino == want.st_ino) {{ puts(\"2.1.338 (Claude Code)\"); return 0; }}\n  return 3;\n}}\n",
                 in_use.display()
             ),
         )
         .unwrap();
         std::fs::remove_file(&exe).unwrap();
         assert!(std::process::Command::new("cc").arg("-o").arg(&exe).arg(&source).status().unwrap().success());
-        let entry = Entry { version: "2.1.332".into(), executable: "bin/tool".into(), sha256: sha(&exe) };
+        let entry = Entry { version: "2.1.338".into(), executable: "bin/tool".into(), sha256: sha(&exe) };
         std::fs::write(dir.0.join("claude-code/active.json"), serde_json::to_vec(&ActiveFile { active: entry, previous: None }).unwrap()).unwrap();
         let state = Installs::alone(&config(&dir.0)).inspect(Harness::ClaudeCode).await;
-        assert!(matches!(&state, InstallState::Ready { version, .. } if version == "2.1.332"), "{state:?}");
+        assert!(matches!(&state, InstallState::Ready { version, .. } if version == "2.1.338"), "{state:?}");
     }
 
     /// An `active.json` that is not a file, or cannot be looked at, is a
@@ -316,7 +317,7 @@ mod managed {
     #[test]
     fn shutdown_and_the_runtime_end_promptly_while_another_holds_the_lock() {
         let dir = Scratch::new();
-        install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332 (Claude Code)", None);
+        install(&dir.0, Harness::ClaudeCode, "2.1.338", "2.1.338 (Claude Code)", None);
         let held = File::open(dir.0.join("claude-code/.lock")).or_else(|_| File::create(dir.0.join("claude-code/.lock"))).unwrap();
         held.lock().unwrap();
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
@@ -344,11 +345,11 @@ mod managed {
     #[tokio::test]
     async fn a_launch_holds_the_versions_lease_until_it_is_dropped() {
         let dir = Scratch::new();
-        install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332", None);
+        install(&dir.0, Harness::ClaudeCode, "2.1.338", "2.1.338", None);
         let installs = Installs::alone(&config(&dir.0));
         let launch = installs.launchable(Harness::ClaudeCode).await.1.unwrap();
         assert!(launch.managed());
-        let in_use = File::open(dir.0.join("claude-code/2.1.332/.in-use")).unwrap();
+        let in_use = File::open(dir.0.join("claude-code/2.1.338/.in-use")).unwrap();
         assert!(in_use.try_lock().is_err(), "leased");
         drop(launch);
         // A process another test is starting can hold a copy for the instant between its fork and exec.

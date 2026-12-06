@@ -47,7 +47,7 @@ fn inode(path: &Path) -> u64 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_promotions_of_one_version_keep_the_previous_and_roll_back_to_it() {
     let (dir, server) = (Scratch::new("twice"), Server::start().await);
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.338", &tool("2.1.338 (Claude Code)", ""), None);
     let (first, second) = (application(&dir, &server), application(&dir, &server));
     first.install(Harness::ClaudeCode, false).await.unwrap();
     assert!(done(&first, Harness::ClaudeCode).await.operation.is_none());
@@ -59,11 +59,11 @@ async fn two_promotions_of_one_version_keep_the_previous_and_roll_back_to_it() {
     let (a, b) = tokio::join!(done(&first, Harness::ClaudeCode), done(&second, Harness::ClaudeCode));
     assert_eq!((a.operation, b.operation), (None, None));
     let folder = dir.managed().join("claude-code");
-    assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.332".into())));
-    assert_eq!(names(&folder), [".lock", "2.1.332", "2.1.340", "active.json"], "v1 is kept, no staging is left");
+    assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.338".into())));
+    assert_eq!(names(&folder), [".lock", "2.1.338", "2.1.340", "active.json"], "v1 is kept, no staging is left");
     first.rollback(Harness::ClaudeCode).await.unwrap();
-    assert_eq!(active(&folder), ("2.1.332".into(), Some("2.1.340".into())));
-    assert!(matches!(first.store().harness(Harness::ClaudeCode).install, InstallState::Ready { version, .. } if version == "2.1.332"));
+    assert_eq!(active(&folder), ("2.1.338".into(), Some("2.1.340".into())));
+    assert!(matches!(first.store().harness(Harness::ClaudeCode).install, InstallState::Ready { version, .. } if version == "2.1.338"));
 }
 
 /// A crash after a release was moved into `<version>/` and before
@@ -73,7 +73,7 @@ async fn two_promotions_of_one_version_keep_the_previous_and_roll_back_to_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_release_moved_before_a_crash_is_reused_or_replaced() {
     let (dir, server) = (Scratch::new("crash"), Server::start().await);
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.338", &tool("2.1.338 (Claude Code)", ""), None);
     let installs = application(&dir, &server);
     installs.install(Harness::ClaudeCode, false).await.unwrap();
     done(&installs, Harness::ClaudeCode).await;
@@ -87,11 +87,11 @@ async fn a_release_moved_before_a_crash_is_reused_or_replaced() {
     let copy = |from: &Path, to: &Path| assert!(std::process::Command::new("cp").arg("-Rp").arg(from).arg(to).status().unwrap().success());
     copy(&elsewhere.managed().join("claude-code/2.1.340"), &folder.join("2.1.340"));
     let moved = inode(&folder.join("2.1.340/claude"));
-    assert!(matches!(installs.refresh(Harness::ClaudeCode).await, InstallState::Ready { version, .. } if version == "2.1.332"), "the version before is still usable");
+    assert!(matches!(installs.refresh(Harness::ClaudeCode).await, InstallState::Ready { version, .. } if version == "2.1.338"), "the version before is still usable");
 
     installs.install(Harness::ClaudeCode, true).await.unwrap();
     assert_eq!(done(&installs, Harness::ClaudeCode).await.operation, None);
-    assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.332".into())));
+    assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.338".into())));
     assert_eq!(inode(&folder.join("2.1.340/claude")), moved, "the matching folder is reused");
 
     // A folder that does not match, and that nothing runs, is replaced.
@@ -112,7 +112,7 @@ async fn a_release_moved_before_a_crash_is_reused_or_replaced() {
     let state = done(&installs, Harness::ClaudeCode).await;
     assert!(matches!(&state.operation, Some(HarnessOperation::Failed { message }) if message.contains("in use")), "{state:?}");
     assert_eq!(std::fs::read(folder.join("2.1.340/claude")).unwrap(), b"in use");
-    assert_eq!(active(&folder).0, "2.1.332");
+    assert_eq!(active(&folder).0, "2.1.338");
     drop(lease);
 }
 
@@ -123,7 +123,7 @@ async fn a_release_moved_before_a_crash_is_reused_or_replaced() {
 async fn a_linked_release_or_lease_is_never_reused() {
     use std::os::unix::fs::PermissionsExt;
     let (dir, server) = (Scratch::new("linked"), Server::start().await);
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.338", &tool("2.1.338 (Claude Code)", ""), None);
     let installs = application(&dir, &server);
     installs.install(Harness::ClaudeCode, false).await.unwrap();
     done(&installs, Harness::ClaudeCode).await;
@@ -141,7 +141,7 @@ async fn a_linked_release_or_lease_is_never_reused() {
         installs.install(Harness::ClaudeCode, true).await.unwrap();
         let state = done(installs, Harness::ClaudeCode).await;
         assert!(matches!(state.operation, Some(HarnessOperation::Failed { .. })), "{state:?}");
-        assert_eq!(active(&folder), ("2.1.332".into(), None));
+        assert_eq!(active(&folder), ("2.1.338".into(), None));
     };
 
     std::os::unix::fs::symlink(&release, folder.join("2.1.340")).unwrap();
@@ -162,7 +162,7 @@ async fn a_linked_release_or_lease_is_never_reused() {
 async fn a_release_whose_executable_cannot_run_is_replaced_not_reused() {
     use std::os::unix::fs::PermissionsExt;
     let (dir, server) = (Scratch::new("unrunnable"), Server::start().await);
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.338", &tool("2.1.338 (Claude Code)", ""), None);
     let installs = application(&dir, &server);
     installs.install(Harness::ClaudeCode, false).await.unwrap();
     done(&installs, Harness::ClaudeCode).await;
@@ -181,7 +181,7 @@ async fn a_release_whose_executable_cannot_run_is_replaced_not_reused() {
     installs.install(Harness::ClaudeCode, true).await.unwrap();
     let state = done(&installs, Harness::ClaudeCode).await;
     assert!(state.operation.is_none() && matches!(&state.install, InstallState::Ready { version, .. } if version == "2.1.340"), "{state:?}");
-    assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.332".into())));
+    assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.338".into())));
     assert_ne!(std::fs::metadata(&executables[0]).unwrap().permissions().mode() & 0o111, 0, "replaced from staging");
 }
 
@@ -191,14 +191,14 @@ async fn a_release_whose_executable_cannot_run_is_replaced_not_reused() {
 async fn a_lease_a_crashed_parents_child_holds_defers_pruning() {
     let (dir, server) = (Scratch::new("lease"), Server::start().await);
     let installs = application(&dir, &server);
-    for version in ["2.1.330", "2.1.332"] {
+    for version in ["2.1.337", "2.1.338"] {
         server.claude(version, &tool(&format!("{version} (Claude Code)"), ""), None);
-        installs.install(Harness::ClaudeCode, version != "2.1.330").await.unwrap();
+        installs.install(Harness::ClaudeCode, version != "2.1.337").await.unwrap();
         assert_eq!(done(&installs, Harness::ClaudeCode).await.operation, None);
     }
     let folder = dir.managed().join("claude-code");
-    // A child launched with 2.1.330's lease, whose parent then crashes (its own copy closed).
-    let parent_lease = crate::harness::folder::lease(&folder.join("2.1.330")).unwrap();
+    // A child launched with 2.1.337's lease, whose parent then crashes (its own copy closed).
+    let parent_lease = crate::harness::folder::lease(&folder.join("2.1.337")).unwrap();
     let sleeper = Anchor::open(Path::new("/bin/sleep"), None).unwrap();
     let args = [OsStr::new("30")];
     let spec = SpawnSpec { args: &args, stdin: Pipe::Null, stdout: Pipe::Null, stderr: Pipe::Null, lease: Some(&parent_lease), ..SpawnSpec::default() };
@@ -207,13 +207,13 @@ async fn a_lease_a_crashed_parents_child_holds_defers_pruning() {
     server.claude("2.1.340", &tool("2.1.340 (Claude Code)", ""), None);
     installs.install(Harness::ClaudeCode, true).await.unwrap();
     assert_eq!(done(&installs, Harness::ClaudeCode).await.operation, None);
-    assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.332".into())));
-    assert!(folder.join("2.1.330").exists(), "the child still runs it: not pruned");
+    assert_eq!(active(&folder), ("2.1.340".into(), Some("2.1.338".into())));
+    assert!(folder.join("2.1.337").exists(), "the child still runs it: not pruned");
     let supplier = child.stop_handle();
     supplier.stop();
     supplier.exited().await;
     installs.prune(Harness::ClaudeCode).await;
-    assert_eq!(names(&folder), [".lock", "2.1.332", "2.1.340", "active.json"], "pruned once the child has exited");
+    assert_eq!(names(&folder), [".lock", "2.1.338", "2.1.340", "active.json"], "pruned once the child has exited");
 }
 
 /// A `previous` that no longer matches its digest is not rolled back to:
@@ -221,7 +221,7 @@ async fn a_lease_a_crashed_parents_child_holds_defers_pruning() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_damaged_previous_is_not_rolled_back_to() {
     let (dir, server) = (Scratch::new("damaged"), Server::start().await);
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.338", &tool("2.1.338 (Claude Code)", ""), None);
     let engine = engine(&dir, &server).await;
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
     until(&engine, Harness::ClaudeCode, settled).await;
@@ -229,8 +229,8 @@ async fn a_damaged_previous_is_not_rolled_back_to() {
     engine.update_harness(Harness::ClaudeCode).await.unwrap();
     until(&engine, Harness::ClaudeCode, |s| settled(s) && matches!(&s.install, InstallState::Ready { version, .. } if version == "2.1.340")).await;
     let folder = dir.managed().join("claude-code");
-    crate::harness::folder::unseal(&folder.join("2.1.332")).unwrap();
-    std::fs::write(folder.join("2.1.332/claude"), tool("2.1.332 (Claude Code)", "# tampered")).unwrap();
+    crate::harness::folder::unseal(&folder.join("2.1.338")).unwrap();
+    std::fs::write(folder.join("2.1.338/claude"), tool("2.1.338 (Claude Code)", "# tampered")).unwrap();
     let error = engine.rollback_harness(Harness::ClaudeCode).await.unwrap_err();
     assert!(error.to_string().contains("can no longer be used"), "{error}");
     let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();

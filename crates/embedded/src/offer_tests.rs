@@ -1,8 +1,8 @@
 //! The namespace offer: under SWBPIPE's recorded configuration
 //! (`fixtures/codex/swbpipe-namespace-offer.json`), the provider request
 //! Codex makes for the embedded engine's thread offers the namespace only,
-//! with exactly its declared tools. The request recorded from the pinned
-//! Codex (`swbpipe-namespace-request.json`) is checked offline; with
+//! with exactly its declared tools. The request recorded from Codex at its
+//! Tested Version (`swbpipe-namespace-request.json`) is checked offline; with
 //! `CHIRALITY_TEST_CODEX` set, a fresh one is made and compared with it.
 
 use std::ffi::OsStr;
@@ -248,7 +248,7 @@ async fn a_fresh_request_offers_what_was_recorded() {
     let args = ["app-server", "--strict-config", "--listen", "stdio://"].map(OsStr::new);
     let spec = SpawnSpec { args: &args, env: &env, env_clear: true, current_dir: Some(&work), stdin: Pipe::Piped, stdout: Pipe::Piped, ..SpawnSpec::default() };
     // Launched as a host launches it: through the anchor, whose supervisor ends and reaps it.
-    let mut child = Anchor::open(&codex, None).expect("the pinned Codex").spawn(&spec).expect("the pinned Codex");
+    let mut child = Anchor::open(&codex, None).expect("Codex at its Tested Version").spawn(&spec).expect("Codex at its Tested Version");
     let (to_engine, from_codex) = mpsc::channel(64);
     let (to_codex, mut from_engine) = mpsc::channel::<String>(64);
     let (mut stdin, stdout, codex) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stop_handle());

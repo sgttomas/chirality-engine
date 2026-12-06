@@ -54,15 +54,15 @@ pub(super) fn no_staging(folder: &Path) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_code_is_installed_from_its_channel_verified_and_read_only() {
     let (dir, server) = (Scratch::new("install"), Server::start().await);
-    let binary = tool("2.1.332 (Claude Code)", "");
-    server.claude("2.1.332", &binary, None);
+    let binary = tool("2.1.338 (Claude Code)", "");
+    server.claude("2.1.338", &binary, None);
     let engine = engine(&dir, &server).await;
     let mut events = engine.subscribe();
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
     let state = until(&engine, Harness::ClaudeCode, settled).await;
     let folder = dir.managed().join("claude-code");
     let InstallState::Ready { version, path, rollback_version, .. } = &state.install else { unreachable!() };
-    assert_eq!((version.as_str(), path.clone(), rollback_version.clone()), ("2.1.332", folder.join("2.1.332/claude"), None));
+    assert_eq!((version.as_str(), path.clone(), rollback_version.clone()), ("2.1.338", folder.join("2.1.338/claude"), None));
     let mut progress = false;
     while let Ok(event) = events.try_recv() {
         if let Event::Harness { state } = event.event {
@@ -70,11 +70,11 @@ async fn claude_code_is_installed_from_its_channel_verified_and_read_only() {
         }
     }
     assert!(progress, "the download's progress is shown");
-    assert_eq!(names(&folder), [".lock", "2.1.332", "active.json"]);
-    assert_eq!(names(&folder.join("2.1.332")), [".in-use", "claude"]);
-    assert_eq!((mode(&folder.join("2.1.332")), mode(&folder.join("2.1.332/claude")), mode(&folder.join("2.1.332/.in-use"))), (0o555, 0o555, 0o444));
+    assert_eq!(names(&folder), [".lock", "2.1.338", "active.json"]);
+    assert_eq!(names(&folder.join("2.1.338")), [".in-use", "claude"]);
+    assert_eq!((mode(&folder.join("2.1.338")), mode(&folder.join("2.1.338/claude")), mode(&folder.join("2.1.338/.in-use"))), (0o555, 0o555, 0o444));
     let active: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("active.json")).unwrap()).unwrap();
-    assert_eq!(active["active"]["sha256"], crate::harness::managed::sha(&folder.join("2.1.332/claude")));
+    assert_eq!(active["active"]["sha256"], crate::harness::managed::sha(&folder.join("2.1.338/claude")));
     assert_eq!(active["previous"], serde_json::Value::Null);
     let again = engine.install_harness(Harness::ClaudeCode).await.unwrap_err();
     assert!(again.to_string().contains("already installed"), "{again}");
@@ -84,7 +84,7 @@ async fn claude_code_is_installed_from_its_channel_verified_and_read_only() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_update_is_found_installed_and_rolled_back() {
     let (dir, server) = (Scratch::new("update"), Server::start().await);
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.338", &tool("2.1.338 (Claude Code)", ""), None);
     let engine = engine(&dir, &server).await;
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
     until(&engine, Harness::ClaudeCode, settled).await;
@@ -95,12 +95,12 @@ async fn an_update_is_found_installed_and_rolled_back() {
     server.claude("2.1.340", &tool("2.1.340 (Claude Code)", ""), None);
     engine.check_harness_updates().await.unwrap();
     let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();
-    assert!(matches!(&state.install, InstallState::Ready { version, update_available: Some(next), .. } if version == "2.1.332" && next == "2.1.340"), "{state:?}");
+    assert!(matches!(&state.install, InstallState::Ready { version, update_available: Some(next), .. } if version == "2.1.338" && next == "2.1.340"), "{state:?}");
 
     let mut events = engine.subscribe();
     engine.update_harness(Harness::ClaudeCode).await.unwrap();
     let state = until(&engine, Harness::ClaudeCode, |s| settled(s) && matches!(&s.install, InstallState::Ready { version, .. } if version == "2.1.340")).await;
-    assert!(matches!(&state.install, InstallState::Ready { update_available: None, rollback_version: Some(previous), .. } if previous == "2.1.332"), "{state:?}");
+    assert!(matches!(&state.install, InstallState::Ready { update_available: None, rollback_version: Some(previous), .. } if previous == "2.1.338"), "{state:?}");
     let mut updating = false;
     while let Ok(event) = events.try_recv() {
         if let Event::Harness { state } = event.event {
@@ -111,7 +111,7 @@ async fn an_update_is_found_installed_and_rolled_back() {
 
     engine.rollback_harness(Harness::ClaudeCode).await.unwrap();
     let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();
-    assert!(matches!(&state.install, InstallState::Ready { version, rollback_version: Some(previous), update_available: Some(next), .. } if version == "2.1.332" && previous == "2.1.340" && next == "2.1.340"), "{state:?}");
+    assert!(matches!(&state.install, InstallState::Ready { version, rollback_version: Some(previous), update_available: Some(next), .. } if version == "2.1.338" && previous == "2.1.340" && next == "2.1.340"), "{state:?}");
     assert_eq!(engine.apply_harness_update(Harness::ClaudeCode).await, Ok(()), "a native harness's next session runs the active version");
     engine.shutdown().await;
 }
@@ -121,7 +121,7 @@ async fn an_update_is_found_installed_and_rolled_back() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreachable_channel_changes_nothing() {
     let (dir, server) = (Scratch::new("offline"), Server::start().await);
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.338", &tool("2.1.338 (Claude Code)", ""), None);
     let engine = engine(&dir, &server).await;
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
     let before = until(&engine, Harness::ClaudeCode, settled).await;
@@ -142,9 +142,9 @@ async fn an_unreachable_channel_changes_nothing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancelled_install_leaves_nothing_behind() {
     let (dir, server) = (Scratch::new("cancel"), Server::start().await);
-    let binary = tool("2.1.332 (Claude Code)", &"# padding\n".repeat(8000));
-    server.claude("2.1.332", &binary, None);
-    server.set(&format!("/claude/2.1.332/{}/claude", crate::harness::install::target(Harness::ClaudeCode).unwrap()), Reply::Slow(binary));
+    let binary = tool("2.1.338 (Claude Code)", &"# padding\n".repeat(8000));
+    server.claude("2.1.338", &binary, None);
+    server.set(&format!("/claude/2.1.338/{}/claude", crate::harness::install::target(Harness::ClaudeCode).unwrap()), Reply::Slow(binary));
     let engine = engine(&dir, &server).await;
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
     until(&engine, Harness::ClaudeCode, |s| matches!(s.operation, Some(HarnessOperation::Installing { bytes, .. }) if bytes > 0)).await;
@@ -164,7 +164,7 @@ async fn a_cancel_while_the_staged_version_is_probed_ends_the_probe() {
     let (dir, server) = (Scratch::new("cancel-probe"), Server::start().await);
     let marker = dir.managed().join("probing");
     std::fs::create_dir_all(dir.managed()).unwrap();
-    server.claude("2.1.332", &super::releases::stalling_tool(&marker), None);
+    server.claude("2.1.338", &super::releases::stalling_tool(&marker), None);
     let engine = engine(&dir, &server).await;
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
     let probe = pid_in(&marker).await;
@@ -180,7 +180,7 @@ async fn a_cancel_while_the_staged_version_is_probed_ends_the_probe() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_download_that_does_not_match_its_checksum_changes_nothing() {
     let (dir, server) = (Scratch::new("checksum"), Server::start().await);
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.338", &tool("2.1.338 (Claude Code)", ""), None);
     let engine = engine(&dir, &server).await;
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
     let before = until(&engine, Harness::ClaudeCode, settled).await;
@@ -191,9 +191,9 @@ async fn a_download_that_does_not_match_its_checksum_changes_nothing() {
     assert_eq!(state.install, before.install, "the working version is as it was");
     let folder = dir.managed().join("claude-code");
     no_staging(&folder);
-    assert_eq!(names(&folder), [".lock", "2.1.332", "active.json"]);
+    assert_eq!(names(&folder), [".lock", "2.1.338", "active.json"]);
     // The next successful check clears the failure.
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.338", &tool("2.1.338 (Claude Code)", ""), None);
     engine.check_harness_updates().await.unwrap();
     assert_eq!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].operation, None);
     engine.shutdown().await;

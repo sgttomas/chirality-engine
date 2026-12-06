@@ -1,4 +1,4 @@
-// A thread's view while a turn runs in it, on data the engine produced against the pinned Codex.
+// A thread's view while a turn runs in it, on data the engine produced against Codex at its Tested Version.
 import { describe, expect, it } from "vitest";
 
 import { createEngineClient } from "../engine/client";
@@ -33,7 +33,7 @@ describe("a view and the turn running in it", () => {
     expect(item).toEqual(read.turns[0].items.find((i) => i.id === started.item.id));
   });
 
-  // The engine's own reads and events against the pinned Codex and its stub, a turn running while
+  // The engine's own reads and events against Codex at its Tested Version and its stub, a turn running while
   // the thread is read (captured for the fourth review of the engine; the project path made fixed).
   interface Overlap {
     initial: Snapshot;

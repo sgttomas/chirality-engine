@@ -444,7 +444,7 @@ async fn restricted_native_launch_requires_a_host_catalog() {
     let installs = overridden(&root.0, None, Some(root.0.join("unexpected-executable")));
     let executable = root.0.join("unexpected-executable");
     installs.store().change_harness(Harness::ClaudeCode, move |s| {
-        s.install = InstallState::Ready { version: "2.1.332".into(), path: executable, update_available: None, rollback_version: None }
+        s.install = InstallState::Ready { version: "2.1.338".into(), path: executable, update_available: None, rollback_version: None }
     });
     let hub = over_installs(
         installs,

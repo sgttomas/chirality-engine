@@ -44,7 +44,7 @@ fn drain(rx: &mut broadcast::Receiver<Numbered>, into: &mut Vec<Numbered>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_threads_first_turn_is_whole_from_its_first_read_and_events() {
     if !codex_present() {
-        eprintln!("skipped: CHIRALITY_TEST_CODEX names the pinned Codex");
+        eprintln!("skipped: CHIRALITY_TEST_CODEX names Codex at its Tested Version");
         return;
     }
     let mut ctx = Ctx::live("first_read", false).await;

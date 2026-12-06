@@ -77,8 +77,8 @@ async fn an_install_holds_the_harness_until_its_refresh_is_published() {
         let path = dir.0.join(format!("tools/{version}"));
         std::fs::read(super::script_exe::script_exe(&path, &body)).unwrap()
     };
-    let binary = script("2.1.332");
-    server.claude("2.1.332", &binary, None);
+    let binary = script("2.1.338");
+    server.claude("2.1.338", &binary, None);
     let engine = engine(&dir, &server).await;
     std::fs::write(&gate, b"").unwrap();
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
@@ -108,7 +108,7 @@ async fn an_install_holds_the_harness_until_its_refresh_is_published() {
     engine.cancel_harness_install(Harness::ClaudeCode).await.unwrap();
     let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();
     assert_eq!(state.operation, None);
-    assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "2.1.332"), "{state:?}");
+    assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "2.1.338"), "{state:?}");
     engine.shutdown().await;
 }
 
@@ -127,7 +127,7 @@ async fn a_rollback_holds_the_harness_until_its_result_is_published() {
         );
         std::fs::read(super::script_exe::script_exe(&dir.0.join(format!("tools/{version}")), &body)).unwrap()
     };
-    server.claude("2.1.332", &script("2.1.332"), None);
+    server.claude("2.1.338", &script("2.1.338"), None);
     let engine = engine(&dir, &server).await;
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
     until(&engine, Harness::ClaudeCode, settled).await;
@@ -155,7 +155,7 @@ async fn a_rollback_holds_the_harness_until_its_result_is_published() {
     std::fs::remove_file(&gate).unwrap();
     tokio::time::timeout(Duration::from_secs(20), rolling).await.expect("the rollback ends").unwrap().unwrap();
     let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();
-    assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "2.1.332"), "{state:?}");
+    assert!(matches!(&state.install, InstallState::Ready { version, .. } if version == "2.1.338"), "{state:?}");
 
     let platform = crate::harness::install::target(Harness::ClaudeCode).unwrap();
     server.set(&format!("/claude/2.1.340/{platform}/claude"), Reply::Slow(newer.clone()));

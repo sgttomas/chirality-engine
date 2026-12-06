@@ -131,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn every_type_at_the_pin_is_classified() {
+    fn every_type_at_the_tested_version_is_classified() {
         use BuiltInToolKind as K;
         use ItemActivity::*;
         let tools = tools();

@@ -29,19 +29,19 @@ async fn pruned(installs: &Arc<Installs>, harness: Harness, version: &Path) -> b
     }
 }
 
-/// A managed Claude Code `2.1.300` whose executable, past its version probe,
+/// A managed Claude Code `2.1.337` whose executable, past its version probe,
 /// closes every descriptor it was given but its input (so only the launch's
 /// own lease holds its version), marks `let-go`, closes its output, and
 /// waits until it is stopped. Its version folder.
 fn leaseless(dir: &Path) -> PathBuf {
-    let exe = install(dir, Harness::ClaudeCode, "2.1.300", "unused", None);
+    let exe = install(dir, Harness::ClaudeCode, "2.1.337", "unused", None);
     let hold = dir.join("hold");
     assert!(std::process::Command::new("mkfifo").arg(&hold).status().unwrap().success());
     let source = dir.join("leaseless.c");
     std::fs::write(
         &source,
         format!(
-            "#include <fcntl.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\nint main(int argc, char **argv) {{\n  if (argc > 1 && strcmp(argv[1], \"--version\") == 0) {{ puts(\"2.1.300 (Claude Code)\"); return 0; }}\n  for (int fd = 3; fd < 1024; fd++) close(fd);\n  close(open(\"{}\", O_CREAT | O_WRONLY, 0600));\n  close(1);\n  open(\"{}\", O_RDONLY);\n  return 0;\n}}\n",
+            "#include <fcntl.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\nint main(int argc, char **argv) {{\n  if (argc > 1 && strcmp(argv[1], \"--version\") == 0) {{ puts(\"2.1.337 (Claude Code)\"); return 0; }}\n  for (int fd = 3; fd < 1024; fd++) close(fd);\n  close(open(\"{}\", O_CREAT | O_WRONLY, 0600));\n  close(1);\n  open(\"{}\", O_RDONLY);\n  return 0;\n}}\n",
             dir.join("let-go").display(),
             hold.display()
         ),
@@ -49,9 +49,9 @@ fn leaseless(dir: &Path) -> PathBuf {
     .unwrap();
     std::fs::remove_file(&exe).unwrap();
     assert!(std::process::Command::new("cc").arg("-o").arg(&exe).arg(&source).status().unwrap().success());
-    let entry = Entry { version: "2.1.300".into(), executable: "bin/tool".into(), sha256: sha(&exe) };
+    let entry = Entry { version: "2.1.337".into(), executable: "bin/tool".into(), sha256: sha(&exe) };
     std::fs::write(dir.join("claude-code/active.json"), serde_json::to_vec(&ActiveFile { active: entry, previous: None }).unwrap()).unwrap();
-    dir.join("claude-code/2.1.300")
+    dir.join("claude-code/2.1.337")
 }
 
 /// Waits until the [`leaseless`] child has let go of what it was given.
@@ -122,15 +122,15 @@ fn a_managed_launch_keeps_its_lease_after_the_runtime_that_launched_it_ends() {
 #[tokio::test]
 async fn a_path_override_launch_takes_no_lease() {
     let dir = Scratch::new();
-    install(&dir.0, Harness::ClaudeCode, "2.1.300", "2.1.300 (Claude Code)", None);
+    install(&dir.0, Harness::ClaudeCode, "2.1.337", "2.1.337 (Claude Code)", None);
     let exe = dir.0.join("own/claude");
-    script(&exe, "echo '2.1.336 (Claude Code)'");
+    script(&exe, "echo '2.1.339 (Claude Code)'");
     let mut harnesses = config(&dir.0);
     harnesses.claude_code.path_override = Some(exe.clone());
     let launch = Managed::over(&Installs::alone(&harnesses)).launch(Harness::ClaudeCode).await.unwrap();
     assert!(!launch.managed() && launch.lease.is_none() && launch.entry.is_none(), "an override is not leased");
     assert_eq!(launch.path, exe);
-    let in_use = File::open(dir.0.join("claude-code/2.1.300/.in-use")).unwrap();
+    let in_use = File::open(dir.0.join("claude-code/2.1.337/.in-use")).unwrap();
     in_use.try_lock().expect("no managed version is leased by it");
 }
 
@@ -141,27 +141,56 @@ async fn a_launch_refused_says_why() {
     assert_eq!(Managed::over(&installs).launch(Harness::ClaudeCode).await.err(), Some("Claude Code is not installed".into()));
 }
 
+/// On every harness, a release below the minimum that another application
+/// made active is `Incompatible` with both versions and never started, at
+/// the engine's start and at a launch after it; the minimum itself runs.
 #[tokio::test]
-async fn managed_codex_launch_refuses_the_previous_release_and_runs_the_minimum() {
+async fn a_managed_launch_below_the_minimum_is_refused_and_the_minimum_runs_on_every_harness() {
+    let below = [(Harness::Codex, "0.174.0", "0.173.0", "codex-cli 0.173.0", "codex-cli 0.174.0"), (Harness::Antigravity, "1.5.22", "1.5.21", "1.5.21", "1.5.22"), (Harness::ClaudeCode, "2.1.337", "2.1.336", "2.1.336 (Claude Code)", "2.1.337 (Claude Code)")];
     let dir = Scratch::new();
-    let exe = install(&dir.0, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+    let exes: Vec<PathBuf> = below.iter().map(|(harness, _, version, prints, _)| install(&dir.0, *harness, version, prints, None)).collect();
+    let project = crate::projects::project_for(&dir.0).unwrap();
+    std::fs::create_dir_all(dir.0.join("state")).unwrap();
+    crate::projects::save(&dir.0.join("state"), std::slice::from_ref(&project)).unwrap();
     let engine = crate::Engine::new(EngineConfig {
         harnesses: config(&dir.0), codex_home: Some(dir.0.join("home")), state_dir: dir.0.join("state"),
         workflow_roots: vec![], codex_settings: vec![], tools: None,
     }).unwrap();
     engine.checked().await;
-    assert_eq!(engine.sign_out().await, Err(EngineError::CodexUnavailable { message: "Codex 0.173.0 is older than 0.174.0".into() }));
-    let state = InstallState::Incompatible { version: "0.173.0".into(), minimum: "0.174.0".into(), path: exe, update_available: None, rollback_version: None };
     let installs = &engine.inner().installs;
-    assert_eq!(installs.store().harness(Harness::Codex).install, state);
-    assert!(!started(&dir.0, Harness::Codex, "0.173.0").exists());
+    for ((harness, minimum, version, _, prints), exe) in below.into_iter().zip(exes) {
+        let refusal = format!("{} {version} is older than {minimum}", harness.name());
+        let incompatible = InstallState::Incompatible { version: version.into(), minimum: minimum.into(), path: exe.clone(), update_available: None, rollback_version: None };
+        assert_eq!(installs.store().harness(harness).install, incompatible);
+        let error = match harness {
+            Harness::Codex => engine.sign_out().await.unwrap_err(),
+            _ => engine.harness_options(&project.id, harness, None, None).await.unwrap_err(),
+        };
+        assert!(error.to_string().contains(&refusal), "{harness:?}: {error}");
+        assert_eq!(Managed::over(installs).launch(harness).await.err(), Some(refusal.clone()));
 
-    install(&dir.0, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
-    let exe = Managed::over(installs).launch(Harness::Codex).await.unwrap();
-    let spec = chirality_engine_anchor::SpawnSpec { lease: exe.lease.as_ref(), ..Default::default() };
-    assert!(exe.anchor.spawn(&spec).unwrap().stop_handle().exited().await.success());
-    assert!(started(&dir.0, Harness::Codex, "0.174.0").exists());
+        let older = std::fs::read(dir.0.join(format!("{}/active.json", folder_name(harness)))).unwrap();
+        install(&dir.0, harness, minimum, prints, None);
+        let launch = Managed::over(installs).launch(harness).await.unwrap();
+        let spec = chirality_engine_anchor::SpawnSpec { lease: launch.lease.as_ref(), ..Default::default() };
+        assert!(launch.anchor.spawn(&spec).unwrap().stop_handle().exited().await.success());
+        drop(launch);
+        assert!(started(&dir.0, harness, minimum).exists(), "{harness:?}: the minimum runs");
+
+        std::fs::write(dir.0.join(format!("{}/active.json", folder_name(harness))), older).unwrap();
+        assert_eq!(Managed::over(installs).launch(harness).await.err(), Some(refusal));
+        assert_eq!(installs.store().harness(harness).install, incompatible, "{harness:?}");
+        assert!(!started(&dir.0, harness, version).exists(), "{harness:?}: never started");
+    }
     engine.shutdown().await;
+}
+
+fn folder_name(harness: Harness) -> &'static str {
+    match harness {
+        Harness::Codex => "codex",
+        Harness::Antigravity => "antigravity",
+        Harness::ClaudeCode => "claude-code",
+    }
 }
 
 /// Another process holding `.lock` cannot stall shutdown or the
@@ -170,7 +199,7 @@ async fn managed_codex_launch_refuses_the_previous_release_and_runs_the_minimum(
 #[test]
 fn shutdown_and_the_runtime_end_promptly_while_another_holds_the_lock() {
     let dir = Scratch::new();
-    install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332 (Claude Code)", None);
+    install(&dir.0, Harness::ClaudeCode, "2.1.338", "2.1.338 (Claude Code)", None);
     let held = File::open(dir.0.join("claude-code/.lock")).or_else(|_| File::create(dir.0.join("claude-code/.lock"))).unwrap();
     held.lock().unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();

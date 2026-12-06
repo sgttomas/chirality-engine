@@ -246,7 +246,7 @@ async fn after_codex_restarts_a_subagent_the_engine_had_not_seen_is_listed_under
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_subagent_read_at_once_is_whole_with_its_events() {
     if !super::harness::codex_present() {
-        eprintln!("skipped: CHIRALITY_TEST_CODEX names the pinned Codex");
+        eprintln!("skipped: CHIRALITY_TEST_CODEX names Codex at its Tested Version");
         return;
     }
     let mut ctx = Ctx::live("subagent_first_read", false).await;

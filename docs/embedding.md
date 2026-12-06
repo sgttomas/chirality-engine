@@ -348,7 +348,7 @@ pub enum Reported<T> { Absent, Value(T), Other }
 
 **Close and finished.** On the wire, close is the end of `to_codex`: the
 engine drops its only sender, and Codex exits at the end of its input. No RPC
-comes first. At the pin, `thread/archive` refuses an ephemeral thread, and
+comes first. At the Tested Version, `thread/archive` refuses an ephemeral thread, and
 `thread/unsubscribe` leaves it loaded.
 
 The engine has two locks, always taken writer first, then state. Close, a
@@ -432,7 +432,7 @@ It counts the engine's allocations at classes, old plus new, and fails above
 `max_bytes`. Another test checks that an event is at most 128 bytes (so a call's
 `arguments` are a `Box<str>`).
 
-**Established at the original pin (0.171.0).** These runs used scratch homes, plugins
+**Established at 0.171.0.** These runs used scratch homes, plugins
 off, a loopback stub provider, `timeout` and a dummy relay variable. They used
 no credential and left nothing running.
 
@@ -709,17 +709,17 @@ pub enum AnchorError {
   change of mode. Windows enforces the guarantee for as long as the handle
   is held.
 
-**Codex's wire at the pin (0.174.0).** Recorded in
+**Codex's wire at its Tested Version (0.174.0).** Recorded in
 `crates/embedded/fixtures/codex/`:
 - `item/started` and `item/completed` of a `dynamicToolCall` carry
   `item.namespace` (nullable) and `item.tool`. The request
   `item/tool/call` carries `callId` equal to that `item.id`.
 - `turn/started` carries `turn.items: []` (`itemsView: "notLoaded"`).
   A completed turn's `turn/completed` carries a summary
-  (`itemsView: "summary"`) that can omit the turn's tool calls; at the pin
+  (`itemsView: "summary"`) that can omit the turn's tool calls; at the Tested Version
   each of the four held the agent's message only. The interrupted turn's
   `turn/completed` carries `itemsView: "notLoaded"` and `items: []`.
-- The pinned `Turn` requires `items` to be an array.
+- At the Tested Version, `Turn` requires `items` to be an array.
 
 So a turn's activity describes only the items its notification carries.
 Item notifications are what a strict host relies on.
@@ -767,7 +767,7 @@ is not a tool call is named as such, whatever its `callId`. (The built
 `admit` reaches the method test only with a valid `callId`; the order is a
 new diagnostic, and the refusal written is the same either way.)
 
-**Items.** Every type at the pin is classified deliberately:
+**Items.** Every type at the Tested Version is classified deliberately:
 
 | `item.type` at 0.174.0 | `ItemActivity` |
 | --- | --- |

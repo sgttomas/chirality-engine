@@ -19,12 +19,11 @@ use crate::HarnessBoard;
 pub(crate) use super::folder::ActiveRead;
 pub(crate) use super::launchable::{Launchable, stopped};
 use super::folder::{self, ActiveFile, ActiveReadOf, Unlocked, component, relative};
+pub(crate) use super::versions::{numbers, older, parse_version};
+use super::versions::{below_minimum, versions};
 
 /// How long shutdown waits for a first check to end before it is ended.
 const REAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Codex's minimum: the pin, at which its protocol types are generated.
-pub const CODEX_MINIMUM: &str = "0.174.0";
 
 /// What resolution found: the launchable file, and the versions `active.json` names.
 pub struct Resolved {
@@ -69,15 +68,24 @@ pub struct Installs {
 }
 
 impl Installs {
-    /// Each harness's state is published through the core's `gate`.
+    /// Each harness's state is published through the core's `gate`, its
+    /// version record first.
     pub fn new(config: &HarnessesConfig, gate: Arc<Gate>) -> Installs {
         #[cfg(any(test, feature = "testkit"))]
         assert!(config.managed_dir.is_some(), "a test names a scratch managed folder, never the person's own");
         let dir = config.managed_dir.clone().or_else(default_dir);
+        let store = HarnessBoard::new(gate);
+        for harness in Harness::ALL {
+            let record = versions(harness);
+            store.change_harness(harness, move |s| {
+                s.minimum_version = record.minimum.into();
+                s.tested_version = record.tested.into();
+            });
+        }
         Installs {
             config: config.clone(),
             dir,
-            store: HarnessBoard::new(gate),
+            store,
             probed: Mutex::default(),
             found: Mutex::default(),
             checked: Harness::ALL.map(|_| watch::channel(false).0),
@@ -407,9 +415,9 @@ impl Installs {
         let path = resolved.launch.path.clone();
         let update_available = self.newer(harness, &version);
         let rollback_version = resolved.rollback;
-        match minimum(harness) {
-            Some(minimum) if older(&version, minimum) => (InstallState::Incompatible { version, minimum: minimum.into(), path, update_available, rollback_version }, None),
-            _ => (InstallState::Ready { version, path, update_available, rollback_version }, Some(resolved.launch)),
+        match below_minimum(harness, &version) {
+            Some(minimum) => (InstallState::Incompatible { version, minimum: minimum.into(), path, update_available, rollback_version }, None),
+            None => (InstallState::Ready { version, path, update_available, rollback_version }, Some(resolved.launch)),
         }
     }
 
@@ -485,56 +493,11 @@ impl Installs {
     }
 }
 
-/// The version below which a harness is `Incompatible`; Antigravity's and
-/// Claude Code's are recorded at qualification.
-pub(crate) fn minimum(harness: Harness) -> Option<&'static str> {
-    (harness == Harness::Codex).then_some(CODEX_MINIMUM)
-}
-
 pub(super) fn folder_name(harness: Harness) -> &'static str {
     match harness {
         Harness::Codex => "codex",
         Harness::Antigravity => "antigravity",
         Harness::ClaudeCode => "claude-code",
-    }
-}
-
-/// The first `major.minor.patch` in a version probe's output (`codex-cli 0.171.0`, `2.1.332 (Claude Code)`).
-pub(crate) fn parse_version(output: &str) -> Option<String> {
-    let bytes = output.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let starts = bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'v');
-        if starts {
-            let end = bytes[i..].iter().position(|b| !(b.is_ascii_digit() || *b == b'.')).map_or(bytes.len(), |n| i + n);
-            let text = output[i..end].trim_end_matches('.');
-            if numbers(text).is_some() {
-                return Some(text.to_string());
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-/// `major.minor.patch`, each ASCII digits only with no leading zero (`0` itself is one).
-pub(super) fn numbers(version: &str) -> Option<(u64, u64, u64)> {
-    let number = |p: &str| {
-        let plain = !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (p == "0" || !p.starts_with('0'));
-        plain.then(|| p.parse::<u64>().ok()).flatten()
-    };
-    let mut parts = version.split('.').map(number);
-    let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some((major, minor, patch))
-}
-
-/// `version` is below `minimum`.
-pub(crate) fn older(version: &str, minimum: &str) -> bool {
-    match (numbers(version), numbers(minimum)) {
-        (Some(v), Some(m)) => v < m,
-        _ => true,
     }
 }
 

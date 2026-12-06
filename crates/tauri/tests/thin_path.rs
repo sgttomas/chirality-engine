@@ -6,7 +6,7 @@
 //! carried (written to `THIN_PATH_OUTPUT` when set) to the interface's stage.
 //!
 //! Its own harness (`harness = false`): the engine launches this executable as
-//! its Codex, which answers `--version` with the pin and, as `app-server`,
+//! its Codex, which answers `--version` with the Tested Version and, as `app-server`,
 //! plays the transcript's frames back over stdio. No Codex, model or network.
 
 use std::collections::{HashMap, VecDeque};

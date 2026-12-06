@@ -129,18 +129,18 @@ applications bundling the fonts.
 ## Checks
 
 ```sh
-cargo test --workspace          # engine replays; with the variables below, also against the pinned Codex
+cargo test --workspace          # engine replays; with the variables below, also against the real harnesses
 cd packages/ui && npm ci && npm run typecheck && npm test
 npm run consumer                # packs the package and builds a minimal Tauri interface from a clean install
 npm run bindings                # regenerates the TypeScript bindings from the engine's types
 ```
 
-The tests that run the pinned Codex, or read a Library edition, are skipped
+The tests that run a real harness at its Tested Version, or read a Library edition, are skipped
 unless these name them:
 
 | Variable | What it names |
 | --- | --- |
-| `CHIRALITY_TEST_CODEX` | The pinned `codex` binary (see [Reference versions](docs/harnesses.md#reference-versions)) |
+| `CHIRALITY_TEST_CODEX` | The `codex` binary at its Tested Version (see [Reference versions](docs/harnesses.md#reference-versions)) |
 | `CHIRALITY_TEST_AGY` | The installed Antigravity executable for the loopback ACP workflow test |
 | `CHIRALITY_TEST_CLAUDE` | The installed Claude Code executable for the loopback Messages workflow test |
 | `CHIRALITY_TEST_LIBRARY` | A Chirality Library edition's `workflows` folder |

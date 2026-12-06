@@ -33,6 +33,7 @@ mod port;
 mod promote;
 mod stage;
 mod start;
+mod versions;
 
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
@@ -41,9 +42,10 @@ pub mod testkit;
 mod graph_tests;
 
 pub use folder::{ActiveRead, Entry};
-pub use install::{CODEX_MINIMUM, Installs, Promoted};
+pub use install::{Installs, Promoted};
 pub use launchable::Launchable;
 pub use port::InstallsPort;
+pub use versions::{Versions, versions};
 
 use chirality_engine_core::api;
 use chirality_engine_core::{HarnessBoard, sink};

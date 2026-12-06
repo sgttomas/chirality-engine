@@ -10,6 +10,9 @@ const capabilities: Record<Harness, HarnessAction[]> = {
 
 const versions: Record<Harness, string> = { codex: "0.171.0", antigravity: "1.5.23", claudeCode: "2.1.332" };
 
+/** Each harness's Minimum and Tested Version, as the engine reports them. */
+const records: Record<Harness, string> = { codex: "0.174.0", antigravity: "1.5.22", claudeCode: "2.1.337" };
+
 /** A ready installation of the harness at its reference version. */
 export const readyInstall = (harness: Harness): InstallState => ({
   state: "ready",
@@ -30,6 +33,8 @@ export function harnessStates(ready: Harness[] = ["codex"], patch: Partial<Recor
     runningVersion: null,
     pendingRestart: false,
     capabilities: capabilities[harness],
+    minimumVersion: records[harness],
+    testedVersion: records[harness],
     ...patch[harness],
   }));
 }

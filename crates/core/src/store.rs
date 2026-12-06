@@ -37,9 +37,9 @@ pub(crate) struct Store {
     routes: OnceLock<Routes>,
 }
 
-/// A harness before the engine has looked: not installed, idle, with no actions until its adapter declares them.
+/// A harness before the engine has looked: not installed, idle, with no actions until its adapter declares them, and no version record until the installs give it.
 fn initial(harness: Harness) -> HarnessState {
-    HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: Vec::new() }
+    HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: Vec::new(), minimum_version: String::new(), tested_version: String::new() }
 }
 
 /// A restart is pending while the version installed is `Ready` and differs from the one running.

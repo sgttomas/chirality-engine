@@ -1,9 +1,9 @@
 //! Tests on what Codex really sends, as T3 Code tests its Codex adapter.
 //!
 //! - `replay_<scenario>`: the engine's real client and mapping against a
-//!   transcript recorded from the pinned Codex (`fixtures/codex/`).
+//!   transcript recorded from Codex at its Tested Version (`fixtures/codex/`).
 //! - `record_transcripts` (ignored): records every transcript again, running
-//!   the pinned Codex against the stub model:
+//!   Codex at its Tested Version against the stub model:
 //!   `cargo test -p chirality-engine record_transcripts -- --ignored`.
 //! - `live_main_path`: the main path against the real Codex, not recorded;
 //!   skipped unless `CHIRALITY_TEST_CODEX` and `CHIRALITY_TEST_LIBRARY` are set
@@ -43,6 +43,8 @@ mod managed;
 mod managed_limits;
 #[cfg(unix)]
 mod managed_recovery;
+#[cfg(unix)]
+mod minimum_versions;
 #[cfg(unix)]
 mod promotion;
 #[cfg(unix)]
@@ -94,9 +96,9 @@ macro_rules! scenarios {
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-        #[ignore = "runs the pinned Codex to record transcripts"]
+        #[ignore = "runs Codex at its Tested Version to record transcripts"]
         async fn record_transcripts() {
-            assert!(codex_present(), "set CHIRALITY_TEST_CODEX to the pinned Codex to record");
+            assert!(codex_present(), "set CHIRALITY_TEST_CODEX to Codex at its Tested Version to record");
             let only = std::env::var("CHIRALITY_RECORD").ok();
             $(
                 if only.as_deref().is_none_or(|o| o == stringify!($name)) {
@@ -112,7 +114,7 @@ macro_rules! scenarios {
 scenarios!(start_and_models, text_turn, workflow_turn, command_approved, command_declined, file_change, question, interrupt, fork, revert, restart, app_tool, app_tool_kept, app_tool_cancelled, unkept_thread, subagent, subagent_stop, subagent_message, subagent_tools, assignment, assignment_waits, assignment_exchange, assignment_projects, assignment_person, assignment_access, assignment_untooled, assignment_read, thread_refs);
 
 #[tokio::test]
-async fn protocol_schema_matches_the_pinned_codex() {
+async fn protocol_schema_matches_codex_at_its_tested_version() {
     use chirality_engine_anchor::{Anchor, SpawnSpec};
     use std::ffi::OsStr;
     let Some(codex) = harness::codex() else { return };
@@ -133,7 +135,7 @@ async fn protocol_schema_matches_the_pinned_codex() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn live_main_path() {
     if !codex_present() || library().is_none() {
-        eprintln!("skipped: CHIRALITY_TEST_CODEX names the pinned Codex, CHIRALITY_TEST_LIBRARY a Library edition's workflows");
+        eprintln!("skipped: CHIRALITY_TEST_CODEX names Codex at its Tested Version, CHIRALITY_TEST_LIBRARY a Library edition's workflows");
         return;
     }
     let mut ctx = Ctx::live("main_path", false).await;

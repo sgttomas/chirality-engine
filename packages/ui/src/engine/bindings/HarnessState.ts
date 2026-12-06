@@ -11,5 +11,7 @@ import type { InstallState } from "./InstallState";
  * `path_override`, installs allowed, a supported platform).
  * `running_version`: Codex's, the version its `app-server` runs.
  * `pending_restart`: Codex's installed version is `Ready` and differs from the running one.
+ * `minimum_version`: the oldest release the engine accepts; one below it is `Incompatible`.
+ * `tested_version`: the release the engine's tests are taken at.
  */
-export type HarnessState = { harness: Harness, managed: boolean, install: InstallState, operation: HarnessOperation | null, runtime: HarnessRuntime, runningVersion: string | null, pendingRestart: boolean, capabilities: Array<HarnessAction>, };
+export type HarnessState = { harness: Harness, managed: boolean, install: InstallState, operation: HarnessOperation | null, runtime: HarnessRuntime, runningVersion: string | null, pendingRestart: boolean, capabilities: Array<HarnessAction>, minimumVersion: string, testedVersion: string, };
