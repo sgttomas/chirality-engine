@@ -8,7 +8,6 @@ import path from 'node:path';
 import { STRUCTURE_PATH, homesOf, parseStructure } from './product-structure.mjs';
 import { changedFiles, git, mergeBase, renames, resolveCommit, showFile } from './git-diff.mjs';
 import { cfgTestItems, declaredFiles, moduleItems, productionFiles } from './rust-modules.mjs';
-import { stripRustCommentsAndStrings } from './rust-paths.mjs';
 
 export { cfgTestItems };
 
@@ -102,13 +101,6 @@ export function resolvePair(root, base, head) {
   return { base: baseSha, head: headSha, mergeBase: mergeBase(root, baseSha, headSha) };
 }
 
-// Inner `#![cfg(...)]` attributes that gate a whole file on `test`.
-const FILE_CFG_TEST = /#\s*!\s*\[\s*cfg\s*\(([^\]]*)\]/g;
-function fileGatedOnTest(text) {
-  const code = stripRustCommentsAndStrings(text);
-  return [...code.matchAll(FILE_CFG_TEST)].some((m) => /\btest\b/.test(m[1].replace(/not\s*\(\s*test\s*\)/g, '')));
-}
-
 // Lines of a moved Rust file that were `#[cfg(test)]` code at the source and
 // are not now: unchanged lines, mapped through the move's hunks.
 function ungatedLines(oldText, newText, move) {
@@ -131,8 +123,7 @@ function ungatedLines(oldText, newText, move) {
 // The lines each added file moved from a product file adds over it, by its
 // head path: those of a file git pairs with one deleted (at RENAME_SIMILARITY
 // or more) that was, at the merge base, a product file of the kind it now
-// is, and for Rust one a production target compiled and not gated on `test`
-// as a whole. A Rust move also counts lines it takes out of `#[cfg(test)]`
+// is, and for Rust one a production target compiled. A Rust move also counts lines it takes out of `#[cfg(test)]`
 // items. Any other source (an outside, test, test-only or uncompiled file,
 // another kind, or a merge base whose structure does not parse), a change
 // holding a NUL byte, a copy, the unpaired part of a split and a rewrite
@@ -155,8 +146,8 @@ function movedProductLines(root, pair, changes, kindAtHead) {
       out.set(move.path, move);
       continue;
     }
+    if (!rust.production.has(move.from)) continue;
     const oldText = showFile(root, pair.mergeBase, move.from) ?? '';
-    if (!rust.production.has(move.from) || fileGatedOnTest(oldText)) continue;
     out.set(move.path, { ...move, added: [...move.added, ...ungatedLines(oldText, showFile(root, pair.head, move.path) ?? '', move)] });
   }
   return out;

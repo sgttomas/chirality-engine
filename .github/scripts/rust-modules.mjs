@@ -209,8 +209,16 @@ export function crateRoots(dir, manifest, files) {
   return [...roots];
 }
 
+// Inner `#![cfg(...)]` attributes that gate a whole file on `test`.
+const FILE_CFG_TEST = /#\s*!\s*\[\s*cfg\s*\(([^\]]*)\]/g;
+export function fileGatedOnTest(text) {
+  const code = stripRustCommentsAndStrings(text);
+  return [...code.matchAll(FILE_CFG_TEST)].some((m) => /\btest\b/.test(m[1].replace(/not\s*\(\s*test\s*\)/g, '')));
+}
+
 // Every tracked Rust file a production target of a workspace crate compiles,
-// following each `mod` and `include!` not gated by `#[cfg(test)]`.
+// following each `mod` and `include!` not gated by `#[cfg(test)]`; a file
+// gated on `test` as a whole is not compiled, nor is what only it declares.
 export function productionFiles(files, read) {
   const tracked = new Set(files);
   const queue = [];
@@ -227,7 +235,7 @@ export function productionFiles(files, read) {
     if (seen.has(key) || !tracked.has(file)) continue;
     seen.add(key);
     const text = read(file);
-    if (text === null) continue;
+    if (text === null || fileGatedOnTest(text)) continue;
     reached.add(file);
     for (const item of moduleItems(text)) {
       if (!item.test) queue.push(...declaredFiles(file, loaded, item));

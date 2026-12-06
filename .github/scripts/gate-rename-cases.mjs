@@ -315,6 +315,19 @@ export function renameCases() {
       }
     });
 
+    test('a file only a parent gated on test as a whole declares, moved unchanged, counts every line', () => {
+      const child = fns('child', 6);
+      const kid = fns('kid', 6);
+      const { dir, base, head } = scenario(
+        { 'crates/a/src/lib.rs': `pub mod parent;\n${A_LIB}`, 'crates/a/src/parent.rs': '#![cfg(test)]\n\npub mod child;\n#[path = "../kid.rs"]\npub mod kid;\n', 'crates/a/src/parent/child.rs': child, 'crates/a/src/kid.rs': kid },
+        [['crates/a/src/parent/child.rs', 'crates/b/src/child.rs'], ['crates/a/src/kid.rs', 'crates/b/src/kid.rs'], declare(['child', 'kid'])],
+      );
+      assert.deepEqual(renames(dir, base, head).filter((r) => r.added.length === 0).map((r) => r.path).sort(), ['crates/b/src/child.rs', 'crates/b/src/kid.rs']);
+      const files = rustLines(dir, base, head);
+      assert.deepEqual(files['crates/b/src/child.rs'].lines, every(child));
+      assert.deepEqual(files['crates/b/src/kid.rs'].lines, every(kid));
+    });
+
     test('a move whose change holds a NUL byte counts every line', () => {
       const nul = `// a marker \0 byte\n${fns('nul', 16)}`;
       const { dir, base, head } = scenario(
