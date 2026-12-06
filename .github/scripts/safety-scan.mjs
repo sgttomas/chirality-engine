@@ -3,12 +3,14 @@
 // Checks tracked files for:
 //   1. Merge conflict markers
 //   2. Forbidden files and secrets (private keys, tokens, .env, .codex, session logs, binaries)
-//   3. Core-layering invariant in crates/engine/src/
+//   3. Core-layering invariant: in crates/core/src/ once it holds a tracked
+//      Rust file, in crates/engine/src/ until then
 //   4. Source-comment hygiene (comment-check.mjs)
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { checkComments, formatProblem, isChecked, isExcluded } from './comment-check.mjs';
 import { findModuleReferences, stripRustCommentsAndStrings } from './rust-paths.mjs';
 
@@ -93,12 +95,31 @@ function findCoreLayeringViolations(file, text) {
   );
 }
 
+// The fewest core modules the core-layering check may hold; never lowered.
+export const CORE_FLOOR = 16;
+const CORE_ROOT = 'crates/core/src/';
+const ENGINE_ROOT = 'crates/engine/src/';
+
 function isCoreEngineModule(file) {
-  if (!file.startsWith('crates/engine/src/') || !file.endsWith('.rs')) return false;
-  if (file === 'crates/engine/src/lib.rs') return false;
-  if (file.startsWith('crates/engine/src/assignment/')) return false;
-  if (file.startsWith('crates/engine/src/testkit/')) return false;
+  if (!file.startsWith(ENGINE_ROOT) || !file.endsWith('.rs')) return false;
+  if (file === `${ENGINE_ROOT}lib.rs`) return false;
+  if (file.startsWith(`${ENGINE_ROOT}assignment/`)) return false;
+  if (file.startsWith(`${ENGINE_ROOT}testkit/`)) return false;
   return true;
+}
+
+// Once the core crate exists the assignment wiring lives in the assembly, so
+// every core file, lib.rs among them, is held.
+function isCoreCrateModule(file) {
+  return file.startsWith(CORE_ROOT) && file.endsWith('.rs') && !file.startsWith(`${CORE_ROOT}testkit/`);
+}
+
+// The root the core-layering check holds for these tracked files, and which
+// of its files are core modules.
+export function coreLayering(trackedFiles) {
+  return trackedFiles.some((f) => f.startsWith(CORE_ROOT) && f.endsWith('.rs'))
+    ? { root: CORE_ROOT, isCore: isCoreCrateModule }
+    : { root: ENGINE_ROOT, isCore: isCoreEngineModule };
 }
 
 function main() {
@@ -107,6 +128,7 @@ function main() {
     maxBuffer: 32 * 1024 * 1024,
   });
   const trackedFiles = trackedRaw.split('\0').filter(Boolean);
+  const layering = coreLayering(trackedFiles);
 
   const violations = [];
   let coreModulesChecked = 0;
@@ -163,15 +185,15 @@ function main() {
       violations.push(...checkComments(file, text).map((p) => formatProblem(file, p)));
     }
 
-    if (isCoreEngineModule(file)) {
+    if (layering.isCore(file)) {
       coreModulesChecked += 1;
       violations.push(...findCoreLayeringViolations(file, text));
     }
   }
 
-  if (coreModulesChecked < 16) {
+  if (coreModulesChecked < CORE_FLOOR) {
     violations.push(
-      `core-layering check: expected at least 16 core engine modules, checked ${coreModulesChecked}`
+      `core-layering check: expected at least ${CORE_FLOOR} core modules in ${layering.root}, checked ${coreModulesChecked}`
     );
   }
 
@@ -184,8 +206,10 @@ function main() {
   }
 
   console.log(
-    `safety-scan: ok (${trackedFiles.length} tracked files, ${coreModulesChecked} core engine modules checked, ${commentsChecked} source files' comments checked)`
+    `safety-scan: ok (${trackedFiles.length} tracked files, ${coreModulesChecked} core modules checked in ${layering.root}, ${commentsChecked} source files' comments checked)`
   );
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main();
+}

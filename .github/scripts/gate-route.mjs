@@ -17,6 +17,8 @@ import { resolvePair } from './changed-lines.mjs';
 
 export const STRUCTURE_FILE = 'execution/PRODUCT_STRUCTURE.md';
 export const ENGINE_CRATE = 'chirality-engine';
+export const CORE_CRATE = 'chirality-engine-core';
+const BINDINGS = 'the bindings crate';
 
 // Under packages/ui but taken by the engine route: generated bindings, their
 // barrel and generator, the dependency manifests, and files Rust tests read
@@ -34,9 +36,9 @@ const UI_ENGINE_PATHS = [
 const BINDINGS_PATHS = UI_ENGINE_PATHS.slice(0, 5);
 // UI files whose Rust readers are in one crate.
 const UI_RUST_READERS = [
-  ['packages/ui/src/engine/bindings/', ENGINE_CRATE],
-  ['packages/ui/src/engine/types.ts', ENGINE_CRATE],
-  ['packages/ui/scripts/bindings-index.mjs', ENGINE_CRATE],
+  ['packages/ui/src/engine/bindings/', BINDINGS],
+  ['packages/ui/src/engine/types.ts', BINDINGS],
+  ['packages/ui/scripts/bindings-index.mjs', BINDINGS],
   ['packages/ui/src/testing/engine-data/', ENGINE_CRATE],
   ['packages/ui/src/engine/commands.ts', 'chirality-engine-tauri'],
 ];
@@ -111,6 +113,12 @@ export function dependents(workspace, seeds) {
   return workspace.map((c) => c.name).filter((n) => out.has(n));
 }
 
+// The crate whose `export_bindings` writes the generated bindings: the core
+// crate once the workspace has one, the engine crate until then.
+export function bindingsCrate(workspace) {
+  return workspace.some((c) => c.name === CORE_CRATE) ? CORE_CRATE : ENGINE_CRATE;
+}
+
 // The Rust packages whose fast tests an engine-route change runs.
 export function rustPackagesFor(workspace, files) {
   const all = workspace.map((c) => c.name);
@@ -120,7 +128,7 @@ export function rustPackagesFor(workspace, files) {
     const crate = workspace.find((c) => f.startsWith(`${c.dir}/`));
     const reader = UI_RUST_READERS.find(([p]) => under(f, p));
     if (crate) seeds.add(crate.name);
-    else if (reader) seeds.add(reader[1]);
+    else if (reader) seeds.add(reader[1] === BINDINGS ? bindingsCrate(workspace) : reader[1]);
     else return all;
   }
   const picked = dependents(workspace, [...seeds]);
@@ -129,7 +137,7 @@ export function rustPackagesFor(workspace, files) {
 
 function engineRoute(workspace, reason, files) {
   const rustPackages = files ? rustPackagesFor(workspace, files) : workspace.map((c) => c.name);
-  const bindings = !files || rustPackages.includes(ENGINE_CRATE) || files.some((f) => BINDINGS_PATHS.some((p) => under(f, p)));
+  const bindings = !files || rustPackages.includes(bindingsCrate(workspace)) || files.some((f) => BINDINGS_PATHS.some((p) => under(f, p)));
   const gateScripts = !files || files.some((f) => f.startsWith('.github/'));
   return { route: 'engine', reason, rust: true, rustPackages, ui: true, bindings, thinPath: 'all', gateScripts };
 }
