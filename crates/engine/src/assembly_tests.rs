@@ -91,3 +91,28 @@ async fn the_installs_change_harness_state_in_the_cores_one_order() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// `start` gives no engine while Codex cannot start, and shuts down the one it made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_refuses_while_codex_cannot_start() {
+    let (config, root) = config("start-refused");
+    let started = tokio::time::timeout(std::time::Duration::from_secs(10), crate::start(config, NativeHarnessOptions::default())).await.expect("start answers");
+    assert!(matches!(started, Err(EngineError::CodexUnavailable { .. })), "{:?}", started.err());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// After a start that ended, the next connection reads the shared folder's
+/// `active.json` again and checks the entry it names before starting Codex.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_after_an_ended_start_checks_the_active_codex_again() {
+    let (config, root) = config("ended-start");
+    let managed = config.harnesses.managed_dir.clone().expect("a scratch managed folder");
+    crate::harness::install::tests::managed::install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+    let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
+    assert!(engine.connect().await.is_err(), "the first start ends");
+    assert!(engine.connect().await.is_err(), "no Codex starts here");
+    assert_eq!(engine.inner().installs.found_read(Harness::Codex).and_then(|r| r.entry().map(|e| e.version.clone())).as_deref(), Some("0.174.0"), "the entry `active.json` names is the one checked");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}

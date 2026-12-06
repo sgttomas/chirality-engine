@@ -386,3 +386,13 @@ async fn a_new_subagents_first_read_is_empty_and_numbered_from_before_it_was_tol
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A Codex killed as if it had died takes no more frames.
+#[tokio::test]
+async fn a_killed_codex_takes_no_more_frames() {
+    let (engine, wire, root) = engine("killed").await;
+    engine.inner().kill_codex();
+    assert!(wire.to_engine.lock().unwrap().is_none(), "the killed Codex is gone");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}

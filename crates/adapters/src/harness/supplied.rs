@@ -22,7 +22,7 @@ pub trait Suppliers: Send + Sync {
 
 /// The supplier of a new session of `harness` as `suppliers` give it: their
 /// recorded frames, or the executable `launch` resolves with its frames watched.
-pub(super) async fn start(suppliers: Arc<dyn Suppliers>, harness: Harness, launch: impl Future<Output = Result<Launchable>>) -> Result<Start> {
+pub async fn start(suppliers: Arc<dyn Suppliers>, harness: Harness, launch: impl Future<Output = Result<Launchable>>) -> Result<Start> {
     let session = suppliers.new_session();
     if let Some(frames) = suppliers.instead(harness) {
         return Ok(Start::through(None, Box::new(move |_| frames), session));

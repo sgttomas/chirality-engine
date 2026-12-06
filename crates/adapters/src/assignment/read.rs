@@ -29,11 +29,6 @@ impl EngineHooks for ToolItems {
     fn map_tool_item(&self, tool: &str, arguments: &Value, result: Option<&str>, status: ToolCallStatus) -> Option<ItemBody> {
         super::tools::item(tool, arguments, result, status)
     }
-
-    #[cfg(any(test, feature = "testkit"))]
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
 }
 
 /// The most an answer holds, in bytes of JSON.

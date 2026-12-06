@@ -211,17 +211,12 @@ impl EngineHooks for Assignments {
             self.report_in_order(inner, thread, turn, state, recipient, opened.is_some());
         }
     }
-
-    #[cfg(any(test, feature = "testkit"))]
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
 }
 
 #[cfg(any(test, feature = "testkit"))]
 impl Inner {
     pub fn assignments(&self) -> &Assignments {
-        self.hooks.as_any().downcast_ref::<Assignments>().expect("engine wired with Assignments")
+        (self.hooks.as_ref() as &dyn std::any::Any).downcast_ref::<Assignments>().expect("engine wired with Assignments")
     }
 
     pub async fn post(self: &Arc<Self>, thread: ThreadId, delivery: delivery::Delivery) -> delivery::Posted {

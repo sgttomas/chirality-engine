@@ -7,8 +7,8 @@ use std::sync::Arc;
 use chirality_engine_adapters::codex::{Inner, PASSES};
 
 use crate::api::*;
-use crate::harness::folder::ActiveRead;
-use crate::harness::install::Installs;
+use crate::installs::folder::ActiveRead;
+use crate::installs::install::Installs;
 
 /// Checks each harness's installation without waiting: what needs nothing
 /// run is published at once, the rest is `Checking` until its probe, in a

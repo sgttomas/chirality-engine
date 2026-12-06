@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use chirality_engine_adapters::frames::{FrameError, FrameSink, FrameSource};
+use chirality_engine_adapters::frames::{FrameError, FrameSink, FrameSource, Frames};
 use chirality_engine_adapters::installed::Launchable;
 use chirality_engine_adapters::harness::claude::wire::*;
 use crate::api::*;
@@ -204,4 +204,15 @@ async fn a_request_left_unanswered_stops_the_session() {
     let exit = tokio::time::timeout(Duration::from_secs(5), supplier.supervised.exited()).await.expect("stopped");
     assert_eq!(exit.code, None, "by its supervisor");
     tokio::time::timeout(Duration::from_secs(5), conn.exited()).await.expect("reaped");
+}
+
+/// A supplier's request with no turn to take it is refused, and a refusal
+/// that cannot be written ends the connection, saying why.
+#[tokio::test]
+async fn an_unwritable_refusal_of_a_request_no_turn_takes_ends_the_connection() {
+    let (frames, supplier) = stand_in();
+    let conn = Connection::over(Frames { sink: Arc::new(Refuses), ..frames }, "session");
+    let request = json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool"}});
+    supplier.says.send(serde_json::to_vec(&request).unwrap()).unwrap();
+    assert!(ended_with(&conn).await.contains("the pipe is full"));
 }

@@ -58,3 +58,23 @@ async fn a_watched_launch_is_the_adapter_s_own_and_its_frames_are_seen() {
     assert!(nothing.frames(|_| panic!("nothing to launch")).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// With no recorded frames, the supplier is launched and its frames watched as they pass.
+#[tokio::test]
+async fn suppliers_without_recorded_frames_watch_a_launched_supplier() {
+    let dir = std::env::temp_dir().join(format!("chirality-start-watched-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = crate::testkit::script_exe::script_exe(&dir.join("supplier"), "exit 0");
+    let executable = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path: path.clone(), lease: None, entry: None };
+    let watching = Arc::new(Watching::default());
+    let start = chirality_engine_adapters::harness::supplied::start(watching.clone(), Harness::Antigravity, async { Ok(executable) }).await.unwrap();
+    assert_eq!(start.new_session(), None);
+    let mut launched = None;
+    assert!(start.frames(|e| {
+        launched = Some(e.path.clone());
+        Ok(stand_in().0)
+    }).is_ok());
+    assert_eq!(launched.as_ref(), Some(&path));
+    assert_eq!(*watching.0.lock().unwrap(), [Harness::Antigravity]);
+    std::fs::remove_dir_all(dir).unwrap();
+}

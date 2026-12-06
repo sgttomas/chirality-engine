@@ -73,4 +73,15 @@ mod tests {
         assert!(project_for(&dir.join("missing")).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn a_projects_file_that_cannot_be_read_and_a_file_for_a_folder_are_refused() {
+        let dir = std::env::temp_dir().join(format!("chirality-projects-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(FILE)).unwrap();
+        assert!(load(&dir).unwrap_err().to_string().contains("cannot be read"));
+        std::fs::write(dir.join("plain"), "x").unwrap();
+        assert!(project_for(&dir.join("plain")).unwrap_err().to_string().contains("is not a folder"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

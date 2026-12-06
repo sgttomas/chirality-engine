@@ -14,7 +14,7 @@ use crate::protocol as p;
 use crate::session::Inner;
 
 /// Built-in engine extension wired into [`Inner`].
-pub trait EngineHooks: Send + Sync + 'static {
+pub trait EngineHooks: std::any::Any + Send + Sync + 'static {
     /// Reserved tool namespace owned by this extension, if any.
     fn namespace(&self) -> Option<&'static str> {
         None
@@ -52,18 +52,11 @@ pub trait EngineHooks: Send + Sync + 'static {
 
     /// A turn ended, after the snapshot and (when `known`) [`crate::api::Event::TurnEnded`] updated.
     fn turn_ended(&self, _inner: &Arc<Inner>, _thread: ThreadId, _turn: TurnId, _state: TurnState, _known: bool) {}
-
-    #[cfg(any(test, feature = "testkit"))]
-    fn as_any(&self) -> &dyn std::any::Any;
 }
 
 /// No-op hooks for core unit tests.
-#[cfg(any(test, feature = "testkit"))]
+#[cfg(test)]
 pub struct NoHooks;
 
-#[cfg(any(test, feature = "testkit"))]
-impl EngineHooks for NoHooks {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-}
+#[cfg(test)]
+impl EngineHooks for NoHooks {}

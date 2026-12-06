@@ -12,7 +12,7 @@ use chirality_engine_adapters::installed::Launchable;
 use tokio::sync::mpsc;
 
 use crate::api::*;
-use crate::harness::install::{CODEX_MINIMUM, Installs};
+use crate::installs::install::{CODEX_MINIMUM, Installs};
 use crate::{Engine, Gate, assemble, checks, connected, in_runtime};
 
 pub(crate) struct Assembly {

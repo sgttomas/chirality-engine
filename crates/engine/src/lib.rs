@@ -13,7 +13,7 @@ mod assembly;
 #[cfg(test)]
 mod assembly_tests;
 mod checks;
-mod harness;
+mod installs;
 
 #[cfg(test)]
 mod codex_port_tests;
@@ -31,11 +31,13 @@ use chirality_engine_adapters::codex::{self, CodexAdapter, CodexStore, Connector
 use chirality_engine_adapters::harness::{Harnesses, NativeAdapter, NativeStore};
 use chirality_engine_adapters::hooks::EngineHooks;
 use chirality_engine_adapters::installed::Installed;
-use harness::install::Installs;
-use harness::installs_port::Managed;
+use installs::install::Installs;
+use installs::installs_port::Managed;
 
 #[cfg(test)]
 use assembly::{Assembly, Reach};
+#[cfg(test)]
+use installs as harness;
 #[cfg(test)]
 use chirality_engine_adapters::codex::{marker, protocol, rpc, session, tools, transport};
 #[cfg(test)]

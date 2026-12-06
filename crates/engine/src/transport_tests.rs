@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chirality_engine_adapters::codex::transport::*;
-use chirality_engine_adapters::installed::Launchable;
+use chirality_engine_adapters::installed::{Launchable, Launcher};
 #[cfg(unix)]
 use crate::testkit::script_exe::script_exe;
 #[cfg(unix)]
@@ -216,4 +216,42 @@ async fn a_line_that_cannot_be_written_closes_codex_s_input() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert!(sink.0.load(Ordering::SeqCst), "closed, with the sender still held");
+}
+
+/// A stopper with no process to wait for is reaped at once.
+#[tokio::test]
+async fn a_stopper_without_a_process_is_reaped_at_once() {
+    struct Nothing;
+    impl Stopper for Nothing {
+        fn stop(&self) {}
+        fn kill(&self) {}
+    }
+    Nothing.stop();
+    Nothing.kill();
+    tokio::time::timeout(std::time::Duration::from_secs(1), Nothing.reaped()).await.expect("reaped at once");
+}
+
+/// A Codex prepared from its package is launched as prepared, with the
+/// package's `codex-path` first on the `PATH` it inherits.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_prepared_codex_runs_with_its_package_tools_first() {
+    struct Unasked;
+    #[async_trait::async_trait]
+    impl Launcher for Unasked {
+        async fn launch(self: Arc<Self>, _: crate::Harness) -> Result<Launchable, String> {
+            Err("a prepared Codex is launched as prepared".into())
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("chirality-transport-package-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("codex-path")).unwrap();
+    let bin = script_exe(&dir.join("bin").join("codex"), "echo \"$PATH\"\ncat > /dev/null");
+    let connector = ProcessConnector { launch: Launch { home: None, settings: Vec::new(), env: None, cwd: None }, installs: Arc::new(Unasked) };
+    let mut connection = connector.connect(Some(anchored(&bin))).await.unwrap();
+    let path = tokio::time::timeout(std::time::Duration::from_secs(10), connection.incoming.recv()).await.expect("Codex says its PATH").unwrap();
+    let tools = dir.join("codex-path").canonicalize().unwrap();
+    assert!(path.starts_with(&format!("{}:", tools.display())), "{path}");
+    drop(connection.outgoing);
+    let _ = std::fs::remove_dir_all(dir);
 }

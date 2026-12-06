@@ -129,3 +129,20 @@ pub trait Installed: HarnessInstalls {
 pub trait Launcher: Send + Sync {
     async fn launch(self: Arc<Self>, harness: Harness) -> std::result::Result<Launchable, String>;
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stop_comes_once_signalled_and_never_once_its_sender_is_gone() {
+        let (tx, rx) = watch::channel(false);
+        tx.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(1), stopped(rx)).await.expect("signalled");
+        let (tx, rx) = watch::channel(false);
+        drop(tx);
+        assert!(tokio::time::timeout(Duration::from_millis(50), stopped(rx)).await.is_err(), "a stop whose sender is gone never comes");
+    }
+}
