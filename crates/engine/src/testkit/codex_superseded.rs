@@ -12,7 +12,7 @@ use super::codex_targets::{answer_listing, apply, entry, held_listing, kept, mak
 use super::fake::start_engine;
 use super::harness::codex_state;
 use super::releases::Scratch;
-use crate::harness::install::tests::managed::install;
+use crate::harness::managed::install;
 use crate::*;
 
 fn ready_at(state: &HarnessState, at: &str) -> bool {

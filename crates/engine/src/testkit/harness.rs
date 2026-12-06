@@ -186,7 +186,7 @@ impl Ctx {
         let launch = Launch { home: config.codex_home.clone(), settings, env: Some(run.environment()), cwd: Some(run.project()) };
         let recorder = record.then(Recorder::new);
         let installs = crate::harness::install::Installs::alone(&config.harnesses);
-        let mut connector: Arc<dyn crate::transport::Connector> = Arc::new(ProcessConnector { launch, installs });
+        let mut connector: Arc<dyn crate::transport::Connector> = Arc::new(ProcessConnector { launch, installs: crate::managed::Managed::over(&installs) });
         let mut tap = None;
         if let Some(recorder) = &recorder {
             connector = recorder.connector(connector);

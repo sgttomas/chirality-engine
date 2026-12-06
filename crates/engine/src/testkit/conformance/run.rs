@@ -172,7 +172,7 @@ impl Runner {
         let engine = match &self.supply {
             Supply::CodexLive { recorder, launch } => {
                 let installs = crate::harness::install::Installs::alone(&config.harnesses);
-                let connector = recorder.connector(Arc::new(ProcessConnector { launch: launch.clone(), installs }));
+                let connector = recorder.connector(Arc::new(ProcessConnector { launch: launch.clone(), installs: crate::managed::Managed::over(&installs) }));
                 Engine::made_with(config, connector, Some(recorder.tap())).expect("the engine is made over Codex")
             }
             Supply::CodexReplay(replay) => Engine::made_with(config, replay.clone(), None).expect("the engine is made over the recording"),

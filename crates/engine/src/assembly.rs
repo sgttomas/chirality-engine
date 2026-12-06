@@ -12,7 +12,7 @@ use chirality_engine_adapters::installed::Launchable;
 use tokio::sync::mpsc;
 
 use crate::api::*;
-use crate::installs::install::{CODEX_MINIMUM, Installs};
+use chirality_engine_install::{CODEX_MINIMUM, Installs};
 use crate::{Engine, Gate, assemble, checks, connected, in_runtime};
 
 pub(crate) struct Assembly {
@@ -94,7 +94,7 @@ impl Reach for Engine {
         let codex = InstallState::Ready { version: CODEX_MINIMUM.into(), path: "codex".into(), update_available: None, rollback_version: None };
         let make_codex = move |config, harnesses, installed, store, hooks| Inner::tapped(config, harnesses, installed, store, connector, tap, hooks);
         let (engine, inner) = assemble(config, NativeHarnessOptions::default(), gate, installs.clone(), make_codex)?;
-        checks::check_harnesses(&installs, &inner, Some(codex));
+        checks::check_harnesses_given(&installs, &inner, codex);
         Ok(engine)
     }
 

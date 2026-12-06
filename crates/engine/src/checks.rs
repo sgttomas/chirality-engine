@@ -5,43 +5,34 @@
 use std::sync::Arc;
 
 use chirality_engine_adapters::codex::{Inner, PASSES};
+use chirality_engine_install::{ActiveRead, Installs};
 
 use crate::api::*;
-use crate::installs::folder::ActiveRead;
-use crate::installs::install::Installs;
 
 /// Checks each harness's installation without waiting: what needs nothing
 /// run is published at once, the rest is `Checking` until its probe, in a
 /// task of its own, finishes. A call for a harness waits for its own check
-/// only. Codex starts as its check finishes `Ready` with projects. `given`
-/// is Codex's installation when the caller gives its connection (tests).
-pub(crate) fn check_harnesses(installs: &Arc<Installs>, codex: &Arc<Inner>, given: Option<InstallState>) {
+/// only. Codex starts as its check finishes `Ready` with projects.
+pub(crate) fn check_harnesses(installs: &Arc<Installs>, codex: &Arc<Inner>) {
+    check_each(installs, codex, |harness| installs.begin_check(harness));
+}
+
+/// [`check_harnesses`], with Codex's installation `given` as the caller gives its connection.
+#[cfg(test)]
+pub(crate) fn check_harnesses_given(installs: &Arc<Installs>, codex: &Arc<Inner>, given: InstallState) {
+    check_each(installs, codex, |harness| installs.begin_check_given(harness, given.clone()));
+}
+
+/// Each harness's check, begun by `begin` (`false` when it has to be probed).
+fn check_each(installs: &Arc<Installs>, codex: &Arc<Inner>, begin: impl Fn(Harness) -> bool) {
     for harness in Harness::ALL {
-        let known = if harness == Harness::Codex { given.clone() } else { None }.or_else(|| installs.quick(harness));
-        let managed = installs.managed(harness);
-        let install = known.clone().unwrap_or(InstallState::Checking);
-        installs.store().change_harness(harness, move |s| {
-            s.managed = managed;
-            s.install = install;
-        });
-        if known.is_some() {
-            // Read as absent, so a later read that differs (one that cannot be read) is checked and published.
-            if !(harness == Harness::Codex && given.is_some()) && known == Some(InstallState::NotInstalled) && installs.shared(harness) {
-                installs.publish_found(harness, InstallState::NotInstalled, Some(ActiveRead::Absent));
-            }
-            // No `active.json`, yet a managed folder: what a first install that crashed left is removed.
-            if known == Some(InstallState::NotInstalled) {
-                let pruned = installs.clone();
-                installs.track(tokio::spawn(async move { pruned.prune(harness).await }));
-            }
+        if begin(harness) {
             codex.checked(harness);
             continue;
         }
         let (inner, probing) = (Arc::downgrade(codex), installs.clone());
         installs.track(tokio::spawn(async move {
-            let (state, found) = probing.inspect_found(harness).await;
-            // Versions no process runs any more are removed as the engine starts.
-            probing.prune(harness).await;
+            let (state, found) = probing.probe_first(harness).await;
             match inner.upgrade() {
                 Some(inner) => probed(&probing, &inner, harness, state, found).await,
                 None => {

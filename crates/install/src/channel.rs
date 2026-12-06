@@ -12,7 +12,7 @@ use crate::api::Harness;
 
 /// Where each channel is read. Tests point them at a loopback server.
 #[derive(Clone, Debug)]
-pub(crate) struct Channels {
+pub struct Channels {
     /// GitHub's latest release of `openai/codex`.
     pub codex: String,
     /// The folder holding `stable` and `<version>/manifest.json`.

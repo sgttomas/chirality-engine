@@ -13,7 +13,7 @@ use super::codex_restart::{busy, promoted, restarted, turn};
 use super::codex_targets::{answer_listing, apply, entry, held_listing, kept, make_active};
 use super::fake::start_engine;
 use super::harness::codex_state;
-use crate::harness::install::tests::managed::install;
+use crate::harness::managed::install;
 use crate::*;
 
 /// Long enough for the restart to reach what it waits on.

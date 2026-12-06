@@ -7,33 +7,22 @@ publish.workspace = true
 
 [dependencies]
 async-trait = "0.1"
-flate2 = "1"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-sha2 = "0.10"
-tar = { version = "0.4", default-features = false }
 chirality-engine-adapters = { path = "../adapters" }
 chirality-engine-anchor = { path = "../anchor" }
 chirality-engine-core = { path = "../core" }
 chirality-engine-embedded = { path = "../embedded" }
-serde.workspace = true
-serde_json = { workspace = true, features = ["raw_value"] }
+chirality-engine-install = { path = "../install" }
 tokio.workspace = true
-uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 chirality-engine-adapters = { path = "../adapters", features = ["testkit"] }
 chirality-engine-anchor = { path = "../anchor", features = ["test-double"] }
+chirality-engine-install = { path = "../install", features = ["testkit"] }
+flate2 = "1"
 regex = "1"
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
 tokio = { workspace = true, features = ["test-util"] }
-
-[target."cfg(unix)".dependencies]
-rustix = { version = "1", features = ["fs"] }
-
-# Release channels over HTTPS: rustls (ring) with the platform's verifier off Windows, SChannel on Windows.
-[target.'cfg(not(windows))'.dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-platform-verifier = "0.7"
-
-[target.'cfg(windows)'.dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream"] }
+uuid = { version = "1", features = ["v4"] }

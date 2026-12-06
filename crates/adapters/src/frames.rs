@@ -73,12 +73,15 @@ pub struct Supplier {
 
 impl Supplier {
     /// The supplier behind `stop`. `lease`, the launch's hold on the version
-    /// it runs, is kept until its supervisor has reaped it.
+    /// it runs, is kept until its supervisor has reaped it, by a thread of its
+    /// own: the runtime that launched it may end first. That thread holds no
+    /// handle that keeps the supplier running, so it ends once the supplier
+    /// does, and the supplier is stopped once every handle to it is dropped.
     pub fn new(stop: Stop, lease: Option<File>) -> Supplier {
         let (done, reaped) = watch::channel(false);
         let exited = stop.exited();
-        tokio::spawn(async move {
-            exited.await;
+        std::thread::spawn(move || {
+            block_on(exited);
             drop(lease);
             done.send_replace(true);
         });
@@ -96,9 +99,10 @@ impl Supplier {
 
     /// Resolves once it has been reaped and its lease let go.
     pub fn reaped(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
-        let mut reaped = self.reaped.clone();
+        let (mut reaped, exited) = (self.reaped.clone(), self.stop.exited());
         Box::pin(async move {
             let _ = reaped.wait_for(|done| *done).await;
+            exited.await;
         })
     }
 
@@ -113,6 +117,25 @@ impl Supplier {
             self.stop();
             self.reaped().await;
         }
+    }
+}
+
+/// Runs `future` to its end on this thread, parked while it waits, with no runtime.
+fn block_on<F: Future>(future: F) -> F::Output {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = std::task::Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return output;
+        }
+        std::thread::park();
     }
 }
 

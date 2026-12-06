@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::fake::{Wire, start_engine};
 use super::harness::codex_state;
-use crate::harness::install::tests::managed::install;
+use crate::harness::managed::install;
 use crate::*;
 
 /// The engine on the scripted Codex at the pin, with Codex 0.174.2 made
@@ -180,8 +180,8 @@ async fn shutdown_while_a_confirmation_waits_on_notifications_ends_promptly() {
 /// to the version before and connecting starts that version.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rollback_after_a_failed_replacement_starts_the_restored_codex() {
-    use crate::harness::install::tests::managed::sha;
-    use crate::harness::install::tests::{ActiveFile, Entry};
+    use crate::harness::managed::sha;
+    use crate::harness::folder::{ActiveFile, Entry};
     let (engine, mut wires, mut wire, connector, project) = start_engine("restart-rollback", None).await;
     let managed = project.parent().unwrap().join("managed-harnesses");
     let before = install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);

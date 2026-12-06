@@ -11,8 +11,8 @@ use serde_json::json;
 use super::codex_restart::{busy, promoted, restarted, running, turn};
 use super::fake::start_engine;
 use super::harness::codex_state;
-use crate::harness::install::tests::managed::{install, sha};
-use crate::harness::install::tests::{ActiveFile, Entry};
+use crate::harness::managed::{install, sha};
+use crate::harness::folder::{ActiveFile, Entry};
 use crate::*;
 
 /// The replacement fails its handshake; a connection tried again while that

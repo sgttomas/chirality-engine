@@ -129,7 +129,7 @@ impl Stopper for Stop {
 }
 
 impl Connector for FakeCodex {
-    fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+    fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
         let (in_tx, in_rx) = mpsc::unbounded_channel::<String>();
         let (test_tx, test_rx) = mpsc::unbounded_channel::<Value>();

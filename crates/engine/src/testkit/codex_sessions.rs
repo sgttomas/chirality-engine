@@ -13,8 +13,8 @@ use super::codex_lifecycle::{fail, started};
 use super::codex_restart::{restarted, running};
 use super::fake::start_engine;
 use super::harness::codex_state;
-use crate::harness::install::tests::managed::{install, sha};
-use crate::harness::install::tests::{ActiveFile, Entry};
+use crate::harness::managed::{install, sha};
+use crate::harness::folder::{ActiveFile, Entry};
 use crate::session::{Inner, Session};
 use crate::*;
 

@@ -169,3 +169,35 @@ async fn a_supplier_that_outstays_its_grace_is_stopped() {
     assert_eq!(supplier.stop.exit().map(|exit| exit.code), Some(None), "then stopped");
     assert!(supplier.is_reaped());
 }
+
+#[test]
+fn the_lease_outlives_the_runtime_that_launched_the_supplier_until_it_is_reaped() {
+    let path = std::env::temp_dir().join(format!("chirality-frames-teardown-{}", std::process::id()));
+    std::fs::write(&path, b"").unwrap();
+    let first = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (supplier, stop, double) = first.block_on(async {
+        let lease = File::open(&path).unwrap();
+        lease.lock_shared().unwrap();
+        let (child, double) = SupervisedChild::double().unwrap();
+        let stop = child.stop_handle();
+        (Supplier::new(child.stop_handle(), Some(lease)), stop, double)
+    });
+    drop(first);
+    let other = File::open(&path).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)), "leased while the supplier runs, its runtime gone");
+    let second = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    second.block_on(async {
+        assert!(tokio::time::timeout(Duration::from_millis(50), supplier.reaped()).await.is_err(), "not reaped while it runs");
+        assert!(!supplier.is_reaped() && stop.exit().is_none());
+        double.exit(0);
+        tokio::time::timeout(SOON, supplier.reaped()).await.expect("reaped");
+        assert!(stop.exit().is_some(), "told reaped only once its supervisor has reaped it");
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)) && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        other.try_lock().expect("let go once reaped");
+    });
+    let _ = std::fs::remove_file(&path);
+}

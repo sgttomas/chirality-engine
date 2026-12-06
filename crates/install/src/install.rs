@@ -17,17 +17,17 @@ use crate::sink::Gate;
 use crate::HarnessBoard;
 
 pub(crate) use super::folder::ActiveRead;
-pub(crate) use chirality_engine_adapters::installed::{Launchable, stopped, unusable};
+pub(crate) use super::launchable::{Launchable, stopped};
 use super::folder::{self, ActiveFile, ActiveReadOf, Unlocked, component, relative};
 
 /// How long shutdown waits for a first check to end before it is ended.
 const REAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Codex's minimum: the pin, at which its protocol types are generated.
-pub(crate) const CODEX_MINIMUM: &str = "0.174.0";
+pub const CODEX_MINIMUM: &str = "0.174.0";
 
 /// What resolution found: the launchable file, and the versions `active.json` names.
-pub(crate) struct Resolved {
+pub struct Resolved {
     pub launch: Launchable,
     pub rollback: Option<String>,
 }
@@ -41,9 +41,9 @@ pub(crate) fn installed_version(install: &InstallState) -> Option<&str> {
 }
 
 /// Told the harness whose active version changed.
-pub(crate) type Promoted = Box<dyn Fn(Harness) + Send + Sync>;
+pub type Promoted = Box<dyn Fn(Harness) + Send + Sync>;
 
-pub(crate) struct Installs {
+pub struct Installs {
     pub(super) config: HarnessesConfig,
     dir: Option<PathBuf>,
     store: HarnessBoard,
@@ -63,7 +63,7 @@ pub(crate) struct Installs {
     pub(super) ops: super::manage::Ops,
     pub(super) channels: Mutex<super::channel::Channels>,
     /// Told when a harness's active version changed (a promotion or a rollback).
-    pub(crate) promoted: Mutex<Option<Promoted>>,
+    pub promoted: Mutex<Option<Promoted>>,
     /// The first checks of the harnesses' installations, which shutdown stops and waits for.
     probes: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -71,7 +71,7 @@ pub(crate) struct Installs {
 impl Installs {
     /// Each harness's state is published through the core's `gate`.
     pub fn new(config: &HarnessesConfig, gate: Arc<Gate>) -> Installs {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testkit"))]
         assert!(config.managed_dir.is_some(), "a test names a scratch managed folder, never the person's own");
         let dir = config.managed_dir.clone().or_else(default_dir);
         Installs {
@@ -92,7 +92,7 @@ impl Installs {
     }
 
     /// Installs publishing to `store`, every first check done.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn checked_into(config: &HarnessesConfig, gate: Arc<Gate>) -> Arc<Installs> {
         let installs = Installs::new(config, gate);
         for harness in Harness::ALL {
@@ -102,7 +102,7 @@ impl Installs {
     }
 
     /// [`Installs::checked_into`] a store of their own.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn alone(config: &HarnessesConfig) -> Arc<Installs> {
         Installs::checked_into(config, Gate::empty())
     }
@@ -246,7 +246,7 @@ impl Installs {
     }
 
     /// [`Installs::resolve_found`], for tests.
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "testkit"), unix))]
     pub fn resolve(&self, harness: Harness, stop: &watch::Receiver<bool>) -> std::result::Result<Resolved, InstallState> {
         self.resolve_found(harness, stop, &mut None)
     }
@@ -338,7 +338,7 @@ impl Installs {
     }
 
     /// Holds what the last checks read, as a publication does.
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "testkit"), unix))]
     pub fn hold_found(&self) -> std::sync::MutexGuard<'_, HashMap<Harness, (ActiveRead, bool)>> {
         self.found.lock().unwrap()
     }
@@ -419,7 +419,7 @@ impl Installs {
     }
 
     /// [`Installs::check`]'s state.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub async fn inspect(self: &Arc<Self>, harness: Harness) -> InstallState {
         self.check(harness).await.0
     }
@@ -431,25 +431,21 @@ impl Installs {
     }
 
     /// [`Installs::check`]'s state, published unless the engine has shut
-    /// down or `active.json` changed since it was read (as [`Installs::launch`]).
+    /// down or `active.json` changed since it was read (as [`Installs::launchable`]).
     pub async fn refresh(self: &Arc<Self>, harness: Harness) -> InstallState {
         let (state, found) = self.inspect_found(harness).await;
         self.publish_current(harness, state.clone(), found);
         state
     }
 
-    /// The executable to launch now, validated as [`Installs::check`] does; the
-    /// state found is published, so a launch refused is in the snapshot too,
-    /// unless `active.json` has changed since it was read (a rollback, a
-    /// promotion): what is published then is the newer state, never this.
-    pub async fn launch(self: &Arc<Self>, harness: Harness) -> std::result::Result<Launchable, String> {
+    /// The executable to launch now, validated as [`Installs::check`] does,
+    /// with the state found, which is published, so a launch refused is in the
+    /// snapshot too, unless `active.json` has changed since it was read (a
+    /// rollback, a promotion): what is published then is the newer state, never this.
+    pub async fn launchable(self: &Arc<Self>, harness: Harness) -> (InstallState, Option<Launchable>) {
         let (state, launch, found) = self.check(harness).await;
-        let refused = unusable(harness, &state);
-        self.publish_current(harness, state, found);
-        match (launch, refused) {
-            (Some(launch), None) => Ok(launch),
-            (_, refused) => Err(refused.unwrap_or_else(|| format!("{} could not be checked.", harness.name()))),
-        }
+        self.publish_current(harness, state.clone(), found);
+        (state, launch)
     }
 
     /// [`Installs::publish_found`], only while `active.json` still says what
@@ -458,7 +454,7 @@ impl Installs {
     /// reads it under the same lock as that publication: a check that read an
     /// older `active.json` never follows it. A `.lock` that cannot be taken is
     /// published whatever `active.json` says: nothing can use the folder.
-    pub(crate) fn publish_current(&self, harness: Harness, install: InstallState, found: Option<ActiveRead>) -> bool {
+    pub fn publish_current(&self, harness: Harness, install: InstallState, found: Option<ActiveRead>) -> bool {
         let mut known = self.found.lock().unwrap();
         if found.as_ref().is_some_and(|f| *f != ActiveRead::LockFailed) && self.active_now(harness) != found {
             return false;

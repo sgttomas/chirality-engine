@@ -274,7 +274,7 @@ async fn live_codex_is_probed_and_launched_through_its_anchor() {
     eprintln!("pinned Codex: version {:?}, sha256 {}", probed.version, chirality_engine_anchor::hex(&probed.sha256));
     let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("HOME".to_string(), root.0.join("home").display().to_string())];
     let launch = Launch { home: Some(root.0.join("home")), settings: vec!["analytics.enabled=false".into()], env: Some(env), cwd: Some(root.0.join("project")) };
-    let connection = ProcessConnector { launch, installs }.connect(None).await.unwrap();
+    let connection = ProcessConnector { launch, installs: crate::managed::Managed::over(&installs) }.connect(None).await.unwrap();
     let initialize = serde_json::json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "chirality", "title": "Chirality", "version": "0" }, "capabilities": { "experimentalApi": true } } });
     connection.outgoing.send(initialize.to_string()).unwrap();
     let mut incoming = connection.incoming;
