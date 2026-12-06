@@ -7,7 +7,6 @@ use std::time::Duration;
 use chirality_engine_adapters::harness::port::*;
 use crate::api::*;
 use crate::harness::over_installs;
-use crate::harness::index::Record;
 use crate::harness::install::Installs;
 use crate::harness::native_store::NativeStore;
 use crate::harness::output::{Live, TurnOutput};
@@ -29,6 +28,24 @@ fn scratch(name: &str) -> Scratch {
     Scratch(dir.canonicalize().unwrap())
 }
 
+/// A Claude Code thread as the core's routing index hands it to the adapter.
+fn recorded(id: &ThreadId, project: &ProjectId, title: Option<&str>) -> ThreadSummary {
+    ThreadSummary {
+        harness: Some(Harness::ClaudeCode),
+        harness_settings: Some(HarnessSettings::default()),
+        id: id.clone(),
+        project: project.clone(),
+        title: title.map(str::to_string),
+        status: ThreadStatus::Idle,
+        unread: false,
+        forked_from: None,
+        subagent: None,
+        assigned_by: None,
+        updated_at: 1,
+        settings: None,
+    }
+}
+
 fn native(gate: &Arc<Gate>) -> Arc<NativeStore> {
     Arc::new(NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec()))
 }
@@ -41,12 +58,11 @@ async fn a_projects_threads_come_and_go_and_are_marked_read_through_the_sink() {
     let core = gate.observed();
     let store = native(&gate);
     let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, None, None));
-    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone(), &root.0).unwrap());
+    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone()));
     let id = ThreadId("claudeCode:s1".into());
-    let record = Record { harness: Harness::ClaudeCode, native: "s1".into(), project: project.id.clone(), title: Some("Earlier".into()), updated_at: 1, settings: Default::default() };
-    hub.index.put(&id, record).unwrap();
     let adapter = NativeAdapter::new(Harness::ClaudeCode, hub.clone(), Vec::new());
     adapter.projects_changed(std::slice::from_ref(&project));
+    adapter.recorded(vec![recorded(&id, &project.id, Some("Earlier"))]);
     adapter.project_added(&project).await.unwrap();
     assert_eq!(core.summary(&id).and_then(|t| t.title), Some("Earlier".into()), "the project's thread is taken in");
     store.change_native(&id, |t| t.unread = true);
@@ -117,11 +133,9 @@ async fn a_read_made_while_text_streams_is_numbered_after_the_text_it_holds() {
     let store = native(&gate);
     store.set_projects(vec![project.clone()]);
     let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, None, None));
-    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone(), &root.0).unwrap());
+    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone()));
     let id = ThreadId("claudeCode:s1".into());
-    let record = Record { harness: Harness::ClaudeCode, native: "s1".into(), project: project.id.clone(), title: None, updated_at: 1, settings: Default::default() };
-    hub.index.put(&id, record.clone()).unwrap();
-    store.publish_native(record.summary(id.clone()));
+    store.publish_native(recorded(&id, &project.id, None));
     let slot = hub.session_slot(&hub.session_key(&project.id, Harness::ClaudeCode, Some(&id)).unwrap()).unwrap();
     let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
     *slot.open().lock().await = Some(crate::harness::Open { tools: None, session: Arc::new(Quiet), live: live.clone(), worker: None, running: None });
@@ -153,4 +167,55 @@ async fn a_read_made_while_text_streams_is_numbered_after_the_text_it_holds() {
         }
     }
     assert_eq!(text, "partial text", "the streamed text once");
+}
+
+/// A session that takes whatever is chosen.
+struct Taking;
+
+#[async_trait::async_trait]
+impl crate::harness::adapter::NativeSession for Taking {
+    fn alive(&self) -> bool {
+        true
+    }
+    fn id(&self) -> &str {
+        "s1"
+    }
+    fn options(&self) -> Vec<HarnessOption> {
+        Vec::new()
+    }
+    fn take_history(&self) -> Vec<Turn> {
+        Vec::new()
+    }
+    async fn configure(&self, settings: HarnessSettings) -> Result<Vec<HarnessOption>> {
+        let option = |(id, current): (String, String)| HarnessOption { id: id.clone(), label: id, current: current.clone(), choices: vec![HarnessChoice { id: current.clone(), label: current }] };
+        Ok(settings.values.into_iter().map(option).collect())
+    }
+    async fn prompt(&self, _: String, _: HarnessSettings, _: TurnOutput) -> Result<TurnState> {
+        Ok(TurnState::Completed)
+    }
+    async fn interrupt(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn close(&self) {}
+}
+
+/// What the person chooses for a thread is told to the core as its settings, which the core's routing index keeps.
+#[tokio::test]
+async fn a_choice_made_for_a_thread_is_told_as_its_settings() {
+    let root = scratch("chosen");
+    let project = crate::projects::project_for(&root.0).unwrap();
+    let gate = Gate::empty();
+    let core = gate.observed();
+    let store = native(&gate);
+    store.set_projects(vec![project.clone()]);
+    let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, None, None));
+    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone()));
+    let id = ThreadId("claudeCode:s1".into());
+    store.publish_native(recorded(&id, &project.id, None));
+    let slot = hub.session_slot(&hub.session_key(&project.id, Harness::ClaudeCode, Some(&id)).unwrap()).unwrap();
+    let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+    *slot.open().lock().await = Some(crate::harness::Open { tools: None, session: Arc::new(Taking), live, worker: None, running: None });
+    let chosen = HarnessSettings { values: [("model".to_string(), "opus".to_string())].into() };
+    hub.options(&project.id, Harness::ClaudeCode, Some(&id), Some(chosen.clone())).await.unwrap();
+    assert_eq!(core.summary(&id).and_then(|t| t.harness_settings), Some(chosen));
 }

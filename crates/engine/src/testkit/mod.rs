@@ -55,7 +55,7 @@ mod assignments;
 mod apptools;
 pub(crate) mod catalog;
 mod export;
-mod fake;
+pub(crate) mod fake;
 mod lazy_codex;
 mod launch_checks;
 mod history;
@@ -68,6 +68,7 @@ mod tool_calls;
 pub(crate) mod harness;
 mod record;
 mod replay_runs;
+mod routing_found;
 mod scenarios;
 mod shared_app_server;
 #[cfg(unix)]

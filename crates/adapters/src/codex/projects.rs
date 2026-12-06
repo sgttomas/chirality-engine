@@ -2,9 +2,43 @@
 //! go, and the workflows a thread of theirs can pick.
 
 use crate::api::*;
+use crate::codex_store::ThreadEntry;
 use crate::session::Inner;
 
 impl Inner {
+    /// Threads as the core's routing index recorded them, taken in at once;
+    /// Codex's listing, once it runs, adds what it has of each.
+    pub(crate) fn take_recorded(&self, threads: Vec<ThreadSummary>) {
+        threads.into_iter().for_each(|thread| self.take_as_recorded(thread));
+    }
+
+    /// A thread as recorded, unless the engine has it already: in its project's
+    /// folder, under its parent if it is a subagent, with nothing running.
+    fn take_as_recorded(&self, thread: ThreadSummary) {
+        let Ok(project) = self.project(&thread.project) else { return };
+        if let Some(subagent) = &thread.subagent {
+            self.store.set_parent(thread.id.clone(), subagent.parent.clone());
+        }
+        let entry = ThreadEntry {
+            project: project.id,
+            cwd: project.path.display().to_string(),
+            title: thread.title,
+            forked_from: None,
+            updated_at: thread.updated_at,
+            settings: thread.settings,
+            access_known: false,
+            starting: None,
+            active_turn: None,
+            last_ended: None,
+            unsettled: None,
+            failed: None,
+            unread: false,
+            subagent: thread.subagent,
+            assigned_by: None,
+        };
+        self.store.upsert_thread(thread.id, None, false, |existing| existing.cloned().unwrap_or(entry));
+    }
+
     /// A project was added: its Codex threads are listed, or Codex is started to list them.
     pub(crate) async fn project_added(self: &std::sync::Arc<Self>, project: &Project) -> Result<()> {
         if self.session().is_ok() && self.native_in_use() {

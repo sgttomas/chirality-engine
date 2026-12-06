@@ -35,7 +35,7 @@ impl Inner {
             "thread/started" => {
                 if let Some(note) = decode::<p::ThreadResponse>(params) {
                     self.tool_calls.thread_live(&note.thread.id);
-                    self.adopt_thread(&note.thread, None);
+                    self.adopt_started(&note.thread);
                 }
             }
             "thread/unarchived" => {
@@ -225,6 +225,19 @@ impl Inner {
         self.take_thread(thread, read_at, false, true)
     }
 
+    /// A thread Codex says has started: one the engine routes, or a subagent
+    /// of one. Codex tells of a top-level thread another client started too;
+    /// a thread the engine starts or forks it takes in from Codex's answer.
+    fn adopt_started(&self, thread: &p::Thread) {
+        let id = ThreadId(thread.id.clone());
+        if let Some(parent) = &thread.parent_thread_id {
+            self.store.set_parent(id.clone(), ThreadId(parent.clone()));
+        }
+        if self.store.thread(&id).is_some() || self.store.shown_on(id.clone()) != id {
+            self.adopt_thread(thread, None);
+        }
+    }
+
     /// A thread as Codex's listing gives it. The listing does not say whether a
     /// thread is a fork, so a marked first message is not taken as an
     /// assignment from it (see [`Inner::needs_confirming`]).
@@ -281,13 +294,20 @@ impl Inner {
     }
 
     /// `trusted`: the reply says whether the thread is a fork, so its first message's mark can be taken.
+    /// A thread the engine has stays in its project, and a subagent is in its
+    /// nearest known ancestor's, whatever its folder.
     fn take_thread(&self, thread: &p::Thread, read_at: Option<u64>, known_only: bool, trusted: bool) -> Option<ThreadId> {
         let parent = thread.parent_thread_id.clone().map(ThreadId);
-        if let Some(parent) = &parent {
-            self.store.set_parent(ThreadId(thread.id.clone()), parent.clone());
-        }
-        let project = self.store.projects().into_iter().find(|p| mapping::same_folder(&thread.cwd, &p.path))?;
         let id = ThreadId(thread.id.clone());
+        if let Some(parent) = &parent {
+            self.store.set_parent(id.clone(), parent.clone());
+        }
+        let known = self.store.thread(&self.store.shown_on(id.clone()));
+        let projects = self.store.projects();
+        let project = match known {
+            Some(known) => projects.into_iter().find(|p| p.id == known.project)?,
+            None => projects.into_iter().find(|p| mapping::same_folder(&thread.cwd, &p.path))?,
+        };
         // An assignment is read from the first message's mark; a fork has that message too, and is none.
         let forked = thread.forked_from_id.is_some() || existing_forked(&self.store, &id);
         let assigned_by = match marker::from_preview(&thread.preview).0 {

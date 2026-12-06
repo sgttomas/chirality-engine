@@ -115,6 +115,7 @@ async fn a_rollback_to_the_running_version_while_codex_confirms_stops_nothing() 
 
 /// A thread of a known project with a turn running on the scripted Codex.
 pub(super) async fn working(engine: &Engine, wire: &mut Wire, folder: &Path) {
+    super::fake::routed(engine, folder, &[json!({"id": "t1"})]);
     let adding = tokio::spawn({
         let (engine, folder) = (engine.clone(), folder.to_path_buf());
         async move { engine.add_project(folder).await }

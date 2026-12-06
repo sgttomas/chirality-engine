@@ -61,7 +61,7 @@ async fn an_ended_session_is_closed_before_its_slot_opens_another() {
     let (_store, native) = native_store::detached();
     native.set_projects(vec![project.clone()]);
     let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, Some(root.0.join("no-agy")), None));
-    let hub = Arc::new(over_installs(installs, Default::default(), None, native, &root.0).unwrap());
+    let hub = Arc::new(over_installs(installs, Default::default(), None, native));
     let key = hub.session_key(&project.id, Harness::Antigravity, None).unwrap();
     let slot = hub.session_slot(&key).unwrap();
     let ended = Arc::new(Ended::default());

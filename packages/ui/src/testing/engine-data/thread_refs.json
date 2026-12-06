@@ -246,8 +246,26 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 78,
+    "seq": 79,
     "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-3",
+        "settings": {
+          "access": "ask",
+          "effort": "low",
+          "model": "gpt-6.2-sol"
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Pile plan",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
       {
         "assignedBy": null,
         "forkedFrom": null,
@@ -264,6 +282,24 @@
         "subagent": null,
         "title": "Steel estimate",
         "unread": true,
+        "updatedAt": 1795000000
+      },
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "id": "00000000-0000-0000-0000-000000000010",
+        "project": "project-3",
+        "settings": {
+          "access": "ask",
+          "effort": "low",
+          "model": "gpt-6.2-sol"
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Bearing check",
+        "unread": false,
         "updatedAt": 1795000000
       },
       {
@@ -287,6 +323,24 @@
       {
         "assignedBy": null,
         "forkedFrom": null,
+        "id": "00000000-0000-0000-0000-000000000018",
+        "project": "project-3",
+        "settings": {
+          "access": "ask",
+          "effort": "low",
+          "model": "gpt-6.2-sol"
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[compare] Check @Pile plan",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
         "id": "00000000-0000-0000-0000-000000000022",
         "project": "project-3",
         "settings": {
@@ -301,60 +355,6 @@
         "title": "Deck survey",
         "unread": true,
         "updatedAt": 1795000000
-      },
-      {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "id": "00000000-0000-0000-0000-000000000002",
-        "project": "project-3",
-        "settings": {
-          "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
-        },
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "Pile plan",
-        "unread": false,
-        "updatedAt": 0
-      },
-      {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "id": "00000000-0000-0000-0000-000000000010",
-        "project": "project-3",
-        "settings": {
-          "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
-        },
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "Bearing check",
-        "unread": false,
-        "updatedAt": 0
-      },
-      {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "id": "00000000-0000-0000-0000-000000000018",
-        "project": "project-3",
-        "settings": {
-          "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
-        },
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "STUB[compare] Check @Pile plan",
-        "unread": false,
-        "updatedAt": 0
       }
     ]
   },
@@ -1409,9 +1409,9 @@
           "state": "idle"
         },
         "subagent": null,
-        "title": "STUB[compare] Check @Pile plan",
+        "title": null,
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1432,7 +1432,7 @@
         "subagent": null,
         "title": "Bearing check",
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1453,7 +1453,28 @@
         "subagent": null,
         "title": "Pile plan",
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "id": "00000000-0000-0000-0000-000000000018",
+        "project": "project-3",
+        "settings": {
+          "access": "ask",
+          "effort": "low",
+          "model": "gpt-6.2-sol"
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[compare] Check @Pile plan",
+        "unread": false,
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1725,9 +1746,9 @@
   "instructions": {},
   "reads": [
     {
-      "afterEvents": 78,
+      "afterEvents": 79,
       "view": {
-        "seq": 78,
+        "seq": 79,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,

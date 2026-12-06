@@ -6,11 +6,12 @@
 #![deny(clippy::await_holding_lock)]
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use tokio::sync::broadcast;
 
 use crate::api::*;
+use crate::routing::{Change, Routes};
 use crate::sink::{RuntimePatch, Update};
 
 #[derive(Default)]
@@ -32,6 +33,8 @@ struct State {
 pub(crate) struct Store {
     state: Mutex<State>,
     events: broadcast::Sender<Numbered>,
+    /// The routing index, which every thread an adapter tells of is recorded in.
+    routes: OnceLock<Routes>,
 }
 
 /// A harness before the engine has looked: not installed, idle, with no actions until its adapter declares them.
@@ -54,7 +57,33 @@ pub fn now() -> i64 {
 impl Store {
     pub fn new() -> Store {
         let state = State { harnesses: Harness::ALL.into_iter().map(initial).collect(), ..State::default() };
-        Store { state: Mutex::new(state), events: broadcast::channel(4096).0 }
+        Store { state: Mutex::new(state), events: broadcast::channel(4096).0, routes: OnceLock::new() }
+    }
+
+    /// Records every thread told from now on in `routes`.
+    pub fn route_with(&self, routes: Routes) {
+        let _ = self.routes.set(routes);
+    }
+
+    /// The harness the routing index routes a thread to.
+    pub fn routed(&self, id: &ThreadId) -> Option<Harness> {
+        self.routes.get()?.harness(id)
+    }
+
+    /// Records a route as an earlier run would have.
+    #[cfg(feature = "testkit")]
+    pub fn record_route(&self, harness: Harness, thread: ThreadSummary) {
+        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Record(harness, Box::new(thread))]);
+    }
+
+    /// Writes what the routing index could not write before.
+    pub fn save_routes(&self) {
+        self.routes.get().iter().for_each(|routes| routes.save());
+    }
+
+    /// Each harness's threads in `project`, as the routing index recorded them.
+    pub fn recorded(&self, project: &ProjectId) -> Vec<(Harness, ThreadSummary)> {
+        self.routes.get().map(|r| r.recorded(project)).unwrap_or_default()
     }
 
     /// The actions a harness's threads offer, as its adapter declares them; told with its next change.
@@ -146,18 +175,28 @@ impl Store {
         self.state.lock().unwrap().born.get(id).copied()
     }
 
-    /// Applies an adapter's changes in order, each told as one numbered event.
+    /// Applies an adapter's changes in order, each told as one numbered event,
+    /// then records in the routing index what they did to threads in the
+    /// projects the engine has. A thread that leaves with its project keeps its route.
     pub(crate) fn apply(&self, owner: Harness, updates: Vec<Update>) {
         let mut state = self.state.lock().unwrap();
+        let mut routing = Vec::new();
+        let has = |state: &State, project: &ProjectId| state.projects.iter().any(|p| &p.id == project);
         for update in updates {
             match update {
                 Update::Thread(thread) => {
+                    if has(&state, &thread.project) {
+                        routing.push(Change::Record(owner, Box::new(thread.clone())));
+                    }
                     let at = state.seq;
                     state.born.entry(thread.id.clone()).or_insert(at);
                     state.threads.insert(thread.id.clone(), (owner, thread.clone()));
                     self.send(&mut state, Event::Thread { thread });
                 }
                 Update::ThreadRemoved(thread) => {
+                    if state.threads.get(&thread).is_some_and(|(_, t)| has(&state, &t.project)) {
+                        routing.push(Change::Forget(thread.clone()));
+                    }
                     state.threads.remove(&thread);
                     state.born.remove(&thread);
                     self.send(&mut state, Event::ThreadRemoved { thread });
@@ -189,6 +228,10 @@ impl Store {
                     state.fences.insert(id, at);
                 }
             }
+        }
+        drop(state);
+        if let Some(routes) = self.routes.get().filter(|_| !routing.is_empty()) {
+            routes.apply(routing);
         }
     }
 }

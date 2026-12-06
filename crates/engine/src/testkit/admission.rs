@@ -34,6 +34,7 @@ fn settings(model: &str) -> TurnSettings {
 /// An engine with one idle thread `t` (titled "Old") in its project.
 async fn idle_thread(name: &str) -> (Engine, Wire, std::path::PathBuf) {
     let (engine, _wires, mut wire, _codex, project) = start_engine(name, None).await;
+    super::fake::routed(&engine, &project, &[thread(&project, "Old")]);
     let adding = tokio::spawn({
         let engine = engine.clone();
         let project = project.clone();

@@ -118,6 +118,7 @@ async fn engine_over(name: &str, connector: impl FnOnce(Arc<Scripted>) -> Arc<dy
     let engine = Engine::start_with(config, connector, None).await.expect("the engine starts");
     let mut wire = Wire { to_engine, from_engine };
     let project = root.join("project").canonicalize().unwrap();
+    crate::testkit::fake::routed(&engine, &project, &[listed(&project)]);
     let adding = tokio::spawn({
         let (engine, project) = (engine.clone(), project.clone());
         async move { engine.add_project(project).await }

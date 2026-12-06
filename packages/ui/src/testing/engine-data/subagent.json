@@ -236,7 +236,7 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 54,
+    "seq": 56,
     "threads": [
       {
         "assignedBy": null,
@@ -254,7 +254,7 @@
         "subagent": null,
         "title": "STUB[lead] delegate the piles",
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       },
       {
         "assignedBy": null,
@@ -276,7 +276,7 @@
         },
         "title": null,
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       },
       {
         "assignedBy": null,
@@ -298,7 +298,7 @@
         },
         "title": null,
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       }
     ]
   },
@@ -1273,6 +1273,56 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "id": "00000000-0000-0000-0000-000000000007",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "effort": "low",
+          "model": "gpt-6.2-sol"
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": {
+          "nickname": null,
+          "parent": "00000000-0000-0000-0000-000000000005",
+          "path": ""
+        },
+        "title": null,
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "id": "00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "effort": "low",
+          "model": "gpt-6.2-sol"
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": {
+          "nickname": null,
+          "parent": "00000000-0000-0000-0000-000000000002",
+          "path": ""
+        },
+        "title": null,
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
         "id": "00000000-0000-0000-0000-000000000002",
         "project": "project-1",
         "settings": {
@@ -1286,7 +1336,7 @@
         "subagent": null,
         "title": "STUB[lead] delegate the piles",
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1311,7 +1361,7 @@
         },
         "title": null,
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       },
       "type": "thread"
     },
@@ -1336,7 +1386,7 @@
         },
         "title": null,
         "unread": false,
-        "updatedAt": 0
+        "updatedAt": 1795000000
       },
       "type": "thread"
     }

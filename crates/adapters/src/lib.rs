@@ -11,6 +11,17 @@
 //! ```compile_fail
 //! use chirality_engine_core::store::Store;
 //! ```
+//!
+//! Nor its routing index, which the core alone reads and writes; an adapter
+//! is told its threads through [`chirality_engine_core::HarnessAdapter::recorded`]:
+//!
+//! ```compile_fail,E0603
+//! use chirality_engine_core::routing::Routes;
+//! ```
+//!
+//! ```
+//! use chirality_engine_core::ports::HarnessAdapter;
+//! ```
 
 // `adapters_release` is set by `build.rs` for a release build, with or without debug assertions.
 #[cfg(all(feature = "testkit", any(adapters_release, not(debug_assertions))))]

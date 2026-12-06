@@ -51,6 +51,7 @@ pub(super) async fn add_listing(engine: &Engine, wire: &mut Wire, folder: &std::
         t["cwd"] = json!(cwd);
         t
     }).collect();
+    super::fake::routed(engine, folder, &threads);
     let mut adding = tokio::spawn({
         let (engine, folder) = (engine.clone(), folder.to_path_buf());
         async move { engine.add_project(folder).await }

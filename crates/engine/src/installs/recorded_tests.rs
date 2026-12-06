@@ -59,7 +59,7 @@ async fn turn(root: &Path, harness: Harness, session: Arc<dyn NativeSession>) ->
     let (store, native) = super::native_store::detached();
     native.set_projects(vec![project.clone()]);
     let installs = Installs::alone(&crate::testkit::harness::harnesses(root, None, None, None));
-    let hub = over_installs(installs, Default::default(), None, native, root).unwrap();
+    let hub = over_installs(installs, Default::default(), None, native);
     let slot = hub.session_slot(&hub.session_key(&project.id, harness, None).unwrap()).unwrap();
     let live = Live { turns: session.take_history(), ready: tokio::sync::watch::channel(false).0 };
     *slot.open().lock().await = Some(Open { tools: None, session, live: Arc::new(Mutex::new(live)), worker: None, running: None });

@@ -87,8 +87,11 @@ impl HarnessAdapter for NativeAdapter {
         self.harnesses.set_projects(projects.to_vec());
     }
 
-    async fn project_added(&self, project: &Project) -> Result<()> {
-        self.harnesses.list(&project.id);
+    fn recorded(&self, threads: Vec<ThreadSummary>) {
+        self.harnesses.take(threads);
+    }
+
+    async fn project_added(&self, _project: &Project) -> Result<()> {
         Ok(())
     }
 

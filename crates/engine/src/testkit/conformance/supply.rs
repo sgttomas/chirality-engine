@@ -129,7 +129,7 @@ impl Native {
 }
 
 /// The session id a recorded Claude Code session was started with.
-fn recorded_session(entries: &[Entry]) -> Option<String> {
+pub(super) fn recorded_session(entries: &[Entry]) -> Option<String> {
     entries.iter().find_map(|entry| match entry {
         Entry::ExpectOutbound { frame, .. } if frame["type"] == "user" => frame["session_id"].as_str().map(String::from),
         _ => None,

@@ -304,6 +304,14 @@ impl CodexStore {
         found.then_some(taken)
     }
 
+    /// The top-level threads the engine has in `project`, newest first.
+    pub fn roots_in(&self, project: &ProjectId) -> Vec<ThreadId> {
+        let state = self.state.lock().unwrap();
+        let mut roots: Vec<(&ThreadId, &ThreadEntry)> = state.threads.iter().filter(|(_, e)| &e.project == project && e.subagent.is_none()).collect();
+        roots.sort_by(|a, b| b.1.updated_at.cmp(&a.1.updated_at).then_with(|| a.0.cmp(b.0)));
+        roots.into_iter().map(|(id, _)| id.clone()).collect()
+    }
+
     /// Records a thread's parent, unless that would make a thread its own ancestor.
     pub fn set_parent(&self, child: ThreadId, parent: ThreadId) {
         let mut state = self.state.lock().unwrap();

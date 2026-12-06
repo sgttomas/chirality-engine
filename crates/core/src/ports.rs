@@ -111,6 +111,13 @@ pub trait HarnessAdapter: Send + Sync {
     /// The projects as the core has them now.
     fn projects_changed(&self, projects: &[Project]);
 
+    /// This harness's threads in a project the engine starts with or has
+    /// just added, as the core's routing index recorded them, newest first;
+    /// told before [`HarnessAdapter::project_added`]. The adapter takes them
+    /// in; besides them, it takes in only the threads the engine makes and
+    /// its supplier's subagents of those, never another client's.
+    fn recorded(&self, threads: Vec<ThreadSummary>);
+
     /// A project was added: its threads are taken in.
     async fn project_added(&self, project: &Project) -> Result<()>;
 

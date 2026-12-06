@@ -34,6 +34,7 @@ fn settings() -> TurnSettings {
 /// starts one, after the number it returns.
 async fn with_thread(name: &str, started: bool) -> (Engine, Wire, std::path::PathBuf, u64) {
     let (engine, _wires, mut wire, _codex, project) = start_engine(name, None).await;
+    super::fake::routed(&engine, &project, &[thread(&project)["thread"].clone()]);
     let adding = tokio::spawn({
         let (engine, project) = (engine.clone(), project.clone());
         async move { engine.add_project(project).await }
