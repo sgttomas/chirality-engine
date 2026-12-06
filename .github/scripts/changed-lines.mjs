@@ -50,10 +50,12 @@ export function rustTestOnlyFiles(root, rev, files = lsTree(root, rev)) {
   return (file) => !production.has(file) && (testOnly.has(file) || prefixes.some((p) => file.startsWith(p)));
 }
 
-// The Modules whose Locations name a crate: every one but the interface
-// package's. External Modules have no Locations and so are never here.
+// The Modules whose Locations name a crate or the `crates` root: every one
+// but the interface package's. External Modules have no Locations and so are
+// never here.
+const namesCrates = (token) => token === 'crates' || token.startsWith('crates/');
 export function rustModules(structure) {
-  return new Set(structure.modules.filter((m) => m.id && m.id !== UI_MODULE && m.includes.some((t) => t.startsWith('crates/'))).map((m) => m.id));
+  return new Set(structure.modules.filter((m) => m.id && m.id !== UI_MODULE && m.includes.some(namesCrates)).map((m) => m.id));
 }
 
 function moduleOf(structure, file) {

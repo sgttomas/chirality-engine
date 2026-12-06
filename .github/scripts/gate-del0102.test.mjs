@@ -14,7 +14,7 @@ import { after, before, describe, test } from 'node:test';
 import { ALL_CRATES, REPO, SCRIPTS, SYNTHETIC_WORKSPACE, WORKSPACE, cleanup, commit, makeBaseRepo, read, reach, runScript, sh, stubCargo, write } from './gate-test-repo.mjs';
 import { hardeningCases } from './gate-hardening-cases.mjs';
 import { precutCases } from './gate-precut-cases.mjs';
-import { ENGINE_CRATE, classify, dependents, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } from './gate-route.mjs';
+import { ENGINE_CRATE, bindingsCrate, classify, dependents, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } from './gate-route.mjs';
 import { cfgTestItems, changedProductLines, productKind } from './changed-lines.mjs';
 import { assess, parseLcov } from './changed-coverage.mjs';
 import { checkWarrants, jobSteps, parseWarrant } from './warrant-check.mjs';
@@ -98,7 +98,7 @@ describe('REQ-002 routes', () => {
         assert.equal(picked.includes(o.name), o === c || uses, `${c.name} -> ${o.name}`);
       }
     }
-    assert.deepEqual(rustPackagesFor(WORKSPACE, ['packages/ui/src/engine/bindings/Event.ts']), dependents(WORKSPACE, [ENGINE_CRATE]));
+    assert.deepEqual(rustPackagesFor(WORKSPACE, ['packages/ui/src/engine/bindings/Event.ts']), dependents(WORKSPACE, [bindingsCrate(WORKSPACE)]));
     assert.deepEqual(rustPackagesFor(WORKSPACE, ['packages/ui/src/engine/commands.ts']), dependents(WORKSPACE, ['chirality-engine-tauri']));
     for (const f of ['Cargo.toml', 'Cargo.lock', '.github/workflows/checks.yml', 'packages/ui/package.json']) assert.deepEqual(rustPackagesFor(WORKSPACE, [f]), ALL_CRATES, f);
   });
@@ -129,7 +129,7 @@ describe('REQ-002 routes', () => {
       assert.equal(r.bindings, true);
     }
     assert.deepEqual([embedded.rustPackages, engine.rustPackages, tauri.rustPackages], ['crates/embedded/src/budget.rs', 'crates/engine/src/marker.rs', 'crates/tauri/src/lib.rs'].map(reach));
-    for (const r of [embedded, engine, tauri]) assert.equal(r.bindings, r.rustPackages.includes(ENGINE_CRATE));
+    for (const r of [embedded, engine, tauri]) assert.equal(r.bindings, r.rustPackages.includes(bindingsCrate(WORKSPACE)));
     for (const r of [embedded, engine, tauri]) {
       assert.equal(r.thinPath, 'all');
       assert.match(stepsOf(r).join('; '), /ui tests with changed-line coverage; consumer check; clippy; rust tests/);
@@ -373,7 +373,7 @@ describe('Round 1 defects', () => {
       'crates/engine/Cargo.toml': (t) => t.replace('chirality-engine-embedded = { path = "../embedded" }', 'chirality-engine-embedded = { workspace = true }'),
     });
     const r = classify({ root: repo, base: moved, head: change({ 'crates/embedded/src/budget.rs': '\n' }, moved) });
-    assert.deepEqual([r.rustPackages, r.bindings], [reach('crates/embedded/src/budget.rs'), true]);
+    assert.deepEqual([r.rustPackages, r.bindings], [reach('crates/embedded/src/budget.rs'), reach('crates/embedded/src/budget.rs').includes(bindingsCrate(WORKSPACE))]);
     const tables = { 'Cargo.toml': '[workspace]\nmembers = ["crates/a/", "crates/b"]\n\n[workspace.dependencies.a] # shared\npath = "crates/a/"\n', 'crates/a/Cargo.toml': '[package]\nname = "a"\n', 'crates/b/Cargo.toml': '[package]\nname = "b"\n\n[dependencies]\na.workspace = true\n' };
     assert.deepEqual(workspaceAt((f) => tables[f] ?? null).map((c) => [c.name, c.deps]), [['a', []], ['b', ['a']]]);
   });

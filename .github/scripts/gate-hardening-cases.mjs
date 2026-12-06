@@ -9,8 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, test } from 'node:test';
-import { REPO, SYNTHETIC_WORKSPACE, ownerOf, reach, read, runScript, sh, stubCargo, write } from './gate-test-repo.mjs';
-import { workspaceAt } from './gate-route.mjs';
+import { REPO, SYNTHETIC_WORKSPACE, WORKSPACE, ownerOf, reach, read, runScript, sh, stubCargo, write } from './gate-test-repo.mjs';
+import { bindingsCrate, workspaceAt } from './gate-route.mjs';
 import { exactName, mutationPlan } from './diff-mutants.mjs';
 import { featureDifferences, featureSets, parseFeatureSets } from './cargo-features.mjs';
 import { jobFields, stepFields } from './gate-attack-wiring.mjs';
@@ -280,7 +280,7 @@ export function hardeningCases(ctx) {
       assert.deepEqual(r.calls, []);
     });
 
-    test('instrumented from a clean workspace: tests, bindings, then the thin path with the same packages', () => {
+    test('instrumented from a clean workspace: tests, bindings when the change reaches their crate, then the thin path with the same packages', () => {
       const file = 'crates/engine/src/marker.rs';
       const r = run(ctx.change({ [file]: '\n' }));
       const p = reach(file).flatMap((n) => ['-p', n]);
@@ -288,7 +288,7 @@ export function hardeningCases(ctx) {
         ['llvm-cov', 'show-env', '--sh'],
         ['llvm-cov', 'clean', '--workspace'],
         ['test', '--locked', '--tests', ...p],
-        ['test', '--locked', '--tests', ...p, 'export_bindings'],
+        ...(reach(file).includes(bindingsCrate(WORKSPACE)) ? [['test', '--locked', '--tests', ...p, 'export_bindings']] : []),
         rustArgs(reach(file)),
       ]);
       assert.equal(r.status, 2, 'a stand-in cargo writes no thin-path data');

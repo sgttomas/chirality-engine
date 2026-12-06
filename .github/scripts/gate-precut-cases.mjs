@@ -13,7 +13,8 @@ import { WORKSPACE, runScript, sh, stubCargo, write } from './gate-test-repo.mjs
 import { CORE_FLOOR, coreLayering } from './safety-scan.mjs';
 import { changedProductLines, productKind, rustModules } from './changed-lines.mjs';
 import { changedCoverage } from './changed-coverage.mjs';
-import { CORE_CRATE, ENGINE_CRATE, bindingsCrate, classify } from './gate-route.mjs';
+import { CORE_CRATE, ENGINE_CRATE, bindingsCrate, classify, workspaceAt } from './gate-route.mjs';
+import { findModuleReferences } from './rust-paths.mjs';
 import { parseStructure } from './product-structure.mjs';
 
 const made = [];
@@ -99,12 +100,20 @@ export function precutCases(ctx) {
       assert.match(r.out, /core-layering check: expected at least 16 core modules in crates\/core\/src\/, checked 15$/m);
     });
 
-    test('after: crates/core/src/lib.rs or a core module naming assignment fails', () => {
-      for (const file of ['crates/core/src/lib.rs', 'crates/core/src/m07.rs']) {
-        const r = scan({ ...ENGINE, ...CORE, [file]: `${USES}${CORE[file]}` });
-        assert.equal(r.status, 1, r.out);
-        assert.match(r.out, new RegExp(`^\\s*- ${file.replace(/[./]/g, '\\$&')}:1: core module imports `, 'm'), file);
+    test('after: crates/core/src/lib.rs or a core module naming assignment fails, by a path or the module alone', () => {
+      for (const use of [USES, 'use assignment as jobs;\n']) {
+        for (const file of ['crates/core/src/lib.rs', 'crates/core/src/m07.rs']) {
+          const r = scan({ ...ENGINE, ...CORE, [file]: `${use}${CORE[file]}` });
+          assert.equal(r.status, 1, r.out);
+          assert.match(r.out, new RegExp(`^\\s*- ${file.replace(/[./]/g, '\\$&')}:1: core module imports `, 'm'), `${file}: ${use}`);
+        }
       }
+    });
+
+    test('a use of the module alone is a reference to it; one of another path ending in it is not', () => {
+      const refs = (code) => findModuleReferences(code, ['assignment']).length;
+      for (const code of ['use assignment;', 'use assignment as jobs;', 'use r#assignment as jobs;', 'use {assignment, session};', 'use {session, assignment as jobs};']) assert.equal(refs(code), 1, code);
+      for (const code of ['use crate::other::assignment;', 'use other::assignment as jobs;', 'use assignment_count;', 'use crate::session as assignment;', 'use super;']) assert.equal(refs(code), 0, code);
     });
   });
 
@@ -151,6 +160,16 @@ export function precutCases(ctx) {
       assert.equal(productKind(structure, 'crates/embedded/tests/a.rs'), null);
     });
 
+    test('a Module located at the crates root, less exclusions, is a Rust Module', () => {
+      const whole = STRUCTURE.replace(row('MOD-02', '`crates/core`'), row('MOD-02', '`crates` `!crates/anchor` `!crates/embedded` `!crates/mcp` `!crates/install` `!crates/adapters` `!crates/engine`'));
+      const { structure, problems } = parseStructure(whole);
+      assert.deepEqual(problems, []);
+      assert.ok(rustModules(structure).has('MOD-02'));
+      const head = ctx.change({ 'execution/PRODUCT_STRUCTURE.md': () => whole, 'crates/core/src/precut_probe.rs': () => PLAIN });
+      const changed = changedProductLines({ root: ctx.repo(), base: ctx.base(), head, kinds: ['rust'] });
+      assert.deepEqual(changed.files.map((f) => [f.path, f.module, f.lines]), [['crates/core/src/precut_probe.rs', 'MOD-02', [1, 2, 3]]]);
+    });
+
     test('a changed line in each carved crate is a changed Rust product line, so coverage and mutation see it', () => {
       const head = ctx.change({ 'execution/PRODUCT_STRUCTURE.md': () => STRUCTURE, ...Object.fromEntries(FILES.map((f) => [f, () => PLAIN])) });
       const changed = changedProductLines({ root: ctx.repo(), base: ctx.base(), head, kinds: ['rust'] });
@@ -194,9 +213,14 @@ export function precutCases(ctx) {
     };
     const ALL = [CORE_CRATE, 'chirality-engine-adapters', ENGINE_CRATE, 'chirality-engine-tauri'];
 
-    test('the live workspace has no core crate, so the engine crate writes the bindings', () => {
-      assert.ok(!WORKSPACE.some((c) => c.name === CORE_CRATE));
-      assert.equal(bindingsCrate(WORKSPACE), ENGINE_CRATE);
+    test('the engine crate writes the bindings until the workspace has the core crate, the live workspace among them', () => {
+      const split = workspaceAt((f) => WITH_CORE[f] ?? null);
+      const before = workspaceAt((f) => (f === 'Cargo.toml' ? WITH_CORE[f].replace('"crates/core", ', '') : f.startsWith('crates/core/') ? null : (WITH_CORE[f] ?? null)));
+      assert.deepEqual(split.map((c) => c.name), ALL);
+      assert.ok(!before.some((c) => c.name === CORE_CRATE));
+      assert.equal(bindingsCrate(before), ENGINE_CRATE);
+      assert.equal(bindingsCrate(split), CORE_CRATE);
+      assert.equal(bindingsCrate(WORKSPACE), WORKSPACE.some((c) => c.name === CORE_CRATE) ? CORE_CRATE : ENGINE_CRATE);
     });
 
     test('a change reaching the core crate runs bindings zero-drift with it; one downstream of it does not', () => {

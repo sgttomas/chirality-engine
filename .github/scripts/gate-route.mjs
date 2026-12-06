@@ -32,9 +32,10 @@ const UI_ENGINE_PATHS = [
   'packages/ui/src/engine/commands.ts',
   'packages/ui/src/testing/engine-data/',
 ];
-// Files whose change runs bindings zero-drift besides the engine crate's tests.
+// Files whose change runs bindings zero-drift besides the bindings crate's tests.
 const BINDINGS_PATHS = UI_ENGINE_PATHS.slice(0, 5);
-// UI files whose Rust readers are in one crate.
+// UI files whose Rust readers are in one crate; the bindings and their barrel
+// and generator are read by whichever crate `bindingsCrate` names.
 const UI_RUST_READERS = [
   ['packages/ui/src/engine/bindings/', BINDINGS],
   ['packages/ui/src/engine/types.ts', BINDINGS],
