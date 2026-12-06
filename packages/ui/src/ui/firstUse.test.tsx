@@ -43,7 +43,7 @@ describe("first use", () => {
 
   it("enables Sign in as soon as Codex is installed, before it has started", async () => {
     await mount(engineWith(harnessStates(["codex"])));
-    expect(harnessList().getByText("0.171.0")).toBeInTheDocument();
+    expect(harnessList().getByText("0.174.0")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Choose folder" })).not.toBeInTheDocument();
   });
@@ -68,9 +68,9 @@ describe("first use", () => {
   });
 
   it("says why Codex cannot be used when it is too old", async () => {
-    const old: HarnessState["install"] = { state: "incompatible", version: "0.170.0", minimum: "0.171.0", path: "/codex", updateAvailable: null, rollbackVersion: null };
+    const old: HarnessState["install"] = { state: "incompatible", version: "0.173.0", minimum: "0.174.0", path: "/codex", updateAvailable: null, rollbackVersion: null };
     await mount(engineWith(harnessStates([], { codex: { install: old } })));
-    expect(harnessList().getByText("0.170.0, needs 0.171.0 or later")).toBeInTheDocument();
+    expect(harnessList().getByText("0.173.0, needs 0.174.0 or later")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
   });
 });
@@ -99,9 +99,9 @@ describe("a returning person", () => {
 
 it("replaces one harness's state with the engine's event", () => {
   const before = { snapshot: { harnesses: harnessStates(["codex"]), account: { state: "unknown" }, models: [], projects: [], threads: [], pending: [], seq: 0 } as Snapshot, views: {} };
-  const running: HarnessState = { ...before.snapshot.harnesses[0], runtime: { state: "running" }, runningVersion: "0.171.0" };
+  const running: HarnessState = { ...before.snapshot.harnesses[0], runtime: { state: "running" }, runningVersion: "0.174.0" };
   const after = applyEvent(before, { type: "harness", state: running }, 1);
   expect(after.snapshot.harnesses.map((h: HarnessState) => h.runtime.state)).toEqual(["running", "idle", "idle"]);
-  expect(after.snapshot.harnesses[0].runningVersion).toBe("0.171.0");
+  expect(after.snapshot.harnesses[0].runningVersion).toBe("0.174.0");
   expect(after.snapshot.seq).toBe(1);
 });

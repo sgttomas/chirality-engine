@@ -388,15 +388,17 @@ impl Installs {
     }
 
     /// The resolved executable's version: probed through its anchor unless
-    /// these same bytes were probed before. Bytes probed before say nothing
-    /// of this file's permissions: it must be one this process may run.
+    /// these same bytes were probed before, or `active.json` names it below
+    /// the minimum, when it is never run. Bytes probed before say nothing of
+    /// this file's permissions: it must be one this process may run.
     async fn probe(&self, harness: Harness, resolved: Resolved, stop: watch::Receiver<bool>) -> (InstallState, Option<Launchable>) {
         let name = harness.name();
         if !folder::runnable(&resolved.launch.path) {
             return (InstallState::Failed { message: format!("{name} at {} cannot be run.", resolved.launch.path.display()) }, None);
         }
         let sha256 = resolved.launch.anchor.sha256();
-        let known = self.probed.lock().unwrap().get(&harness).filter(|(digest, _)| *digest == sha256).map(|(_, version)| version.clone());
+        let named_below = resolved.launch.entry.as_ref().map(|entry| entry.version.clone()).filter(|version| below_minimum(harness, version).is_some());
+        let known = named_below.or_else(|| self.probed.lock().unwrap().get(&harness).filter(|(digest, _)| *digest == sha256).map(|(_, version)| version.clone()));
         let version = match known {
             Some(version) => version,
             None => {

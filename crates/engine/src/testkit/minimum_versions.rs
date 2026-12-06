@@ -102,6 +102,8 @@ async fn an_update_below_the_minimum_is_refused_on_every_harness() {
     for ((harness, minimum, installed, offered), before) in BELOW.into_iter().zip(active) {
         let incompatible = engine.snapshot().harnesses[harness as usize].install.clone();
         assert!(matches!(&incompatible, InstallState::Incompatible { version, minimum: m, .. } if version == installed && m == minimum), "{incompatible:?}");
+        offer(&server, harness, installed, installed);
+        assert_eq!(engine.update_harness(harness).await, Err(refused(harness, installed, minimum)), "{harness:?}: never up to date below the minimum");
         offer(&server, harness, offered, offered);
         assert_eq!(engine.update_harness(harness).await, Err(refused(harness, offered, minimum)), "{harness:?}");
         offer(&server, harness, minimum, offered);

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use chirality_engine_adapters::frames::Supplier;
 use chirality_engine_anchor::{Pipe, SpawnSpec};
 use chirality_engine_install::testkit::Scratch;
-use chirality_engine_install::testkit::managed::{config, install, script, sha, started};
+use chirality_engine_install::testkit::managed::{config, install, runs, script, sha, started};
 use chirality_engine_install::folder::{ActiveFile, Entry};
 
 use super::*;
@@ -142,8 +142,9 @@ async fn a_launch_refused_says_why() {
 }
 
 /// On every harness, a release below the minimum that another application
-/// made active is `Incompatible` with both versions and never started, at
-/// the engine's start and at a launch after it; the minimum itself runs.
+/// made active is `Incompatible` with both versions and never run, not even
+/// to probe its version, at the engine's start, at a check and at a launch
+/// after it; the minimum itself runs.
 #[tokio::test]
 async fn a_managed_launch_below_the_minimum_is_refused_and_the_minimum_runs_on_every_harness() {
     let below = [(Harness::Codex, "0.174.0", "0.173.0", "codex-cli 0.173.0", "codex-cli 0.174.0"), (Harness::Antigravity, "1.5.22", "1.5.21", "1.5.21", "1.5.22"), (Harness::ClaudeCode, "2.1.337", "2.1.336", "2.1.336 (Claude Code)", "2.1.337 (Claude Code)")];
@@ -162,6 +163,7 @@ async fn a_managed_launch_below_the_minimum_is_refused_and_the_minimum_runs_on_e
         let refusal = format!("{} {version} is older than {minimum}", harness.name());
         let incompatible = InstallState::Incompatible { version: version.into(), minimum: minimum.into(), path: exe.clone(), update_available: None, rollback_version: None };
         assert_eq!(installs.store().harness(harness).install, incompatible);
+        assert_eq!(installs.inspect(harness).await, incompatible);
         let error = match harness {
             Harness::Codex => engine.sign_out().await.unwrap_err(),
             _ => engine.harness_options(&project.id, harness, None, None).await.unwrap_err(),
@@ -180,7 +182,8 @@ async fn a_managed_launch_below_the_minimum_is_refused_and_the_minimum_runs_on_e
         std::fs::write(dir.0.join(format!("{}/active.json", folder_name(harness))), older).unwrap();
         assert_eq!(Managed::over(installs).launch(harness).await.err(), Some(refusal));
         assert_eq!(installs.store().harness(harness).install, incompatible, "{harness:?}");
-        assert!(!started(&dir.0, harness, version).exists(), "{harness:?}: never started");
+        assert!(!runs(&dir.0, harness, version).exists(), "{harness:?}: never run, not even probed");
+        assert!(runs(&dir.0, harness, minimum).exists(), "{harness:?}: the minimum is probed and run");
     }
     engine.shutdown().await;
 }

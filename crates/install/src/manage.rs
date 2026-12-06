@@ -213,17 +213,17 @@ impl Installs {
             },
         };
         self.latest.lock().unwrap().insert(harness, release.version.clone());
+        if let Some(minimum) = below_minimum(harness, &release.version) {
+            let message = too_old(harness, &release.version, minimum);
+            registered.finish(|| self.operation(harness, Some(HarnessOperation::Failed { message: message.clone() })));
+            let _ = accepted.send(Err(invalid(message)));
+            return;
+        }
         if let Some(installed) = &updating
             && !older(installed, &release.version)
         {
             registered.end();
             let _ = accepted.send(Err(invalid(format!("{} {installed} is up to date.", harness.name()))));
-            return;
-        }
-        if let Some(minimum) = below_minimum(harness, &release.version) {
-            let message = too_old(harness, &release.version, minimum);
-            registered.finish(|| self.operation(harness, Some(HarnessOperation::Failed { message: message.clone() })));
-            let _ = accepted.send(Err(invalid(message)));
             return;
         }
         let to_version = updating.is_some().then(|| release.version.clone());

@@ -8,12 +8,12 @@ const capabilities: Record<Harness, HarnessAction[]> = {
   claudeCode: ["send", "stop", "approve", "question", "resume"],
 };
 
-const versions: Record<Harness, string> = { codex: "0.171.0", antigravity: "1.5.23", claudeCode: "2.1.332" };
+const versions: Record<Harness, string> = { codex: "0.174.0", antigravity: "1.5.22", claudeCode: "2.1.337" };
 
 /** Each harness's Minimum and Tested Version, as the engine reports them. */
 const records: Record<Harness, string> = { codex: "0.174.0", antigravity: "1.5.22", claudeCode: "2.1.337" };
 
-/** A ready installation of the harness at its reference version. */
+/** A ready installation of the harness at its Tested Version. */
 export const readyInstall = (harness: Harness): InstallState => ({
   state: "ready",
   version: versions[harness],
@@ -39,8 +39,8 @@ export function harnessStates(ready: Harness[] = ["codex"], patch: Partial<Recor
   }));
 }
 
-/** What each channel offers the fake: a version past the reference one. */
-const offered: Record<Harness, string> = { codex: "0.173.0", antigravity: "1.5.24", claudeCode: "2.1.340" };
+/** What each channel offers the fake: a version past the Tested Version. */
+const offered: Record<Harness, string> = { codex: "0.175.0", antigravity: "1.5.23", claudeCode: "2.1.338" };
 
 const invalid = (message: string) => Promise.reject({ kind: "invalid", message });
 
