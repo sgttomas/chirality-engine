@@ -29,8 +29,8 @@ pub(crate) fn check_harnesses(installs: &Arc<Installs>, codex: &Arc<Inner>, give
             if !(harness == Harness::Codex && given.is_some()) && known == Some(InstallState::NotInstalled) && installs.shared(harness) {
                 installs.publish_found(harness, InstallState::NotInstalled, Some(ActiveRead::Absent));
             }
-            // No `active.json`, yet a folder: what a first install that crashed left is removed.
-            if known == Some(InstallState::NotInstalled) && managed && installs.folder(harness).is_some_and(|f| f.is_dir()) {
+            // No `active.json`, yet a managed folder: what a first install that crashed left is removed.
+            if known == Some(InstallState::NotInstalled) {
                 let pruned = installs.clone();
                 installs.track(tokio::spawn(async move { pruned.prune(harness).await }));
             }

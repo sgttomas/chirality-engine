@@ -377,7 +377,6 @@ dependencies = [
  "sha2 0.10.9",
  "tar",
  "tokio",
- "unicode-normalization",
  "uuid",
 ]
 
@@ -397,7 +396,6 @@ dependencies = [
  "serde",
  "serde_json",
  "subtle",
- "thiserror 2.0.21",
  "tokio",
  "unicode-normalization",
  "uuid",

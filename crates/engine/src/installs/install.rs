@@ -18,7 +18,7 @@ use crate::HarnessBoard;
 
 pub(crate) use super::folder::ActiveRead;
 pub(crate) use chirality_engine_adapters::installed::{Launchable, stopped, unusable};
-use super::folder::{self, ActiveFile, Unlocked, component, relative};
+use super::folder::{self, ActiveFile, ActiveReadOf, Unlocked, component, relative};
 
 /// How long shutdown waits for a first check to end before it is ended.
 const REAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -315,7 +315,7 @@ impl Installs {
         }
         let (folder, stop) = (self.folder(harness)?, self.stop_signal());
         tokio::task::spawn_blocking(move || match folder::lock(&folder, false, &stop) {
-            Ok(_lock) => Some(folder::active_read(&folder)),
+            Ok(_lock) => Some(ActiveRead::of(&folder)),
             Err(Unlocked::Missing) => Some(ActiveRead::Absent),
             Err(Unlocked::Unusable) => Some(ActiveRead::LockFailed),
             Err(Unlocked::Stopped) => None,
@@ -331,7 +331,7 @@ impl Installs {
         let folder = self.folder(harness).filter(|_| self.shared(harness))?;
         // As `.lock` is taken: no folder is no `active.json`, anything else there cannot be read.
         Some(match std::fs::metadata(&folder) {
-            Ok(meta) if meta.is_dir() => folder::active_read(&folder),
+            Ok(meta) if meta.is_dir() => ActiveRead::of(&folder),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ActiveRead::Absent,
             _ => ActiveRead::Unreadable,
         })

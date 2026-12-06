@@ -162,3 +162,41 @@ async fn a_first_check_overtaken_by_a_promotion_checks_the_version_promoted() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A harness found not installed is remembered as read absent, so a later
+/// read that differs is checked; a Codex installation the caller gave is not read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_harness_found_not_installed_is_remembered_as_read_absent() {
+    use crate::harness::folder::ActiveRead;
+    let (config, root) = config("read-absent");
+    let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
+    engine.checked().await;
+    let installs = &engine.inner().installs;
+    assert_eq!(installs.found_read(Harness::Antigravity), Some(ActiveRead::Absent));
+    assert_eq!(installs.found_read(Harness::ClaudeCode), Some(ActiveRead::Absent));
+    assert_eq!(installs.found_read(Harness::Codex), None, "the caller gave Codex's installation");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A first check overtaken twice, the version between checked by another
+/// meanwhile, checks the version `active.json` names last.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_check_overtaken_twice_checks_the_version_named_last() {
+    use crate::harness::install::tests::managed::install;
+    let (config, root) = config("overtaken-twice");
+    let managed = config.harnesses.managed_dir.clone().expect("a scratch managed folder");
+    install(&managed, Harness::Antigravity, "1.0.0", "agy 1.0.0'; sleep 2; echo '", None);
+    let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    install(&managed, Harness::Antigravity, "2.0.0", "agy 2.0.0", Some("1.0.0"));
+    let between = engine.inner().installs.refresh(Harness::Antigravity).await;
+    assert!(matches!(&between, InstallState::Ready { version, .. } if version == "2.0.0"), "{between:?}");
+    install(&managed, Harness::Antigravity, "3.0.0", "agy 3.0.0", Some("2.0.0"));
+    tokio::time::timeout(std::time::Duration::from_secs(30), engine.checked()).await.expect("checked");
+    let install = engine.snapshot().harnesses[Harness::Antigravity as usize].install.clone();
+    assert!(matches!(&install, InstallState::Ready { version, .. } if version == "3.0.0"), "{install:?}");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}

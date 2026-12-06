@@ -95,3 +95,25 @@ impl Launcher for Installs {
         Installs::launch(&self, harness).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Gate;
+    use crate::harness::install::tests::Scratch;
+
+    #[tokio::test]
+    async fn the_managed_installs_answer_through_the_seam_as_they_are() {
+        let dir = Scratch::new();
+        let config = crate::testkit::harness::harnesses(&dir.0, Some(dir.0.join("codex")), None, None);
+        let managed = Managed(Arc::new(Installs::new(&config, Gate::empty())));
+        assert!(!managed.shared(Harness::Codex), "an override is not the shared folder");
+        assert!(managed.shared(Harness::Antigravity));
+        assert_eq!(managed.active_entry(Harness::Antigravity).await, Some(ActiveRead::Absent));
+        managed.mark_checked(Harness::Antigravity);
+        tokio::time::timeout(std::time::Duration::from_secs(1), managed.checked(Harness::Antigravity)).await.expect("checked");
+        assert!(!managed.is_shut() && !*managed.stop_signal().borrow());
+        managed.shut();
+        assert!(managed.is_shut() && *managed.stop_signal().borrow());
+    }
+}

@@ -176,12 +176,18 @@ pub(crate) fn runnable(executable: &Path) -> bool {
     }
 }
 
-/// `active.json` in `folder`, read as it is now.
-pub(super) fn active_read(folder: &Path) -> ActiveRead {
-    match read_active(folder) {
-        Ok(Some(file)) => ActiveRead::Entry(file.active),
-        Ok(None) => ActiveRead::Absent,
-        Err(()) => ActiveRead::Unreadable,
+/// What the shared folder's `active.json` says, read as it is now.
+pub(super) trait ActiveReadOf {
+    fn of(folder: &Path) -> ActiveRead;
+}
+
+impl ActiveReadOf for ActiveRead {
+    fn of(folder: &Path) -> ActiveRead {
+        match read_active(folder) {
+            Ok(Some(file)) => ActiveRead::Entry(file.active),
+            Ok(None) => ActiveRead::Absent,
+            Err(()) => ActiveRead::Unreadable,
+        }
     }
 }
 
