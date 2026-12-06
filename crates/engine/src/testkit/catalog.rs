@@ -1,7 +1,7 @@
-//! The engine's catalog check against the pinned Codex's own. Codex takes a
+//! The engine's catalog check against Codex's own at its Tested Version. Codex takes a
 //! tool only if `thread/start` accepts it and the tool then reaches the model
 //! (Codex skips, without saying, a tool whose schema it cannot convert, or
-//! whose name one of its own already has). Ignored: it runs the pinned Codex,
+//! whose name one of its own already has). Ignored: it runs Codex at its Tested Version,
 //! offline, against the stub.
 
 use std::sync::Arc;
@@ -69,9 +69,9 @@ pub fn cases() -> Vec<(&'static str, &'static str, Value, bool)> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "runs the pinned Codex"]
+#[ignore = "runs Codex at its Tested Version"]
 async fn the_catalog_check_matches_codex() {
-    assert!(codex_present(), "set CHIRALITY_TEST_CODEX to the pinned Codex");
+    assert!(codex_present(), "set CHIRALITY_TEST_CODEX to Codex at its Tested Version");
     let mut differ = Vec::new();
     for (namespace, tool, schema, expected) in cases() {
         let tools = catalog(namespace, tool, schema.clone());

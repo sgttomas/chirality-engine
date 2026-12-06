@@ -18,7 +18,7 @@ use crate::api::*;
 use crate::transport::{Connector, Launch, ProcessConnector};
 use crate::Engine;
 
-/// The pinned Codex, named by `CHIRALITY_TEST_CODEX`; the tests that run it
+/// Codex at its Tested Version, named by `CHIRALITY_TEST_CODEX`; the tests that run it
 /// are skipped without it.
 pub fn codex() -> Option<PathBuf> {
     std::env::var_os("CHIRALITY_TEST_CODEX").map(PathBuf::from).filter(|p| p.is_file())
@@ -28,7 +28,7 @@ pub fn codex_present() -> bool {
     codex().is_some()
 }
 
-/// Where runs against the pinned Codex keep their folders:
+/// Where runs against Codex at its Tested Version keep their folders:
 /// A test's harnesses: the executables named, and a scratch managed folder
 /// under `root` (never the person's own).
 pub fn harnesses(root: &Path, codex: Option<PathBuf>, antigravity: Option<PathBuf>, claude_code: Option<PathBuf>) -> HarnessesConfig {

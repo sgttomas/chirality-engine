@@ -69,7 +69,8 @@ pub struct RuntimePatch {
 }
 
 /// A change the managed installs make to a harness's state; the core keeps
-/// only what it does to the install, whether it is managed, and the operation.
+/// only what it does to the install, whether it is managed, the operation,
+/// and the harness's version record.
 pub struct InstallChange(Box<dyn FnOnce(&mut HarnessState) + Send>);
 
 impl InstallChange {
@@ -77,13 +78,15 @@ impl InstallChange {
         InstallChange(Box::new(change))
     }
 
-    /// Applies the change to `state`'s install, managed and operation only.
+    /// Applies the change to `state`'s install, managed, operation and version record only.
     pub fn apply(self, state: &mut HarnessState) {
         let mut changed = state.clone();
         (self.0)(&mut changed);
         state.managed = changed.managed;
         state.install = changed.install;
         state.operation = changed.operation;
+        state.minimum_version = changed.minimum_version;
+        state.tested_version = changed.tested_version;
     }
 }
 

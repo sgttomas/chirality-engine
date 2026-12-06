@@ -85,7 +85,7 @@ export class FakeEngine implements EngineClient {
 
   constructor(public options: FakeOptions = {}) {
     this.snap = {
-      harnesses: harnessStates(options.harnesses ?? ["codex"], { codex: { runtime: { state: "running" }, runningVersion: "0.171.0" } }),
+      harnesses: harnessStates(options.harnesses ?? ["codex"], { codex: { runtime: { state: "running" }, runningVersion: "0.174.0" } }),
       account: { state: "signedOut" },
       models,
       projects: [],

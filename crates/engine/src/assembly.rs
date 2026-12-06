@@ -12,7 +12,7 @@ use chirality_engine_adapters::installed::Launchable;
 use tokio::sync::mpsc;
 
 use crate::api::*;
-use chirality_engine_install::{CODEX_MINIMUM, Installs};
+use chirality_engine_install::{Installs, versions};
 use crate::{Engine, Gate, assemble, checks, connected, in_runtime};
 
 pub(crate) struct Assembly {
@@ -63,7 +63,7 @@ pub(crate) trait Reach: Sized {
     /// [`crate::start`] with the default native options.
     async fn start(config: EngineConfig) -> Result<Self>;
     async fn start_with(config: EngineConfig, connector: Arc<dyn Connector>, tap: Option<Tap>) -> Result<Self>;
-    /// An engine over the given Codex connection, its Codex installation taken as ready at the pin.
+    /// An engine over the given Codex connection, its Codex installation taken as ready at its Tested Version.
     fn made_with(config: EngineConfig, connector: Arc<dyn Connector>, tap: Option<Tap>) -> Result<Self>;
     /// Waits for every harness's first check.
     async fn checked(&self);
@@ -91,7 +91,7 @@ impl Reach for Engine {
         in_runtime()?;
         let gate = Gate::empty();
         let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
-        let codex = InstallState::Ready { version: CODEX_MINIMUM.into(), path: "codex".into(), update_available: None, rollback_version: None };
+        let codex = InstallState::Ready { version: versions(Harness::Codex).tested.into(), path: "codex".into(), update_available: None, rollback_version: None };
         let make_codex = move |config, harnesses, installed, store, hooks| Inner::tapped(config, harnesses, installed, store, connector, tap, hooks);
         let (engine, inner) = assemble(config, NativeHarnessOptions::default(), gate, installs.clone(), make_codex)?;
         checks::check_harnesses_given(&installs, &inner, codex);

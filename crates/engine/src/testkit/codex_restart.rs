@@ -12,7 +12,7 @@ use super::harness::codex_state;
 use crate::harness::managed::install;
 use crate::*;
 
-/// The engine on the scripted Codex at the pin, with Codex 0.174.2 made
+/// The engine on the scripted Codex at the Tested Version, with Codex 0.174.2 made
 /// active in its managed folder by another application.
 pub(super) async fn promoted(name: &str) -> (Engine, tokio::sync::mpsc::UnboundedReceiver<Wire>, Wire, std::sync::Arc<super::fake::FakeCodex>) {
     let (engine, wires, wire, connector, project) = start_engine(name, None).await;

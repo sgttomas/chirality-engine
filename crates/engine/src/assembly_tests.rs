@@ -154,10 +154,10 @@ async fn a_first_check_overtaken_by_a_promotion_checks_the_version_promoted() {
     use crate::harness::managed::install;
     let (config, root) = config("overtaken");
     let managed = config.harnesses.managed_dir.clone().expect("a scratch managed folder");
-    install(&managed, Harness::Antigravity, "1.0.0", "agy 1.0.0'; sleep 2; echo '", None);
+    install(&managed, Harness::Antigravity, "1.6.0", "agy 1.6.0'; sleep 2; echo '", None);
     let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    install(&managed, Harness::Antigravity, "2.0.0", "agy 2.0.0", Some("1.0.0"));
+    install(&managed, Harness::Antigravity, "2.0.0", "agy 2.0.0", Some("1.6.0"));
     tokio::time::timeout(std::time::Duration::from_secs(30), engine.checked()).await.expect("checked");
     let install = engine.snapshot().harnesses[Harness::Antigravity as usize].install.clone();
     assert!(matches!(&install, InstallState::Ready { version, .. } if version == "2.0.0"), "{install:?}");
@@ -189,10 +189,10 @@ async fn a_first_check_overtaken_twice_checks_the_version_named_last() {
     use crate::harness::managed::install;
     let (config, root) = config("overtaken-twice");
     let managed = config.harnesses.managed_dir.clone().expect("a scratch managed folder");
-    install(&managed, Harness::Antigravity, "1.0.0", "agy 1.0.0'; sleep 2; echo '", None);
+    install(&managed, Harness::Antigravity, "1.6.0", "agy 1.6.0'; sleep 2; echo '", None);
     let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    install(&managed, Harness::Antigravity, "2.0.0", "agy 2.0.0", Some("1.0.0"));
+    install(&managed, Harness::Antigravity, "2.0.0", "agy 2.0.0", Some("1.6.0"));
     let between = engine.inner().installs.refresh(Harness::Antigravity).await;
     assert!(matches!(&between, InstallState::Ready { version, .. } if version == "2.0.0"), "{between:?}");
     install(&managed, Harness::Antigravity, "3.0.0", "agy 3.0.0", Some("2.0.0"));

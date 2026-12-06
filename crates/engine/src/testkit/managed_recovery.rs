@@ -77,9 +77,9 @@ async fn every_file_of_a_codex_release_is_verified() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_while_the_promotion_waits_for_the_lock_promotes_nothing() {
     let (dir, server) = (Scratch::new("cancel-lock"), Server::start().await);
-    let binary = tool("2.1.332 (Claude Code)", "");
-    server.claude("2.1.332", &binary, None);
-    server.set(&format!("/claude/2.1.332/{}/claude", crate::harness::install::target(Harness::ClaudeCode).unwrap()), Reply::Slow(binary.clone()));
+    let binary = tool("2.1.338 (Claude Code)", "");
+    server.claude("2.1.338", &binary, None);
+    server.set(&format!("/claude/2.1.338/{}/claude", crate::harness::install::target(Harness::ClaudeCode).unwrap()), Reply::Slow(binary.clone()));
     let engine = engine(&dir, &server).await;
     let folder = dir.managed().join("claude-code");
     engine.install_harness(Harness::ClaudeCode).await.unwrap();
@@ -99,7 +99,7 @@ async fn cancel_while_the_promotion_waits_for_the_lock_promotes_nothing() {
     tokio::time::timeout(Duration::from_secs(10), cancelling).await.expect("the cancel returns").unwrap().unwrap();
     let state = engine.snapshot().harnesses[Harness::ClaudeCode as usize].clone();
     assert_eq!((state.operation, state.install), (None, InstallState::NotInstalled));
-    assert!(!folder.join("active.json").exists() && !folder.join("2.1.332").exists(), "{:?}", names(&folder));
+    assert!(!folder.join("active.json").exists() && !folder.join("2.1.338").exists(), "{:?}", names(&folder));
     no_staging(&folder);
     engine.shutdown().await;
 }
@@ -111,17 +111,17 @@ async fn cancel_while_the_promotion_waits_for_the_lock_promotes_nothing() {
 async fn a_crashed_first_install_is_cleaned_as_the_engine_starts() {
     let dir = Scratch::new("recover");
     let folder = dir.managed().join("claude-code");
-    for path in [".staging-crashed/release", "2.1.332", "backup", ".staging-owned"] {
+    for path in [".staging-crashed/release", "2.1.338", "backup", ".staging-owned"] {
         std::fs::create_dir_all(folder.join(path)).unwrap();
     }
-    std::fs::write(folder.join("2.1.332/claude"), b"claude").unwrap();
+    std::fs::write(folder.join("2.1.338/claude"), b"claude").unwrap();
     std::fs::write(folder.join("backup/notes"), b"mine").unwrap();
     let owner = File::create(folder.join(".staging-owned/.owner")).unwrap();
     owner.try_lock().unwrap();
     let engine = Engine::new(dir.config()).unwrap();
     assert_eq!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::NotInstalled);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while folder.join(".staging-crashed").exists() || folder.join("2.1.332").exists() {
+    while folder.join(".staging-crashed").exists() || folder.join("2.1.338").exists() {
         assert!(tokio::time::Instant::now() < deadline, "{:?}", names(&folder));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -137,15 +137,15 @@ async fn shutdown_during_a_rollback_probe_keeps_previous() {
     let dir = Scratch::new("rollback-stop");
     let managed = dir.managed();
     let folder = managed.join("claude-code");
-    let active = put(&managed, Harness::ClaudeCode, "2.1.332", "2.1.332 (Claude Code)", None);
+    let active = put(&managed, Harness::ClaudeCode, "2.1.338", "2.1.338 (Claude Code)", None);
     // `previous` answers its probe only after a long while.
     let slow = managed.join(".slow/claude");
     script(&slow, "sleep 30");
-    std::fs::create_dir_all(folder.join("2.1.300/bin")).unwrap();
-    std::fs::copy(&slow, folder.join("2.1.300/bin/tool")).unwrap();
-    std::fs::write(folder.join("2.1.300/.in-use"), b"").unwrap();
+    std::fs::create_dir_all(folder.join("2.1.337/bin")).unwrap();
+    std::fs::copy(&slow, folder.join("2.1.337/bin/tool")).unwrap();
+    std::fs::write(folder.join("2.1.337/.in-use"), b"").unwrap();
     let entry = |version: &str, exe: &Path| Entry { version: version.into(), executable: "bin/tool".into(), sha256: sha(exe) };
-    let file = ActiveFile { active: entry("2.1.332", &active), previous: Some(entry("2.1.300", &folder.join("2.1.300/bin/tool"))) };
+    let file = ActiveFile { active: entry("2.1.338", &active), previous: Some(entry("2.1.337", &folder.join("2.1.337/bin/tool"))) };
     std::fs::write(folder.join("active.json"), serde_json::to_vec(&file).unwrap()).unwrap();
     let installs = Installs::alone(&dir.config().harnesses);
     let rolling = tokio::spawn({
@@ -157,6 +157,6 @@ async fn shutdown_during_a_rollback_probe_keeps_previous() {
     installs.shut();
     let result = tokio::time::timeout(Duration::from_secs(5), rolling).await.expect("ends with the shutdown").unwrap();
     assert!(result.is_err());
-    assert_eq!(previous(&folder).as_deref(), Some("2.1.300"));
+    assert_eq!(previous(&folder).as_deref(), Some("2.1.337"));
     assert!(failed(&installs.store().harness(Harness::ClaudeCode)).is_none(), "no failure is shown");
 }

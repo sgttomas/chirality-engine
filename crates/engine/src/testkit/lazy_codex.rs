@@ -208,7 +208,7 @@ async fn shutdown_ends_a_call_waiting_on_a_first_check_without_another_probe() {
     let root = Root::new("waiting-shutdown");
     let project = root.with_project();
     let (claude, calls) = (root.0.join("claude"), root.0.join("calls"));
-    script(&claude, &format!("echo \"$1\" >> '{}'\n/bin/sleep 1.1\necho '2.1.332 (Claude Code)'", calls.display()));
+    script(&claude, &format!("echo \"$1\" >> '{}'\n/bin/sleep 1.1\necho '2.1.338 (Claude Code)'", calls.display()));
     let engine = Engine::new(root.config(harnesses(&root.0, None, None, Some(claude)))).unwrap();
     let probed = || std::fs::read_to_string(&calls).unwrap_or_default().lines().count();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -247,7 +247,7 @@ async fn native_options_are_kept_by_the_engine() {
     let project = root.with_project();
     let claude = root.0.join("claude");
     let started = root.0.join("started");
-    script(&claude, &format!("test \"$1\" = --version && {{ echo '2.1.332 (Claude Code)'; exit 0; }}\ntouch '{}'", started.display()));
+    script(&claude, &format!("test \"$1\" = --version && {{ echo '2.1.338 (Claude Code)'; exit 0; }}\ntouch '{}'", started.display()));
     let options = NativeHarnessOptions { claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog, ..Default::default() };
     let engine = Engine::new_with_native_options(root.config(harnesses(&root.0, None, None, Some(claude))), options).unwrap();
     engine.checked().await;
@@ -258,7 +258,7 @@ async fn native_options_are_kept_by_the_engine() {
     engine.shutdown().await;
 }
 
-/// The pinned Codex (`CHIRALITY_TEST_CODEX`), anchored: probed through its
+/// Codex at its Tested Version (`CHIRALITY_TEST_CODEX`), anchored: probed through its
 /// anchor, then `app-server` launched through it in a scratch home, which
 /// answers `initialize`. Skipped without it.
 #[tokio::test]
@@ -268,10 +268,10 @@ async fn live_codex_is_probed_and_launched_through_its_anchor() {
     let root = Root::new("live-anchor");
     let config = root.config(harnesses(&root.0, Some(codex.clone()), None, None));
     let installs = crate::harness::install::Installs::alone(&config.harnesses);
-    let InstallState::Ready { version, path, .. } = installs.inspect(Harness::Codex).await else { panic!("the pinned Codex is not ready") };
+    let InstallState::Ready { version, path, .. } = installs.inspect(Harness::Codex).await else { panic!("Codex at its Tested Version is not ready") };
     assert_eq!((version.as_str(), path), ("0.174.0", codex.clone()));
     let probed = chirality_engine_anchor::probe(&codex, None, &[std::ffi::OsStr::new("--version")]).await.unwrap();
-    eprintln!("pinned Codex: version {:?}, sha256 {}", probed.version, chirality_engine_anchor::hex(&probed.sha256));
+    eprintln!("Codex at its Tested Version: version {:?}, sha256 {}", probed.version, chirality_engine_anchor::hex(&probed.sha256));
     let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("HOME".to_string(), root.0.join("home").display().to_string())];
     let launch = Launch { home: Some(root.0.join("home")), settings: vec!["analytics.enabled=false".into()], env: Some(env), cwd: Some(root.0.join("project")) };
     let connection = ProcessConnector { launch, installs: crate::managed::Managed::over(&installs) }.connect(None).await.unwrap();

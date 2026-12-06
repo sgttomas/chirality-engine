@@ -25,12 +25,14 @@
           "state": "failed"
         },
         "managed": false,
+        "minimumVersion": "0.174.0",
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
         "runtime": {
           "state": "idle"
-        }
+        },
+        "testedVersion": "0.174.0"
       },
       {
         "capabilities": [
@@ -49,12 +51,14 @@
           "version": "1.5.22"
         },
         "managed": false,
+        "minimumVersion": "1.5.22",
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
         "runtime": {
           "state": "running"
-        }
+        },
+        "testedVersion": "1.5.22"
       },
       {
         "capabilities": [
@@ -70,12 +74,14 @@
           "state": "failed"
         },
         "managed": false,
+        "minimumVersion": "2.1.337",
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
         "runtime": {
           "state": "idle"
-        }
+        },
+        "testedVersion": "2.1.337"
       }
     ],
     "models": [],
@@ -139,12 +145,14 @@
           "state": "failed"
         },
         "managed": false,
+        "minimumVersion": "0.174.0",
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
         "runtime": {
           "state": "idle"
-        }
+        },
+        "testedVersion": "0.174.0"
       },
       {
         "capabilities": [
@@ -163,12 +171,14 @@
           "version": "1.5.22"
         },
         "managed": false,
+        "minimumVersion": "1.5.22",
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
         "runtime": {
           "state": "running"
-        }
+        },
+        "testedVersion": "1.5.22"
       },
       {
         "capabilities": [
@@ -184,12 +194,14 @@
           "state": "failed"
         },
         "managed": false,
+        "minimumVersion": "2.1.337",
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
         "runtime": {
           "state": "idle"
-        }
+        },
+        "testedVersion": "2.1.337"
       }
     ],
     "models": [],

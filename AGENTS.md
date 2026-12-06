@@ -16,8 +16,9 @@ say which.
 - Keep modules small and single-purpose (about 600 lines at most). Types at
   every boundary; nothing crosses between engine and interface as hand-built
   JSON.
-- Test what Codex really does: engine tests run the pinned Codex against a
-  local stub model; interface tests use data the engine produced.
+- Test what each harness really does: engine tests run its real runtime at
+  its Tested Version against a local stub model; interface tests use data the
+  engine produced.
 - Interface text: say what the person needs, once. No explanatory text,
   warnings or disclosures they did not ask for. No reviews of wording.
 
@@ -104,8 +105,9 @@ things are required:
    its own work. The owner's session steering sets reviewer count and model
    diversity. A change to a Module's Interface is examined against what that
    Interface says `MustHold` in `execution/PRODUCT_STRUCTURE.md`. For
-   high-consequence changes — judged by effect, not file alone: Codex supplier
-   pin or JSON-RPC wire/protocol handling, approvals/questions/access levels or
+   high-consequence changes — judged by effect, not file alone: any harness's
+   Minimum or Tested Version (Codex, Claude Code and Antigravity alike) or
+   JSON-RPC wire/protocol handling, approvals/questions/access levels or
    tool/subagent permission boundaries, persistence/turn-session lifecycle or
    embedded memory bounds, generated API/Tauri IPC contracts, or managed
    release verification, locking or executable launch — each reviewer runs the
@@ -157,6 +159,7 @@ These rules bind both merging and arming auto-merge:
   at `main`'s current head (a pass followed by a failure at the same head does
   not skip; manual dispatch never skips). A failure opens or reopens a
   `nightly`-labelled issue naming the commit and run URL.
-- Live pinned Codex tests (`CHIRALITY_TEST_CODEX=... cargo test --workspace`),
-  transcript re-recording on Codex pin changes, and downstream desktop app
-  verification run once per release or Codex pin update, not per PR.
+- Live harness tests at each Tested Version (`CHIRALITY_TEST_CODEX=...`,
+  `CHIRALITY_TEST_CLAUDE=...`, `CHIRALITY_TEST_AGY=... cargo test --workspace`),
+  re-recording when a harness's Tested Version changes, and downstream desktop
+  app verification run once per release or Tested Version change, not per PR.

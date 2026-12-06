@@ -262,6 +262,8 @@ pub struct HarnessState {
     pub running_version: Option<String>,      // Codex: the version its app-server runs; `None` otherwise
     pub pending_restart: bool,                // Codex: the active version differs from the running one
     pub capabilities: Vec<HarnessAction>,
+    pub minimum_version: String,              // the oldest release accepted (Reference versions)
+    pub tested_version: String,               // the release the engine's tests are taken at
 }
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum InstallState {
@@ -397,7 +399,7 @@ else is shown.
 Codex's one `app-server` serves every Codex thread, so it moves to another
 version only when no Codex work is running.
 - **What is running.** Not every Codex turn starts through the engine: at
-  the pin a parent's subagents start their own turns
+  the Tested Version a parent's subagents start their own turns
   (`crates/engine/fixtures/codex/subagent.ndjson`), and a worker can still
   be running after its parent's turn has completed
   (`subagent_message.ndjson`). Codex work is running while any of these
@@ -406,7 +408,7 @@ version only when no Codex work is running.
      `turn/start`, `turn/interrupt`) has been sent and not yet answered;
   2. any Codex thread in the snapshot, top-level or subagent, is `Running`
      or `Waiting` (Codex's `thread/status/changed` is `active`), or has a
-     `turn/started` without its `turn/completed` (at the pin, a thread's
+     `turn/started` without its `turn/completed` (at the Tested Version, a thread's
      status is mostly idle before its turn's `turn/completed` arrives);
      a thread closed, archived, deleted, not loaded or in error has nothing
      running;
@@ -415,7 +417,7 @@ version only when no Codex work is running.
   4. a subagent has been announced (by `thread/started`, or its parent's
      spawn item starting) and has neither completed its first turn nor closed. This
      covers the interval after the spawn item completes in which a subagent
-     has not yet announced its own status or turn (at the pin, its status
+     has not yet announced its own status or turn (at the Tested Version, its status
      is `idle` first).
 - **Noticing a new version.** The engine re-reads `active.json` after its
   own install, update or rollback, on `check_harness_updates`, before it
@@ -648,7 +650,9 @@ stays on disk until that application's process has exited.
 
 ### Install and update
 
-1. Read the channel for the running platform's target (below).
+1. Read the channel for the running platform's target (below). A release
+   below the harness's Minimum Version is refused here, before anything is
+   downloaded; `install` is unchanged.
 2. Under `.lock`, held only for this, create `.staging-<random>/`, private
    to the user (`0700` on Unix), and lock its `.owner`, so no cleaner sees
    it unowned. Then download into it, reporting bytes in `operation`.
@@ -670,8 +674,8 @@ stays on disk until that application's process has exited.
    `Anchor::open(staged_executable, Some(&derived_executable_digest))`
    (`docs/embedding.md`, step 3), so nothing in it runs until it matches,
    and probe its version through that `Anchor`, with the staged `.in-use`
-   leased. A version other than the channel's, or below the minimum, fails
-   the update; `install` is unchanged.
+   leased. A version other than the channel's fails the update; `install`
+   is unchanged.
 5. Under `.lock`, re-read `active.json` and move `release/` into
    `<version>/` (see below). If the re-read `active` is already this
    version, `previous` is kept unchanged, never replaced by `active`:
@@ -712,7 +716,10 @@ waiting for `.lock`, and once more under it before anything changes. Shutdown
 cancels an install in flight the same way.
 Progress is published at most every 200 ms.
 
-**Roll back**, under `.lock`, re-reads `active.json` and checks `previous`:
+**Roll back**, under `.lock`, re-reads `active.json` and checks `previous`.
+A `previous` below the harness's Minimum Version is refused with
+`active.json` left as it was, `previous` included, since another
+application may still accept it. Otherwise it checks that
 its executable exists, is a regular file, has the recorded `sha256`, for
 Codex every file in its `.verified.json` matches, and it passes the probe.
 It then swaps `active` and `previous`. If `previous` is
@@ -793,12 +800,21 @@ staging folder.
 
 ### Reference versions
 
-| Harness | Reference | Minimum |
-| --- | --- | --- |
-| Codex | `0.174.0` (`rust-v0.174.0`; macOS package `codex-package-aarch64-apple-darwin.tar.gz`, sha256 `60613f4f92d319ffc3065b8c07bb1339069eaec7b8e29050c69aed1f59224ef5`), the pin for the [generated protocol schema](../crates/engine/src/protocol/codex_app_server_protocol.schemas.json) | `0.174.0` |
-| Antigravity | Exercised at `1.5.22`; recorded at qualification | Recorded at qualification |
-| Claude Code | Recorded at qualification | Recorded at qualification |
+Each harness has one version record, compiled into the installs
+(`crates/install/src/versions.rs`) and reported in each `HarnessState`:
+its **Minimum Version**, the oldest release it accepts, and its **Tested
+Version**, the release its tests and recorded data are taken at. Nothing
+of it is written to the shared folder.
 
-Moving a reference version is a deliberate change, made with release
+| Harness | Tested Version | Minimum Version |
+| --- | --- | --- |
+| Codex | `0.174.0` (`rust-v0.174.0`; macOS package `codex-package-aarch64-apple-darwin.tar.gz`, sha256 `60613f4f92d319ffc3065b8c07bb1339069eaec7b8e29050c69aed1f59224ef5`), at which the [protocol schema](../crates/engine/src/protocol/codex_app_server_protocol.schemas.json) is generated | `0.174.0` |
+| Claude Code | `2.1.337` | `2.1.337` |
+| Antigravity | `1.5.22` | `1.5.22` |
+
+Every harness is held to its record the same way. A release below the
+Minimum Version is refused on install, update and roll back, and an active
+one, whoever made it active, is `Incompatible` and never started. Moving a
+Tested or Minimum Version is a deliberate change, made with release
 qualification (and, for Codex, regenerated protocol types). A newer release
 the person installs runs if it is at or above the minimum.

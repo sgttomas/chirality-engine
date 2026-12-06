@@ -91,9 +91,9 @@ fn entry040(folder: &Path, version: &str, executable: &str) -> Entry040 {
 async fn a_v040_folder_is_read_updated_promoted_and_rolled_back_and_left_as_v040_wrote_it() {
     let (dir, server) = (Scratch::new("v040"), Server::start().await);
     let claude = dir.managed().join("claude-code");
-    let older = tool("2.1.330 (Claude Code)", "");
-    release040(&claude, "2.1.330", &[("claude", &older, true)]);
-    std::fs::write(claude.join("active.json"), active_bytes(("2.1.330", "claude", &sha(&claude.join("2.1.330/claude"))), None)).unwrap();
+    let older = tool("2.1.338 (Claude Code)", "");
+    release040(&claude, "2.1.338", &[("claude", &older, true)]);
+    std::fs::write(claude.join("active.json"), active_bytes(("2.1.338", "claude", &sha(&claude.join("2.1.338/claude"))), None)).unwrap();
 
     let codex = dir.managed().join("codex");
     let binary = tool("codex-cli 0.174.0", "");
@@ -111,30 +111,30 @@ async fn a_v040_folder_is_read_updated_promoted_and_rolled_back_and_left_as_v040
     installs.use_channels(server.channels());
     let port = InstallsPort(installs.clone());
     let ready = |version: &str, rollback: Option<&str>| InstallState::Ready { version: version.into(), path: claude.join(version).join("claude"), update_available: None, rollback_version: rollback.map(Into::into) };
-    assert_eq!(installs.refresh(Harness::ClaudeCode).await, ready("2.1.330", None), "read");
+    assert_eq!(installs.refresh(Harness::ClaudeCode).await, ready("2.1.338", None), "read");
     let InstallState::Ready { version, .. } = installs.refresh(Harness::Codex).await else { panic!("Codex is not ready") };
     assert_eq!(version, "0.174.0");
     assert_eq!(serde_json::from_str::<Verified040>(&std::fs::read_to_string(codex.join("0.174.0/.verified.json")).unwrap()).unwrap().files.len(), 2);
 
-    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.claude("2.1.340", &tool("2.1.340 (Claude Code)", ""), None);
     port.install(Harness::ClaudeCode, true).await.unwrap();
     installs.settle().await;
-    assert_eq!(port.state(Harness::ClaudeCode).install, ready("2.1.332", Some("2.1.330")), "updated and promoted");
-    assert_eq!(read040(&claude), Active040 { active: entry040(&claude, "2.1.332", "claude"), previous: Some(entry040(&claude, "2.1.330", "claude")) });
-    assert_eq!(names(&claude), [".lock", "2.1.330", "2.1.332", "active.json"]);
-    for version in ["2.1.330", "2.1.332"] {
+    assert_eq!(port.state(Harness::ClaudeCode).install, ready("2.1.340", Some("2.1.338")), "updated and promoted");
+    assert_eq!(read040(&claude), Active040 { active: entry040(&claude, "2.1.340", "claude"), previous: Some(entry040(&claude, "2.1.338", "claude")) });
+    assert_eq!(names(&claude), [".lock", "2.1.338", "2.1.340", "active.json"]);
+    for version in ["2.1.338", "2.1.340"] {
         assert_eq!(names(&claude.join(version)), [".in-use", "claude"]);
         let release = claude.join(version);
         assert_eq!((mode(&release), mode(&release.join("claude")), mode(&release.join(".in-use"))), (0o555, 0o555, 0o444), "{version} is read-only");
     }
-    assert_eq!(std::fs::read(claude.join("2.1.330/claude")).unwrap(), older, "the release v0.4.0 promoted is left as it was");
+    assert_eq!(std::fs::read(claude.join("2.1.338/claude")).unwrap(), older, "the release v0.4.0 promoted is left as it was");
 
     port.rollback(Harness::ClaudeCode).await.unwrap();
     installs.settle().await;
-    let rolled = InstallState::Ready { version: "2.1.330".into(), path: claude.join("2.1.330/claude"), update_available: Some("2.1.332".into()), rollback_version: Some("2.1.332".into()) };
+    let rolled = InstallState::Ready { version: "2.1.338".into(), path: claude.join("2.1.338/claude"), update_available: Some("2.1.340".into()), rollback_version: Some("2.1.340".into()) };
     assert_eq!(port.state(Harness::ClaudeCode).install, rolled, "rolled back, the newer release offered again");
-    assert_eq!(read040(&claude), Active040 { active: entry040(&claude, "2.1.330", "claude"), previous: Some(entry040(&claude, "2.1.332", "claude")) });
-    assert_eq!(names(&claude), [".lock", "2.1.330", "2.1.332", "active.json"]);
+    assert_eq!(read040(&claude), Active040 { active: entry040(&claude, "2.1.338", "claude"), previous: Some(entry040(&claude, "2.1.340", "claude")) });
+    assert_eq!(names(&claude), [".lock", "2.1.338", "2.1.340", "active.json"]);
 
     assert_eq!(std::fs::read(codex.join("active.json")).unwrap(), codex_before, "a folder only read is left as it was");
     assert_eq!(std::fs::read_to_string(codex.join("0.174.0/.verified.json")).unwrap(), verified);

@@ -1,12 +1,12 @@
 # How T3 Code wraps the Codex app-server, and what to take from it
 
 Prior-art notes for the Rust engine (Codex app-server over JSON-RPC stdio) and the thin Tauri + React wrapper.
-Source: T3 Code (`github.com/pingdotgg/t3code`, MIT licence, Copyright (c) 2026 T3 Tools Inc.; see [Attribution](#attribution)), read at commit `be9176761ce2f6597013678b4538c772ae507400`. Protocol at our pin: generated from the pinned Codex `rust-v0.171.0` (`codex app-server generate-ts` and `generate-json-schema`).
-Paths below are relative to the T3 Code root unless they start with `pin:` (which means `rust-v0.171.0/schema-ts/`).
+Source: T3 Code (`github.com/pingdotgg/t3code`, MIT licence, Copyright (c) 2026 T3 Tools Inc.; see [Attribution](#attribution)), read at commit `be9176761ce2f6597013678b4538c772ae507400`. Protocol as read here: generated from Codex `rust-v0.171.0` (`codex app-server generate-ts` and `generate-json-schema`).
+Paths below are relative to the T3 Code root unless they start with `schema:` (which means `rust-v0.171.0/schema-ts/`).
 This is read-only research: T3 Code and Codex were not run.
 
 Where the code lives:
-- `packages/effect-codex-app-server/`: the protocol package. It holds the transport (`src/protocol.ts`), the typed client (`src/client.ts`), the replay client (`src/replay.ts`), the errors (`src/errors.ts`) and the generated schemas (`src/_generated/*`, built by `scripts/generate.ts` from upstream JSON Schema at a pinned upstream commit).
+- `packages/effect-codex-app-server/`: the protocol package. It holds the transport (`src/protocol.ts`), the typed client (`src/client.ts`), the replay client (`src/replay.ts`), the errors (`src/errors.ts`) and the generated schemas (`src/_generated/*`, built by `scripts/generate.ts` from upstream JSON Schema at a fixed upstream commit).
 - `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` (9,111 lines): everything that is specific to Codex. It maps the protocol to T3's own event model.
 - `apps/server/src/provider/Codex*.ts`, `codex*.ts`, `Drivers/Codex*.ts`: installing the binary, probing it, the model catalogue, auth, the home layout and the launch arguments.
 - `apps/server/scripts/record-codex-app-server-replay-fixture.ts` and `codexReplayRecordingRecords.ts`: the fixture recorder.
@@ -38,9 +38,9 @@ Where the code lives:
 - `initialize` sends `{clientInfo:{name,title,version}, capabilities:{experimentalApi:true, optOutNotificationMethods:["turn/diff/updated"], extensions:{"io.modelcontextprotocol/ui":{mimeTypes:["text/html;profile=mcp-app"]}}}}`. Then the `initialized` notification follows.
 - A semaphore guards it because Codex rejects a second initialize. `-32600 "Already initialized"` is treated as success.
 - The timeout is 30 s. On timeout T3 fails the session's event stream, which retires the process, so the next turn spawns a fresh one.
-- Our pin's `InitializeCapabilities` has `experimentalApi: boolean` and `requestAttestation: boolean`, both non-optional in the generated TS. It also has optional `requiredHumanApproval`, `explicitGatewayOauth`, `mcpServerOpenaiFormElicitation`, `optOutNotificationMethods` and `extensions`.
+- At 0.171.0, `InitializeCapabilities` has `experimentalApi: boolean` and `requestAttestation: boolean`, both non-optional in the generated TS. It also has optional `requiredHumanApproval`, `explicitGatewayOauth`, `mcpServerOpenaiFormElicitation`, `optOutNotificationMethods` and `extensions`.
 - T3 omits `requestAttestation`. We should send it explicitly.
-- `requiredHumanApproval` (the `humanCommand` approval kind) is new at our pin, and T3 does not use it. It is relevant to acts reserved to a person.
+- `requiredHumanApproval` (the `humanCommand` approval kind) is new at 0.171.0, and T3 does not use it. It is relevant to acts reserved to a person.
 
 **Health.** There is no ping or heartbeat. Health is inferred from three signals:
 - the stdout stream ending,
@@ -94,7 +94,7 @@ Transport (`packages/effect-codex-app-server/src/protocol.ts`):
 - **Schema drift.** The generated schema misses fields that the wire accepts, so T3 patches them in by hand:
   - `turn/start` gets `collaborationMode`, `additionalContext` and `cyberAccessProgram` (`client.ts` `V2TurnStartParams`).
   - The method `thread/settings/update` is added by hand (`scripts/generate.ts` `ManualClientRequests`).
-  - All of these are **absent from our pin's generated TS** (pin:`v2/TurnStartParams.ts`, pin:`ClientRequest.ts`), as are `thread/sample` and `thread/backgroundTerminals/list|terminate`. They are experimental and behind `experimentalApi`, and our generation leaves them out.
+  - All of these are **absent from the 0.171.0 generated TS** (schema:`v2/TurnStartParams.ts`, schema:`ClientRequest.ts`), as are `thread/sample` and `thread/backgroundTerminals/list|terminate`. They are experimental and behind `experimentalApi`, and our generation leaves them out.
 
 Recommendation: a single reader task that routes by shape, a `HashMap<i64, oneshot::Sender>` for pending requests with guard-based removal, and inline notification dispatch onto a bounded channel. Server requests should be spawned as tasks keyed by id, capped (-32001), always answered, and cancelled on `serverRequest/resolved`. Log every frame through one redacting hook that the recorder reuses.
 
@@ -108,15 +108,15 @@ T3 keeps its **own** thread store (SQLite, event-sourced projections) and binds 
 - **Archive and unarchive.** `thread/archive` and `thread/unarchive`. `thread/unsubscribe` is the plain unload.
 - **Rename.** `thread/name/set {threadId, name}`. T3 generates the title itself. Codex then echoes `thread/name/updated`.
 - **Revert / rollback.**
-  - Conversation: `provider/CodexThreadRevert.ts` pages `thread/turns/list` descending to find the N-th newest turn, then calls `thread/revert {threadId, beforeTurnId}`. That turn and every later one are dropped. Codex emits `thread/reverted`. Our pin has `thread/revert`, not "rollback".
+  - Conversation: `provider/CodexThreadRevert.ts` pages `thread/turns/list` descending to find the N-th newest turn, then calls `thread/revert {threadId, beforeTurnId}`. That turn and every later one are dropped. Codex emits `thread/reverted`. 0.171.0 has `thread/revert`, not "rollback".
   - Files: reverted separately by T3's own git checkpoints (`orchestration-v2/CheckpointService.ts`, refs under `refs/t3/orchestration-v2/checkpoints`).
 - **Send.** `turn/start {threadId, input, cwd, model, effort?, summary, approvalPolicy, sandboxPolicy, approvalsReviewer, serviceTier?, collaborationMode:{mode:"default"|"plan", settings:{model, reasoning_effort}}, additionalContext?}` (`buildCodexTurnStartParams`, around line 803).
   - `summary` is the user's `model_reasoning_summary` from `config/read`, or else `"auto"`, because some providers reject `"detailed"`.
-  - `collaborationMode` is sent on every turn so that leaving plan mode clears it. It is absent from our pin's generated TS.
+  - `collaborationMode` is sent on every turn so that leaving plan mode clears it. It is absent from the 0.171.0 generated TS.
   - The response is `{turn:{id}}`. `turn/started` and `turn/completed` arrive as notifications.
   - A queued turn acknowledges with null timestamps, so T3 waits for `turn/started` before allowing an interrupt.
 - **Steer.** `turn/steer {threadId, expectedTurnId, input}`. `expectedTurnId` is a precondition: the request fails if it is not the active turn. It takes no `additionalContext`, so any context not yet sent goes in as quoted text input.
-- **Interrupt.** `turn/interrupt {threadId, turnId}` on each active root and child turn, plus `thread/backgroundTerminals/terminate` for running commands (not in our pin). T3 then waits up to 10 s for `turn/completed`. If none arrives, the UI shows "unresponsive" and offers **Force stop**, which kills the process.
+- **Interrupt.** `turn/interrupt {threadId, turnId}` on each active root and child turn, plus `thread/backgroundTerminals/terminate` for running commands (not in 0.171.0). T3 then waits up to 10 s for `turn/completed`. If none arrives, the UI shows "unresponsive" and offers **Force stop**, which kills the process.
 - **Per-thread or per-turn settings.** Codex treats every turn/start override as sticky for later turns too. T3 sends model, effort, approvals and sandbox on **every** turn from its "runtime mode" (`codexRuntimeModeTurnDefaults`):
 
   | T3 runtime mode | `approvalPolicy` | `sandboxPolicy` | `approvalsReviewer` |
@@ -127,14 +127,14 @@ T3 keeps its **own** thread store (SQLite, event-sourced projections) and binds 
   | `full-access` | `{granular:{mcp_elicitations:true, request_permissions:false, rules:false, sandbox_approval:false, skill_approval:false}}` | `{type:"dangerFullAccess"}` | `user` |
 
   In full-access mode T3 uses `granular` instead of `never` because `never` also auto-rejects MCP and browser prompts.
-  At our pin, `SandboxPolicy.workspaceWrite` lists `writableRoots`, `networkAccess`, `excludeTmpdirEnvVar` and `excludeSlashTmp` as non-optional in the TS. T3 sends only `type`, so we should send the full shape.
+  At 0.171.0, `SandboxPolicy.workspaceWrite` lists `writableRoots`, `networkAccess`, `excludeTmpdirEnvVar` and `excludeSlashTmp` as non-optional in the TS. T3 sends only `type`, so we should send the full shape.
   `thread/settings/update {threadId, serviceTier}` is used only for the service tier.
   The **reasoning effort** comes from the model selection (`ReasoningEffort`). There is one default override: gpt-6-astra uses "medium".
 - **Attachments and file references** (`toCodexInput`, around line 3741; `packages/provider-core/src/server/attachmentPrompt.ts`):
   - Images go in as `{type:"image", url:"data:<mime>;base64,..."}`. Note that T3 does not use `localImage`.
   - Other files are saved under T3's attachments directory and referenced **in the text**: `[Attached file "name" is saved at: /abs/path (text extracted to: ...)]`.
   - Skill mentions are rewritten in the text. T3 does not use `{type:"mention"}` or `{type:"skill"}`.
-  - At our pin, `UserInput.text` has a required `text_elements: TextElement[]`; T3 omits it. We should send `[]`.
+  - At 0.171.0, `UserInput.text` has a required `text_elements: TextElement[]`; T3 omits it. We should send `[]`.
 - **Compaction.** `thread/compact/start`. Codex drops client developer messages when it compacts, so after `turn/completed` T3 re-injects its additional context with `thread/inject_items`.
 
 Recommendation: our app owns the thread list and maps app threads to Codex thread ids. The engine sends the full policy (model, effort, approval, sandbox, summary, collaborationMode) on every `turn/start`. Implement revert as `thread/turns/list` plus `thread/revert {beforeTurnId}`, and fork as `thread/fork {lastTurnId, excludeTurns}`.
@@ -179,11 +179,11 @@ Every server request follows the same path. The handler registers a Deferred in 
 
 | Request | How it is shown and answered |
 | --- | --- |
-| `item/commandExecution/requestApproval` | The prompt is `reason ?? command`. The reply is `{decision}`. `acceptAlways` is mapped to `acceptForSession`. Codex's acceptForSession covers only that exact command, so T3 also remembers a per-thread allowance by kind and auto-replies `acceptForSession` later. T3 does not use the pin's `acceptWithExecpolicyAmendment` or `applyNetworkPolicyAmendment`, nor the new `kind: command|humanCommand|writeStdin`. |
+| `item/commandExecution/requestApproval` | The prompt is `reason ?? command`. The reply is `{decision}`. `acceptAlways` is mapped to `acceptForSession`. Codex's acceptForSession covers only that exact command, so T3 also remembers a per-thread allowance by kind and auto-replies `acceptForSession` later. T3 does not use 0.171.0's `acceptWithExecpolicyAmendment` or `applyNetworkPolicyAmendment`, nor the new `kind: command|humanCommand|writeStdin`. |
 | `item/fileChange/requestApproval` | The prompt is "add/edit/delete <path>", built from the kinds recorded at item start (`codexFileChangeApprovalPrompt`). The reply is `{decision}`. |
 | `item/permissions/requestApproval` | The kind is classified as file-change, file-read or command from `permissions.fileSystem` and `entries`. Accept is answered `{permissions: <as requested>, scope: "turn"|"session"}`. A denial is answered `{permissions:{}, scope:"turn"}`. |
 | `execCommandApproval`, `applyPatchApproval` (legacy) | The legacy `ReviewDecision` is returned: `approved`, `approved_for_session`, `{denied:{rejection}}` or `abort`. |
-| `item/tool/requestUserInput {questions:[{id,header,question,options,isOther,isSecret}]}` | A `user_input_request` item with structured questions. The answer is `{answers:{<qid>:{answers:[strings]}}}`. Our pin adds `isBlocking` and `autoResolutionMs`. |
+| `item/tool/requestUserInput {questions:[{id,header,question,options,isOther,isSecret}]}` | A `user_input_request` item with structured questions. The answer is `{answers:{<qid>:{answers:[strings]}}}`. 0.171.0 adds `isBlocking` and `autoResolutionMs`. |
 | `mcpServer/elicitation/request` | Shown as an *approval*, not a form (`provider/CodexMcpElicitation.ts`). Options are Cancel, Decline, optional "Always allow this session" or "Always allow" (when the `_meta` or form indicates persistence) and Approve. The form `content` is filled automatically from enum or option values and defaults. It is cancelled when a required field cannot be filled, and `url` mode is always cancelled. Full-access mode auto-accepts. |
 | `item/tool/call` (dynamic tools), `account/chatgptAuthTokens/refresh`, `attestation/generate` | The adapter registers no handler, so they get `-32601`. The recorder answers `item/tool/call` with `success:false`. |
 
@@ -208,7 +208,7 @@ Recommendation: treat every server request as a persisted "pending request" reco
   - `cyberAccessProgram` is a select.
 - **Bundled overlay.** `model-manifest.json` plus `codexModelCatalog.ts` add `current`/`legacy` status and ordering, and an "update required" entry for a current model whose `minVersion` is newer than the installed CLI.
 - **The picker** (`apps/web/src/components/chat/ProviderModelPicker.tsx`, `ModelPickerContent.tsx`, `ComposerModelEffort.tsx`, `EffortGlyph.tsx`) is fed from the server snapshot. Effort is a small glyph next to the model name in the composer. A model switch inside a thread is allowed and recorded on the next user message (`modelSwitch`).
-- At our pin, `Model` has `isDefault`, `defaultServiceTier`, `availableAccessPrograms`, and `model/list` takes `includeHidden`.
+- At 0.171.0, `Model` has `isDefault`, `defaultServiceTier`, `availableAccessPrograms`, and `model/list` takes `includeHidden`.
 
 Recommendation: fill the picker from `model/list` (paged, `isDefault`, `supportedReasoningEfforts`, `defaultReasoningEffort`) when the app starts and whenever the account changes. Store the choice per thread and send `model` and `effort` on each turn. Skip T3's manifest overlay.
 
@@ -220,13 +220,13 @@ Recommendation: fill the picker from `model/list` (paged, `isDefault`, `supporte
   - It watches `auth.json` in the home directory (debounced 250 ms) and probes again when it changes (`Drivers/CodexDriver.ts`, around line 406).
   - Plan labels come from `planType`, and from the rate-limit snapshot's planType when known (`codexPlanLabel`).
 - **Managed mode** (`CodexChatGptAuth.ts`, `CodexManagedRuntime.ts`, `CodexManagedTokenBroker.ts`). This is T3's own OAuth with PKCE against auth.openai.com: a client registration (`oaiapp_...`), the scope `chatgpt.tokens.use.direct`, and a loopback `http://127.0.0.1:<port>/auth/callback`. Codex is launched with `model_provider="openai_token_sharing"` and an `auth={command=..., args=...}` provider whose command fetches a token over local IPC from T3's secret store. This is T3-specific token sharing, which we would not copy.
-- **What our pin offers** (pin:`v2/LoginAccountParams.ts`, `LoginAccountResponse.ts`, `AccountLoginCompletedNotification.ts`):
+- **What 0.171.0 offers** (schema:`v2/LoginAccountParams.ts`, `LoginAccountResponse.ts`, `AccountLoginCompletedNotification.ts`):
   - `account/login/start {type:"chatgpt"}` returns `{loginId, authUrl}`;
   - `{type:"chatgptDeviceCode"}` returns `{verificationUrl, userCode}`;
   - the notification `account/login/completed {loginId, success, error}`;
   - `account/login/cancel` and `account/logout`;
   - `account/updated {authMode, planType}`.
-- T3 calls `"logout"`, an old name. The pin method is `account/logout`.
+- T3 calls `"logout"`, an old name. The 0.171.0 method is `account/logout`.
 
 Recommendation: drive sign-in through the app-server itself: `account/login/start {type:"chatgpt"}`, open `authUrl` in the system browser, wait for `account/login/completed`, then `account/read`. Keep status current from `account/updated`. The engine never sees the token.
 
@@ -247,7 +247,7 @@ Recommendation: drive sign-in through the app-server itself: `account/login/star
 3. It sends exactly the frames the production adapter sends. It uses the same `CODEX_CLIENT_CAPABILITIES`, `buildCodexInitializeParams().clientInfo` and the adapter's exported `CODEX_THREAD_CONFIG`, and the same `revertCodexThread` helper ("Match V2 adapter frames so recordings replay unchanged").
 4. Scenarios are data. Each is `{name, model?, runs:[{turnDefaults?, threadConfig?, interactionMode?, steps}]}` with steps `turn | steeredTurn | interruptedTurn{interruptAfterMs|interruptAfterCommandExecutionStarted} | rollback{numTurns} | fork{from,as}`. Prompts are shared constants (`testkit/fixtures/shared.ts`), so the assertions can match them.
    - Scenarios: simple, tool_call_{read_only_on_request, workspace_never, restricted_granular}, subagent(+v2, nested, approval, continue), multi_turn, queued_turn, provider_thread_resume, todo_list, web_search, plan_questions, proposed_plan, message_steering, turn_interrupt(+mid_tool), command_output_streaming, thread_rollback(+after_restart, to_stopped_turn), thread_merge_back_siblings.
-   - The model is pinned per scenario, because model behaviour differs (for example, "gpt-6-luna declines the write; gpt-6-sol tries it").
+   - The model is fixed per scenario, because model behaviour differs (for example, "gpt-6-luna declines the write; gpt-6-sol tries it").
 5. Deterministic answers to the person's part:
    - command, fileChange and permissions approvals: `accept`, permissions with `scope:"turn"`;
    - `requestUserInput`: the first option, or "ok";
@@ -324,13 +324,13 @@ Recommendation: copy the status priority, approvals and questions in the compose
 ## 10. What not to copy
 
 - **Abstractions for many providers.** `ProviderAdapterV2` capabilities matrices, the `ProviderInstanceRegistry`, cross-provider handoff and switching, the ACP/Claude/Cursor/Grok code paths, shared multi-provider fixtures and the model manifest overlay. We have one provider, so the engine event model can sit close to Codex's thread, turn and item.
-- **Effect machinery.** Layers and Context services, Scope, FiberMap, Deferred registries, Schema codecs everywhere, `Effect.fn` spans. In Rust: tokio tasks, `oneshot` and `mpsc`, a `JoinSet` or `HashMap<RequestId, AbortHandle>`, `serde` types generated from the pin's JSON Schema, and `tracing`. Generate types once from `schema-json`, not at runtime.
+- **Effect machinery.** Layers and Context services, Scope, FiberMap, Deferred registries, Schema codecs everywhere, `Effect.fn` spans. In Rust: tokio tasks, `oneshot` and `mpsc`, a `JoinSet` or `HashMap<RequestId, AbortHandle>`, `serde` types generated from the Tested Version's JSON Schema, and `tracing`. Generate types once from `schema-json`, not at runtime.
 - **The event-sourced orchestrator** (EventStore, Projection*, Outbox, EffectWorker, receipts, and the 9,111-line adapter with its state maps). It is far beyond what a single-user desktop needs at first. Keep a single in-memory state per thread plus a small store.
-- **Managed install and update of the Codex binary**, npm update checks, and shadow-home symlink farms. We ship a pinned binary.
+- **Managed install and update of the Codex binary**, npm update checks, and shadow-home symlink farms. The engine manages the supplier's own release in the shared folder instead (`docs/harnesses.md`).
 - **T3's own ChatGPT OAuth and token-sharing provider**, managed token broker IPC, and rate-limit reset credits. Use `account/login/start`.
-- **Experimental or off-pin methods** that T3 relies on: `thread/backgroundTerminals/*`, `thread/sample`, `thread/settings/update`, and the `turn/start` extras `collaborationMode`, `additionalContext` and `cyberAccessProgram`. Use them only after confirming them against 0.171.0 with `experimentalApi`, through a recorded fixture.
+- **Experimental methods, or methods outside the generated protocol,** that T3 relies on: `thread/backgroundTerminals/*`, `thread/sample`, `thread/settings/update`, and the `turn/start` extras `collaborationMode`, `additionalContext` and `cyberAccessProgram`. Use them only after confirming them against 0.171.0 with `experimentalApi`, through a recorded fixture.
 - **T3-specific features.** The in-process MCP server injected into every thread (`mcp_servers.t3-code`, `t3-code-direct`), the port scanner, the agent-scope process wrapper, guest share, PR watchers, workflows, the `additionalContext` re-injection after compaction, and goal tracking.
-- **Hand-tuned heuristics** that exist because of the many providers or legacy recordings, for example the regexes that guess elicitation persistence and legacy inbound upgrades. Record fresh fixtures at our pin instead.
+- **Hand-tuned heuristics** that exist because of the many providers or legacy recordings, for example the regexes that guess elicitation persistence and legacy inbound upgrades. Record fresh fixtures at the Tested Version instead.
 
 Recommendation: copy the **protocol client, the replay transport and recorder, the turn policy mapping and the UI patterns**. Build the engine as a lean Rust core: one process manager, one JSON-RPC client, a thread, turn and item state machine, and a pending-request registry. Expose a narrow event stream to the Tauri wrapper.
 

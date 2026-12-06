@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use super::extract::Unpack;
 use super::folder::{self, ActiveFile, Entry, Unlocked, relative};
 use super::stage::{Prepared, Staging};
+use super::versions::{below_minimum, too_old};
 use crate::api::Harness;
 use chirality_engine_anchor::{Anchor, parse_sha256};
 
@@ -136,9 +137,10 @@ pub(crate) struct Refused {
     pub forget: Option<Box<(File, ActiveFile)>>,
 }
 
-/// Re-reads `active.json` under `.lock` and checks `previous`: its executable
-/// exists, is a regular file with the recorded digest, and for Codex every
-/// file its `.verified.json` lists matches. `.lock` stays held.
+/// Re-reads `active.json` under `.lock` and checks `previous`: it is not
+/// below the harness's minimum, its executable exists, is a regular file with
+/// the recorded digest, and for Codex every file its `.verified.json` lists
+/// matches. `.lock` stays held.
 pub(crate) fn check_previous(harness: Harness, folder: &Path, stop: &watch::Receiver<bool>) -> Result<Rollback, Box<Refused>> {
     let name = harness.name();
     let refused = |message: String| Box::new(Refused { message, forget: None });
@@ -148,6 +150,10 @@ pub(crate) fn check_previous(harness: Harness, folder: &Path, stop: &watch::Rece
         _ => return Err(refused(format!("{name} has no version to roll back to."))),
     };
     let Some(previous) = file.previous.clone() else { return Err(refused(format!("{name} has no version to roll back to."))) };
+    // Kept as it is: another application may accept it.
+    if let Some(minimum) = below_minimum(harness, &previous.version) {
+        return Err(refused(too_old(harness, &previous.version, minimum)));
+    }
     let damaged = format!("{name} {} can no longer be used.", previous.version);
     let checked = (|| {
         let dir = folder.join(&previous.version);

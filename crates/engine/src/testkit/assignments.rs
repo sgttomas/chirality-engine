@@ -366,7 +366,7 @@ pub async fn assignment_access(ctx: &mut Ctx) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn messages_and_reports_keep_their_order() {
     if !super::harness::codex_present() {
-        eprintln!("skipped: CHIRALITY_TEST_CODEX names the pinned Codex");
+        eprintln!("skipped: CHIRALITY_TEST_CODEX names Codex at its Tested Version");
         return;
     }
     let mut ctx = Ctx::live("assignment_order", false).await;

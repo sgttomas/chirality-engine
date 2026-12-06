@@ -95,15 +95,22 @@ pub mod managed {
         dir.join(".tools").join(folder_name(harness)).join(version).join("started")
     }
 
+    /// Where the executable [`install`] makes for `harness` `version` records
+    /// each time it is run, its version probe included.
+    pub fn runs(dir: &Path, harness: Harness, version: &str) -> PathBuf {
+        dir.join(".tools").join(folder_name(harness)).join(version).join("runs")
+    }
+
     /// A managed version of `harness` in `<dir>/<harness>/<version>/`, active, with `previous` named;
     /// Codex's with its `.verified.json`. The version folder holds only the
     /// executable, `.in-use` and that list: the script it runs, and its
-    /// [`started`] mark, are kept outside it.
+    /// [`runs`] and [`started`] marks, are kept outside it.
     pub fn install(dir: &Path, harness: Harness, version: &str, prints: &str, previous: Option<&str>) -> PathBuf {
         let folder = dir.join(folder_name(harness));
         let exe = folder.join(version).join("bin/tool");
         let source = dir.join(".tools").join(folder_name(harness)).join(version).join("tool");
-        script(&source, &format!("test \"$1\" = --version && {{ echo '{prints}'; exit 0; }}\ntouch '{}'", started(dir, harness, version).display()));
+        let body = format!("echo \"$*\" >> '{}'\ntest \"$1\" = --version && {{ echo '{prints}'; exit 0; }}\ntouch '{}'", runs(dir, harness, version).display(), started(dir, harness, version).display());
+        script(&source, &body);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::copy(&source, &exe).unwrap();
         std::fs::write(folder.join(version).join(".in-use"), b"").unwrap();

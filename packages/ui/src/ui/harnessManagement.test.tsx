@@ -34,7 +34,7 @@ describe("installing from first use", () => {
     await userEvent.click(screen.getByRole("button", { name: "Install Claude Code" }));
     await waitFor(() => expect(row("Claude Code").getByRole("status")).toHaveTextContent(/^Installing \d+%$/));
     expect(row("Claude Code").getByRole("button", { name: "Cancel Claude Code" })).toBeInTheDocument();
-    await waitFor(() => expect(row("Claude Code").getByText("2.1.340")).toBeInTheDocument(), { timeout: 3000 });
+    await waitFor(() => expect(row("Claude Code").getByText("2.1.338")).toBeInTheDocument(), { timeout: 3000 });
     expect(screen.getByRole("button", { name: "Choose folder" })).toBeInTheDocument();
   });
 
@@ -50,18 +50,18 @@ describe("installing from first use", () => {
   });
 
   it("updates or installs again a managed version too old to use", async () => {
-    const tooOld = (updateAvailable: string | null) => ({ state: "incompatible" as const, version: "0.170.0", minimum: "0.171.0", path: "/harnesses/codex/0.170.0", updateAvailable, rollbackVersion: null });
+    const tooOld = (updateAvailable: string | null) => ({ state: "incompatible" as const, version: "0.173.0", minimum: "0.174.0", path: "/harnesses/codex/0.173.0", updateAvailable, rollbackVersion: null });
     const engine = engineWith(harnessStates([], { codex: { install: tooOld(null) } }), { bare: true });
     const { unmount } = await mount(engine, <FirstUse />);
-    expect(row("Codex").getByText("0.170.0, needs 0.171.0 or later")).toBeInTheDocument();
+    expect(row("Codex").getByText("0.173.0, needs 0.174.0 or later")).toBeInTheDocument();
     await userEvent.click(row("Codex").getByRole("button", { name: "Install Codex" }));
-    await waitFor(() => expect(row("Codex").getByText("0.173.0")).toBeInTheDocument());
+    await waitFor(() => expect(row("Codex").getByText("0.175.0")).toBeInTheDocument());
     unmount();
 
-    const known = engineWith(harnessStates([], { codex: { install: tooOld("0.173.0") } }), { bare: true });
+    const known = engineWith(harnessStates([], { codex: { install: tooOld("0.175.0") } }), { bare: true });
     await mount(known, <FirstUse />);
     expect(row("Codex").queryByRole("button", { name: "Install Codex" })).not.toBeInTheDocument();
-    expect(row("Codex").getByRole("button", { name: "Update Codex" })).toHaveTextContent("Update to 0.173.0");
+    expect(row("Codex").getByRole("button", { name: "Update Codex" })).toHaveTextContent("Update to 0.175.0");
   });
 
   it("shows why an install failed, with Install again", async () => {
@@ -74,13 +74,13 @@ describe("installing from first use", () => {
 
 describe("the harnesses view", () => {
   it("is reached quietly from the navigator, marked once the workspace's own check finds an update", async () => {
-    const engine = engineWith(harnessStates(["codex", "claudeCode"], { codex: { runtime: { state: "running" }, runningVersion: "0.171.0" } }));
+    const engine = engineWith(harnessStates(["codex", "claudeCode"], { codex: { runtime: { state: "running" }, runningVersion: "0.174.0" } }));
     const check = vi.spyOn(engine, "checkHarnessUpdates");
     await mount(engine);
     expect(check).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Update available")).toBeInTheDocument();
     const view = await openHarnesses();
-    expect(view.getByRole("button", { name: "Update Codex" })).toHaveTextContent("Update to 0.173.0");
+    expect(view.getByRole("button", { name: "Update Codex" })).toHaveTextContent("Update to 0.175.0");
   });
 
   it("checks quietly as the workspace opens only with a managed harness installed, and says nothing when it cannot", async () => {
@@ -108,39 +108,39 @@ describe("the harnesses view", () => {
   });
 
   it("repairs or rolls back a managed version too old to use, with update checks off", async () => {
-    const tooOld = { state: "incompatible" as const, version: "0.170.0", minimum: "0.171.0", path: "/harnesses/codex/0.170.0", updateAvailable: null, rollbackVersion: "0.171.0" };
+    const tooOld = { state: "incompatible" as const, version: "0.173.0", minimum: "0.174.0", path: "/harnesses/codex/0.173.0", updateAvailable: null, rollbackVersion: "0.174.0" };
     const engine = engineWith(harnessStates([], { codex: { install: tooOld } }));
     vi.spyOn(engine, "checkHarnessUpdates").mockRejectedValue({ kind: "invalid", message: "Update checks are turned off." });
     await mount(engine, <Harnesses />);
     expect(row("Codex").getByRole("button", { name: "Install Codex" })).toBeInTheDocument();
     await userEvent.click(row("Codex").getByRole("button", { name: "Roll back Codex" }));
     await settle();
-    expect(row("Codex").getByText("0.171.0")).toBeInTheDocument();
+    expect(row("Codex").getByText("0.174.0")).toBeInTheDocument();
     expect(row("Codex").queryByRole("button", { name: "Install Codex" })).not.toBeInTheDocument();
   });
 
   it("updates Codex, applies it, and rolls back", async () => {
-    const engine = engineWith(harnessStates(["codex"], { codex: { runtime: { state: "running" }, runningVersion: "0.171.0" } }));
+    const engine = engineWith(harnessStates(["codex"], { codex: { runtime: { state: "running" }, runningVersion: "0.174.0" } }));
     await mount(engine);
     const view = await openHarnesses();
     await userEvent.click(view.getByRole("button", { name: "Update Codex" }));
     await settle();
     const codex = () => within(view.getAllByRole("listitem")[0]);
-    await waitFor(() => expect(codex().getByText("0.173.0")).toBeInTheDocument());
-    expect(codex().getByText("Running 0.171.0")).toBeInTheDocument();
-    expect(codex().getByRole("button", { name: "Roll back Codex" })).toHaveTextContent("Roll back to 0.171.0");
+    await waitFor(() => expect(codex().getByText("0.175.0")).toBeInTheDocument());
+    expect(codex().getByText("Running 0.174.0")).toBeInTheDocument();
+    expect(codex().getByRole("button", { name: "Roll back Codex" })).toHaveTextContent("Roll back to 0.174.0");
     await userEvent.click(codex().getByRole("button", { name: "Apply Codex update" }));
     await settle();
     expect(codex().queryByRole("button", { name: "Apply Codex update" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Update available")).not.toBeInTheDocument();
     await userEvent.click(codex().getByRole("button", { name: "Roll back Codex" }));
     await settle();
-    expect(codex().getByText("0.171.0")).toBeInTheDocument();
+    expect(codex().getByText("0.174.0")).toBeInTheDocument();
     expect(codex().getByRole("button", { name: "Apply Codex update" })).toBeInTheDocument();
   });
 
   it("offers no Install, Update or Roll back for a harness that is not managed", async () => {
-    const own = { ...readyInstall("claudeCode"), updateAvailable: "2.1.340", rollbackVersion: "2.1.300" };
+    const own = { ...readyInstall("claudeCode"), updateAvailable: "2.1.338", rollbackVersion: "2.1.300" };
     const engine = engineWith(harnessStates([], { claudeCode: { managed: false, install: own }, antigravity: { managed: false } }));
     await mount(engine, <Harnesses />);
     for (const name of ["Antigravity", "Claude Code"]) expect(row(name).queryByRole("button")).not.toBeInTheDocument();
@@ -152,7 +152,7 @@ describe("the harnesses view", () => {
     const check = vi.spyOn(engine, "checkHarnessUpdates").mockResolvedValue();
     await mount(engine, <Harnesses />);
     expect(check).toHaveBeenCalledTimes(1);
-    expect(row("Claude Code").getByText("2.1.332")).toBeInTheDocument();
+    expect(row("Claude Code").getByText("2.1.337")).toBeInTheDocument();
     expect(row("Claude Code").getByText("The download does not match its published checksum.")).toBeInTheDocument();
     expect((await engine.snapshot()).harnesses[2].install.state).toBe("ready");
   });

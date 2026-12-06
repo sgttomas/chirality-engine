@@ -15,9 +15,10 @@ use super::channel::{self, Release};
 use super::extract::Unpack;
 use super::folder;
 use super::http::Http;
-use super::install::{Installs, installed_version, minimum, older, parse_version, stopped};
+use super::install::{Installs, installed_version, older, parse_version, stopped};
 use super::promote::{self, Refused};
 use super::stage::{self, Staging};
+use super::versions::{below_minimum, too_old};
 use crate::api::*;
 use chirality_engine_anchor::{Anchor, AnchorError};
 
@@ -212,6 +213,12 @@ impl Installs {
             },
         };
         self.latest.lock().unwrap().insert(harness, release.version.clone());
+        if let Some(minimum) = below_minimum(harness, &release.version) {
+            let message = too_old(harness, &release.version, minimum);
+            registered.finish(|| self.operation(harness, Some(HarnessOperation::Failed { message: message.clone() })));
+            let _ = accepted.send(Err(invalid(message)));
+            return;
+        }
         if let Some(installed) = &updating
             && !older(installed, &release.version)
         {
@@ -288,7 +295,8 @@ impl Installs {
     }
 
     /// Opens the staged executable with its derived digest, and probes its
-    /// version through that anchor with the staged `.in-use` leased.
+    /// version through that anchor with the staged `.in-use` leased: it must
+    /// be the channel's, which is not below the minimum.
     async fn probe_staged(&self, harness: Harness, dir: &std::path::Path, release: &Release, prepared: &stage::Prepared, halt: impl Future<Output = ()>) -> std::result::Result<(), Stopped> {
         let name = harness.name();
         let (executable, digest, dir) = (dir.join(&prepared.entry.executable), prepared.digest, dir.to_path_buf());
@@ -303,9 +311,6 @@ impl Installs {
         let version = parse_version(&output).ok_or_else(|| Stopped::Failed(format!("{name} did not report its version.")))?;
         if version != release.version {
             return Err(Stopped::Failed(format!("{name} reported version {version}, not {}.", release.version)));
-        }
-        if let Some(minimum) = minimum(harness).filter(|m| older(&version, m)) {
-            return Err(Stopped::Failed(format!("{name} {version} is older than {minimum}.")));
         }
         Ok(())
     }
@@ -379,7 +384,7 @@ impl Installs {
             output => output.ok().as_deref().and_then(parse_version),
         };
         let wanted = rollback.previous.version.clone();
-        if version.as_deref() != Some(wanted.as_str()) || minimum(harness).is_some_and(|m| older(&wanted, m)) {
+        if version.as_deref() != Some(wanted.as_str()) {
             let refused = rollback.refused(format!("{name} {wanted} can no longer be used."));
             return Err(self.refuse_rollback(harness, folder, refused, registered).await);
         }

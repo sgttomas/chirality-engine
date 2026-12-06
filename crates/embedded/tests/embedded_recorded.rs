@@ -1,4 +1,4 @@
-//! Sessions the pinned Codex (0.174.0) recorded under SWBPIPE's configuration,
+//! Sessions Codex at its Tested Version (0.174.0) recorded under SWBPIPE's configuration,
 //! through the embedded engine and SWBPIPE's rule.
 
 mod support;

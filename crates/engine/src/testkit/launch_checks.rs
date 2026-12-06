@@ -110,7 +110,7 @@ async fn adding_a_project_never_waits_on_codex_while_another_harness_is_ready() 
     let root = Root::new("stalled-list");
     root.with_project();
     let claude = root.0.join("claude");
-    script(&claude, "echo '2.1.332 (Claude Code)'");
+    script(&claude, "echo '2.1.338 (Claude Code)'");
     let (connector, mut wires) = FakeCodex::new();
     let engine = Engine::made_with(root.config(harnesses(&root.0, None, None, Some(claude))), connector, None).unwrap();
     engine.checked().await;

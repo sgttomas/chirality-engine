@@ -185,7 +185,7 @@ impl CodexWork {
                 let Some(thread) = text("/threadId") else { return };
                 match text("/status/type").as_deref() {
                     Some("active") => started |= state.active.insert(thread),
-                    // At the pin, idle mostly comes before the turn's own
+                    // At the Tested Version, idle mostly comes before the turn's own
                     // `turn/completed`: the turn runs until that arrives.
                     Some("idle") => {
                         state.active.remove(&thread);
@@ -280,7 +280,7 @@ mod tests {
         assert!(work.quiet(&store));
     }
 
-    /// At the pin `thread/status/changed` to idle mostly comes before the
+    /// At the Tested Version `thread/status/changed` to idle mostly comes before the
     /// turn's `turn/completed`: the turn still runs until its completion.
     #[test]
     fn a_turn_runs_until_its_completion_even_after_idle() {

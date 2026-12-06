@@ -143,7 +143,7 @@ listing carries it as the preview). Reports and messages are messages in
 Codex's history. Deliveries waiting for a running turn are held in memory: a delivery waiting when the app quits is
 not made, and the person finds the result in the assigned thread.
 
-**Established at the pin (0.171.0).** The listing's preview is the first
+**Established at 0.171.0.** The listing's preview is the first
 message's parts joined without a separator and kept whole (a 30,000-character
 first message, also after Codex restarts), so the mark comes first and is read
 from there. The engine starts a thread and its turn while it answers a tool

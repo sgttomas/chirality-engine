@@ -1,9 +1,9 @@
-//! The adapter against the real engine and the pinned Codex, with no window and
+//! The adapter against the real engine and Codex at its Tested Version, with no window and
 //! no application: Tauri's mock runtime carries each call through IPC as the
 //! interface would. Codex runs in a scratch home with every outside host
 //! unreachable; no sign-in, and model turns only against a stub on loopback
-//! (`support`). `CHIRALITY_TEST_CODEX` names the
-//! pinned Codex (skipped without it); `CHIRALITY_TEST_SCRATCH` the folder for
+//! (`support`). `CHIRALITY_TEST_CODEX` names
+//! Codex at its Tested Version (skipped without it); `CHIRALITY_TEST_SCRATCH` the folder for
 //! the run (a folder in the system's temporary directory by default).
 
 mod support;
@@ -104,7 +104,7 @@ fn restricted_claude_requires_the_desktops_catalog() {
     let root = std::env::temp_dir().join(format!("chirality-tauri-native-options-{}", std::process::id()));
     std::fs::create_dir_all(root.join("project")).unwrap();
     let claude = root.join("claude");
-    script_exe(&claude, "echo '2.1.332 (Claude Code)'");
+    script_exe(&claude, "echo '2.1.338 (Claude Code)'");
     let mut config = config(root.join("no-codex"), &root, None);
     config.harnesses.claude_code.path_override = Some(claude);
     let options = NativeHarnessOptions { claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog, ..Default::default() };
@@ -206,7 +206,7 @@ static CODEX_RUNS: Mutex<()> = Mutex::new(());
 fn codex_or_skip() -> Option<PathBuf> {
     let codex = std::env::var_os("CHIRALITY_TEST_CODEX").map(PathBuf::from).filter(|p| p.is_file());
     if codex.is_none() {
-        eprintln!("skipped: set CHIRALITY_TEST_CODEX to the pinned Codex");
+        eprintln!("skipped: set CHIRALITY_TEST_CODEX to Codex at its Tested Version");
     }
     codex
 }

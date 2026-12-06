@@ -66,7 +66,7 @@ struct NoInstalls;
 #[async_trait]
 impl HarnessInstalls for NoInstalls {
     fn state(&self, harness: Harness) -> HarnessState {
-        HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: Vec::new() }
+        HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: Vec::new(), minimum_version: String::new(), tested_version: String::new() }
     }
     async fn check_updates(&self) -> Result<()> {
         Ok(())
