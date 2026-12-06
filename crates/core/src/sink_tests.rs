@@ -86,6 +86,17 @@ fn while_the_core_is_held_every_sink_keeps_one_order_and_a_flush_returns() {
     assert_eq!(order, ["0", "1", "2"]);
 }
 
+#[test]
+fn a_core_released_with_nothing_held_applies_as_before() {
+    let store = Arc::new(Store::new());
+    let gate = Gate::new(store.clone());
+    gate.hold();
+    gate.release();
+    assert_eq!((gate.waiting(), store.seq()), (0, 0));
+    gate.sink(Harness::ClaudeCode, SinkMode::Standard).commit(vec![delta(0)]).unwrap();
+    assert_eq!(store.seq(), 1, "a commit is in the snapshot when it returns");
+}
+
 #[tokio::test]
 async fn a_full_sink_refuses_a_contained_session_and_keeps_what_it_holds() {
     let store = Arc::new(Store::new());

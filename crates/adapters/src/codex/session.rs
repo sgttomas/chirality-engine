@@ -327,15 +327,13 @@ impl Inner {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
-    /// Sets Codex's runtime unless the engine has shut down, whose runtime is
-    /// the last. Only a running Codex has a running version.
+    /// Sets Codex's runtime, one not running, unless the engine has shut down,
+    /// whose runtime is the last. Only a running Codex has a running version.
     fn set_status(&self, runtime: HarnessRuntime) {
         let _current = self.current.lock().unwrap();
         if !self.shutting_down.load(Ordering::SeqCst) {
             self.store.change_harness(Harness::Codex, |s| {
-                if runtime != HarnessRuntime::Running {
-                    s.running_version = None;
-                }
+                s.running_version = None;
                 s.runtime = runtime;
             });
         }

@@ -96,6 +96,11 @@ fn listed(cwd: &Path) -> Value {
 
 /// An engine on the scripted Codex with one project holding thread `t`.
 async fn engine(name: &str) -> (Engine, Wire, std::path::PathBuf) {
+    engine_over(name, |scripted| scripted).await
+}
+
+/// [`engine`], its Codex started through what `connector` makes of the scripted one.
+async fn engine_over(name: &str, connector: impl FnOnce(Arc<Scripted>) -> Arc<dyn Connector>) -> (Engine, Wire, std::path::PathBuf) {
     let root = std::env::temp_dir().join(format!("chirality-port-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("project")).unwrap();
@@ -109,7 +114,7 @@ async fn engine(name: &str) -> (Engine, Wire, std::path::PathBuf) {
     };
     let (to_test, from_engine) = mpsc::unbounded_channel();
     let to_engine = Arc::new(Mutex::new(None));
-    let connector = Arc::new(Scripted { to_engine: to_engine.clone(), from_engine: Mutex::new(Some(to_test)) });
+    let connector = connector(Arc::new(Scripted { to_engine: to_engine.clone(), from_engine: Mutex::new(Some(to_test)) }));
     let engine = Engine::start_with(config, connector, None).await.expect("the engine starts");
     let mut wire = Wire { to_engine, from_engine };
     let project = root.join("project").canonicalize().unwrap();
@@ -393,6 +398,33 @@ async fn a_killed_codex_takes_no_more_frames() {
     let (engine, wire, root) = engine("killed").await;
     engine.inner().kill_codex();
     assert!(wire.to_engine.lock().unwrap().is_none(), "the killed Codex is gone");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The scripted Codex the first time; every later start fails.
+struct FirstOnly(Arc<Scripted>, std::sync::atomic::AtomicBool);
+
+impl Connector for FirstOnly {
+    fn connect(&self, prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+        if self.1.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Box::pin(std::future::ready(Err("no Codex starts".to_string())));
+        }
+        self.0.connect(prepared)
+    }
+}
+
+/// With no Codex running, a kill ends nothing and a removed project's threads still leave.
+#[tokio::test]
+async fn with_no_codex_running_a_kill_ends_nothing_and_a_removed_projects_threads_leave() {
+    let (engine, _wire, root) = engine_over("absent", |scripted| Arc::new(FirstOnly(scripted, Default::default()))).await;
+    engine.inner().kill_codex();
+    until("the dead Codex is no longer current", || engine.inner().session().is_err()).await;
+    engine.inner().kill_codex();
+    let project = engine.snapshot().projects[0].id.clone();
+    assert_eq!(engine.snapshot().threads.len(), 1, "its thread is kept while no Codex runs");
+    engine.remove_project(&project).await.unwrap();
+    assert!(engine.snapshot().threads.is_empty(), "the removed project's thread left");
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
