@@ -1,10 +1,12 @@
 // Changed product lines of a commit pair: added or
 // modified lines in files whose home is a Module of the product structure,
-// without test code. Shared by changed-line coverage and diff-scoped mutation.
+// without test code; of a product file moved to one of the same kind, only
+// what the move changed. Shared by changed-line coverage and diff-scoped
+// mutation.
 
 import path from 'node:path';
 import { STRUCTURE_PATH, homesOf, parseStructure } from './product-structure.mjs';
-import { changedFiles, git, mergeBase, resolveCommit, showFile } from './git-diff.mjs';
+import { changedFiles, git, mergeBase, renames, resolveCommit, showFile } from './git-diff.mjs';
 import { cfgTestItems, declaredFiles, moduleItems, productionFiles } from './rust-modules.mjs';
 
 export { cfgTestItems };
@@ -84,26 +86,52 @@ export function resolvePair(root, base, head) {
   return { base: baseSha, head: headSha, mergeBase: mergeBase(root, baseSha, headSha) };
 }
 
-// `{ base, head, mergeBase, files: [{ path, kind, module, lines }] }`, files in
-// byte order and lines ascending; `kinds` limits it to 'rust' and/or 'ui'.
+// The lines each added file moved from a product file adds over it, by its
+// head path: those of a file git pairs with one deleted (at RENAME_SIMILARITY
+// or more) that was, at the merge base, a product file of the kind it now
+// is. Any other source (an outside, test or test-only file, another kind, or
+// a merge base whose structure does not parse) leaves every line added, as
+// does a copy, a split or a rewrite git does not pair.
+function movedProductLines(root, pair, changes, kindAtHead) {
+  const added = new Set(changes.filter((c) => c.status === 'A' && kindAtHead(c.path)).map((c) => c.path));
+  const deleted = new Set(changes.filter((c) => c.status === 'D').map((c) => c.path));
+  if (added.size === 0 || deleted.size === 0) return new Map();
+  const moves = renames(root, pair.mergeBase, pair.head).filter((r) => added.has(r.path) && deleted.has(r.from));
+  if (moves.length === 0) return new Map();
+  const text = showFile(root, pair.mergeBase, STRUCTURE_PATH);
+  const parsed = text === null ? null : parseStructure(text);
+  if (!parsed || parsed.problems.length > 0) return new Map();
+  const testOnly = moves.some((r) => r.from.endsWith('.rs')) ? rustTestOnlyFiles(root, pair.mergeBase) : () => false;
+  return new Map(moves.filter((r) => productKind(parsed.structure, r.from, testOnly) === kindAtHead(r.path)).map((r) => [r.path, r]));
+}
+
+// `{ base, head, mergeBase, files: [{ path, kind, module, lines, from? }] }`,
+// files in byte order and lines ascending; `from` names the product file a
+// moved file came from. `kinds` limits it to 'rust' and/or 'ui'.
 export function changedProductLines({ root, base, head, kinds = ['rust', 'ui'] }) {
   const pair = resolvePair(root, base, head);
   const structureText = showFile(root, pair.head, STRUCTURE_PATH);
   if (structureText === null) throw new Error(`${STRUCTURE_PATH} is absent at ${pair.head}`);
   const { structure, problems } = parseStructure(structureText);
   if (problems.length > 0) throw new Error(`${STRUCTURE_PATH} does not parse at ${pair.head}: ${problems[0].message}`);
-  const changes = changedFiles(root, pair.mergeBase, pair.head).filter((c) => c.status !== 'D' && c.added.length > 0);
-  const testOnly = changes.some((c) => c.path.endsWith('.rs')) ? rustTestOnlyFiles(root, pair.head) : () => false;
+  const all = changedFiles(root, pair.mergeBase, pair.head);
+  const testOnly = all.some((c) => c.status !== 'D' && c.path.endsWith('.rs')) ? rustTestOnlyFiles(root, pair.head) : () => false;
+  const kindAtHead = (file) => {
+    const kind = productKind(structure, file, testOnly);
+    return kind && kinds.includes(kind) ? kind : null;
+  };
+  const moved = movedProductLines(root, pair, all, kindAtHead);
   const files = [];
-  for (const change of changes) {
-    const kind = productKind(structure, change.path, testOnly);
-    if (!kind || !kinds.includes(kind)) continue;
-    let lines = change.added.map((a) => a.line);
-    if (kind === 'rust') {
+  for (const change of all.filter((c) => c.status !== 'D')) {
+    const kind = kindAtHead(change.path);
+    if (!kind) continue;
+    const move = moved.get(change.path);
+    let lines = (move ? move.added : change.added).map((a) => a.line);
+    if (lines.length > 0 && kind === 'rust') {
       const { ranges } = cfgTestItems(showFile(root, pair.head, change.path) ?? '');
       lines = lines.filter((n) => !ranges.some(([from, to]) => n >= from && n <= to));
     }
-    if (lines.length > 0) files.push({ path: change.path, kind, module: moduleOf(structure, change.path), lines: [...new Set(lines)].sort((a, b) => a - b) });
+    if (lines.length > 0) files.push({ path: change.path, kind, module: moduleOf(structure, change.path), lines: [...new Set(lines)].sort((a, b) => a - b), ...(move ? { from: move.from } : {}) });
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return { ...pair, files };

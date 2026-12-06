@@ -48,6 +48,32 @@ function listed(dir, name) {
 // syntax cargo-mutants reads.
 export const exactName = (name) => `^${name.replace(/[\\.+*?()|[\]{}^$#&\-~]/g, '\\$&')}$`;
 
+// A patch that adds exactly the changed product lines of `files` (`{ path,
+// lines }`, their text read from the head through `read`), so cargo-mutants
+// mutates only code those lines touch: a moved file adds only what the move
+// changed, and test code nothing.
+export function patchOf(files, read) {
+  let out = '';
+  for (const f of files) {
+    const text = read(f.path);
+    if (text === null) throw new Error(`${f.path} cannot be read`);
+    const source = text.split('\n');
+    out += `--- a/${f.path}\n+++ b/${f.path}\n`;
+    let before = 0;
+    for (let i = 0; i < f.lines.length;) {
+      let j = i;
+      while (j + 1 < f.lines.length && f.lines[j + 1] === f.lines[j] + 1) j += 1;
+      const start = f.lines[i];
+      const count = j - i + 1;
+      out += `@@ -${start - 1 - before},0 +${start},${count} @@\n`;
+      for (let n = start; n < start + count; n += 1) out += `+${source[n - 1]}\n`;
+      before += count;
+      i = j + 1;
+    }
+  }
+  return out;
+}
+
 // The runs a change needs: `[{ crate, files, own, dependents }]`, one per
 // crate holding a changed file, in member order. `own` tests every mutant of
 // `files`; `dependents` tests those `own` misses. Explicit `rustPackages` make
@@ -109,7 +135,7 @@ export function diffMutants({ root = process.cwd(), base, head = 'HEAD', rustPac
     const m = { tested: [], caught: 0, missed: [], timeout: 0, unviable: 0, crates: [] };
     plan.forEach((step, i) => {
       const patch = path.join(tmp, `changed-${i}.diff`);
-      fs.writeFileSync(patch, git(root, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', changed.mergeBase, changed.head, '--', ...step.files]));
+      fs.writeFileSync(patch, patchOf(changed.files.filter((f) => step.files.includes(f.path)), readTree(root)));
       const opts = { root, tmp, patch, jobs, skipBaseline, timeout };
       const joint = step.dependents.length > 0 ? stagesDiffer(root, step, names) : null;
       const first = joint ? [...step.own, ...step.dependents] : step.own;
