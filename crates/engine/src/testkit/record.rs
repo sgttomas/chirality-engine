@@ -510,14 +510,30 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("told at once").unwrap();
     }
 
-    /// When a wait for the frame after one Codex says returns, what Codex said is already on its way.
-    #[tokio::test]
+    /// When a wait for the frame after one Codex says returns, what Codex said is already there to
+    /// be read: a large frame, read with no wait the moment the wait returns, by a waiter on a
+    /// thread of its own, which runs the moment it is told rather than after the replay yields.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_wait_returns_after_what_codex_said_before_it() {
-        let replay = Replay::new(vec![answer("thread/list", 1), out("turn/start", 2)], Places::new(vec![]));
-        let mut connection = replay.connect(None).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(5), replay.reached(1, &json!({"method": "turn/start", "params": {"threadId": "t"}}))).await.expect("reached");
-        let line = tokio::time::timeout(Duration::from_secs(5), connection.incoming.recv()).await.expect("said").expect("the connection is open");
-        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({"id": 1, "result": {"of": "thread/list"}}));
+        let large = Entry::EmitInbound { label: "warning".into(), frame: json!({"method": "warning", "params": {"message": "x".repeat(1 << 20)}}) };
+        for _ in 0..12 {
+            let replay = Replay::new(vec![large.clone(), out("initialize", 1)], Places::new(vec![]));
+            let (mut frames, stand_in) = super::super::frames::stand_in();
+            let waiting = std::thread::spawn({
+                let replay = replay.clone();
+                move || {
+                    tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+                        replay.reached(1, &json!({"method": "initialize", "params": {"threadId": "t"}})).await;
+                        tokio::time::timeout(Duration::ZERO, frames.source.next()).await.is_ok_and(|f| f.is_ok())
+                    })
+                }
+            });
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let told = Told { differed: replay.differed.clone(), moved: replay.moved.clone() };
+            tokio::spawn(play(replay.cursor.clone(), replay.places.clone(), told, stand_in, false));
+            let said = tokio::time::timeout(Duration::from_secs(5), tokio::task::spawn_blocking(move || waiting.join().unwrap())).await.expect("reached").unwrap();
+            assert!(said, "what Codex said is not there yet");
+        }
     }
 
     /// Returns once the recording has taken its first `entries` entries.
