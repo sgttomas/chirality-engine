@@ -104,7 +104,7 @@ impl Launcher for Managed {
         let (state, found) = self.0.launchable(harness).await;
         match (found, unusable(harness, &state)) {
             (Some(found), None) => Ok(Launchable { anchor: found.anchor, path: found.path, lease: found.lease, entry: found.entry.map(entry) }),
-            (_, refused) => Err(refused.unwrap_or_else(|| format!("{} could not be checked.", harness.name()))),
+            (_, refused) => Err(refused.unwrap_or(format!("{} could not be checked.", harness.name()))),
         }
     }
 }
@@ -160,6 +160,22 @@ mod tests {
         assert!(ended.load(std::sync::atomic::Ordering::SeqCst), "settling waits for a check in flight");
         managed.shut();
         assert!(managed.is_shut() && *managed.stop_signal().borrow());
+    }
+
+    #[tokio::test]
+    async fn install_state_and_lifecycle_through_the_seam_are_the_ports() {
+        let dir = Scratch::new();
+        let mut config = crate::testkit::harness::harnesses(&dir.0, Some(dir.0.join("codex")), None, None);
+        config.check_updates = false;
+        let managed = Managed::over(&Installs::alone(&config));
+        let failed = InstallState::Failed { message: "Codex at its path cannot be used.".into() };
+        managed.0.publish(Harness::Codex, failed.clone());
+        assert_eq!(managed.state(Harness::Codex).install, failed);
+        let unmanaged = Err(EngineError::Invalid { message: "Codex is not managed by this application.".into() });
+        assert_eq!(managed.install(Harness::Codex, false).await, unmanaged);
+        assert_eq!(managed.cancel(Harness::Codex).await, unmanaged);
+        assert_eq!(managed.rollback(Harness::Codex).await, unmanaged);
+        assert_eq!(managed.check_updates().await, Err(EngineError::Invalid { message: "Update checks are turned off.".into() }));
     }
 }
 
