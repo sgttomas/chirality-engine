@@ -57,10 +57,10 @@ fn found(roots: &[PathBuf], project: &Path, wanted: Option<&WorkflowId>) -> Vec<
     // added: `project` is the path resolved then (see `projects::project_for`), not resolved again,
     // so a project folder since replaced by a link elsewhere shows nothing from there.
     let own = project.join(PROJECT_FOLDER);
-    if let Ok(within) = std::fs::canonicalize(&own) {
-        if within.starts_with(project) {
-            all.extend(in_root(&own, &within, PROJECT_SOURCE, wanted));
-        }
+    if let Ok(within) = std::fs::canonicalize(&own)
+        && within.starts_with(project)
+    {
+        all.extend(in_root(&own, &within, PROJECT_SOURCE, wanted));
     }
     all
 }
@@ -290,7 +290,7 @@ mod tests {
         // A root that is itself a link is read where it leads.
         let linked_root = temp.0.join("linked-library");
         symlink(&library, &linked_root).unwrap();
-        let mut names: Vec<String> = list(&[linked_root.clone()], &project).into_iter().map(|w| w.name).collect();
+        let mut names: Vec<String> = list(std::slice::from_ref(&linked_root), &project).into_iter().map(|w| w.name).collect();
         names.sort();
         assert_eq!(names, ["kept", "kept"]);
         assert!(pick(&id(&linked_root.join("linked-file")), &[linked_root], &project).is_err());

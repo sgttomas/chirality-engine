@@ -142,10 +142,10 @@ pub struct Inner {
 
 impl Inner {
     /// The Codex adapter with the assembly's harnesses and installs, before any
-    /// harness is checked: [`Inner::check_harnesses`] checks them, and starts
-    /// Codex when it is due.
+    /// harness is checked: the assembly checks them, and [`Inner::checked`]
+    /// starts Codex when it is due.
     pub fn new(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
-        let inner = Arc::new(Inner {
+        Arc::new(Inner {
             store, harnesses, installs,
             config,
             connector,
@@ -167,8 +167,7 @@ impl Inner {
             tool_calls: Default::default(),
             admission: Default::default(),
             hooks,
-        });
-        inner
+        })
     }
 
     /// Runs `publish` unless the engine has shut down, under the same lock as

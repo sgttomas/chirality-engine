@@ -115,10 +115,12 @@ impl Inner {
     /// ended (one that keeps dying stays stopped).
     pub(crate) async fn before_connect(self: &Arc<Self>) {
         self.join_recovery().await;
-        if self.live_session().is_none() && self.connected.ended().is_some() && self.installs.shared(Harness::Codex) {
-            if let Some(ActiveRead::Entry(active)) = self.installs.active_entry(Harness::Codex).await {
-                self.verify_codex(&active).await;
-            }
+        if self.live_session().is_none()
+            && self.connected.ended().is_some()
+            && self.installs.shared(Harness::Codex)
+            && let Some(ActiveRead::Entry(active)) = self.installs.active_entry(Harness::Codex).await
+        {
+            self.verify_codex(&active).await;
         }
     }
 

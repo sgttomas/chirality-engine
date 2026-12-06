@@ -160,10 +160,10 @@ impl Session {
 
     pub fn deactivate(&self, generation: Option<u64>) {
         let mut state = self.state.lock().unwrap();
-        if let Some(active) = state.current.as_ref() {
-            if generation.is_none_or(|g| active.generation == g) {
-                state.current.take(); // Closes all the outstanding cancellation channels.
-            }
+        if let Some(active) = state.current.as_ref()
+            && generation.is_none_or(|g| active.generation == g)
+        {
+            state.current.take(); // Closes all the outstanding cancellation channels.
         }
     }
 

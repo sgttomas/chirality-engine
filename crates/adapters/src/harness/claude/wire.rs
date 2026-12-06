@@ -83,6 +83,7 @@ struct Control {
     answer: oneshot::Sender<Result<Value>>,
     interrupted: Option<Arc<AtomicBool>>,
 }
+#[allow(clippy::large_enum_variant, reason = "a turn's frames pass one at a time; boxing each would allocate for nothing")]
 pub enum TurnFrame {
     Message(Frame),
     /// The CLI withdrew the queued user message before a turn began.
@@ -302,10 +303,9 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
         if let Some(frame) = orphan
             && frame.kind == "control_request"
             && let Some(id) = frame.request_id
+            && let Err(e) = writer.reply(&id, Err(invalid("No active Claude Code turn."))).await
         {
-            if let Err(e) = writer.reply(&id, Err(invalid("No active Claude Code turn."))).await {
-                break e;
-            }
+            break e;
         }
     };
     let tx = {

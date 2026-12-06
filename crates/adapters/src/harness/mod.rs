@@ -229,10 +229,9 @@ impl Harnesses {
         if entry
             .as_ref()
             .is_some_and(|open| !open.session.alive() && !open.live.lock().unwrap().running())
+            && let Some(dead) = entry.take()
         {
-            if let Some(dead) = entry.take() {
-                dead.close().await;
-            }
+            dead.close().await;
         }
         if entry.is_none() {
             // A shutdown or project removal while the first check runs ends the wait, and nothing is checked again.
