@@ -431,7 +431,7 @@ impl Installs {
     }
 
     /// [`Installs::check`]'s state, published unless the engine has shut
-    /// down or `active.json` changed since it was read (as [`Installs::launch`]).
+    /// down or `active.json` changed since it was read (as [`Installs::launchable`]).
     pub async fn refresh(self: &Arc<Self>, harness: Harness) -> InstallState {
         let (state, found) = self.inspect_found(harness).await;
         self.publish_current(harness, state.clone(), found);
