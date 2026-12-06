@@ -43,6 +43,8 @@ const RUST_MARKERS = [
   { name: '#[cfg_attr(..., ignore)]', re: /#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\bignore\b/g },
   { name: '#![allow(...)]', re: /#\s*!\s*\[\s*(?:allow|expect)\s*\(/g },
   { name: '#[allow(...)]', re: /#\s*\[\s*(?:allow|expect)\s*\(|#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\b(?:allow|expect)\s*\(/g },
+  // A mutant cargo-mutants never generates is one no test is asked to catch.
+  { name: 'mutants::skip', re: /\bmutants\s*::\s*skip\b/g },
 ];
 // A test runner's skip, focus or pending marker, read across line breaks in code.
 const JS_MARKER = /(?<![A-Za-z0-9_$])(?:it|test|describe|suite|bench|context|specify)(?:\s*\.\s*[A-Za-z_$][\w$]*)*?\s*\.\s*(skip|only|todo)\b/g;

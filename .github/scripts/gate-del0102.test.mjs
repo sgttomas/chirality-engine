@@ -9,10 +9,11 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
 import { REPO, SCRIPTS, cleanup, commit, makeBaseRepo, read, runScript, sh, write } from './gate-test-repo.mjs';
-import { classify, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } from './gate-route.mjs';
+import { ENGINE_CRATE, classify, dependents, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } from './gate-route.mjs';
+import { exactName, mutationPlan } from './diff-mutants.mjs';
 import { cfgTestItems, changedProductLines, productKind } from './changed-lines.mjs';
 import { assess, parseLcov } from './changed-coverage.mjs';
 import { checkWarrants, jobSteps, parseWarrant } from './warrant-check.mjs';
@@ -21,9 +22,25 @@ import { rustArgs, rustVerdict } from './thin-path.mjs';
 import { META, restore, stamp } from './cache-mtimes.mjs';
 import { disarmAll, client } from './disarm-armed-prs.mjs';
 import { parseStructure } from './product-structure.mjs';
-import { activeLines, stepFields } from './gate-attack-wiring.mjs';
+import { activeLines, jobFields, stepFields } from './gate-attack-wiring.mjs';
 
-const CRATES = ['chirality-engine-anchor', 'chirality-engine-embedded', 'chirality-engine', 'chirality-engine-tauri'];
+// The live workspace, read as the gate reads it: every crate, in member order,
+// and the crates a file's change reaches.
+const WORKSPACE = workspaceAt((f) => (fs.existsSync(path.join(REPO, f)) ? read(REPO, f) : null));
+const ALL = WORKSPACE.map((c) => c.name);
+const ownerOf = (file) => WORKSPACE.find((c) => file.startsWith(`${c.dir}/`)).name;
+const reach = (file) => dependents(WORKSPACE, [ownerOf(file)]);
+
+// A workspace of five crates, each kind of edge among them: a path dependency,
+// a development dependency, and one inherited from [workspace.dependencies].
+const SYNTHETIC = {
+  'Cargo.toml': '[workspace]\nmembers = ["crates/core", "crates/adapters", "crates/install", "crates/mcp", "crates/app/"]\n\n[workspace.dependencies]\ncore = { path = "crates/core" }\n',
+  'crates/core/Cargo.toml': '[package]\nname = "core"\n',
+  'crates/adapters/Cargo.toml': '[package]\nname = "adapters"\n\n[dependencies]\ncore = { path = "../core" }\n',
+  'crates/install/Cargo.toml': '[package]\nname = "install"\n\n[dev-dependencies]\nadapters = { path = "../adapters" }\n',
+  'crates/mcp/Cargo.toml': '[package]\nname = "mcp"\n\n[dependencies]\ncore.workspace = true\n',
+  'crates/app/Cargo.toml': '[package]\nname = "app"\n\n[dependencies]\ninstall = { path = "../install" }\nmcp = { path = "../mcp" }\n',
+};
 let repo;
 let baseSha;
 
@@ -76,15 +93,29 @@ describe('REQ-002 routes', () => {
   });
 
   test('REQ-003 the Rust packages follow the Cargo build graph', () => {
-    const ws = workspaceAt((f) => (fs.existsSync(path.join(REPO, f)) ? read(REPO, f) : null));
-    assert.deepEqual(ws.map((c) => [c.name, c.deps]), [[CRATES[0], []], [CRATES[1], [CRATES[0]]], [CRATES[2], [CRATES[0], CRATES[1]]], [CRATES[3], [CRATES[2]]]]);
-    assert.deepEqual(rustPackagesFor(ws, ['crates/anchor/src/lib.rs']), CRATES);
-    assert.deepEqual(rustPackagesFor(ws, ['crates/embedded/src/budget.rs']), CRATES.slice(1));
-    assert.deepEqual(rustPackagesFor(ws, ['crates/engine/src/marker.rs']), CRATES.slice(2));
-    assert.deepEqual(rustPackagesFor(ws, ['crates/tauri/src/lib.rs']), CRATES.slice(3));
-    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/commands.ts']), CRATES.slice(3));
-    assert.deepEqual(rustPackagesFor(ws, ['packages/ui/src/engine/bindings/Event.ts']), CRATES.slice(2));
-    for (const f of ['Cargo.toml', 'Cargo.lock', '.github/workflows/checks.yml', 'packages/ui/package.json']) assert.deepEqual(rustPackagesFor(ws, [f]), CRATES, f);
+    const ws = workspaceAt((f) => SYNTHETIC[f] ?? null);
+    assert.deepEqual(ws.map((c) => [c.name, c.deps]), [['core', []], ['adapters', ['core']], ['install', ['adapters']], ['mcp', ['core']], ['app', ['install', 'mcp']]]);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/core/src/lib.rs']), ['core', 'adapters', 'install', 'mcp', 'app']);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/adapters/src/a.rs']), ['adapters', 'install', 'app']);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/install/src/lib.rs']), ['install', 'app']);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/mcp/src/lib.rs', 'crates/install/src/lib.rs']), ['install', 'mcp', 'app']);
+    assert.deepEqual(rustPackagesFor(ws, ['crates/app/src/main.rs']), ['app']);
+    for (const f of ['Cargo.toml', 'Cargo.lock', '.github/workflows/checks.yml', 'packages/ui/package.json']) assert.deepEqual(rustPackagesFor(ws, [f]), ws.map((c) => c.name), f);
+  });
+
+  test('REQ-003 every live crate reaches itself and every crate that depends on it', () => {
+    assert.ok(ALL.length > 0 && ALL.includes(ENGINE_CRATE), ALL.join(', '));
+    for (const c of WORKSPACE) {
+      const picked = rustPackagesFor(WORKSPACE, [`${c.dir}/src/lib.rs`]);
+      assert.equal(picked[0], c.name);
+      for (const o of WORKSPACE) {
+        const uses = o.deps.some((d) => picked.includes(d));
+        assert.equal(picked.includes(o.name), o === c || uses, `${c.name} -> ${o.name}`);
+      }
+    }
+    assert.deepEqual(rustPackagesFor(WORKSPACE, ['packages/ui/src/engine/bindings/Event.ts']), dependents(WORKSPACE, [ENGINE_CRATE]));
+    assert.deepEqual(rustPackagesFor(WORKSPACE, ['packages/ui/src/engine/commands.ts']), dependents(WORKSPACE, ['chirality-engine-tauri']));
+    for (const f of ['Cargo.toml', 'Cargo.lock', '.github/workflows/checks.yml', 'packages/ui/package.json']) assert.deepEqual(rustPackagesFor(WORKSPACE, [f]), ALL, f);
   });
 
   // VER-002: the steps on commits built to touch one kind of file.
@@ -112,8 +143,8 @@ describe('REQ-002 routes', () => {
       assert.equal(r.route, 'engine');
       assert.equal(r.bindings, true);
     }
-    assert.deepEqual([embedded.rustPackages, engine.rustPackages, tauri.rustPackages], [CRATES.slice(1), CRATES.slice(2), CRATES.slice(3)]);
-    assert.deepEqual([embedded.bindings, engine.bindings, tauri.bindings], [true, true, false]);
+    assert.deepEqual([embedded.rustPackages, engine.rustPackages, tauri.rustPackages], ['crates/embedded/src/budget.rs', 'crates/engine/src/marker.rs', 'crates/tauri/src/lib.rs'].map(reach));
+    for (const r of [embedded, engine, tauri]) assert.equal(r.bindings, r.rustPackages.includes(ENGINE_CRATE));
     for (const r of [embedded, engine, tauri]) {
       assert.equal(r.thinPath, 'all');
       assert.match(stepsOf(r).join('; '), /ui tests with changed-line coverage; consumer check; clippy; rust tests/);
@@ -124,7 +155,7 @@ describe('REQ-002 routes', () => {
     for (const pair of [{ base: '', head: 'HEAD' }, { base: 'no-such-rev', head: 'HEAD' }, { base: baseSha, head: baseSha }]) {
       const r = classify({ root: repo, ...pair });
       assert.equal(r.route, 'engine', JSON.stringify(pair));
-      assert.deepEqual(r.rustPackages, CRATES);
+      assert.deepEqual(r.rustPackages, ALL);
       assert.equal(r.bindings, true);
       assert.equal(r.base === null, pair.base !== baseSha, 'only a readable pair is passed on to the steps that diff it');
     }
@@ -276,6 +307,181 @@ describe('REQ-005 diff-scoped mutation needs a Rust product change', () => {
   });
 });
 
+// A stand-in `cargo mutants`: each run reports the outcomes `plan` gives its
+// test packages (joined by spaces), narrowed to the names its `--re` match.
+function stubMutants(plan) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-mutants-'));
+  write(dir, 'plan.json', JSON.stringify(plan));
+  const script = `#!/usr/bin/env node
+const fs = require('fs');
+const path = require('path');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(path.join(dir, 'log.txt'))}, JSON.stringify(args) + '\\n');
+const values = (flag) => args.flatMap((a, i) => (a === flag ? [args[i + 1]] : []));
+const res = values('--re').map((r) => new RegExp(r));
+const got = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir, 'plan.json'))}, 'utf8'))[values('--test-package').join(' ')] ?? {};
+const out = path.join(values('--output')[0], 'mutants.out');
+fs.mkdirSync(out, { recursive: true });
+let missed = 0;
+for (const o of ['caught', 'missed', 'timeout', 'unviable']) {
+  const names = (got[o] ?? []).filter((n) => res.length === 0 || res.some((r) => r.test(n)));
+  if (o === 'missed') missed = names.length;
+  fs.writeFileSync(path.join(out, o + '.txt'), names.map((n) => n + '\\n').join(''));
+}
+process.exit(missed > 0 ? 2 : 0);
+`;
+  write(dir, 'cargo', script);
+  fs.chmodSync(path.join(dir, 'cargo'), 0o755);
+  const calls = () => (fs.existsSync(path.join(dir, 'log.txt')) ? read(dir, 'log.txt').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, calls, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+describe('REQ-005 each mutant runs against its own crate first, then its survivors against the crates that depend on it', () => {
+  const ANCHOR = 'crates/anchor/src/supervisor.rs';
+  const TAURI = 'crates/tauri/src/lib.rs';
+  const name = (file, n, what) => `${file}:${n}:5: replace two_stage_probe -> Option<&[u8]> with ${what}`;
+  const [A1, A2, A3, A4, A5] = [1, 2, 3, 4, 5].map((n) => name(ANCHOR, n, `Some(${n})`));
+  const T1 = name(TAURI, 9, 'None');
+  const probe = '\npub(crate) fn two_stage_probe(x: u32) -> u32 {\n    x + 1\n}\n';
+  const flag = (call, f) => call.flatMap((a, i) => (a === f ? [call[i + 1]] : []));
+  const own = ownerOf(ANCHOR);
+  const below = reach(ANCHOR).filter((n) => n !== own);
+  const run = (plan, extra = []) => {
+    const head = change({ [ANCHOR]: probe, [TAURI]: probe });
+    const cargo = stubMutants(plan);
+    const r = runScript('diff-mutants.mjs', ['--base', baseSha, '--head', head, '--root', repo, ...extra], REPO, cargo.env);
+    const calls = cargo.calls();
+    cargo.done();
+    return { ...r, calls };
+  };
+
+  test('the plan: one run per crate, its dependents for the survivors; explicit packages make one run', () => {
+    const ws = workspaceAt((f) => SYNTHETIC[f] ?? null);
+    const files = ['crates/app/src/main.rs', 'crates/core/src/a.rs', 'crates/core/src/b.rs', 'crates/install/src/lib.rs'];
+    assert.deepEqual(mutationPlan(ws, files), [
+      { crate: 'core', files: ['crates/core/src/a.rs', 'crates/core/src/b.rs'], own: ['core'], dependents: ['adapters', 'install', 'mcp', 'app'] },
+      { crate: 'install', files: ['crates/install/src/lib.rs'], own: ['install'], dependents: ['app'] },
+      { crate: 'app', files: ['crates/app/src/main.rs'], own: ['app'], dependents: [] },
+    ]);
+    assert.deepEqual(mutationPlan(ws, files, ['core', 'app']), [{ crate: null, files, own: ['core', 'app'], dependents: [] }]);
+    assert.ok(new RegExp(exactName(A1)).test(A1) && !new RegExp(exactName(A1)).test(A2));
+  });
+
+  test('a mutant its own crate misses fails only when every dependent crate misses it too', () => {
+    assert.ok(below.length > 0, `${own} has dependents`);
+    const r = run({
+      [own]: { caught: [A1], missed: [A2, A3, A4], timeout: [A5] },
+      [below.join(' ')]: { caught: [A1, A2], missed: [A3], unviable: [A4] },
+      [ownerOf(TAURI)]: { caught: [T1] },
+    });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /^diff-mutants: 3 caught, 1 missed, 1 timed out, 1 unviable in /m);
+    assert.deepEqual(r.stdout.split('\n').filter((l) => l.startsWith('missed: ')), [`missed: ${A3}`]);
+    assert.match(r.stdout, new RegExp(`^  ${own}: 3 survived its own tests; 2 of them killed by the tests of ${below.join(', ')}$`, 'm'));
+    assert.deepEqual(r.calls.map((c) => [flag(c, '--test-package'), flag(c, '--re')]), [
+      [[own], []],
+      [below, [A2, A3, A4].map(exactName)],
+      [[ownerOf(TAURI)], []],
+    ]);
+    assert.ok(r.calls.every((c) => c[0] === 'mutants' && flag(c, '--in-diff').length === 1));
+  });
+
+  test('a mutant a dependent crate catches passes; nothing its own crate catches runs again', () => {
+    const r = run({ [own]: { caught: [A1], missed: [A2] }, [below.join(' ')]: { caught: [A2] } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^diff-mutants: 2 caught, 0 missed, /m);
+    const all = run({ [own]: { caught: [A1, A2] } });
+    assert.equal(all.status, 0, all.stdout + all.stderr);
+    assert.deepEqual(all.calls.map((c) => flag(c, '--test-package')), [[own], [ownerOf(TAURI)]]);
+  });
+
+  test('a survivor the dependents\' run does not examine fails the run', () => {
+    const r = run({ [own]: { missed: [A2, A3] }, [below.join(' ')]: { caught: [A2] } });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, new RegExp(`did not examine: ${exactName(A3).slice(1, -1)}`));
+  });
+
+  test('explicit --rust-packages run every mutant once against them', () => {
+    const r = run({ [`${own} ${ownerOf(TAURI)}`]: { caught: [A1, T1], missed: [A2] } }, ['--rust-packages', `${own} ${ownerOf(TAURI)}`]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.deepEqual(r.calls.map((c) => [flag(c, '--test-package'), flag(c, '--re')]), [[[own, ownerOf(TAURI)], []]]);
+    assert.match(r.stdout, new RegExp(`^missed: ${exactName(A2).slice(1, -1)}$`, 'm'));
+  });
+});
+
+// A GitHub expression of `needs.*.result`, `github.*`, `always()`, `==`,
+// `&&`, `||` and parentheses, evaluated.
+function evaluate(expression, ctx) {
+  const js = expression
+    .replace(/always\(\)/g, 'true')
+    .replace(/needs\.(\w+)\.result/g, (_, job) => JSON.stringify(ctx[job]))
+    .replace(/github\.event_name/g, JSON.stringify(ctx.event))
+    .replace(/github\.ref/g, JSON.stringify(ctx.ref))
+    .replace(/'([^']*)'/g, '"$1"')
+    .replace(/==/g, '===');
+  assert.match(js, /^(?:\s|"[\w/]*"|true|===|&&|\|\||[()])+$/, js);
+  return new Function(`return ${js};`)();
+}
+
+describe('REQ-007 a main run that fails or is cancelled is reported and disarms', () => {
+  const checks = read(REPO, '.github/workflows/checks.yml');
+  const RESULTS = ['success', 'failure', 'cancelled', 'skipped'];
+
+  test('report-main-failure runs when harness or mutation failed or was cancelled on a push to main', () => {
+    const cond = jobFields(checks, 'report-main-failure').get('if');
+    for (const harness of RESULTS) {
+      for (const mutation of RESULTS) {
+        const bad = [harness, mutation].some((r) => r === 'failure' || r === 'cancelled');
+        assert.equal(evaluate(cond, { harness, mutation, event: 'push', ref: 'refs/heads/main' }), bad, `${harness} ${mutation}`);
+        assert.equal(evaluate(cond, { harness, mutation, event: 'pull_request', ref: 'refs/heads/main' }), false);
+      }
+    }
+  });
+
+  test('its issue names the job and its result', () => {
+    const body = stepFields(checks, 'report-main-failure')[0].fields.get('run');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'report-main-'));
+    write(dir, 'gh', `#!/bin/sh\nprintf '%s\\0' "$@" >> "${dir}/log"\nprintf '\\001' >> "${dir}/log"\nif [ "$1 $2" = "issue list" ]; then echo '[]'; fi\n`);
+    write(dir, 'jq', '#!/bin/sh\ncat > /dev/null\n');
+    for (const f of ['gh', 'jq']) fs.chmodSync(path.join(dir, f), 0o755);
+    const report = (HARNESS_RESULT, MUTATION_RESULT) => {
+      fs.rmSync(path.join(dir, 'log'), { force: true });
+      const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, HARNESS_RESULT, MUTATION_RESULT, GITHUB_SERVER_URL: 'https://github.example', GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '7', GITHUB_SHA: 'abcdef0123456789abcdef0123456789abcdef01', GH_TOKEN: 't' };
+      const r = spawnSync('bash', ['-c', body], { env, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      const create = read(dir, 'log').split('\x01').map((l) => l.split('\0').filter(Boolean)).find((a) => a[0] === 'issue' && a[1] === 'create');
+      const at = (f) => create[create.indexOf(f) + 1];
+      return { title: at('--title'), body: at('--body') };
+    };
+    try {
+      let r = report('success', 'cancelled');
+      assert.equal(r.title, 'Main failure: checks (mutation) at abcdef0');
+      assert.match(r.body, /^Workflow \*\*checks\*\* \(`mutation`\) was cancelled \(timed out or stopped\) on `main`\.$/m);
+      assert.match(r.body, /^- Job result: `cancelled`$/m);
+      r = report('cancelled', 'skipped');
+      assert.equal(r.title, 'Main failure: checks (harness) at abcdef0');
+      assert.match(r.body, /^- Job result: `cancelled`$/m);
+      r = report('failure', 'skipped');
+      assert.match(r.body, /^Workflow \*\*checks\*\* \(`harness`\) failed on `main`\.$/m);
+      assert.match(report('success', 'failure').body, /\(`mutation`\) failed on `main`[\s\S]*- Job result: `failure`/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('disarm runs on a main run of checks or nightly that failed, timed out, was cancelled or did not start', () => {
+    const disarm = read(REPO, '.github/workflows/disarm-on-main-failure.yml');
+    const cond = jobFields(disarm, 'disarm').get('if');
+    const list = /contains\(fromJSON\('(\[[^']*\])'\), github\.event\.workflow_run\.conclusion\)/.exec(cond);
+    assert.ok(list, cond);
+    assert.deepEqual(JSON.parse(list[1]).sort(), ['cancelled', 'failure', 'startup_failure', 'timed_out']);
+    assert.match(cond, /github\.event\.workflow_run\.event != 'pull_request'/);
+    for (const wf of ['checks.yml', 'nightly.yml']) {
+      assert.match(read(REPO, `.github/workflows/${wf}`), /cancel-in-progress: (?:false|\$\{\{ github\.event_name == 'pull_request' \}\})\n/, `${wf} never cancels a main run for a newer one`);
+    }
+  });
+});
+
 describe('REQ-002 clippy fails only on what the change adds', () => {
   test('a warning on a changed line or any error fails; a standing warning does not', () => {
     const msg = (level, file, line, rendered) => JSON.stringify({ reason: 'compiler-message', message: { level, message: rendered, rendered, code: { code: 'clippy::x' }, spans: [{ file_name: file, line_start: line, line_end: line, is_primary: true }] } });
@@ -318,6 +524,51 @@ function stubCargo({ out = '', status = 0 } = {}) {
   const calls = () => (fs.existsSync(path.join(dir, 'log.txt')) ? read(dir, 'log.txt').trim().split('\n').map((l) => JSON.parse(l)) : []);
   return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, calls, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+
+describe('REQ-004 local coverage runs in the order harness runs it', () => {
+  const run = (head, extra = []) => {
+    const cargo = stubCargo();
+    const r = runScript('local-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, ...extra], REPO, cargo.env);
+    const calls = cargo.calls();
+    cargo.done();
+    return { ...r, calls };
+  };
+
+  test('a change with no Rust route measures nothing', () => {
+    const r = run(change({ 'docs/embedding.md': '\n' }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^local-coverage: route doc runs no Rust coverage$/m);
+    assert.deepEqual(r.calls, []);
+  });
+
+  test('instrumented from a clean workspace: tests, bindings, then the thin path with the same packages', () => {
+    const file = 'crates/engine/src/marker.rs';
+    const r = run(change({ [file]: '\n' }));
+    const p = reach(file).flatMap((n) => ['-p', n]);
+    assert.deepEqual(r.calls, [
+      ['llvm-cov', 'show-env', '--sh'],
+      ['llvm-cov', 'clean', '--workspace'],
+      ['test', '--locked', '--tests', ...p],
+      ['test', '--locked', '--tests', ...p, 'export_bindings'],
+      rustArgs(reach(file)),
+    ]);
+    assert.equal(r.status, 2, 'a stand-in cargo writes no thin-path data');
+    assert.match(r.stderr, /^local-coverage: thin path exited 1$/m);
+  });
+
+  test('the head must be the checked-out commit, with no tracked file changed', () => {
+    const head = change({ 'crates/engine/src/marker.rs': '\n' });
+    write(repo, 'crates/engine/src/marker.rs', `${read(repo, 'crates/engine/src/marker.rs')}\n`);
+    let r = run(head);
+    sh(repo, ['checkout', '-q', '--', 'crates/engine/src/marker.rs']);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /tracked files differ from the head/);
+    sh(repo, ['checkout', '-q', '--detach', baseSha]);
+    r = run(head);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /is not the checked-out commit/);
+  });
+});
 
 const compilerMessage = (level, spans, text) => JSON.stringify({ reason: 'compiler-message', message: { level, message: text, rendered: text, code: { code: 'clippy::x' }, spans } });
 const span = (file, line, primary, expansion = null) => ({ file_name: file, line_start: line, line_end: line, is_primary: primary, expansion });
@@ -364,7 +615,7 @@ describe('Round 1 defects', () => {
       'crates/engine/Cargo.toml': (t) => t.replace('chirality-engine-embedded = { path = "../embedded" }', 'chirality-engine-embedded = { workspace = true }'),
     });
     const r = classify({ root: repo, base: moved, head: change({ 'crates/embedded/src/budget.rs': '\n' }, moved) });
-    assert.deepEqual([r.rustPackages, r.bindings], [CRATES.slice(1), true]);
+    assert.deepEqual([r.rustPackages, r.bindings], [reach('crates/embedded/src/budget.rs'), true]);
     const tables = { 'Cargo.toml': '[workspace]\nmembers = ["crates/a/", "crates/b"]\n\n[workspace.dependencies.a] # shared\npath = "crates/a/"\n', 'crates/a/Cargo.toml': '[package]\nname = "a"\n', 'crates/b/Cargo.toml': '[package]\nname = "b"\n\n[dependencies]\na.workspace = true\n' };
     assert.deepEqual(workspaceAt((f) => tables[f] ?? null).map((c) => [c.name, c.deps]), [['a', []], ['b', ['a']]]);
   });
@@ -509,7 +760,7 @@ describe('REQ-008 the cached Rust build is reused', () => {
 
   test('the thin path builds with the packages the tests built', () => {
     assert.deepEqual(rustArgs([]), ['test', '--locked', '-p', 'chirality-engine-tauri', '--test', 'thin_path']);
-    assert.deepEqual(rustArgs(CRATES).filter((a) => a !== '-p').slice(2, 6), CRATES);
+    assert.deepEqual(rustArgs(ALL).filter((a) => a !== '-p').slice(2, 2 + ALL.length), ALL);
   });
 });
 

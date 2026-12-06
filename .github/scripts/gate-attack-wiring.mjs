@@ -17,23 +17,30 @@ function scalar(raw) {
   return v.replace(/\s+#.*$/, '').trim();
 }
 
+// A plain, single- or double-quoted key, then its value: YAML reads
+// `"if": false` and `'if': false` as `if: false`.
+const FIELD = /^(?:([A-Za-z][\w-]*)|"([A-Za-z][\w-]*)"|'([A-Za-z][\w-]*)'):(?:\s+(.*))?$/;
+
 // The fields at `fieldIndent` among lines `from` to `end`: `Map<key, value>`,
 // a block scalar's value being its lines, dedented.
 function mappingFields(lines, isNode, from, end, fieldIndent) {
   const fields = new Map();
   for (let i = from; i < end; i += 1) {
     if (!isNode[i] || indentOf(lines[i]) !== fieldIndent) continue;
-    const m = /^([A-Za-z][\w-]*):(?:\s+(.*))?$/.exec(lines[i].trim());
+    const m = FIELD.exec(lines[i].trim());
     if (!m) continue;
-    const raw = m[2] ?? '';
+    const key = m[1] ?? m[2] ?? m[3];
+    // Which of two values a reader takes is not certain, so neither is.
+    if (fields.has(key)) throw new Error(`${key} is given twice at line ${i + 1}`);
+    const raw = m[4] ?? '';
     if (!BLOCK.test(raw.trim())) {
-      fields.set(m[1], scalar(raw));
+      fields.set(key, scalar(raw));
       continue;
     }
     const body = [];
     for (let j = i + 1; j < end && (lines[j].trim() === '' || indentOf(lines[j]) > fieldIndent); j += 1) body.push(lines[j]);
     const pad = Math.min(...body.filter((b) => b.trim() !== '').map(indentOf));
-    fields.set(m[1], body.map((b) => b.slice(Number.isFinite(pad) ? pad : 0)).join('\n'));
+    fields.set(key, body.map((b) => b.slice(Number.isFinite(pad) ? pad : 0)).join('\n'));
   }
   return fields;
 }

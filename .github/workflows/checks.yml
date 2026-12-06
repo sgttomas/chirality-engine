@@ -348,7 +348,7 @@ jobs:
   report-main-failure:
     name: report-main-failure
     needs: [harness, mutation]
-    if: always() && (needs.harness.result == 'failure' || needs.mutation.result == 'failure') && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: always() && (needs.harness.result == 'failure' || needs.harness.result == 'cancelled' || needs.mutation.result == 'failure' || needs.mutation.result == 'cancelled') && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -360,14 +360,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HARNESS_RESULT: ${{ needs.harness.result }}
+          MUTATION_RESULT: ${{ needs.mutation.result }}
         run: |
           set -euo pipefail
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          JOB=mutation
-          if [ "$HARNESS_RESULT" = "failure" ]; then JOB=harness; fi
+          # A push to main is never cancelled by a newer run, so a cancelled job there timed out or was stopped.
+          JOB=mutation RESULT="$MUTATION_RESULT"
+          if [ "$HARNESS_RESULT" = "failure" ] || [ "$HARNESS_RESULT" = "cancelled" ]; then JOB=harness RESULT="$HARNESS_RESULT"; fi
+          WHAT=failed
+          if [ "$RESULT" = "cancelled" ]; then WHAT="was cancelled (timed out or stopped)"; fi
           PREFIX="Main failure: checks (${JOB})"
-          BODY="$(printf 'Workflow **checks** (`%s`) failed on `main`.\n\n- Commit: `%s`\n- Run: %s\n' "$JOB" "$GITHUB_SHA" "$RUN_URL")"
+          BODY="$(printf 'Workflow **checks** (`%s`) %s on `main`.\n\n- Job result: `%s`\n- Commit: `%s`\n- Run: %s\n' "$JOB" "$WHAT" "$RESULT" "$GITHUB_SHA" "$RUN_URL")"
 
           gh label create nightly \
             --repo "$GITHUB_REPOSITORY" \
