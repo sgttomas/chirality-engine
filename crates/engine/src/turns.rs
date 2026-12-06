@@ -13,7 +13,7 @@ use crate::mapping;
 use crate::marker::{Marker, Mention};
 use crate::protocol as p;
 use crate::session::Inner;
-use crate::store::ThreadEntry;
+use crate::codex_store::ThreadEntry;
 
 /// How long a Stop holds the thread for Codex to answer it and end the turn
 /// it stopped (Codex answers `turn/interrupt` before it ends the turn, or,
@@ -122,7 +122,7 @@ impl Inner {
     {
         let unsent = |error| NotStarted { error, sent: None };
         let entry = self.known_thread(thread).map_err(unsent)?;
-        if !crate::store::is_idle(&entry) {
+        if !crate::codex_store::is_idle(&entry) {
             return Ok(Start::Busy);
         }
         let Some(prepared) = prepare(self.clone(), entry).await.map_err(unsent)? else {
@@ -231,7 +231,7 @@ impl Inner {
         let stopped = tokio::time::timeout(STOP_SETTLE, async {
             session.call_value("turn/interrupt", json!({ "threadId": thread.0, "turnId": turn.0 })).await?;
             while running() {
-                if let Err(tokio::sync::broadcast::error::RecvError::Closed) = events.recv().await {
+                if events.changed().await.is_err() {
                     break;
                 }
             }

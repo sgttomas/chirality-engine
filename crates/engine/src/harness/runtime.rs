@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::api::*;
-use crate::store::Store;
+use super::native_store::NativeStore;
 
 #[derive(Default)]
 struct Counts {
@@ -17,12 +17,12 @@ struct Counts {
 }
 
 pub(crate) struct Runtimes {
-    store: Arc<Store>,
+    store: Arc<NativeStore>,
     counts: Mutex<HashMap<Harness, Counts>>,
 }
 
 impl Runtimes {
-    pub fn new(store: Arc<Store>) -> Arc<Runtimes> {
+    pub fn new(store: Arc<NativeStore>) -> Arc<Runtimes> {
         Arc::new(Runtimes { store, counts: Mutex::default() })
     }
 
@@ -46,7 +46,7 @@ impl Runtimes {
             HarnessRuntime::Idle
         };
         // Under the counts' lock, so the published runtimes follow the counts in order.
-        self.store.change_harness(harness, |s| s.runtime = runtime);
+        self.store.set_runtime(harness, runtime);
     }
 }
 
@@ -129,14 +129,14 @@ impl Drop for Running {
 mod tests {
     use super::*;
 
-    fn runtime(store: &Store) -> HarnessRuntime {
+    fn runtime(store: &crate::store::Store) -> HarnessRuntime {
         store.harness(Harness::ClaudeCode).runtime
     }
 
     #[test]
     fn one_session_failing_to_start_leaves_another_running() {
-        let store = Arc::new(Store::new());
-        let runtimes = Runtimes::new(store.clone());
+        let (store, native) = crate::harness::native_store::tests::detached();
+        let runtimes = Runtimes::new(native);
         assert_eq!(runtime(&store), HarnessRuntime::Idle);
         let first = runtimes.starting(Harness::ClaudeCode);
         assert_eq!(runtime(&store), HarnessRuntime::Starting);

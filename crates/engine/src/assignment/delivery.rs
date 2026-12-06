@@ -23,7 +23,7 @@ use crate::api::*;
 use crate::marker::{self, Marker};
 use crate::protocol as p;
 use crate::session::{Inner, Session};
-use crate::store::{ThreadEntry, is_idle};
+use crate::codex_store::{ThreadEntry, is_idle};
 use crate::turns::{NotStarted, PreparedTurn, Sent, Start};
 
 /// How long a waiting delivery sleeps between looks when no event comes.
@@ -249,7 +249,7 @@ impl Assignments {
                 Step::Started | Step::Dropped => {}
                 Step::Refused(message) => not_delivered(&inner, &thread, &message),
                 Step::Wait => {
-                    let _ = tokio::time::timeout(RECHECK, events.recv()).await;
+                    let _ = tokio::time::timeout(RECHECK, events.changed()).await;
                 }
             }
         }
@@ -435,7 +435,7 @@ fn not_reported(inner: &Inner, thread: &ThreadId, turn: &TurnId, why: &str) {
     if inner.store.thread(thread).is_some() {
         let body = ItemBody::Error { message: format!("This turn's reply was not reported back: {why}.") };
         let item = Item { id: ItemId(format!("report-{}", turn.0)), body, done: true };
-        inner.store.emit(Event::Item { thread: thread.clone(), turn: turn.clone(), item });
+        inner.store.emit(crate::sink::StreamEvent::Item { thread: thread.clone(), turn: turn.clone(), item });
     }
 }
 

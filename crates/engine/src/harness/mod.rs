@@ -8,9 +8,12 @@ mod extract;
 pub(crate) mod folder;
 mod http;
 mod index;
+mod installs_port;
 pub(crate) mod install;
 mod manage;
+pub(crate) mod native_store;
 mod output;
+pub(crate) mod port;
 mod promote;
 mod runtime;
 mod stage;
@@ -26,7 +29,8 @@ use tokio::task::JoinHandle;
 
 use crate::api::*;
 use crate::mcp::{Bridge, Endpoint};
-use crate::store::{Store, now};
+use crate::store::now;
+use native_store::NativeStore;
 use adapter::NativeSession;
 use index::{Index, Record};
 use install::Installs;
@@ -35,16 +39,6 @@ use output::{Live, Replies, TurnOutput};
 fn invalid(message: impl std::fmt::Display) -> EngineError {
     EngineError::Invalid {
         message: message.to_string(),
-    }
-}
-
-impl Harness {
-    fn prefix(self) -> &'static str {
-        match self {
-            Self::Codex => "codex",
-            Self::Antigravity => "antigravity",
-            Self::ClaudeCode => "claudeCode",
-        }
     }
 }
 
@@ -118,7 +112,7 @@ pub(crate) struct Harnesses {
     app_tools: Option<Arc<AppTools>>,
     installs: Arc<Installs>,
     runtimes: Arc<runtime::Runtimes>,
-    store: Arc<Store>,
+    store: Arc<NativeStore>,
     index: Arc<Index>,
     registry: Mutex<Registry>,
     replies: Arc<Replies>,
@@ -132,7 +126,7 @@ impl Harnesses {
         installs: Arc<Installs>,
         native_options: NativeHarnessOptions,
         app_tools: Option<Arc<AppTools>>,
-        store: Arc<Store>,
+        store: Arc<NativeStore>,
         state_dir: &Path,
     ) -> Result<Self> {
         Ok(Self {
@@ -155,6 +149,11 @@ impl Harnesses {
                 self.store.publish_native(summary);
             }
         }
+    }
+
+    /// A project as the core has it, for a workflow picked into a message.
+    pub fn find_project(&self, id: &ProjectId) -> Result<Project> {
+        self.store.projects().into_iter().find(|p| &p.id == id).ok_or_else(|| EngineError::NotFound { what: format!("project {}", id.0) })
     }
 
     fn project(&self, id: &ProjectId) -> Result<Project> {
@@ -247,7 +246,7 @@ impl Harnesses {
             if *slot.closed.borrow() || self.installs.is_shut() {
                 return Err(invalid("The session has closed."));
             }
-            if key.harness != Harness::Codex && install::unusable(key.harness, &self.store.harness(key.harness).install).is_some() {
+            if key.harness != Harness::Codex && install::unusable(key.harness, &self.installs.store().harness(key.harness).install).is_some() {
                 // Checked again, so an executable put right since is used.
                 let install = self.installs.refresh(key.harness).await;
                 if let Some(message) = install::unusable(key.harness, &install) {
@@ -364,22 +363,24 @@ impl Harnesses {
         }
     }
 
-    pub async fn read(&self, id: &ThreadId) -> Result<ThreadView> {
+    /// The thread's turns as its open session holds them.
+    pub async fn history(&self, id: &ThreadId) -> Result<Vec<Turn>> {
         let r = self.record(id)?;
         let key = self.key(&r.project, r.harness, Some(id))?;
         let slot = self.slot(&key)?;
         let entry = self.opened(&slot, &key).await?;
-        let view = entry.as_ref().unwrap().live.lock().unwrap();
-        let seq = self.store.seq();
-        let summary = self
-            .store
-            .native_summary(id)
-            .ok_or_else(|| invalid("The thread is no longer available."))?;
-        Ok(ThreadView {
-            summary,
-            turns: view.turns.clone(),
-            seq,
-        })
+        let turns = entry.as_ref().unwrap().live.lock().unwrap().turns.clone();
+        self.store.native_summary(id).map(|_| turns).ok_or_else(|| invalid("The thread is no longer available."))
+    }
+
+    /// The person has looked at the thread.
+    pub fn mark_read(&self, id: &ThreadId) {
+        self.store.change_native(id, |t| t.unread = false);
+    }
+
+    /// The thread's project, for a thread this manager keeps.
+    pub fn project_of(&self, id: &ThreadId) -> Option<ProjectId> {
+        self.store.native_summary(id).map(|t| t.project)
     }
 
     pub async fn send(
@@ -496,6 +497,11 @@ impl Harnesses {
         self.closed(slots, project).await;
     }
 
+    /// The projects as the core has them now.
+    pub fn set_projects(&self, projects: Vec<Project>) {
+        self.store.set_projects(projects);
+    }
+
     /// Admission closed for the project's sessions (every session's, with
     /// `None`): no new one opens, and a call still waiting ends. The sessions
     /// are ended by [`Harnesses::closed`].
@@ -534,27 +540,15 @@ impl Harnesses {
     }
 }
 
-pub(crate) fn is_native(id: &ThreadId) -> bool {
-    id.0.split_once(':')
-        .is_some_and(|(prefix, _)| prefix == Harness::Antigravity.prefix() || prefix == Harness::ClaudeCode.prefix())
-}
-
-pub(crate) fn require_codex(thread: &ThreadId) -> Result<()> {
-    if is_native(thread) {
-        Err(invalid("This action is unavailable for this harness."))
-    } else {
-        Ok(())
-    }
-}
-
 const WORKFLOW: &str = "\n\n<workflow>\n";
-pub(crate) fn prompt(inner: &crate::session::Inner, project: &ProjectId, message: &Message) -> Result<String> {
+/// What a session harness is sent for a message: its text, and the workflow picked into it.
+pub(crate) fn prompt(workflow_roots: &[std::path::PathBuf], project: impl FnOnce() -> Result<Project>, message: &Message) -> Result<String> {
     if !message.attachments.is_empty() || !message.threads.is_empty() {
         return Err(invalid("This harness takes text and a workflow."));
     }
     let mut text = message.text.clone();
     if let Some(id) = &message.workflow {
-        let doc = inner.read_workflow(project, id)?;
+        let doc = crate::workflows::document(id, workflow_roots, &project()?.path)?;
         text.push_str(&format!(
             "{WORKFLOW}<name>{}</name>\n<path>{}</path>\n{}\n</workflow>",
             doc.workflow.name,

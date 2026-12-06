@@ -1,0 +1,175 @@
+//! The harness ports (`IF-13`): the only way the core reaches a harness.
+//! [`HarnessAdapter`] carries a harness's sessions and its supplier's
+//! requests; the adapter hands every change back through its
+//! [`crate::sink::EventSink`]. [`HarnessInstalls`] carries install state and
+//! lifecycle operations only: launches come from the launcher seam the
+//! assembly wires, never from it.
+
+#![deny(clippy::await_holding_lock)]
+
+use async_trait::async_trait;
+
+use crate::api::*;
+
+/// The settings a message is sent with: a Codex turn's, or a session harness's selection.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SessionSettings {
+    Turn(TurnSettings),
+    Harness(HarnessSettings),
+}
+
+/// What a thread's supplier holds of it. The core reads its own number
+/// before it asks, and every event after that number is applied over this.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum History {
+    Turns(Vec<Turn>),
+    /// The supplier has not kept the thread yet: no turns, and every event
+    /// about it is after `since`, or after the number before it was first
+    /// told of when the adapter does not know one.
+    Unkept { since: Option<u64> },
+}
+
+pub(crate) fn unavailable() -> EngineError {
+    EngineError::Invalid { message: "This action is unavailable for this harness.".into() }
+}
+
+/// One harness beneath the core. An action its supplier does not offer is
+/// refused as unavailable; the adapter never makes up what its supplier does
+/// not do. A supplier's request reaches the person through the sink, and the
+/// person's answer reaches the supplier as given.
+#[async_trait]
+pub(crate) trait HarnessAdapter: Send + Sync {
+    fn harness(&self) -> Harness;
+
+    /// The actions its threads offer.
+    fn capabilities(&self) -> Vec<HarnessAction>;
+
+    /// Starts the supplier ahead of a call that needs it.
+    async fn start(&self) -> Result<()> {
+        Ok(())
+    }
+
+    /// A new thread in `project`, with its first message.
+    async fn open(&self, project: &ProjectId, message: Message, settings: SessionSettings) -> Result<ThreadId>;
+
+    /// A message to a thread: a new turn, or for a supplier that takes it, the running turn steered.
+    async fn prompt(&self, thread: &ThreadId, message: Message, settings: SessionSettings) -> Result<()>;
+
+    /// A message to the running turn only.
+    async fn steer(&self, _thread: &ThreadId, _message: Message, _settings: SessionSettings) -> Result<()> {
+        Err(unavailable())
+    }
+
+    async fn interrupt(&self, thread: &ThreadId) -> Result<()>;
+
+    async fn fork(&self, _thread: &ThreadId, _through: &TurnId) -> Result<ThreadId> {
+        Err(unavailable())
+    }
+
+    async fn revert(&self, _thread: &ThreadId, _from: &TurnId) -> Result<()> {
+        Err(unavailable())
+    }
+
+    async fn rename(&self, _thread: &ThreadId, _title: String) -> Result<()> {
+        Err(unavailable())
+    }
+
+    /// Ends the thread with its supplier; it leaves the snapshot.
+    async fn close(&self, _thread: &ThreadId) -> Result<()> {
+        Err(unavailable())
+    }
+
+    async fn history(&self, thread: &ThreadId) -> Result<History>;
+
+    /// The person's answer to a request the adapter told of, unaltered.
+    async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()>;
+
+    /// The person has looked at the thread.
+    fn mark_read(&self, thread: &ThreadId);
+
+    /// The models and settings the supplier offers, with `settings` applied if given.
+    async fn options(&self, project: &ProjectId, thread: Option<&ThreadId>, settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>>;
+
+    /// The projects as the core has them now.
+    fn projects_changed(&self, projects: &[Project]);
+
+    /// A project was added: its threads are taken in.
+    async fn project_added(&self, project: &Project) -> Result<()>;
+
+    /// A project was removed: its threads leave the snapshot and its sessions end.
+    async fn project_removed(&self, project: &ProjectId);
+
+    /// Signs the person in with the supplier's own account flow.
+    async fn sign_in(&self) -> Result<()> {
+        Err(unavailable())
+    }
+
+    async fn cancel_sign_in(&self) -> Result<()> {
+        Err(unavailable())
+    }
+
+    async fn sign_out(&self) -> Result<()> {
+        Err(unavailable())
+    }
+
+    /// Moves to the active version where the supplier needs a restart for it.
+    async fn apply_update(&self) -> Result<()> {
+        Ok(())
+    }
+
+    /// The highest access a thread assigned by `assigner` may start with: the
+    /// assigner's own, where the adapter knows it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "assignment reads it through the Codex adapter's own state until it routes across harnesses"))]
+    fn access_ceiling(&self, _assigner: &ThreadId) -> Option<Access> {
+        None
+    }
+
+    /// The thread a subagent's tool calls are made for: its root caller.
+    #[cfg_attr(not(test), expect(dead_code, reason = "tool calls find their caller in the Codex adapter's own state until they route across harnesses"))]
+    fn subagent_caller(&self, _thread: &ThreadId) -> Option<ThreadId> {
+        None
+    }
+}
+
+/// Install state and lifecycle operations of the managed harnesses.
+#[async_trait]
+pub(crate) trait HarnessInstalls: Send + Sync {
+    /// The harness's state as the snapshot shows it.
+    fn state(&self, harness: Harness) -> HarnessState;
+    async fn check_updates(&self) -> Result<()>;
+    async fn install(&self, harness: Harness, update: bool) -> Result<()>;
+    async fn cancel(&self, harness: Harness) -> Result<()>;
+    async fn rollback(&self, harness: Harness) -> Result<()>;
+}
+
+/// The harness a thread belongs to: a session harness's thread is named
+/// `<harness>:<its session>`, and any other thread is Codex's.
+pub(crate) fn owner(thread: &ThreadId) -> Harness {
+    let prefix = thread.0.split_once(':').map(|(prefix, _)| prefix);
+    [Harness::Antigravity, Harness::ClaudeCode].into_iter().find(|h| Some(h.prefix()) == prefix).unwrap_or(Harness::Codex)
+}
+
+impl Harness {
+    /// The part before `:` of a session harness's thread id.
+    pub(crate) fn prefix(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+            Self::ClaudeCode => "claudeCode",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_belongs_to_the_harness_its_name_says() {
+        let id = |s: &str| ThreadId(s.into());
+        assert_eq!(owner(&id("claudeCode:abc")), Harness::ClaudeCode);
+        assert_eq!(owner(&id("antigravity:abc")), Harness::Antigravity);
+        assert_eq!(owner(&id("019a-thread")), Harness::Codex);
+        assert_eq!(owner(&id("other:abc")), Harness::Codex);
+    }
+}

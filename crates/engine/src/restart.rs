@@ -466,7 +466,7 @@ impl Inner {
                 Some(turn)
             });
             if let Some(Some(turn)) = ended {
-                self.store.emit(Event::TurnEnded { thread: id, turn, state: TurnState::Failed { message: message.clone() } });
+                self.store.emit(crate::sink::StreamEvent::TurnEnded { thread: id, turn, state: TurnState::Failed { message: message.clone() } });
             }
         }
     }

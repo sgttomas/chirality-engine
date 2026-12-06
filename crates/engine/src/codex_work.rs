@@ -18,8 +18,8 @@ use std::sync::Mutex;
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::api::{Harness, ThreadStatus};
-use crate::store::Store;
+use crate::api::ThreadStatus;
+use crate::codex_store::CodexStore;
 
 #[derive(Default)]
 struct State {
@@ -118,7 +118,7 @@ impl CodexWork {
 
     /// Holds admission when no work runs, by this tracker and by the
     /// snapshot's Codex threads (running, or waiting on the person); `None` when some does.
-    pub fn hold(&self, store: &Store) -> Option<Hold<'_>> {
+    pub fn hold(&self, store: &CodexStore) -> Option<Hold<'_>> {
         let mut state = self.state.lock().unwrap();
         if state.held || state.busy() || threads_busy(store) {
             return None;
@@ -134,7 +134,7 @@ impl CodexWork {
     }
 
     /// No work runs.
-    pub fn quiet(&self, store: &Store) -> bool {
+    pub fn quiet(&self, store: &CodexStore) -> bool {
         !self.state.lock().unwrap().busy() && !threads_busy(store)
     }
 
@@ -146,7 +146,7 @@ impl CodexWork {
     /// work runs and none has started since `activity`; `None` otherwise.
     /// Locks taken: this tracker's, then the store's, then whatever `decide`
     /// takes (never this tracker's).
-    pub fn while_quiet<R>(&self, store: &Store, activity: u64, decide: impl FnOnce() -> R) -> Option<R> {
+    pub fn while_quiet<R>(&self, store: &CodexStore, activity: u64, decide: impl FnOnce() -> R) -> Option<R> {
         let state = self.state.lock().unwrap();
         if state.activity != activity || state.busy() || threads_busy(store) {
             return None;
@@ -241,11 +241,9 @@ impl CodexWork {
     }
 }
 
-/// A Codex thread of the snapshot is running or waits on the person.
-fn threads_busy(store: &Store) -> bool {
-    store.snapshot().threads.iter().any(|t| {
-        t.harness.is_none_or(|h| h == Harness::Codex) && matches!(t.status, ThreadStatus::Working | ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer)
-    })
+/// A Codex thread is running or waits on the person.
+fn threads_busy(store: &CodexStore) -> bool {
+    store.summaries().iter().any(|t| matches!(t.status, ThreadStatus::Working | ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer))
 }
 
 #[cfg(test)]
@@ -255,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn work_is_followed_from_requests_threads_turns_items_and_announced_subagents() {
-        let (work, store) = (CodexWork::default(), Store::new());
+        let (work, store) = (CodexWork::default(), crate::codex_store::tests::detached().1);
         assert!(work.quiet(&store));
         let request = work.request().await;
         assert!(work.hold(&store).is_none(), "a request is out");
@@ -286,7 +284,7 @@ mod tests {
     /// turn's `turn/completed`: the turn still runs until its completion.
     #[test]
     fn a_turn_runs_until_its_completion_even_after_idle() {
-        let (work, store) = (CodexWork::default(), Store::new());
+        let (work, store) = (CodexWork::default(), crate::codex_store::tests::detached().1);
         work.note("thread/status/changed", &json!({ "threadId": "p", "status": { "type": "active", "activeFlags": [] } }));
         work.note("turn/started", &json!({ "threadId": "p", "turn": { "id": "t1" } }));
         work.note("thread/status/changed", &json!({ "threadId": "p", "status": { "type": "idle" } }));
@@ -302,7 +300,7 @@ mod tests {
     /// completed is not announced again by that completion.
     #[test]
     fn a_fast_subagent_is_not_announced_again_by_its_spawns_completion() {
-        let (work, store) = (CodexWork::default(), Store::new());
+        let (work, store) = (CodexWork::default(), crate::codex_store::tests::detached().1);
         let spawn = json!({ "threadId": "p", "turnId": "t", "item": { "type": "subAgentActivity", "id": "call_spawn", "kind": "started", "agentThreadId": "c" } });
         work.note("item/started", &spawn);
         work.note("turn/started", &json!({ "threadId": "c", "turn": { "id": "c1" } }));
@@ -314,7 +312,7 @@ mod tests {
     /// A closed thread's open items, turns and announcement end with it.
     #[test]
     fn a_closed_thread_leaves_no_work_behind() {
-        let (work, store) = (CodexWork::default(), Store::new());
+        let (work, store) = (CodexWork::default(), crate::codex_store::tests::detached().1);
         let wait = json!({ "threadId": "p", "turnId": "t", "item": { "type": "collabAgentToolCall", "id": "call_wait" } });
         work.note("item/started", &wait);
         work.note("turn/started", &json!({ "threadId": "p", "turn": { "id": "t" } }));
@@ -325,10 +323,36 @@ mod tests {
         assert!(work.quiet(&store));
     }
 
+    /// A Codex thread that runs or waits on the person is work, whatever the notes say.
+    #[test]
+    fn a_running_thread_is_work() {
+        let (work, store) = (CodexWork::default(), crate::codex_store::tests::detached().1);
+        let entry = crate::codex_store::ThreadEntry {
+            project: crate::api::ProjectId("p".into()),
+            cwd: "/p".into(),
+            title: None,
+            forked_from: None,
+            updated_at: 1,
+            settings: None,
+            access_known: false,
+            starting: None,
+            active_turn: Some(crate::api::TurnId("t".into())),
+            last_ended: None,
+            unsettled: None,
+            failed: None,
+            unread: false,
+            subagent: None,
+            assigned_by: None,
+        };
+        store.upsert_thread(crate::api::ThreadId("a".into()), None, false, |_| entry);
+        assert!(!work.quiet(&store));
+        assert!(work.hold(&store).is_none());
+    }
+
     /// A hold and its release open admission without counting as a change of the work.
     #[tokio::test]
     async fn a_hold_is_not_a_change_of_the_work() {
-        let (work, store) = (CodexWork::default(), Store::new());
+        let (work, store) = (CodexWork::default(), crate::codex_store::tests::detached().1);
         let changed = work.subscribe();
         drop(work.hold(&store).expect("nothing runs"));
         assert!(!changed.has_changed().unwrap());
@@ -338,7 +362,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_waits_while_admission_is_held() {
-        let (work, store) = (std::sync::Arc::new(CodexWork::default()), Store::new());
+        let (work, store) = (std::sync::Arc::new(CodexWork::default()), crate::codex_store::tests::detached().1);
         let hold = work.hold(&store).expect("nothing runs");
         let waiting = tokio::spawn({
             let work = work.clone();

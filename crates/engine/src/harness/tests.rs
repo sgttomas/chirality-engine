@@ -2,6 +2,15 @@ use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 
+impl Harnesses {
+    /// The thread as its open session and the store hold it.
+    async fn read(&self, id: &ThreadId) -> Result<ThreadView> {
+        let turns = self.history(id).await?;
+        let summary = self.store.native_summary(id).ok_or_else(|| invalid("The thread is no longer available."))?;
+        Ok(ThreadView { summary, turns, seq: 0 })
+    }
+}
+
 struct Scratch(std::path::PathBuf);
 
 impl Scratch {
@@ -92,9 +101,9 @@ fn message() -> Message {
 async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     let root = Scratch::new();
     let project = crate::projects::project_for(&root.0).unwrap();
-    let store = Arc::new(Store::new());
-    store.set_projects(vec![project.clone()]);
-    let hub = Arc::new(Harnesses::new(installs(&root.0), Default::default(), None, store.clone(), &root.0).unwrap());
+    let (store, native) = native_store::tests::detached();
+    native.set_projects(vec![project.clone()]);
+    let hub = Arc::new(Harnesses::new(installs(&root.0), Default::default(), None, native.clone(), &root.0).unwrap());
     let session = Arc::new(Delayed::default());
     let key = hub.key(&project.id, Harness::Antigravity, None).unwrap();
     let slot = hub.slot(&key).unwrap();
@@ -171,16 +180,16 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     assert!(view.turns[0].items.iter().all(|i| i.done));
     hub.close(None).await;
 
-    let reopened = Arc::new(Store::new());
-    let new_hub = Harnesses::new(installs(&root.0), Default::default(), None, reopened.clone(), &root.0).unwrap();
+    let (reopened, reopened_native) = native_store::tests::detached();
+    let new_hub = Harnesses::new(installs(&root.0), Default::default(), None, reopened_native.clone(), &root.0).unwrap();
     new_hub.list(&project.id);
     assert_eq!(reopened.snapshot().threads[0].id, id);
     assert_eq!(
-        reopened.native_summary(&id).unwrap().harness_settings.unwrap().values["mode"],
+        reopened_native.native_summary(&id).unwrap().harness_settings.unwrap().values["mode"],
         "plan",
         "reopen keeps the final native mode"
     );
-    assert!(reopened.thread(&id).is_none(), "a Codex-internal operation cannot see a native thread");
+    assert_eq!(reopened.summary(&id).and_then(|t| t.harness), Some(Harness::Antigravity), "the core keeps whose thread it is");
     let data = std::fs::read_to_string(root.0.join("harness-threads.json")).unwrap();
     assert!(!data.contains("partial text"));
 }
@@ -200,12 +209,12 @@ async fn close_cancels_an_open_or_configuration_wait_without_waiting_for_its_tim
 #[tokio::test]
 async fn native_permission_answers_must_name_one_offered_choice_and_can_only_be_sent_once() {
     let replies = Arc::new(Replies::default());
-    let store = Arc::new(Store::new());
+    let (store, native) = native_store::tests::detached();
     let live = Arc::new(Mutex::new(Live {
         turns: vec![],
         ready: tokio::sync::watch::channel(false).0,
     }));
-    let out = TurnOutput::begin(store.clone(), live, replies.clone(), ThreadId("antigravity:session".into()), message()).unwrap();
+    let out = TurnOutput::begin(native.clone(), live, replies.clone(), ThreadId("antigravity:session".into()), message()).unwrap();
     let mut events = store.subscribe();
     let ask = tokio::spawn(async move {
         out.ask(Request::Choice {
@@ -286,13 +295,13 @@ fn form_values_preserve_multiple_ids_and_free_text_and_validate_optional_and_req
 async fn identical_supplier_session_ids_stay_on_their_original_harness_after_restart() {
     let dir = Scratch::new();
     let project = crate::projects::project_for(&dir.0).unwrap();
-    let store = Arc::new(Store::new());
-    store.set_projects(vec![project.clone()]);
+    let (_store, native) = native_store::tests::detached();
+    native.set_projects(vec![project.clone()]);
     let hub = Harnesses::new(
         overridden(&dir.0, Some(dir.0.join("no-agy")), Some(dir.0.join("no-claude"))),
         Default::default(),
         None,
-        store.clone(),
+        native.clone(),
         &dir.0,
     )
     .unwrap();
@@ -319,25 +328,25 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
         ids.push(id);
     }
     assert_ne!(ids[0], ids[1]);
-    assert!(is_native(&ids[0]) && is_native(&ids[1]));
-    assert!(!is_native(&ThreadId("019acfad-3684-723a-8f73-181fd1019951".into())));
+    assert!(crate::ports::owner(&ids[0]) != Harness::Codex && crate::ports::owner(&ids[1]) != Harness::Codex);
+    assert_eq!(crate::ports::owner(&ThreadId("019acfad-3684-723a-8f73-181fd1019951".into())), Harness::Codex);
     hub.close(None).await;
 
-    let store = Arc::new(Store::new());
-    store.set_projects(vec![project.clone()]);
+    let (store, native) = native_store::tests::detached();
+    native.set_projects(vec![project.clone()]);
     let hub = Harnesses::new(
         overridden(&dir.0, None, Some(dir.0.join("no-claude"))),
         Default::default(),
         None,
-        store.clone(),
+        native.clone(),
         &dir.0,
     )
     .unwrap();
     hub.list(&project.id);
     assert_eq!(store.snapshot().harnesses.iter().map(|s| s.harness).collect::<Vec<_>>(), Harness::ALL);
     for (id, harness) in ids.iter().zip([Harness::Antigravity, Harness::ClaudeCode]) {
-        assert_eq!(store.native_summary(id).unwrap().harness, Some(harness));
-        assert!(store.thread(id).is_none());
+        assert_eq!(native.native_summary(id).unwrap().harness, Some(harness));
+        assert_eq!(store.summary(id).and_then(|t| t.harness), Some(harness));
     }
     assert!(hub.options(&project.id, Harness::ClaudeCode, Some(&ids[0]), None).await.is_err());
     assert!(hub.read(&ids[0]).await.unwrap_err().to_string().contains("Antigravity is not installed"));
@@ -398,22 +407,22 @@ fn aborting_a_worker_reports_failure_to_save_the_changed_permission_mode() {
         updated_at: now(),
         settings: current_settings(&session.options()),
     };
-    let store = Arc::new(Store::new());
-    store.publish_native(record.summary(id.clone()));
+    let (_store, native) = native_store::tests::detached();
+    native.publish_native(record.summary(id.clone()));
     let index = Arc::new(Index::new(&root.0).unwrap());
     index.put(&id, record.clone()).unwrap();
     let live = Arc::new(Mutex::new(Live {
         turns: vec![],
         ready: tokio::sync::watch::channel(false).0,
     }));
-    let out = TurnOutput::begin(store.clone(), live, Default::default(), id.clone(), message()).unwrap();
+    let out = TurnOutput::begin(native.clone(), live, Default::default(), id.clone(), message()).unwrap();
     let completion = completion::Completion::new(out, session.clone(), index.clone(), record, id.clone());
 
     session.interrupted.store(true, Ordering::Release);
     // A directory in place of the temporary file forces the write to fail, even as an administrator.
     std::fs::create_dir(root.0.join("harness-threads.tmp")).unwrap();
     drop(completion);
-    let summary = store.native_summary(&id).unwrap();
+    let summary = native.native_summary(&id).unwrap();
     assert_eq!(summary.harness_settings.unwrap().values["mode"], "plan");
     let ThreadStatus::Failed { message } = summary.status else {
         panic!("persistence failure was lost")
@@ -426,19 +435,20 @@ fn aborting_a_worker_reports_failure_to_save_the_changed_permission_mode() {
 async fn restricted_native_launch_requires_a_host_catalog() {
     let root = Scratch::new();
     let project = crate::projects::project_for(&root.0).unwrap();
-    let store = Arc::new(Store::new());
-    store.set_projects(vec![project.clone()]);
-    store.change_harness(Harness::ClaudeCode, |s| {
+    let (_store, native) = native_store::tests::detached();
+    native.set_projects(vec![project.clone()]);
+    let installs = overridden(&root.0, None, Some(root.0.join("unexpected-executable")));
+    installs.store().change_harness(Harness::ClaudeCode, |s| {
         s.install = InstallState::Ready { version: "2.1.332".into(), path: root.0.join("unexpected-executable"), update_available: None, rollback_version: None }
     });
     let hub = Harnesses::new(
-        overridden(&root.0, None, Some(root.0.join("unexpected-executable"))),
+        installs,
         NativeHarnessOptions {
             claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog,
             ..Default::default()
         },
         None,
-        store,
+        native,
         &root.0,
     )
     .unwrap();
@@ -469,8 +479,8 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
 
     let root = Scratch::new();
     let project = crate::projects::project_for(&root.0).unwrap();
-    let store = Arc::new(Store::new());
-    store.set_projects(vec![project.clone()]);
+    let (store, native) = native_store::tests::detached();
+    native.set_projects(vec![project.clone()]);
     let (calls_tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
     let app = Arc::new(AppTools {
         namespace: ToolNamespace {
@@ -487,7 +497,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
             std::future::pending::<ToolOutput>()
         }),
     });
-    let hub = Arc::new(Harnesses::new(installs(&root.0), Default::default(), Some(app.clone()), store.clone(), &root.0).unwrap());
+    let hub = Arc::new(Harnesses::new(installs(&root.0), Default::default(), Some(app.clone()), native.clone(), &root.0).unwrap());
     let bridge = Bridge::start(app, project.id.clone()).await.unwrap();
     let endpoint = bridge.endpoint().clone();
     let key = hub.key(&project.id, Harness::ClaudeCode, None).unwrap();
@@ -546,4 +556,33 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
     session.release.notify_one();
     stopping.await.unwrap().unwrap();
     hub.close(None).await;
+}
+
+/// A turn that ends with a request still open withdraws it, once.
+#[tokio::test]
+async fn a_turn_that_ends_withdraws_its_open_requests_once() {
+    let replies = Arc::new(Replies::default());
+    let (store, native) = native_store::tests::detached();
+    let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+    let out = TurnOutput::begin(native, live, replies, ThreadId("antigravity:session".into()), message()).unwrap();
+    let mut events = store.subscribe();
+    let asking = tokio::spawn({
+        let out = out.clone();
+        async move { out.ask(Request::Permissions { reason: None }).await }
+    });
+    let asked = loop {
+        if let Event::Pending { request } = events.recv().await.unwrap().event {
+            break request.id;
+        }
+    };
+    out.finish(TurnState::Completed, HarnessSettings::default());
+    assert!(asking.await.unwrap().is_err(), "the request has ended");
+    let resolved: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|n| match n.event {
+            Event::Resolved { request } => Some(request),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(resolved, vec![asked]);
+    assert!(store.snapshot().pending.is_empty());
 }

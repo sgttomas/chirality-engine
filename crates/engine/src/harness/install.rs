@@ -13,7 +13,7 @@ use tokio::sync::watch;
 
 use crate::api::*;
 use chirality_engine_anchor::{Anchor, AnchorError, parse_sha256};
-use crate::store::Store;
+use crate::store::{HarnessBoard, Store};
 
 pub(crate) use super::folder::package_tools;
 pub(crate) use super::folder::ActiveRead;
@@ -71,7 +71,7 @@ pub(crate) type Promoted = Box<dyn Fn(Harness) + Send + Sync>;
 pub(crate) struct Installs {
     pub(super) config: HarnessesConfig,
     dir: Option<PathBuf>,
-    store: Arc<Store>,
+    store: HarnessBoard,
     /// Each harness's executable as last probed: its digest and the version it reported.
     probed: Mutex<HashMap<Harness, ([u8; 32], String)>>,
     /// What each published check read of `active.json`, and whether the entry it read was ready.
@@ -100,7 +100,7 @@ impl Installs {
         Installs {
             config: config.clone(),
             dir,
-            store,
+            store: HarnessBoard::new(store),
             probed: Mutex::default(),
             found: Mutex::default(),
             checked: Harness::ALL.map(|_| watch::channel(false).0),
@@ -129,7 +129,8 @@ impl Installs {
         Installs::checked_into(config, Arc::new(Store::new()))
     }
 
-    pub fn store(&self) -> &Arc<Store> {
+    /// The harnesses' part of the store these installs publish to.
+    pub fn store(&self) -> &HarnessBoard {
         &self.store
     }
 

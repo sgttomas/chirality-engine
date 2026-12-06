@@ -1,0 +1,360 @@
+//! The Codex adapter under a sink the core holds full: it waits, Codex's
+//! answers still reach their callers, nothing is lost, and once the core
+//! takes changes again every event arrives in order with its number.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::*;
+use crate::Engine;
+use crate::sink::CAPACITY;
+use crate::transport::{ConnectFuture, Connection, Connector, Ended, Stopper};
+
+/// A Codex the test speaks for: the handshake, account and models are
+/// answered for it; every other frame the first connection's engine sends
+/// reaches the test, and a later connection's is answered by no one.
+struct Scripted {
+    to_engine: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
+    from_engine: Mutex<Option<mpsc::UnboundedSender<Value>>>,
+}
+
+struct Stop(Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>, Ended);
+
+impl Stopper for Stop {
+    fn stop(&self) {
+        self.1.mark();
+        self.0.lock().unwrap().take();
+    }
+    fn kill(&self) {
+        self.stop();
+    }
+    fn reaped(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(std::future::ready(()))
+    }
+}
+
+impl Connector for Scripted {
+    fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+        let (in_tx, in_rx) = mpsc::unbounded_channel::<String>();
+        *self.to_engine.lock().unwrap() = Some(in_tx);
+        let (to_engine, to_test) = (self.to_engine.clone(), self.from_engine.lock().unwrap().take());
+        tokio::spawn(async move {
+            while let Some(text) = out_rx.recv().await {
+                let frame: Value = serde_json::from_str(&text).unwrap();
+                let result = match frame["method"].as_str().unwrap_or_default() {
+                    "initialize" => json!({ "userAgent": "chirality/0.174.0 (scripted)" }),
+                    "account/read" => json!({ "account": null }),
+                    "model/list" => json!({ "data": [], "nextCursor": null }),
+                    // A thread's subagents, which these threads have none of.
+                    "thread/list" if frame["params"]["ancestorThreadId"].is_string() => json!({ "data": [], "nextCursor": null }),
+                    "initialized" => continue,
+                    _ => {
+                        if let Some(to_test) = &to_test {
+                            let _ = to_test.send(frame);
+                        }
+                        continue;
+                    }
+                };
+                if let Some(line) = to_engine.lock().unwrap().as_ref() {
+                    let _ = line.send(json!({ "id": frame["id"], "result": result }).to_string());
+                }
+            }
+        });
+        let ended = Ended::default();
+        let stopper = Box::new(Stop(self.to_engine.clone(), ended.clone()));
+        Box::pin(async move { Ok(Connection { outgoing: out_tx, incoming: in_rx, stopper, ended }) })
+    }
+}
+
+struct Wire {
+    to_engine: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
+    from_engine: mpsc::UnboundedReceiver<Value>,
+}
+
+impl Wire {
+    fn send(&self, frame: Value) {
+        self.to_engine.lock().unwrap().as_ref().expect("Codex runs").send(frame.to_string()).unwrap();
+    }
+
+    async fn answer(&mut self, method: &str, result: Value) {
+        let frame = tokio::time::timeout(Duration::from_secs(5), self.from_engine.recv()).await.expect("a frame").expect("open");
+        assert_eq!(frame["method"], method, "{frame}");
+        self.send(json!({ "id": frame["id"], "result": result }));
+    }
+}
+
+fn listed(cwd: &Path) -> Value {
+    json!({"id": "t", "forkedFromId": null, "parentThreadId": null, "preview": "", "model": "m", "reasoningEffort": null,
+           "updatedAt": 1, "status": {"type": "idle"}, "cwd": cwd.display().to_string(), "name": null, "turns": []})
+}
+
+/// An engine on the scripted Codex with one project holding thread `t`.
+async fn engine(name: &str) -> (Engine, Wire, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("chirality-port-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("project")).unwrap();
+    let config = EngineConfig {
+        harnesses: crate::testkit::harness::harnesses(&root, None, None, None),
+        codex_home: Some(root.join("home")),
+        state_dir: root.join("state"),
+        workflow_roots: Vec::new(),
+        codex_settings: Vec::new(),
+        tools: None,
+    };
+    let (to_test, from_engine) = mpsc::unbounded_channel();
+    let to_engine = Arc::new(Mutex::new(None));
+    let connector = Arc::new(Scripted { to_engine: to_engine.clone(), from_engine: Mutex::new(Some(to_test)) });
+    let engine = Engine::start_with(config, connector, None).await.expect("the engine starts");
+    let mut wire = Wire { to_engine, from_engine };
+    let project = root.join("project").canonicalize().unwrap();
+    let adding = tokio::spawn({
+        let (engine, project) = (engine.clone(), project.clone());
+        async move { engine.add_project(project).await }
+    });
+    wire.answer("thread/list", json!({ "data": [listed(&project)], "nextCursor": null })).await;
+    tokio::time::timeout(Duration::from_secs(5), adding).await.expect("the project is added").unwrap().unwrap();
+    (engine, wire, root)
+}
+
+fn delta(n: usize) -> Value {
+    json!({"method": "item/agentMessage/delta", "params": {"threadId": "t", "turnId": "turn-1", "itemId": "msg-1", "delta": n.to_string()}})
+}
+
+async fn until(what: &str, done: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_sink_makes_codex_wait_with_nothing_lost_and_its_answers_still_come() {
+    let (engine, mut wire, root) = engine("full-sink").await;
+    let (gate, before) = (engine.gate().clone(), engine.snapshot().seq);
+    let mut events = engine.subscribe();
+    gate.hold();
+    let sent = CAPACITY + 40;
+    for n in 0..sent {
+        wire.send(delta(n));
+    }
+    until("the sink fills", || gate.waiting() == CAPACITY).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(gate.waiting(), CAPACITY, "Codex waits: no more is taken in while the sink is full");
+    assert_eq!(engine.snapshot().seq, before, "nothing is told while the core holds its changes");
+    // A call whose answer comes while the sink is full returns: the wire is still read.
+    let renaming = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.rename(&ThreadId("t".into()), "Piles".into()).await }
+    });
+    wire.answer("thread/name/set", json!({})).await;
+    tokio::time::timeout(Duration::from_secs(5), renaming).await.expect("the call returns while the sink is full").unwrap().unwrap();
+    assert!(engine.inner().session().is_ok(), "the session goes on");
+    gate.release();
+    let mut deltas = Vec::new();
+    let mut last = before;
+    let mut renamed_at = None;
+    while deltas.len() < sent {
+        let numbered = tokio::time::timeout(Duration::from_secs(10), events.recv()).await.expect("every event arrives").unwrap();
+        assert_eq!(numbered.seq, last + 1, "numbered without a gap");
+        last = numbered.seq;
+        match numbered.event {
+            Event::ItemDelta { text, .. } => deltas.push(text.parse::<usize>().unwrap()),
+            Event::Thread { thread } if thread.title.as_deref() == Some("Piles") => renamed_at = Some(deltas.len()),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(deltas, (0..sent).collect::<Vec<_>>(), "every delta, in the order Codex sent it");
+    assert_eq!(renamed_at, Some(CAPACITY), "the rename is told in the order it was made");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_tells_its_requests_through_the_port_and_takes_the_answer_as_given() {
+    let (engine, mut wire, root) = engine("port-requests").await;
+    let codex = engine.adapter(Harness::Codex).clone();
+    let question = json!({"id": 7, "method": "item/tool/requestUserInput", "params": {"threadId": "t", "turnId": "turn-1", "itemId": "ask-1",
+        "questions": [{"id": "pick", "header": "Pick", "question": "Which?", "isOther": true, "isSecret": false, "options": [{"label": "A", "description": "a"}]}]}});
+    wire.send(question);
+    until("the question reaches the person", || !engine.snapshot().pending.is_empty()).await;
+    let pending = engine.snapshot().pending[0].clone();
+    assert_eq!(pending.thread, ThreadId("t".into()));
+    assert!(matches!(pending.request, Request::Question { .. }), "{pending:?}");
+    let answer = Answer::Answers { answers: vec![("pick".into(), "A".into())] };
+    let answering = tokio::spawn({
+        let (engine, id) = (engine.clone(), pending.id.clone());
+        async move { engine.answer(&id, answer).await }
+    });
+    let reply = tokio::time::timeout(Duration::from_secs(5), wire.from_engine.recv()).await.unwrap().unwrap();
+    assert_eq!(reply["id"], 7);
+    assert_eq!(reply["result"]["answers"]["pick"]["answers"], json!(["A"]), "{reply}");
+    answering.await.unwrap().unwrap();
+    assert!(engine.snapshot().pending.is_empty(), "answered once, gone");
+    assert_eq!(codex.access_ceiling(&ThreadId("t".into())), Some(Access::default()), "the listed thread's access stands for its own");
+    assert_eq!(codex.subagent_caller(&ThreadId("t".into())), None, "a top-level thread is its own caller");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+fn turn_started() -> Value {
+    json!({"method": "turn/started", "params": {"threadId": "t", "turn": {"id": "turn-1", "items": [], "status": "inProgress", "error": null}}})
+}
+
+/// The next event that `pick` takes, within a few seconds.
+async fn next<T>(events: &mut tokio::sync::broadcast::Receiver<Numbered>, pick: impl Fn(Event) -> Option<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(found) = pick(events.recv().await.unwrap().event) {
+                return found;
+            }
+        }
+    })
+    .await
+    .expect("the event comes")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_plans_errors_and_death_reach_the_core_through_its_sink() {
+    let (engine, wire, root) = engine("port-stream").await;
+    let mut events = engine.subscribe();
+    wire.send(turn_started());
+    wire.send(json!({"method": "turn/plan/updated", "params": {"threadId": "t", "turnId": "turn-1", "explanation": null, "plan": [{"step": "Read", "status": "inProgress"}]}}));
+    let plan = next(&mut events, |e| match e {
+        Event::Item { item, .. } => Some(item.body),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(plan, ItemBody::Plan { .. }), "{plan:?}");
+    wire.send(json!({"method": "error", "params": {"threadId": "t", "turnId": "turn-1", "willRetry": false, "error": {"message": "Out of credits", "codexErrorInfo": null, "additionalDetails": null}}}));
+    let error = next(&mut events, |e| match e {
+        Event::Item { item: Item { body: ItemBody::Error { message }, .. }, .. } => Some(message),
+        _ => None,
+    })
+    .await;
+    assert_eq!(error, "Out of credits");
+    // Codex dies with the turn running: its end is told, failed.
+    wire.to_engine.lock().unwrap().take();
+    let ended = next(&mut events, |e| match e {
+        Event::TurnEnded { turn, state, .. } => Some((turn, state)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(ended, (TurnId("turn-1".into()), TurnState::Failed { message: "Codex stopped during this turn".into() }));
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_core_refuses_what_codex_does_not_take_and_keeps_its_projects() {
+    let (engine, _wire, root) = engine("port-refusals").await;
+    let project = engine.snapshot().projects[0].clone();
+    let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let settings = "Use the Codex thread settings.";
+    assert_eq!(engine.harness_options(&project.id, Harness::Codex, None, None).await.unwrap_err().to_string(), EngineError::Invalid { message: settings.into() }.to_string());
+    assert!(engine.start_harness_thread(&project.id, Harness::Codex, message, HarnessSettings::default()).await.unwrap_err().to_string().contains(settings));
+    assert_eq!(engine.add_project(project.path.clone()).await.unwrap(), project, "the same folder is the same project");
+    assert!(matches!(engine.remove_project(&ProjectId("elsewhere".into())).await, Err(EngineError::NotFound { .. })));
+    engine.cancel_sign_in().await.expect("no sign-in to cancel");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_under_way_is_cancelled_with_codex() {
+    let (engine, mut wire, root) = engine("port-sign-in").await;
+    let signing = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.sign_in().await }
+    });
+    wire.answer("account/login/start", json!({ "type": "chatgpt", "loginId": "login-1", "authUrl": "https://example.invalid/auth" })).await;
+    signing.await.unwrap().unwrap();
+    assert_eq!(engine.snapshot().account, Account::SigningIn { url: "https://example.invalid/auth".into() });
+    let cancelling = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.cancel_sign_in().await }
+    });
+    let frame = tokio::time::timeout(Duration::from_secs(5), wire.from_engine.recv()).await.unwrap().unwrap();
+    assert_eq!((&frame["method"], &frame["params"]["loginId"]), (&json!("account/login/cancel"), &json!("login-1")));
+    wire.send(json!({ "id": frame["id"], "result": {} }));
+    cancelling.await.unwrap().unwrap();
+    assert_ne!(engine.snapshot().account, Account::SigningIn { url: "https://example.invalid/auth".into() }, "the account is read again");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagents_caller_is_its_root_thread() {
+    let (engine, _wire, root) = engine("port-caller").await;
+    let (child, grandchild) = (ThreadId("child".into()), ThreadId("grandchild".into()));
+    engine.inner().store.set_parent(child.clone(), ThreadId("t".into()));
+    engine.inner().store.set_parent(grandchild.clone(), child);
+    assert_eq!(engine.adapter(Harness::Codex).subagent_caller(&grandchild), Some(ThreadId("t".into())));
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unkept_thread_whose_turn_ended_reads_codexs_refusal() {
+    let (engine, mut wire, root) = engine("port-unkept-ended").await;
+    let thread = ThreadId("t".into());
+    engine.inner().session().unwrap().mark_unkept(&thread, engine.snapshot().seq);
+    let mut events = engine.subscribe();
+    wire.send(turn_started());
+    wire.send(json!({"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "turn-1", "items": [], "status": "completed", "error": null}}}));
+    next(&mut events, |e| matches!(e, Event::TurnEnded { .. }).then_some(())).await;
+    let reading = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.read_thread(&ThreadId("t".into())).await }
+    });
+    let frame = tokio::time::timeout(Duration::from_secs(5), wire.from_engine.recv()).await.unwrap().unwrap();
+    assert_eq!(frame["method"], "thread/read");
+    wire.send(json!({ "id": frame["id"], "error": { "code": -32600, "message": "thread not loaded" } }));
+    assert!(reading.await.unwrap().is_err(), "a turn of it has ended, so its history is Codex's to give");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_assigned_thread_starts_no_higher_than_its_assigners_access() {
+    let (engine, _wire, root) = engine("port-ceiling").await;
+    let thread = ThreadId("t".into());
+    let settings = TurnSettings { model: "m".into(), effort: None, access: Access::FullAccess };
+    engine.inner().store.update_thread(&thread, |e| e.settings = Some(settings));
+    assert_eq!(engine.adapter(Harness::Codex).access_ceiling(&thread), Some(Access::FullAccess));
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_subagents_first_read_is_empty_and_numbered_from_before_it_was_told() {
+    let (engine, mut wire, root) = engine("port-subagent-unkept").await;
+    let mut events = engine.subscribe();
+    wire.send(json!({"method": "item/started", "params": {"threadId": "t", "turnId": "turn-1",
+        "item": {"type": "subAgentActivity", "id": "spawn-1", "kind": "started", "agentThreadId": "c", "agentPath": "/root/c"}}}));
+    let told = loop {
+        let numbered = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.expect("the subagent is told").unwrap();
+        if matches!(&numbered.event, Event::Thread { thread } if thread.id.0 == "c") {
+            break numbered.seq;
+        }
+    };
+    let reading = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.read_thread(&ThreadId("c".into())).await }
+    });
+    let frame = tokio::time::timeout(Duration::from_secs(5), wire.from_engine.recv()).await.unwrap().unwrap();
+    assert_eq!(frame["method"], "thread/read");
+    wire.send(json!({ "id": frame["id"], "error": { "code": -32600, "message": "thread not loaded" } }));
+    let view = reading.await.unwrap().expect("an unkept subagent reads as empty");
+    assert!(view.turns.is_empty());
+    assert_eq!(view.seq, told - 1, "every event about it is after the view's number");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}

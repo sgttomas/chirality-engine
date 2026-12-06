@@ -219,6 +219,7 @@ impl NativeSession for Session {
                 "session/prompt",
                 json!({"sessionId":self.id,"prompt":[{"type":"text","text":input}]}),
                 || events.started(),
+                || events.ready(),
                 |frame| {
                     if frame.id.is_some() {
                         handle_request(

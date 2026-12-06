@@ -8,6 +8,7 @@ use serde_json::json;
 use crate::api::*;
 use crate::hooks::EngineHooks;
 use crate::marker::Marker;
+use crate::ports::History;
 use crate::protocol as p;
 use crate::rpc::RpcError;
 use crate::session::{Inner, Session, engine_error};
@@ -94,7 +95,7 @@ impl Inner {
         self.store.projects().into_iter().find(|p| &p.id == id).ok_or_else(|| EngineError::NotFound { what: format!("project {}", id.0) })
     }
 
-    pub(crate) fn known_thread(&self, id: &ThreadId) -> Result<crate::store::ThreadEntry> {
+    pub(crate) fn known_thread(&self, id: &ThreadId) -> Result<crate::codex_store::ThreadEntry> {
         self.store.thread(id).ok_or_else(|| EngineError::NotFound { what: format!("thread {}", id.0) })
     }
 
@@ -118,35 +119,31 @@ impl Inner {
         Ok(Some(access))
     }
 
-    pub(crate) async fn read_thread(&self, thread: &ThreadId) -> Result<ThreadView> {
+    /// The thread's history as Codex keeps it; for a thread Codex has not kept
+    /// yet, before any turn of it has ended, whatever Codex answers: none, and
+    /// every event since it started is after the number it was started after.
+    pub(crate) async fn history(&self, thread: &ThreadId) -> Result<History> {
         let session = self.session()?;
         self.known_thread(thread)?;
-        // Every event after this is applied to the view; one before it, the history holds.
-        let seq = self.store.seq();
         let read_at = self.store.renames();
         let history = async {
             let read: p::ThreadResponse = session.client.request("thread/read", json!({ "threadId": thread.0 })).await?;
             self.refresh_thread(&read.thread, read_at);
             list_turns(&session, thread, &*self.hooks).await
         };
-        let (turns, seq) = match history.await {
+        match history.await {
             Ok(turns) => {
                 session.mark_kept(thread);
                 if let Some(turn) = turns.last().filter(|t| t.state == TurnState::Running) {
                     self.take_running(thread, turn.id.clone());
                 }
-                (turns, seq)
+                Ok(History::Turns(turns))
             }
-            // A thread the engine started, before Codex has kept it and before any turn of it has
-            // ended, whatever Codex answers: its history is empty, and every event since it
-            // started is after the view's number.
             Err(e) => match session.unkept_since(thread) {
-                Some(since) if self.known_thread(thread)?.last_ended.is_none() => (Vec::new(), since),
-                _ => return Err(engine_error(e)),
+                Some(since) if self.known_thread(thread)?.last_ended.is_none() => Ok(History::Unkept { since }),
+                _ => Err(engine_error(e)),
             },
-        };
-        let summary = self.store.summary(thread).ok_or_else(|| EngineError::NotFound { what: format!("thread {}", thread.0) })?;
-        Ok(ThreadView { summary, turns, seq })
+        }
     }
 
     pub(crate) async fn start_thread(self: &Arc<Self>, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
@@ -176,7 +173,6 @@ impl Inner {
         if let Some(id) = &message.workflow {
             crate::workflows::pick(id, &self.config.workflow_roots, &project.path)?;
         }
-        let before = self.store.seq();
         let params = p::ThreadStartParams {
             cwd: project.path.display().to_string(),
             model: settings.model.clone(),
@@ -185,7 +181,7 @@ impl Inner {
         let started: p::ThreadResponse = session.call("thread/start", params).await?;
         let id = self.adopt_thread(&started.thread, None).ok_or_else(|| EngineError::Codex { message: "Codex started the thread in another folder".into() })?;
         session.mark_loaded(&id, None);
-        session.mark_unkept(&id, before);
+        session.mark_unborn(&id);
         if let Some((from, title)) = &assigned {
             self.store.update_thread(&id, |e| {
                 e.assigned_by = Some(from.from.clone());
