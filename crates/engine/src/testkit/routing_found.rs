@@ -182,11 +182,22 @@ async fn a_recorded_thread_codex_lists_elsewhere_is_taken_in_as_recorded() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// The repository's tracked files under `dirs`.
-fn tracked(dirs: &[&str]) -> Vec<PathBuf> {
+/// Every source file under `dirs`, from the repository's top.
+fn sources(dirs: &[&str]) -> Vec<PathBuf> {
     let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let out = std::process::Command::new("git").arg("-C").arg(&top).arg("ls-files").args(dirs).output().expect("git lists the tracked files");
-    String::from_utf8(out.stdout).unwrap().lines().map(|f| top.join(f)).collect()
+    let mut found = Vec::new();
+    let mut pending: Vec<PathBuf> = dirs.iter().map(|d| top.join(d)).collect();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    found
 }
 
 /// Whether the file is product code: the test-only folders and files are not.
@@ -199,7 +210,7 @@ fn product(path: &Path) -> bool {
 #[test]
 fn only_the_core_names_the_routing_index_and_nothing_names_the_old_one() {
     let crates = ["crates/adapters/src", "crates/anchor/src", "crates/embedded/src", "crates/engine/src", "crates/tauri/src", "crates/core/src"];
-    let files: Vec<PathBuf> = tracked(&crates).into_iter().filter(|f| product(f)).collect();
+    let files: Vec<PathBuf> = sources(&crates).into_iter().filter(|f| product(f)).collect();
     assert!(files.iter().any(|f| f.ends_with("crates/core/src/routing.rs")), "the core's routing index is among them");
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap_or_default();
