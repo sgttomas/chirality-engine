@@ -336,9 +336,11 @@ pub async fn assignment_access(ctx: &mut Ctx) {
     assert_eq!(summary(ctx, &fork).assigned_by, None);
 
     ctx.kill_codex();
+    ctx.wait("Codex to stop", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Starting).then_some(())).await;
     ctx.wait("Codex to be back", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Running).then_some(())).await;
-    // The engine lists the project again once Codex is back; that ends before the project is removed.
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    // The engine lists the project again once Codex is back; that ends before the project is
+    // removed, so the listing after it, the third of the project, is the one adding it again sends.
+    ctx.sent_before(3, json!({"method": "thread/list", "params": {"cwd": ["<project>"], "limit": 100}}), Duration::from_millis(1000)).await;
     ctx.engine.remove_project(&project.id).await.unwrap();
     ctx.engine.add_project(ctx.run.project()).await.unwrap();
     assert_eq!(summary(ctx, &fork).assigned_by, None, "a fork, though the listing does not say so");
