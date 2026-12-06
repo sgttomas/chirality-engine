@@ -1,7 +1,15 @@
 //! Claude Code's connection: its launch as a stand-in for the CLI sees it and
 //! as the process table shows its end, and its frames with no process behind them.
 
-use super::*;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::json;
+
+use chirality_engine_adapters::frames::{FrameError, FrameSink, FrameSource};
+use chirality_engine_adapters::installed::Launchable;
+use chirality_engine_adapters::harness::claude::wire::*;
+use crate::api::*;
 use crate::testkit::frames::{StandIn, stand_in};
 use crate::testkit::processes::{pid_in, running};
 use crate::testkit::script_exe::script_exe;
@@ -86,7 +94,7 @@ async fn a_cli_that_ends_before_it_answers_fails_the_open() {
     let path = script_exe(&dir.0.join("claude"), "exit 0");
     let launch = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease: None, entry: None };
     let project = crate::projects::project_for(&dir.0).unwrap();
-    let opening = super::super::open(crate::harness::start::Start::launch(launch), &project, None, None, ClaudeToolPolicy::default());
+    let opening = chirality_engine_adapters::harness::claude::open(crate::harness::start::Start::launch(launch), &project, None, None, ClaudeToolPolicy::default());
     let failed = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("no wait for an answer that cannot come");
     assert!(failed.is_err());
 }

@@ -4,13 +4,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::*;
+use chirality_engine_adapters::harness::port::*;
+use crate::api::*;
+use crate::harness::over_installs;
 use crate::harness::index::Record;
 use crate::harness::install::Installs;
 use crate::harness::native_store::NativeStore;
 use crate::harness::output::{Live, TurnOutput};
+use crate::ports::{HarnessAdapter, History};
 use crate::sink::{Gate, SinkMode};
-use crate::store::Store;
 
 struct Scratch(std::path::PathBuf);
 
@@ -35,10 +37,11 @@ fn native(gate: &Arc<Gate>) -> Arc<NativeStore> {
 async fn a_projects_threads_come_and_go_and_are_marked_read_through_the_sink() {
     let root = scratch("projects");
     let project = crate::projects::project_for(&root.0).unwrap();
-    let core = Arc::new(Store::new());
-    let store = native(&Gate::new(core.clone()));
+    let gate = Gate::empty();
+    let core = gate.observed();
+    let store = native(&gate);
     let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, None, None));
-    let hub = Arc::new(Harnesses::new(installs, Default::default(), None, store.clone(), &root.0).unwrap());
+    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone(), &root.0).unwrap());
     let id = ThreadId("claudeCode:s1".into());
     let record = Record { harness: Harness::ClaudeCode, native: "s1".into(), project: project.id.clone(), title: Some("Earlier".into()), updated_at: 1, settings: Default::default() };
     hub.index.put(&id, record).unwrap();
@@ -55,8 +58,8 @@ async fn a_projects_threads_come_and_go_and_are_marked_read_through_the_sink() {
 
 #[tokio::test]
 async fn a_turn_takes_in_nothing_while_the_sink_is_full() {
-    let core = Arc::new(Store::new());
-    let gate = Gate::with_capacity(core.clone(), 1);
+    let gate = Gate::empty_with_capacity(1);
+    let core = gate.observed();
     let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
     let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
     let out = TurnOutput::begin(native(&gate), live, Default::default(), ThreadId("antigravity:s".into()), message).unwrap();
@@ -109,19 +112,19 @@ impl crate::harness::adapter::NativeSession for Quiet {
 async fn a_read_made_while_text_streams_is_numbered_after_the_text_it_holds() {
     let root = scratch("read-race");
     let project = crate::projects::project_for(&root.0).unwrap();
-    let core = Arc::new(Store::new());
-    let gate = Gate::new(core.clone());
+    let gate = Gate::empty();
+    let core = gate.observed();
     let store = native(&gate);
     store.set_projects(vec![project.clone()]);
     let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, None, None));
-    let hub = Arc::new(Harnesses::new(installs, Default::default(), None, store.clone(), &root.0).unwrap());
+    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone(), &root.0).unwrap());
     let id = ThreadId("claudeCode:s1".into());
     let record = Record { harness: Harness::ClaudeCode, native: "s1".into(), project: project.id.clone(), title: None, updated_at: 1, settings: Default::default() };
     hub.index.put(&id, record.clone()).unwrap();
     store.publish_native(record.summary(id.clone()));
     let slot = hub.slot(&hub.key(&project.id, Harness::ClaudeCode, Some(&id)).unwrap()).unwrap();
     let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
-    *slot.open.lock().await = Some(super::super::Open { tools: None, session: Arc::new(Quiet), live: live.clone(), worker: None, running: None });
+    *slot.open.lock().await = Some(crate::harness::Open { tools: None, session: Arc::new(Quiet), live: live.clone(), worker: None, running: None });
     let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
     let out = TurnOutput::begin(store.clone(), live, Default::default(), id.clone(), message).unwrap();
     let mut events = core.subscribe();

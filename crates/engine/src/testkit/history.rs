@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::harness::{Ctx, settings, text};
 use super::stub::says;
+use crate::Reach;
 use crate::api::*;
 use crate::assignment::read::{ReadArgs, View};
 use crate::protocol as p;

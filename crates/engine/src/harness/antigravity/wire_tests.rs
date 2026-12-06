@@ -1,7 +1,14 @@
 //! Antigravity's connection: its launch as a stand-in for the CLI sees it and
 //! as the process table shows its end, and its frames with no process behind them.
 
-use super::*;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::json;
+
+use chirality_engine_adapters::frames::{FrameError, FrameSink, FrameSource};
+use chirality_engine_adapters::installed::Launchable;
+use chirality_engine_adapters::harness::antigravity::wire::*;
 use crate::testkit::frames::{StandIn, stand_in};
 use crate::testkit::processes::{pid_in, running};
 use crate::testkit::script_exe::script_exe;

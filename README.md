@@ -88,7 +88,7 @@ let harnesses = HarnessesConfig {
 ```
 
 For live sign-in and acceptance steps, see [Running a Library workflow](docs/harnesses.md).
-A Rust host outside Tauri uses `Engine::new(config)`.
+A Rust host outside Tauri uses `chirality_engine::new(config, NativeHarnessOptions::default())`.
 
 The engine starts with the app and never waits for Codex: Codex starts in the
 background when it is installed and projects exist, otherwise when a project

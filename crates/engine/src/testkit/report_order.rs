@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::assignment_paths::{add_listing, delivered_after_loading, engine_with, id, mark, note, post_from, quiet_for, thread, turn, until};
 use super::harness::settings;
+use crate::Reach;
 use crate::Engine;
 use crate::api::*;
 use crate::assignment::delivery::{Delivery, Posted, REPORT_LIMIT};

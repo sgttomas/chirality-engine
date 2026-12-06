@@ -4,6 +4,15 @@
 //! frames from the installed runtimes (`testkit::claude`, `testkit::antigravity`).
 
 use super::*;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chirality_engine_adapters::harness::adapter::NativeSession;
+use chirality_engine_adapters::harness::output::Live;
+use chirality_engine_adapters::harness::Open;
+use crate::api::*;
+use crate::harness::install::Installs;
 use crate::frames::Frames;
 use crate::testkit::frames::{Tape, play, stand_in, taped};
 use crate::testkit::transcript::{self, Entry, Places};
@@ -47,10 +56,10 @@ fn project(root: &Path) -> Project {
 /// project under `root`: the agent's text, and how the turn ended.
 async fn turn(root: &Path, harness: Harness, session: Arc<dyn NativeSession>) -> (String, TurnState) {
     let project = project(root);
-    let (store, native) = super::native_store::tests::detached();
+    let (store, native) = super::native_store::detached();
     native.set_projects(vec![project.clone()]);
     let installs = Installs::alone(&crate::testkit::harness::harnesses(root, None, None, None));
-    let hub = Harnesses::new(installs, Default::default(), None, native, root).unwrap();
+    let hub = over_installs(installs, Default::default(), None, native, root).unwrap();
     let slot = hub.slot(&hub.key(&project.id, harness, None).unwrap()).unwrap();
     let live = Live { turns: session.take_history(), ready: tokio::sync::watch::channel(false).0 };
     *slot.open.lock().await = Some(Open { tools: None, session, live: Arc::new(Mutex::new(live)), worker: None, running: None });

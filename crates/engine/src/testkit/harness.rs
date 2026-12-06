@@ -13,6 +13,7 @@ use super::apptools::{self, TestTools};
 use super::record::{Recorder, Replay};
 use super::stub::{Script, Stub};
 use super::transcript::{self, Places};
+use crate::Reach;
 use crate::api::*;
 use crate::transport::{Connector, Launch, ProcessConnector};
 use crate::Engine;

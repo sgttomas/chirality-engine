@@ -1,8 +1,10 @@
 use super::*;
+use crate::Reach;
 #[cfg(unix)]
 pub(crate) use super::super::folder::{ActiveFile, Entry, Verified, VerifiedFile};
 #[cfg(unix)]
 use chirality_engine_anchor::hex;
+use std::fs::File;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

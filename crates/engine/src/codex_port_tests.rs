@@ -9,7 +9,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::*;
+use crate::Reach;
+use crate::api::*;
 use crate::Engine;
 use crate::sink::CAPACITY;
 use crate::transport::{ConnectFuture, Connection, Connector, Ended, Stopper};
@@ -197,7 +198,7 @@ async fn a_full_sink_makes_codex_wait_with_nothing_lost_and_never_holds_more_tha
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_tells_its_requests_through_the_port_and_takes_the_answer_as_given() {
     let (engine, mut wire, root) = engine("port-requests").await;
-    let codex = engine.adapter(Harness::Codex).clone();
+    let codex = engine.harness_adapter(Harness::Codex).clone();
     let question = json!({"id": 7, "method": "item/tool/requestUserInput", "params": {"threadId": "t", "turnId": "turn-1", "itemId": "ask-1",
         "questions": [{"id": "pick", "header": "Pick", "question": "Which?", "isOther": true, "isSecret": false, "options": [{"label": "A", "description": "a"}]}]}});
     wire.send(question);
@@ -313,7 +314,7 @@ async fn a_subagents_caller_is_its_root_thread() {
     let (child, grandchild) = (ThreadId("child".into()), ThreadId("grandchild".into()));
     engine.inner().store.set_parent(child.clone(), ThreadId("t".into()));
     engine.inner().store.set_parent(grandchild.clone(), child);
-    assert_eq!(engine.adapter(Harness::Codex).subagent_caller(&grandchild), Some(ThreadId("t".into())));
+    assert_eq!(engine.harness_adapter(Harness::Codex).subagent_caller(&grandchild), Some(ThreadId("t".into())));
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
@@ -343,7 +344,7 @@ async fn an_unkept_thread_whose_turn_ended_reads_codexs_refusal() {
 async fn an_assigned_thread_starts_no_higher_than_its_assigners_access() {
     let (engine, _wire, root) = engine("port-ceiling").await;
     let thread = ThreadId("t".into());
-    let codex = engine.adapter(Harness::Codex);
+    let codex = engine.harness_adapter(Harness::Codex);
     assert_eq!(codex.access_ceiling(&thread), Some(Access::ReadOnly), "a listed thread's access is a stand-in: read only");
     let settings = TurnSettings { model: "m".into(), effort: None, access: Access::FullAccess };
     engine.inner().store.update_thread(&thread, |e| e.settings = Some(settings.clone()));

@@ -12,21 +12,13 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use chirality_engine_anchor::{Anchor, parse_sha256};
+pub(crate) use chirality_engine_adapters::installed::{ActiveRead, Entry};
 
 /// `active.json`: the active version and the previous one, kept for rollback.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ActiveFile {
     pub active: Entry,
     pub previous: Option<Entry>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Entry {
-    pub version: String,
-    /// Relative to the version folder.
-    pub executable: String,
-    /// The executable's own SHA-256, in hex.
-    pub sha256: String,
 }
 
 /// Codex's `.verified.json`: the relative path (`/`-separated) and SHA-256 of
@@ -184,32 +176,12 @@ pub(crate) fn runnable(executable: &Path) -> bool {
     }
 }
 
-/// What `active.json` says: the entry it names, or that there is none, or
-/// that it cannot be read (not a regular file, not the expected form), or
-/// that the folder's `.lock` cannot be taken to read it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ActiveRead {
-    Entry(Entry),
-    Absent,
-    Unreadable,
-    LockFailed,
-}
-
-impl ActiveRead {
-    pub fn entry(&self) -> Option<&Entry> {
-        match self {
-            ActiveRead::Entry(entry) => Some(entry),
-            _ => None,
-        }
-    }
-
-    /// `active.json` in `folder`, read as it is now.
-    pub(super) fn of(folder: &Path) -> ActiveRead {
-        match read_active(folder) {
-            Ok(Some(file)) => ActiveRead::Entry(file.active),
-            Ok(None) => ActiveRead::Absent,
-            Err(()) => ActiveRead::Unreadable,
-        }
+/// `active.json` in `folder`, read as it is now.
+pub(super) fn active_read(folder: &Path) -> ActiveRead {
+    match read_active(folder) {
+        Ok(Some(file)) => ActiveRead::Entry(file.active),
+        Ok(None) => ActiveRead::Absent,
+        Err(()) => ActiveRead::Unreadable,
     }
 }
 
@@ -327,14 +299,6 @@ pub(crate) fn files_in(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()
         }
     }
     Ok(())
-}
-
-/// `<package>/codex-path` for a binary at `<package>/bin/codex`, if present:
-/// the folder put first on Codex's `PATH` (it holds `rg`).
-pub(crate) fn package_tools(bin: &Path) -> Option<PathBuf> {
-    let package = bin.canonicalize().ok()?.parent()?.parent()?.to_path_buf();
-    let tools = package.join("codex-path");
-    tools.is_dir().then_some(tools)
 }
 
 /// One plain path component (a version), nothing that leaves the folder.

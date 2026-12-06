@@ -1,0 +1,93 @@
+//! The assembled engine on the harness ports: a session harness refuses what
+//! its supplier does not offer, and the managed installs change harness state
+//! in the core's one order.
+
+use std::sync::Arc;
+
+use crate::assembly::Reach;
+use crate::transport::{ConnectFuture, Connector};
+use crate::*;
+
+/// A Codex that never starts: these engines run no Codex.
+struct NoCodex;
+
+impl Connector for NoCodex {
+    fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+        Box::pin(async { Err("no Codex here".to_string()) })
+    }
+}
+
+fn config(name: &str) -> (EngineConfig, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("chirality-synthetic-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let config = EngineConfig {
+        harnesses: crate::testkit::harness::harnesses(&root, None, None, None),
+        codex_home: Some(root.join("home")),
+        state_dir: root.join("state"),
+        workflow_roots: Vec::new(),
+        codex_settings: Vec::new(),
+        tools: None,
+    };
+    (config, root)
+}
+
+#[tokio::test]
+async fn a_session_harness_refuses_what_its_supplier_does_not_offer() {
+    let (config, root) = config("refusals");
+    let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
+    let thread = ThreadId("claudeCode:absent".into());
+    let message = || Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let refused = unavailable().to_string();
+    let turn = TurnId("t".into());
+    let errors = [
+        engine.fork(&thread, &turn).await.unwrap_err(),
+        engine.revert(&thread, &turn).await.unwrap_err(),
+        engine.rename(&thread, "x".into()).await.unwrap_err(),
+        engine.archive(&thread).await.unwrap_err(),
+        engine.send(&thread, message(), TurnSettings { model: "m".into(), effort: None, access: Access::Ask }).await.unwrap_err(),
+    ];
+    assert!(errors.iter().all(|e| e.to_string() == refused), "{errors:?}");
+    let claude = engine.harness_adapter(Harness::ClaudeCode);
+    let turn_settings = || SessionSettings::Turn(TurnSettings { model: "m".into(), effort: None, access: Access::Ask });
+    assert_eq!(claude.steer(&thread, message(), turn_settings()).await.unwrap_err().to_string(), refused);
+    assert_eq!(claude.open(&ProjectId("p".into()), message(), turn_settings()).await.unwrap_err().to_string(), refused);
+    for refusal in [claude.sign_in().await, claude.cancel_sign_in().await, claude.sign_out().await] {
+        assert_eq!(refusal.unwrap_err().to_string(), refused);
+    }
+    claude.apply_update().await.expect("a new session runs the active version");
+    let unknown = claude.prompt(&thread, message(), SessionSettings::Harness(HarnessSettings::default())).await.unwrap_err();
+    assert!(matches!(unknown, EngineError::NotFound { .. }), "{unknown:?}");
+    // Nothing to mark: the thread is not there, and nothing is told.
+    let before = engine.snapshot().seq;
+    engine.mark_read(&thread);
+    assert_eq!(engine.snapshot().seq, before);
+    assert_eq!(Harness::Codex.prefix(), "codex");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_installs_change_harness_state_in_the_cores_one_order() {
+    let (config, root) = config("installs-order");
+    let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
+    engine.checked().await;
+    let (gate, before) = (engine.gate().clone(), engine.snapshot().seq);
+    gate.hold();
+    let checking = std::thread::spawn({
+        let (inner, runtime) = (engine.inner().clone(), tokio::runtime::Handle::current());
+        move || {
+            let _entered = runtime.enter();
+            crate::checks::check_harnesses(&inner.installs, &inner.codex, None);
+        }
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while gate.waiting() == 0 {
+        assert!(std::time::Instant::now() < deadline, "the check's change reaches the sink");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(engine.snapshot().seq, before, "nothing changes while the core holds its changes");
+    gate.release();
+    checking.join().unwrap();
+    assert!(engine.snapshot().seq > before, "applied once the core takes changes again");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}

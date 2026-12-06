@@ -325,8 +325,10 @@ impl Installs {
         Ok(())
     }
 
-    /// Waits for every install, update or rollback in flight to end; the engine's stop ends them.
+    /// Waits for every first check, then every install, update or rollback in
+    /// flight, to end; the engine's stop ends them.
     pub async fn settle(&self) {
+        self.probed().await;
         let waiting: Vec<_> = self.ops.ops.lock().unwrap().values().map(|op| op.done.clone()).collect();
         for mut done in waiting {
             let _ = done.wait_for(|done| *done).await;

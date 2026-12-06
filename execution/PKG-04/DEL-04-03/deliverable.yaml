@@ -4,9 +4,8 @@ needs:
 - from: DEL-02-01
   condition: >-
     Coupled core partner: crates/core (MOD-02), crates/adapters (MOD-09), crates/engine assembly
-    (MOD-10), IF-13 HarnessAdapter port and bounded event sink, temporary pub store module
-    (store::ThreadEntry, store::is_idle) for MOD-03 during phases 2-3, and MOD-10 wiring of
-    MOD-03 into the Codex adapter through IF-05.
+    (MOD-10), IF-13 HarnessAdapter port and bounded event sink, and MOD-10 wiring of MOD-03
+    into the Codex adapter through IF-05.
   when: Integrated together as the coupled core {DEL-02-01, DEL-04-03}.
 - from: package:PKG-02
   condition: >-

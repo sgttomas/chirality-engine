@@ -1,9 +1,25 @@
 use super::*;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chirality_engine_adapters::harness::adapter::NativeSession;
+use chirality_engine_adapters::harness::index::{Index, Record};
+use chirality_engine_adapters::harness::output::{Live, Replies, TurnOutput};
+use chirality_engine_adapters::harness::{Open, current_settings, invalid};
+use chirality_engine_adapters::mcp::{Bridge, Endpoint};
+use crate::api::*;
+use crate::harness::install::Installs;
+use crate::now;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 
-impl Harnesses {
-    /// The thread as its open session and the store hold it.
+/// The thread as its open session and the store hold it.
+trait Read {
+    async fn read(&self, id: &ThreadId) -> Result<ThreadView>;
+}
+
+impl Read for Harnesses {
     async fn read(&self, id: &ThreadId) -> Result<ThreadView> {
         let (turns, _) = self.history(id).await?;
         let summary = self.store.native_summary(id).ok_or_else(|| invalid("The thread is no longer available."))?;
@@ -101,9 +117,9 @@ fn message() -> Message {
 async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     let root = Scratch::new();
     let project = crate::projects::project_for(&root.0).unwrap();
-    let (store, native) = native_store::tests::detached();
+    let (store, native) = native_store::detached();
     native.set_projects(vec![project.clone()]);
-    let hub = Arc::new(Harnesses::new(installs(&root.0), Default::default(), None, native.clone(), &root.0).unwrap());
+    let hub = Arc::new(over_installs(installs(&root.0), Default::default(), None, native.clone(), &root.0).unwrap());
     let session = Arc::new(Delayed::default());
     let key = hub.key(&project.id, Harness::Antigravity, None).unwrap();
     let slot = hub.slot(&key).unwrap();
@@ -180,8 +196,8 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     assert!(view.turns[0].items.iter().all(|i| i.done));
     hub.close(None).await;
 
-    let (reopened, reopened_native) = native_store::tests::detached();
-    let new_hub = Harnesses::new(installs(&root.0), Default::default(), None, reopened_native.clone(), &root.0).unwrap();
+    let (reopened, reopened_native) = native_store::detached();
+    let new_hub = over_installs(installs(&root.0), Default::default(), None, reopened_native.clone(), &root.0).unwrap();
     new_hub.list(&project.id);
     assert_eq!(reopened.snapshot().threads[0].id, id);
     assert_eq!(
@@ -209,7 +225,7 @@ async fn close_cancels_an_open_or_configuration_wait_without_waiting_for_its_tim
 #[tokio::test]
 async fn native_permission_answers_must_name_one_offered_choice_and_can_only_be_sent_once() {
     let replies = Arc::new(Replies::default());
-    let (store, native) = native_store::tests::detached();
+    let (store, native) = native_store::detached();
     let live = Arc::new(Mutex::new(Live {
         turns: vec![],
         ready: tokio::sync::watch::channel(false).0,
@@ -295,9 +311,9 @@ fn form_values_preserve_multiple_ids_and_free_text_and_validate_optional_and_req
 async fn identical_supplier_session_ids_stay_on_their_original_harness_after_restart() {
     let dir = Scratch::new();
     let project = crate::projects::project_for(&dir.0).unwrap();
-    let (_store, native) = native_store::tests::detached();
+    let (_store, native) = native_store::detached();
     native.set_projects(vec![project.clone()]);
-    let hub = Harnesses::new(
+    let hub = over_installs(
         overridden(&dir.0, Some(dir.0.join("no-agy")), Some(dir.0.join("no-claude"))),
         Default::default(),
         None,
@@ -332,9 +348,9 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
     assert_eq!(crate::ports::owner(&ThreadId("019acfad-3684-723a-8f73-181fd1019951".into())), Harness::Codex);
     hub.close(None).await;
 
-    let (store, native) = native_store::tests::detached();
+    let (store, native) = native_store::detached();
     native.set_projects(vec![project.clone()]);
-    let hub = Harnesses::new(
+    let hub = over_installs(
         overridden(&dir.0, None, Some(dir.0.join("no-claude"))),
         Default::default(),
         None,
@@ -407,7 +423,7 @@ fn aborting_a_worker_reports_failure_to_save_the_changed_permission_mode() {
         updated_at: now(),
         settings: current_settings(&session.options()),
     };
-    let (_store, native) = native_store::tests::detached();
+    let (_store, native) = native_store::detached();
     native.publish_native(record.summary(id.clone()));
     let index = Arc::new(Index::new(&root.0).unwrap());
     index.put(&id, record.clone()).unwrap();
@@ -435,14 +451,14 @@ fn aborting_a_worker_reports_failure_to_save_the_changed_permission_mode() {
 async fn restricted_native_launch_requires_a_host_catalog() {
     let root = Scratch::new();
     let project = crate::projects::project_for(&root.0).unwrap();
-    let (_store, native) = native_store::tests::detached();
+    let (_store, native) = native_store::detached();
     native.set_projects(vec![project.clone()]);
     let installs = overridden(&root.0, None, Some(root.0.join("unexpected-executable")));
     let executable = root.0.join("unexpected-executable");
     installs.store().change_harness(Harness::ClaudeCode, move |s| {
         s.install = InstallState::Ready { version: "2.1.332".into(), path: executable, update_available: None, rollback_version: None }
     });
-    let hub = Harnesses::new(
+    let hub = over_installs(
         installs,
         NativeHarnessOptions {
             claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog,
@@ -480,7 +496,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
 
     let root = Scratch::new();
     let project = crate::projects::project_for(&root.0).unwrap();
-    let (store, native) = native_store::tests::detached();
+    let (store, native) = native_store::detached();
     native.set_projects(vec![project.clone()]);
     let (calls_tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
     let app = Arc::new(AppTools {
@@ -498,7 +514,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
             std::future::pending::<ToolOutput>()
         }),
     });
-    let hub = Arc::new(Harnesses::new(installs(&root.0), Default::default(), Some(app.clone()), native.clone(), &root.0).unwrap());
+    let hub = Arc::new(over_installs(installs(&root.0), Default::default(), Some(app.clone()), native.clone(), &root.0).unwrap());
     let bridge = Bridge::start(app, project.id.clone()).await.unwrap();
     let endpoint = bridge.endpoint().clone();
     let key = hub.key(&project.id, Harness::ClaudeCode, None).unwrap();
@@ -563,7 +579,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
 #[tokio::test]
 async fn a_turn_that_ends_withdraws_its_open_requests_once() {
     let replies = Arc::new(Replies::default());
-    let (store, native) = native_store::tests::detached();
+    let (store, native) = native_store::detached();
     let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
     let out = TurnOutput::begin(native, live, replies, ThreadId("antigravity:session".into()), message()).unwrap();
     let mut events = store.subscribe();

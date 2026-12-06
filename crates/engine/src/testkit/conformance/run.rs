@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 use super::drive::{self, Settings};
 use super::scenario::{Ending, Scenario, Step};
 use super::supply::{Native, Recording};
+use crate::Reach;
 use crate::Engine;
 use crate::api::*;
 use crate::testkit::record::{Recorder, Replay};

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::harness::{Ctx, settings, text};
 use super::stub::{Reply, Script, message, says, shell_call, tool_call};
+use crate::Reach;
 use crate::api::*;
 
 /// A call to one of the engine's own tools.

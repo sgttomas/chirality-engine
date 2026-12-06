@@ -1,33 +1,97 @@
 //! The managed installs beneath the harness ports: install state and its
-//! lifecycle, and nothing that launches.
+//! lifecycle, what a running supplier reads to follow its active version, and
+//! the launcher seam that gives an adapter the executable to run.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use chirality_engine_adapters::installed::{ActiveRead, Entry, Installed, Launchable, Launcher};
+use tokio::sync::watch;
 
 use super::install::Installs;
 use crate::api::*;
 use crate::ports::HarnessInstalls;
 
+/// The managed installs as the core and the adapters reach them.
+pub(crate) struct Managed(pub Arc<Installs>);
+
 #[async_trait]
-impl HarnessInstalls for Arc<Installs> {
+impl HarnessInstalls for Managed {
     fn state(&self, harness: Harness) -> HarnessState {
-        self.store().harness(harness)
+        self.0.store().harness(harness)
     }
 
     async fn check_updates(&self) -> Result<()> {
-        Installs::check_updates(self).await
+        Installs::check_updates(&self.0).await
     }
 
     async fn install(&self, harness: Harness, update: bool) -> Result<()> {
-        Installs::install(self, harness, update).await
+        Installs::install(&self.0, harness, update).await
     }
 
     async fn cancel(&self, harness: Harness) -> Result<()> {
-        Installs::cancel(self, harness).await
+        Installs::cancel(&self.0, harness).await
     }
 
     async fn rollback(&self, harness: Harness) -> Result<()> {
-        Installs::rollback(self, harness).await
+        Installs::rollback(&self.0, harness).await
+    }
+}
+
+#[async_trait]
+impl Installed for Managed {
+    fn shared(&self, harness: Harness) -> bool {
+        Installs::shared(&self.0, harness)
+    }
+
+    fn stop_signal(&self) -> watch::Receiver<bool> {
+        Installs::stop_signal(&self.0)
+    }
+
+    fn is_shut(&self) -> bool {
+        Installs::is_shut(&self.0)
+    }
+
+    fn shut(&self) {
+        Installs::shut(&self.0)
+    }
+
+    async fn settle(&self) {
+        Installs::settle(&self.0).await
+    }
+
+    fn mark_checked(&self, harness: Harness) {
+        Installs::mark_checked(&self.0, harness)
+    }
+
+    async fn checked(&self, harness: Harness) {
+        Installs::checked(&self.0, harness).await
+    }
+
+    fn known(&self, harness: Harness, entry: &Entry) -> Option<bool> {
+        Installs::known(&self.0, harness, entry)
+    }
+
+    fn found_read(&self, harness: Harness) -> Option<ActiveRead> {
+        Installs::found_read(&self.0, harness)
+    }
+
+    async fn active_entry(&self, harness: Harness) -> Option<ActiveRead> {
+        Installs::active_entry(&self.0, harness).await
+    }
+
+    fn active_now(&self, harness: Harness) -> Option<ActiveRead> {
+        Installs::active_now(&self.0, harness)
+    }
+
+    async fn refresh(&self, harness: Harness) -> InstallState {
+        Installs::refresh(&self.0, harness).await
+    }
+}
+
+#[async_trait]
+impl Launcher for Installs {
+    async fn launch(self: Arc<Self>, harness: Harness) -> std::result::Result<Launchable, String> {
+        Installs::launch(&self, harness).await
     }
 }

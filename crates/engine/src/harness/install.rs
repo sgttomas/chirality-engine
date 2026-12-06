@@ -5,59 +5,31 @@
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::fs::File;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 use crate::api::*;
 use chirality_engine_anchor::{Anchor, AnchorError, parse_sha256};
 use crate::sink::Gate;
-use crate::store::HarnessBoard;
-#[cfg(test)]
-use crate::store::Store;
+use crate::HarnessBoard;
 
-pub(crate) use super::folder::package_tools;
 pub(crate) use super::folder::ActiveRead;
+pub(crate) use chirality_engine_adapters::installed::{Launchable, stopped, unusable};
 use super::folder::{self, ActiveFile, Unlocked, component, relative};
+
+/// How long shutdown waits for a first check to end before it is ended.
+const REAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Codex's minimum: the pin, at which its protocol types are generated.
 pub(crate) const CODEX_MINIMUM: &str = "0.174.0";
-
-/// An executable ready to launch: anchored, with its lease while managed.
-pub(crate) struct Launchable {
-    pub anchor: Anchor,
-    /// The path it was opened at (the version folder's, for a managed one).
-    pub path: PathBuf,
-    /// The shared lock on `<version>/.in-use`, held until the child is reaped.
-    pub lease: Option<File>,
-    /// The `active.json` entry it was resolved from (`None` for an override).
-    pub entry: Option<folder::Entry>,
-}
-
-impl Launchable {
-    pub fn managed(&self) -> bool {
-        self.lease.is_some()
-    }
-}
 
 /// What resolution found: the launchable file, and the versions `active.json` names.
 pub(crate) struct Resolved {
     pub launch: Launchable,
     pub rollback: Option<String>,
-}
-
-/// Why a harness cannot be used now, or `None` when it is ready.
-pub(crate) fn unusable(harness: Harness, install: &InstallState) -> Option<String> {
-    let name = harness.name();
-    match install {
-        InstallState::Ready { .. } => None,
-        InstallState::Checking => Some(format!("{name} is being checked")),
-        InstallState::NotInstalled => Some(format!("{name} is not installed")),
-        InstallState::Incompatible { version, minimum, .. } => Some(format!("{name} {version} is older than {minimum}")),
-        InstallState::Failed { message } => Some(message.clone()),
-    }
 }
 
 /// The installed version of a usable or too-old installation.
@@ -92,6 +64,8 @@ pub(crate) struct Installs {
     pub(super) channels: Mutex<super::channel::Channels>,
     /// Told when a harness's active version changed (a promotion or a rollback).
     pub(crate) promoted: Mutex<Option<Promoted>>,
+    /// The first checks of the harnesses' installations, which shutdown stops and waits for.
+    probes: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl Installs {
@@ -113,6 +87,7 @@ impl Installs {
             ops: Default::default(),
             channels: Mutex::default(),
             promoted: Mutex::new(None),
+            probes: Mutex::default(),
         }
     }
 
@@ -129,7 +104,7 @@ impl Installs {
     /// [`Installs::checked_into`] a store of their own.
     #[cfg(test)]
     pub fn alone(config: &HarnessesConfig) -> Arc<Installs> {
-        Installs::checked_into(config, Gate::new(Arc::new(Store::new())))
+        Installs::checked_into(config, Gate::empty())
     }
 
     /// The harnesses' part of the store these installs publish to.
@@ -167,6 +142,23 @@ impl Installs {
         let mut shut = self.shut.lock().unwrap();
         *shut = true;
         self.stop.send_replace(true);
+    }
+
+    /// A first check of an installation, which shutdown waits for.
+    pub fn track(&self, probe: JoinHandle<()>) {
+        self.probes.lock().unwrap().push(probe);
+    }
+
+    /// Waits for every first check, at most [`REAP_TIMEOUT`] each before it is
+    /// ended (killing and reaping a version probe still running).
+    pub(super) async fn probed(&self) {
+        let probes = std::mem::take(&mut *self.probes.lock().unwrap());
+        for mut probe in probes {
+            if tokio::time::timeout(REAP_TIMEOUT, &mut probe).await.is_err() {
+                probe.abort();
+                let _ = probe.await;
+            }
+        }
     }
 
     /// The harness's first check has finished.
@@ -323,7 +315,7 @@ impl Installs {
         }
         let (folder, stop) = (self.folder(harness)?, self.stop_signal());
         tokio::task::spawn_blocking(move || match folder::lock(&folder, false, &stop) {
-            Ok(_lock) => Some(ActiveRead::of(&folder)),
+            Ok(_lock) => Some(folder::active_read(&folder)),
             Err(Unlocked::Missing) => Some(ActiveRead::Absent),
             Err(Unlocked::Unusable) => Some(ActiveRead::LockFailed),
             Err(Unlocked::Stopped) => None,
@@ -339,7 +331,7 @@ impl Installs {
         let folder = self.folder(harness).filter(|_| self.shared(harness))?;
         // As `.lock` is taken: no folder is no `active.json`, anything else there cannot be read.
         Some(match std::fs::metadata(&folder) {
-            Ok(meta) if meta.is_dir() => ActiveRead::of(&folder),
+            Ok(meta) if meta.is_dir() => folder::active_read(&folder),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ActiveRead::Absent,
             _ => ActiveRead::Unreadable,
         })
@@ -494,13 +486,6 @@ impl Installs {
             }
         })
         .await;
-    }
-}
-
-/// Completes once `stop` is true; never, if its sender is gone first.
-pub(crate) async fn stopped(mut stop: watch::Receiver<bool>) {
-    if stop.wait_for(|stop| *stop).await.is_err() {
-        std::future::pending::<()>().await;
     }
 }
 

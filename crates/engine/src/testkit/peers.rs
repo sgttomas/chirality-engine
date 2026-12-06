@@ -12,6 +12,7 @@ use super::harness::{Ctx, settings, text};
 use super::history::{codex_thread, reply};
 use super::stub::{Reply, message, says, shell_call};
 use super::subagents::{new_subagent, spawn, wait};
+use crate::Reach;
 use crate::api::*;
 use crate::assignment::read::{ANSWER_LIMIT, ReadArgs, View};
 use crate::assignment::tools::SUBAGENT_REFUSED;

@@ -41,7 +41,7 @@ optional harness fields.
 ## Application tools
 
 Set `EngineConfig::tools` to the application's `AppTools`. The ordinary
-`plugin` and `Engine::new` constructors offer that catalog to Claude Code and
+`plugin` and `chirality_engine::new` constructors offer that catalog to Claude Code and
 Antigravity alongside their native tools.
 The official CLIs manage approvals. On opening or resuming a native session,
 the engine supplies a fresh loopback MCP endpoint via stdio. Antigravity
@@ -50,7 +50,7 @@ revokes the endpoint; the old header grants no authority to a reopened session.
 
 A host can request Claude Code's restricted tool launch with
 `plugin_with_native_options(config, options)` or
-`Engine::new_with_native_options(config, options)`. Set
+`chirality_engine::new(config, options)`. Set
 `options.claude_code_tool_policy` to `ClaudeToolPolicy::ApplicationCatalog`.
 That policy requires an application catalog. The adapter waits for Claude to
 confirm the server's dynamic registration and tool names. Administrative
@@ -202,10 +202,9 @@ pub struct HarnessOverride {
     pub path_override: Option<PathBuf>, // Rust only: tests and specialized hosts
 }
 
-impl Engine {
-    pub fn new(config: EngineConfig) -> Result<Engine>;
-    pub fn new_with_native_options(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine>;
-}
+// crates/engine
+pub fn new(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine>;
+pub async fn start(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine>;
 // crates/tauri
 pub fn plugin<R, F>(config: F) -> TauriPlugin<R>;
 pub fn plugin_with_native_options<R, F>(config: F, options: NativeHarnessOptions) -> TauriPlugin<R>;
@@ -214,8 +213,7 @@ pub fn plugin_with_native_options<R, F>(config: F, options: NativeHarnessOptions
 The default is the shared folder, installs allowed, update checks on and no
 overrides. `NativeHarnessOptions` is unchanged, so
 `claude_code_tool_policy` (`ClaudeToolPolicy::ApplicationCatalog`) and
-`antigravity_agent` keep their meaning. `Engine::new` and `plugin` use the
-default options. `Engine::new_with_harnesses` and `plugin_with_harnesses` are
+`antigravity_agent` keep their meaning. `plugin` uses the default options. `Engine::new_with_harnesses` and `plugin_with_harnesses` are
 removed, as their only difference, the separate `HarnessConfig`, is now in
 `EngineConfig`.
 
@@ -347,13 +345,13 @@ again. It is `Invalid` with
 `operation: Failed`. A channel that cannot be read (offline, rate
 limited, a server error) leaves that harness's `install` as it was and sets
 no `update_available`; it never makes a `Ready` harness anything else.
-Nothing is checked or downloaded until one of these is called; `Engine::new`
-makes no network call.
+Nothing is checked or downloaded until one of these is called;
+`chirality_engine::new` makes no network call.
 
 ### When Codex starts
 
 In `crates/engine` and `crates/tauri` both, making the engine never waits
-for Codex, or for any harness's probe. `Engine::new` must be called within a
+for Codex, or for any harness's probe. `chirality_engine::new` must be called within a
 Tokio runtime (`Invalid` otherwise); the Tauri plugin makes it in the app's.
 What needs nothing run (an unsupported target, no `active.json`, a missing
 `path_override`) is in the first snapshot. Each other harness is `Checking`

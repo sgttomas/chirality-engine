@@ -154,7 +154,7 @@ where
             // In the app's runtime, where the engine starts Codex in the background when it is due.
             let engine = {
                 let _runtime = tauri::async_runtime::handle().inner().enter();
-                Engine::new_with_native_options(config, options)
+                chirality_engine::new(config, options)
             };
             if let Ok(engine) = &engine {
                 tauri::async_runtime::spawn(forward(app.clone(), engine.clone()));

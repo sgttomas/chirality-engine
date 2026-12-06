@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 use super::frames::{StandIn, stand_in};
 use super::harness::{Run, settings, text};
 use super::transcript::{self, Entry, Places};
+use crate::Reach;
 use crate::api::*;
 use crate::transport::{ConnectFuture, Connection, Connector};
 use crate::Engine;
