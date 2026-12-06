@@ -87,7 +87,7 @@ pub fn new(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine
     let connector = ProcessConnector { launch, installs: Managed::over(&installs) };
     let make_codex = move |config, harnesses, installed, store, hooks| Inner::new(config, harnesses, installed, store, Arc::new(connector), hooks);
     let (engine, codex) = assemble(config, options, gate, installs.clone(), make_codex)?;
-    checks::check_harnesses(&installs, &codex, None);
+    checks::check_harnesses(&installs, &codex);
     Ok(engine)
 }
 

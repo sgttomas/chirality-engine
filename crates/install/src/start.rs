@@ -11,10 +11,21 @@ use crate::install::Installs;
 impl Installs {
     /// Publishes the harness's state as far as it is known without hashing or
     /// running anything; `false` when it has to be probed, and it is
-    /// `Checking` until then. `given` is Codex's installation when the caller
-    /// gives its connection (tests).
-    pub fn begin_check(self: &Arc<Self>, harness: Harness, given: &Option<InstallState>) -> bool {
-        let known = if harness == Harness::Codex { given.clone() } else { None }.or_else(|| self.quick(harness));
+    /// `Checking` until then.
+    pub fn begin_check(self: &Arc<Self>, harness: Harness) -> bool {
+        self.begin(harness, None)
+    }
+
+    /// [`Installs::begin_check`], with Codex's installation `given` as its
+    /// caller gives its connection (tests).
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn begin_check_given(self: &Arc<Self>, harness: Harness, given: InstallState) -> bool {
+        self.begin(harness, (harness == Harness::Codex).then_some(given))
+    }
+
+    fn begin(self: &Arc<Self>, harness: Harness, given: Option<InstallState>) -> bool {
+        let given_codex = given.is_some();
+        let known = given.or_else(|| self.quick(harness));
         let managed = self.managed(harness);
         let install = known.clone().unwrap_or(InstallState::Checking);
         self.store().change_harness(harness, move |s| {
@@ -23,7 +34,7 @@ impl Installs {
         });
         let Some(known) = known else { return false };
         // Read as absent, so a later read that differs (one that cannot be read) is checked and published.
-        if !(harness == Harness::Codex && given.is_some()) && known == InstallState::NotInstalled && self.shared(harness) {
+        if !given_codex && known == InstallState::NotInstalled && self.shared(harness) {
             self.publish_found(harness, InstallState::NotInstalled, Some(ActiveRead::Absent));
         }
         // No `active.json`, yet a managed folder: what a first install that crashed left is removed.

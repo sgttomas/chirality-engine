@@ -12,11 +12,21 @@ use crate::api::*;
 /// Checks each harness's installation without waiting: what needs nothing
 /// run is published at once, the rest is `Checking` until its probe, in a
 /// task of its own, finishes. A call for a harness waits for its own check
-/// only. Codex starts as its check finishes `Ready` with projects. `given`
-/// is Codex's installation when the caller gives its connection (tests).
-pub(crate) fn check_harnesses(installs: &Arc<Installs>, codex: &Arc<Inner>, given: Option<InstallState>) {
+/// only. Codex starts as its check finishes `Ready` with projects.
+pub(crate) fn check_harnesses(installs: &Arc<Installs>, codex: &Arc<Inner>) {
+    check_each(installs, codex, |harness| installs.begin_check(harness));
+}
+
+/// [`check_harnesses`], with Codex's installation `given` as the caller gives its connection.
+#[cfg(test)]
+pub(crate) fn check_harnesses_given(installs: &Arc<Installs>, codex: &Arc<Inner>, given: InstallState) {
+    check_each(installs, codex, |harness| installs.begin_check_given(harness, given.clone()));
+}
+
+/// Each harness's check, begun by `begin` (`false` when it has to be probed).
+fn check_each(installs: &Arc<Installs>, codex: &Arc<Inner>, begin: impl Fn(Harness) -> bool) {
     for harness in Harness::ALL {
-        if installs.begin_check(harness, &given) {
+        if begin(harness) {
             codex.checked(harness);
             continue;
         }

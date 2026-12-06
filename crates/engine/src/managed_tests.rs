@@ -3,13 +3,14 @@
 //! no prune removes that version under it; a `path_override` one takes none.
 
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chirality_engine_adapters::frames::Supplier;
 use chirality_engine_anchor::{Pipe, SpawnSpec};
 use chirality_engine_install::testkit::Scratch;
-use chirality_engine_install::testkit::managed::{config, install, script, started};
+use chirality_engine_install::testkit::managed::{config, install, script, sha, started};
+use chirality_engine_install::folder::{ActiveFile, Entry};
 
 use super::*;
 use crate::Reach;
@@ -28,44 +29,94 @@ async fn pruned(installs: &Arc<Installs>, harness: Harness, version: &Path) -> b
     }
 }
 
-/// A prune run while this runtime's thread waits for it, so no task of this
-/// runtime (the one that lets a reaped supplier's lease go) runs meanwhile.
-fn prune_now(installs: &Arc<Installs>, harness: Harness) {
-    let installs = installs.clone();
-    std::thread::spawn(move || tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(installs.prune(harness))).join().unwrap();
+/// A managed Claude Code `2.1.300` whose executable, past its version probe,
+/// closes every descriptor it was given but its input (so only the launch's
+/// own lease holds its version), marks `let-go`, closes its output, and
+/// waits until it is stopped. Its version folder.
+fn leaseless(dir: &Path) -> PathBuf {
+    let exe = install(dir, Harness::ClaudeCode, "2.1.300", "unused", None);
+    let hold = dir.join("hold");
+    assert!(std::process::Command::new("mkfifo").arg(&hold).status().unwrap().success());
+    let source = dir.join("leaseless.c");
+    std::fs::write(
+        &source,
+        format!(
+            "#include <fcntl.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\nint main(int argc, char **argv) {{\n  if (argc > 1 && strcmp(argv[1], \"--version\") == 0) {{ puts(\"2.1.300 (Claude Code)\"); return 0; }}\n  for (int fd = 3; fd < 1024; fd++) close(fd);\n  close(open(\"{}\", O_CREAT | O_WRONLY, 0600));\n  close(1);\n  open(\"{}\", O_RDONLY);\n  return 0;\n}}\n",
+            dir.join("let-go").display(),
+            hold.display()
+        ),
+    )
+    .unwrap();
+    std::fs::remove_file(&exe).unwrap();
+    assert!(std::process::Command::new("cc").arg("-o").arg(&exe).arg(&source).status().unwrap().success());
+    let entry = Entry { version: "2.1.300".into(), executable: "bin/tool".into(), sha256: sha(&exe) };
+    std::fs::write(dir.join("claude-code/active.json"), serde_json::to_vec(&ActiveFile { active: entry, previous: None }).unwrap()).unwrap();
+    dir.join("claude-code/2.1.300")
 }
 
-#[tokio::test(flavor = "current_thread")]
+/// Waits until the [`leaseless`] child has let go of what it was given.
+async fn let_go(dir: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !dir.join("let-go").exists() {
+        assert!(Instant::now() < deadline, "the child never let go");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
 async fn a_managed_launch_is_leased_until_its_child_is_reaped_and_only_then_pruned() {
     let dir = Scratch::new();
-    install(&dir.0, Harness::ClaudeCode, "2.1.300", "2.1.300 (Claude Code)", None);
-    // Past its version probe, the stand-in closes its output and waits on its input.
-    std::fs::write(dir.0.join(".tools/claude-code/2.1.300/tool.sh"), "#!/bin/sh\ntest \"$1\" = --version && { echo '2.1.300 (Claude Code)'; exit 0; }\nexec 1>&-\nread line\n").unwrap();
+    let running = leaseless(&dir.0);
     let installs = Installs::alone(&config(&dir.0));
     let launch = Managed::over(&installs).launch(Harness::ClaudeCode).await.unwrap();
     assert!(launch.managed(), "a managed launch carries its lease");
-    let spec = SpawnSpec { stdin: Pipe::Piped, stdout: Pipe::Piped, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
+    let spec = SpawnSpec { stdin: Pipe::Null, stdout: Pipe::Piped, stderr: Pipe::Null, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
     let mut child = launch.anchor.spawn(&spec).unwrap();
-    let (_input, mut output) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let (mut output, stop) = (child.stdout.take().unwrap(), child.stop_handle());
     let supplier = Supplier::new(child.stop_handle(), launch.lease);
     // A newer version is promoted: the running one is neither active nor kept for rollback.
     install(&dir.0, Harness::ClaudeCode, "2.1.400", "2.1.400 (Claude Code)", Some("2.1.350"));
-    let running = dir.0.join("claude-code/2.1.300");
+    let_go(&dir.0).await;
 
     installs.prune(Harness::ClaudeCode).await;
     assert!(running.is_dir(), "the running child's version is kept");
 
     tokio::io::copy(&mut output, &mut tokio::io::sink()).await.unwrap();
     installs.prune(Harness::ClaudeCode).await;
-    assert!(running.is_dir() && !supplier.is_reaped(), "kept past the child's end of output, while it has not been reaped");
+    assert!(running.is_dir() && stop.exit().is_none(), "kept past the child's end of output, while it has not been reaped");
+    assert!(tokio::time::timeout(Duration::from_millis(50), supplier.reaped()).await.is_err(), "not told reaped while it runs");
 
     supplier.stop();
-    prune_now(&installs, Harness::ClaudeCode);
-    assert!(running.is_dir() && !supplier.is_reaped(), "kept once stopped, until it has been reaped");
-
+    assert!(pruned(&installs, Harness::ClaudeCode, &running).await, "pruned once stopped");
+    assert!(stop.exit().is_some(), "and only once its supervisor had reaped it");
     supplier.reaped().await;
-    assert!(pruned(&installs, Harness::ClaudeCode, &running).await, "pruned once the child has been reaped");
     assert!(dir.0.join("claude-code/2.1.400").is_dir());
+}
+
+#[test]
+fn a_managed_launch_keeps_its_lease_after_the_runtime_that_launched_it_ends() {
+    let dir = Scratch::new();
+    let running = leaseless(&dir.0);
+    let runtime = || tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let first = runtime();
+    let (installs, supplier, stop) = first.block_on(async {
+        let installs = Installs::alone(&config(&dir.0));
+        let launch = Managed::over(&installs).launch(Harness::ClaudeCode).await.unwrap();
+        let spec = SpawnSpec { stdin: Pipe::Null, stdout: Pipe::Null, stderr: Pipe::Null, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
+        let child = launch.anchor.spawn(&spec).unwrap();
+        let_go(&dir.0).await;
+        (installs, Supplier::new(child.stop_handle(), launch.lease), child.stop_handle())
+    });
+    drop(first);
+    install(&dir.0, Harness::ClaudeCode, "2.1.400", "2.1.400 (Claude Code)", Some("2.1.350"));
+    runtime().block_on(async {
+        installs.prune(Harness::ClaudeCode).await;
+        assert!(running.is_dir() && stop.exit().is_none(), "kept while the child runs, the runtime that launched it gone");
+        supplier.stop();
+        supplier.reaped().await;
+        assert!(stop.exit().is_some(), "told reaped only once its supervisor has reaped it");
+        assert!(pruned(&installs, Harness::ClaudeCode, &running).await, "pruned once reaped");
+    });
 }
 
 #[tokio::test]

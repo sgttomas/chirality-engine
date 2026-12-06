@@ -78,7 +78,7 @@ async fn the_installs_change_harness_state_in_the_cores_one_order() {
         let (inner, runtime) = (engine.inner().clone(), tokio::runtime::Handle::current());
         move || {
             let _entered = runtime.enter();
-            crate::checks::check_harnesses(&inner.installs, &inner.codex, None);
+            crate::checks::check_harnesses(&inner.installs, &inner.codex);
         }
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

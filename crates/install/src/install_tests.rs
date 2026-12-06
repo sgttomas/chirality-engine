@@ -294,6 +294,54 @@ mod managed {
     }
 
     #[tokio::test]
+    async fn managed_codex_launch_refuses_the_previous_release_and_runs_the_minimum() {
+        let dir = Scratch::new();
+        let exe = install(&dir.0, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
+        let installs = Installs::alone(&config(&dir.0));
+        assert!(installs.launchable(Harness::Codex).await.1.is_none(), "the previous release is not launched");
+        let state = InstallState::Incompatible { version: "0.173.0".into(), minimum: "0.174.0".into(), path: exe, update_available: None, rollback_version: None };
+        assert_eq!(installs.store().harness(Harness::Codex).install, state);
+        assert!(!started(&dir.0, Harness::Codex, "0.173.0").exists());
+
+        install(&dir.0, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+        let exe = installs.launchable(Harness::Codex).await.1.unwrap();
+        let spec = chirality_engine_anchor::SpawnSpec { lease: exe.lease.as_ref(), ..Default::default() };
+        assert!(exe.anchor.spawn(&spec).unwrap().stop_handle().exited().await.success());
+        assert!(started(&dir.0, Harness::Codex, "0.174.0").exists());
+    }
+
+    /// Another process holding `.lock` cannot stall shutdown or the
+    /// runtime's end: the wait for it looks at the stop signal, and the
+    /// blocking resolver is joined.
+    #[test]
+    fn shutdown_and_the_runtime_end_promptly_while_another_holds_the_lock() {
+        let dir = Scratch::new();
+        install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332 (Claude Code)", None);
+        let held = File::open(dir.0.join("claude-code/.lock")).or_else(|_| File::create(dir.0.join("claude-code/.lock"))).unwrap();
+        held.lock().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let started = std::time::Instant::now();
+        runtime.block_on(async {
+            let installs = Arc::new(Installs::new(&config(&dir.0), Gate::empty()));
+            for harness in Harness::ALL {
+                if !installs.begin_check(harness) {
+                    let probing = installs.clone();
+                    installs.track(tokio::spawn(async move {
+                        let (state, found) = probing.probe_first(harness).await;
+                        probing.publish_found(harness, state, found);
+                    }));
+                }
+            }
+            assert_eq!(installs.store().harness(Harness::ClaudeCode).install, InstallState::Checking);
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            installs.shut();
+            installs.settle().await;
+        });
+        drop(runtime);
+        assert!(started.elapsed() < std::time::Duration::from_secs(3), "took {:?}", started.elapsed());
+    }
+
+    #[tokio::test]
     async fn a_launch_holds_the_versions_lease_until_it_is_dropped() {
         let dir = Scratch::new();
         install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332", None);
