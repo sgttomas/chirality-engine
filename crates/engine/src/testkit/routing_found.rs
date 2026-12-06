@@ -159,6 +159,29 @@ async fn foreign_roots_and_old_entries_are_not_found_and_engine_forks_and_subage
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A recorded thread Codex now lists in another folder than its project's is
+/// still the engine's: it is taken in as recorded, with nothing of Codex's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recorded_thread_codex_lists_elsewhere_is_taken_in_as_recorded() {
+    let root = super::harness::Run::new(&super::harness::scratch(), "routing-elsewhere").root;
+    let folder = root.join("project");
+    let (engine, mut wires, _codex) = over(&root).await;
+    engine.connect().await.expect("Codex starts");
+    let mut wire = wires.recv().await.expect("a connection");
+    super::fake::routed(&engine, &folder, &[json!({"id": "moved", "name": "Recorded title", "updatedAt": 7})]);
+    let adding = tokio::spawn({
+        let (engine, folder) = (engine.clone(), folder.clone());
+        async move { engine.add_project(folder).await }
+    });
+    answer_listings(&mut wire, vec![root_thread("moved", &root.join("elsewhere"), "Codex's preview")], Vec::new()).await;
+    adding.await.unwrap().expect("the project is added");
+    until("the recorded thread is listed", || listed(&engine) == ["moved"]).await;
+    let moved = engine.snapshot().threads.remove(0);
+    assert_eq!((moved.title.as_deref(), moved.updated_at), (Some("Recorded title"), 7));
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The repository's tracked files under `dirs`.
 fn tracked(dirs: &[&str]) -> Vec<PathBuf> {
     let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
