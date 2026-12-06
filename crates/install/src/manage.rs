@@ -448,7 +448,7 @@ impl Installs {
     }
 
     /// Reads channels from `channels` (tests: a loopback server).
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "testkit"), unix))]
     pub fn use_channels(&self, channels: channel::Channels) {
         *self.channels.lock().unwrap() = channels;
     }
@@ -462,7 +462,7 @@ mod tests {
     /// registration of an install started right after it.
     #[tokio::test]
     async fn an_ended_install_never_removes_the_next_ones_registration() {
-        let dir = super::super::install::tests::Scratch::new();
+        let dir = crate::testkit::Scratch::new();
         let installs = Installs::alone(&HarnessesConfig { managed_dir: Some(dir.0.clone()), ..HarnessesConfig::default() });
         let (mut first, _, _) = installs.register(Harness::ClaudeCode, false).unwrap();
         assert!(installs.register(Harness::ClaudeCode, true).is_none(), "one at a time");

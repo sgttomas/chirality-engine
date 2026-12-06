@@ -14,9 +14,10 @@ use serde_json::{Value, json};
 use super::codex_restart::{restarted, running, turn};
 use super::fake::{FakeCodex, Wire, start_engine};
 use super::harness::codex_state;
-use crate::harness::install::tests::managed::{install, sha};
-use crate::harness::install::tests::{ActiveFile, Entry};
-use crate::harness::install::{Installs, Launchable};
+use crate::harness::managed::{install, sha};
+use crate::harness::folder::{ActiveFile, Entry};
+use crate::harness::install::Installs;
+use chirality_engine_adapters::installed::Launchable;
 use crate::transport::{ConnectFuture, Connector, Launch, PrepareFuture, ProcessConnector};
 use crate::*;
 
@@ -186,7 +187,7 @@ pub(super) struct Preparing {
 impl Connector for Preparing {
     fn prepare(&self) -> PrepareFuture {
         match self.installs.lock().unwrap().clone() {
-            Some(installs) => ProcessConnector { launch: Launch { home: None, settings: Vec::new(), env: None, cwd: None }, installs }.prepare(),
+            Some(installs) => ProcessConnector { launch: Launch { home: None, settings: Vec::new(), env: None, cwd: None }, installs: crate::managed::Managed::over(&installs) }.prepare(),
             None => Box::pin(async { Ok(None) }),
         }
     }

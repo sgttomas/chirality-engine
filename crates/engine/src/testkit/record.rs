@@ -111,7 +111,7 @@ impl Connector for RecordingConnector {
         self.inner.prepare()
     }
 
-    fn connect(&self, prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+    fn connect(&self, prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         let (inner, log, stopping) = (self.inner.clone(), self.log.clone(), self.stopping.clone());
         Box::pin(async move {
             let Connection { outgoing, mut incoming, stopper, ended } = inner.connect(prepared).await?;
@@ -252,7 +252,7 @@ fn matches(expected: &Value, actual: &Value) -> bool {
 }
 
 impl Connector for Replay {
-    fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+    fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         let (cursor, places, differed, ended_by_engine) = (self.cursor.clone(), self.places.clone(), self.differed.clone(), self.ended_by_engine);
         Box::pin(async move {
             // The recording stands where Codex's process would: at the frame transport seam.

@@ -12,7 +12,7 @@ use crate::*;
 struct NoCodex;
 
 impl Connector for NoCodex {
-    fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+    fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         Box::pin(async { Err("no Codex here".to_string()) })
     }
 }
@@ -110,7 +110,7 @@ async fn start_refuses_while_codex_cannot_start() {
 async fn a_connection_after_an_ended_start_checks_the_active_codex_again() {
     let (config, root) = config("ended-start");
     let managed = config.harnesses.managed_dir.clone().expect("a scratch managed folder");
-    crate::harness::install::tests::managed::install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
+    crate::harness::managed::install(&managed, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
     let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
     assert!(engine.connect().await.is_err(), "the first start ends");
     assert!(engine.connect().await.is_err(), "no Codex starts here");
@@ -151,7 +151,7 @@ async fn a_first_check_that_outlives_its_engine_is_still_published() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_first_check_overtaken_by_a_promotion_checks_the_version_promoted() {
-    use crate::harness::install::tests::managed::install;
+    use crate::harness::managed::install;
     let (config, root) = config("overtaken");
     let managed = config.harnesses.managed_dir.clone().expect("a scratch managed folder");
     install(&managed, Harness::Antigravity, "1.0.0", "agy 1.0.0'; sleep 2; echo '", None);
@@ -186,7 +186,7 @@ async fn a_harness_found_not_installed_is_remembered_as_read_absent() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_first_check_overtaken_twice_checks_the_version_named_last() {
-    use crate::harness::install::tests::managed::install;
+    use crate::harness::managed::install;
     let (config, root) = config("overtaken-twice");
     let managed = config.harnesses.managed_dir.clone().expect("a scratch managed folder");
     install(&managed, Harness::Antigravity, "1.0.0", "agy 1.0.0'; sleep 2; echo '", None);

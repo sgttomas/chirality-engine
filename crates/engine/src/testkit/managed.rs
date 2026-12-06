@@ -74,7 +74,7 @@ async fn claude_code_is_installed_from_its_channel_verified_and_read_only() {
     assert_eq!(names(&folder.join("2.1.332")), [".in-use", "claude"]);
     assert_eq!((mode(&folder.join("2.1.332")), mode(&folder.join("2.1.332/claude")), mode(&folder.join("2.1.332/.in-use"))), (0o555, 0o555, 0o444));
     let active: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("active.json")).unwrap()).unwrap();
-    assert_eq!(active["active"]["sha256"], crate::harness::install::tests::managed::sha(&folder.join("2.1.332/claude")));
+    assert_eq!(active["active"]["sha256"], crate::harness::managed::sha(&folder.join("2.1.332/claude")));
     assert_eq!(active["previous"], serde_json::Value::Null);
     let again = engine.install_harness(Harness::ClaudeCode).await.unwrap_err();
     assert!(again.to_string().contains("already installed"), "{again}");

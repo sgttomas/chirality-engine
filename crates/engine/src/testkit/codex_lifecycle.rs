@@ -12,8 +12,8 @@ use serde_json::json;
 use super::codex_restart::{promoted, restarted, running, turn};
 use super::fake::{Wire, start_engine};
 use super::harness::codex_state;
-use crate::harness::install::tests::managed::{install, sha};
-use crate::harness::install::tests::{ActiveFile, Entry};
+use crate::harness::managed::{install, sha};
+use crate::harness::folder::{ActiveFile, Entry};
 use crate::*;
 
 pub(super) type Wires = tokio::sync::mpsc::UnboundedReceiver<Wire>;

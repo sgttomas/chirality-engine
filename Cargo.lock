@@ -365,13 +365,9 @@ dependencies = [
  "chirality-engine-anchor",
  "chirality-engine-core",
  "chirality-engine-embedded",
+ "chirality-engine-install",
  "flate2",
- "futures-util",
  "regex",
- "reqwest",
- "rustix",
- "rustls",
- "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -435,6 +431,28 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "chirality-engine-install"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chirality-engine-anchor",
+ "chirality-engine-core",
+ "chirality-engine-install",
+ "flate2",
+ "futures-util",
+ "reqwest",
+ "rustix",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

@@ -11,8 +11,8 @@ use super::managed::{engine, failed, no_staging, settled, until};
 use super::releases::{Item, Reply, Scratch, Server, archive, names, tool};
 use crate::harness::folder::unseal;
 use crate::harness::install::Installs;
-use crate::harness::install::tests::managed::{install as put, script, sha};
-use crate::harness::install::tests::{ActiveFile, Entry};
+use crate::harness::managed::{install as put, script, sha};
+use crate::harness::folder::{ActiveFile, Entry};
 use crate::*;
 
 fn listed(version: &Path) -> Vec<String> {

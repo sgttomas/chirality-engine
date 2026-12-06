@@ -5,36 +5,42 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chirality_engine_adapters::installed::{ActiveRead, Entry, Installed, Launchable, Launcher};
+use chirality_engine_adapters::installed::{ActiveRead, Entry, Installed, Launchable, Launcher, unusable};
+use chirality_engine_install::{Installs, InstallsPort};
 use tokio::sync::watch;
 
-use super::install::Installs;
 use crate::api::*;
 use crate::ports::HarnessInstalls;
 
-/// The managed installs as the core and the adapters reach them.
-pub(crate) struct Managed(pub Arc<Installs>);
+/// The managed installs as the adapters reach them.
+pub(crate) struct Managed(pub InstallsPort);
+
+impl Managed {
+    pub fn over(installs: &Arc<Installs>) -> Arc<Managed> {
+        Arc::new(Managed(InstallsPort(installs.clone())))
+    }
+}
 
 #[async_trait]
 impl HarnessInstalls for Managed {
     fn state(&self, harness: Harness) -> HarnessState {
-        self.0.store().harness(harness)
+        self.0.state(harness)
     }
 
     async fn check_updates(&self) -> Result<()> {
-        Installs::check_updates(&self.0).await
+        self.0.check_updates().await
     }
 
     async fn install(&self, harness: Harness, update: bool) -> Result<()> {
-        Installs::install(&self.0, harness, update).await
+        self.0.install(harness, update).await
     }
 
     async fn cancel(&self, harness: Harness) -> Result<()> {
-        Installs::cancel(&self.0, harness).await
+        self.0.cancel(harness).await
     }
 
     async fn rollback(&self, harness: Harness) -> Result<()> {
-        Installs::rollback(&self.0, harness).await
+        self.0.rollback(harness).await
     }
 }
 
@@ -69,19 +75,19 @@ impl Installed for Managed {
     }
 
     fn known(&self, harness: Harness, entry: &Entry) -> Option<bool> {
-        Installs::known(&self.0, harness, entry)
+        Installs::known(&self.0, harness, &recorded(entry))
     }
 
     fn found_read(&self, harness: Harness) -> Option<ActiveRead> {
-        Installs::found_read(&self.0, harness)
+        Installs::found_read(&self.0, harness).map(read)
     }
 
     async fn active_entry(&self, harness: Harness) -> Option<ActiveRead> {
-        Installs::active_entry(&self.0, harness).await
+        Installs::active_entry(&self.0, harness).await.map(read)
     }
 
     fn active_now(&self, harness: Harness) -> Option<ActiveRead> {
-        Installs::active_now(&self.0, harness)
+        Installs::active_now(&self.0, harness).map(read)
     }
 
     async fn refresh(&self, harness: Harness) -> InstallState {
@@ -89,10 +95,38 @@ impl Installed for Managed {
     }
 }
 
+/// A launch as the assembly composes it: a managed one carries its version's
+/// lease, which the adapter holds until the child is reaped; a `path_override`
+/// one carries none.
 #[async_trait]
-impl Launcher for Installs {
+impl Launcher for Managed {
     async fn launch(self: Arc<Self>, harness: Harness) -> std::result::Result<Launchable, String> {
-        Installs::launch(&self, harness).await
+        let (state, found) = self.0.launchable(harness).await;
+        match (found, unusable(harness, &state)) {
+            (Some(found), None) => Ok(Launchable { anchor: found.anchor, path: found.path, lease: found.lease, entry: found.entry.map(entry) }),
+            (_, refused) => Err(refused.unwrap_or_else(|| format!("{} could not be checked.", harness.name()))),
+        }
+    }
+}
+
+/// An `active.json` entry as the adapters read it.
+fn entry(recorded: chirality_engine_install::Entry) -> Entry {
+    Entry { version: recorded.version, executable: recorded.executable, sha256: recorded.sha256 }
+}
+
+/// An entry the adapters read, as `active.json` records it.
+fn recorded(entry: &Entry) -> chirality_engine_install::Entry {
+    chirality_engine_install::Entry { version: entry.version.clone(), executable: entry.executable.clone(), sha256: entry.sha256.clone() }
+}
+
+/// What `active.json` says, as the adapters read it.
+fn read(found: chirality_engine_install::ActiveRead) -> ActiveRead {
+    use chirality_engine_install::ActiveRead as Found;
+    match found {
+        Found::Entry(found) => ActiveRead::Entry(entry(found)),
+        Found::Absent => ActiveRead::Absent,
+        Found::Unreadable => ActiveRead::Unreadable,
+        Found::LockFailed => ActiveRead::LockFailed,
     }
 }
 
@@ -100,13 +134,14 @@ impl Launcher for Installs {
 mod tests {
     use super::*;
     use crate::Gate;
-    use crate::harness::install::tests::Scratch;
+    use crate::harness::install::Installs;
+    use chirality_engine_install::testkit::Scratch;
 
     #[tokio::test]
     async fn the_managed_installs_answer_through_the_seam_as_they_are() {
         let dir = Scratch::new();
         let config = crate::testkit::harness::harnesses(&dir.0, Some(dir.0.join("codex")), None, None);
-        let managed = Managed(Arc::new(Installs::new(&config, Gate::empty())));
+        let managed = Managed(InstallsPort(Arc::new(Installs::new(&config, Gate::empty()))));
         assert!(!managed.shared(Harness::Codex), "an override is not the shared folder");
         assert!(managed.shared(Harness::Antigravity));
         assert_eq!(managed.active_entry(Harness::Antigravity).await, Some(ActiveRead::Absent));
@@ -127,3 +162,7 @@ mod tests {
         assert!(managed.is_shut() && *managed.stop_signal().borrow());
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "managed_tests.rs"]
+mod managed_tests;

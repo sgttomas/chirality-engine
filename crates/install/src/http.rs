@@ -33,7 +33,7 @@ impl Http {
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(Duration::from_secs(60))
             // Tests read from a loopback server; everything else is HTTPS, redirects included.
-            .https_only(!cfg!(test));
+            .https_only(!cfg!(any(test, feature = "testkit")));
         #[cfg(not(windows))]
         let builder = builder.tls_backend_preconfigured(tls()?);
         let client = builder.build().map_err(|_| "The download could not be prepared.".to_string())?;

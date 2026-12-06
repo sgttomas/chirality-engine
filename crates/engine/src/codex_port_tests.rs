@@ -39,7 +39,7 @@ impl Stopper for Stop {
 }
 
 impl Connector for Scripted {
-    fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+    fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
         let (in_tx, in_rx) = mpsc::unbounded_channel::<String>();
         *self.to_engine.lock().unwrap() = Some(in_tx);
@@ -407,7 +407,7 @@ async fn a_killed_codex_takes_no_more_frames() {
 struct FirstOnly(Arc<Scripted>, std::sync::atomic::AtomicBool);
 
 impl Connector for FirstOnly {
-    fn connect(&self, prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+    fn connect(&self, prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         if self.1.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Box::pin(std::future::ready(Err("no Codex starts".to_string())));
         }
@@ -457,7 +457,7 @@ struct Gated {
 }
 
 impl Connector for Gated {
-    fn connect(&self, prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+    fn connect(&self, prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         let (connecting, entered, release) = (self.codex.connect(prepared), self.entered.clone(), self.release.clone());
         Box::pin(async move {
             entered.notify_one();
@@ -502,7 +502,7 @@ async fn a_codex_that_connects_as_the_engine_shuts_down_is_ended() {
 async fn a_codex_that_never_answers_initialize_has_not_started_in_time() {
     struct Silent(Mutex<Vec<mpsc::UnboundedReceiver<String>>>);
     impl Connector for Silent {
-        fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+        fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
             let (outgoing, unread) = mpsc::unbounded_channel();
             let (to_engine, incoming) = mpsc::unbounded_channel();
             self.0.lock().unwrap().push(unread);

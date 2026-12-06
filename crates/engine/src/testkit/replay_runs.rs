@@ -29,7 +29,7 @@ struct ListsLate {
 }
 
 impl Connector for ListsLate {
-    fn connect(&self, prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+    fn connect(&self, prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         let restarted = self.connections.fetch_add(1, Ordering::SeqCst) == 1;
         let (connecting, late) = (self.replay.connect(prepared), self.late.clone());
         Box::pin(async move {

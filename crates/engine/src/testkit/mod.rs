@@ -47,6 +47,8 @@ mod managed_recovery;
 mod promotion;
 #[cfg(unix)]
 mod releases;
+#[cfg(unix)]
+mod shared_folder_v040;
 mod gemini;
 mod assignment_paths;
 mod read_paths;

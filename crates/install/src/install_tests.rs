@@ -1,31 +1,12 @@
 use super::*;
-use crate::Reach;
 #[cfg(unix)]
-pub(crate) use super::super::folder::{ActiveFile, Entry, Verified, VerifiedFile};
+use super::super::folder::{ActiveFile, Entry, Verified, VerifiedFile};
 #[cfg(unix)]
 use chirality_engine_anchor::hex;
+use crate::testkit::Scratch;
+#[cfg(unix)]
 use std::fs::File;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static N: AtomicUsize = AtomicUsize::new(0);
-
-pub(crate) struct Scratch(pub PathBuf);
-
-impl Scratch {
-    pub fn new() -> Scratch {
-        let dir = std::env::temp_dir().join(format!("chirality-install-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Scratch(dir.canonicalize().unwrap())
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn versions_are_read_from_what_each_harness_prints() {
@@ -163,53 +144,9 @@ fn this_platform_is_a_supported_target_and_the_shared_folder_is_the_users() {
 }
 
 #[cfg(unix)]
-pub(crate) mod managed {
+mod managed {
     use super::*;
-
-    pub fn script(path: &Path, body: &str) {
-        crate::testkit::script_exe::script_exe(path, body);
-    }
-
-    pub fn sha(path: &Path) -> String {
-        use sha2::Digest;
-        hex(&sha2::Sha256::digest(std::fs::read(path).unwrap()))
-    }
-
-    /// Where the executable [`install`] makes for `harness` `version` marks that it ran.
-    pub fn started(dir: &Path, harness: Harness, version: &str) -> PathBuf {
-        dir.join(".tools").join(folder_name(harness)).join(version).join("started")
-    }
-
-    /// A managed version of `harness` in `<dir>/<harness>/<version>/`, active, with `previous` named;
-    /// Codex's with its `.verified.json`. The version folder holds only the
-    /// executable, `.in-use` and that list: the script it runs, and its
-    /// [`started`] mark, are kept outside it.
-    pub fn install(dir: &Path, harness: Harness, version: &str, prints: &str, previous: Option<&str>) -> PathBuf {
-        let folder = dir.join(folder_name(harness));
-        let exe = folder.join(version).join("bin/tool");
-        let source = dir.join(".tools").join(folder_name(harness)).join(version).join("tool");
-        script(&source, &format!("test \"$1\" = --version && {{ echo '{prints}'; exit 0; }}\ntouch '{}'", started(dir, harness, version).display()));
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        std::fs::copy(&source, &exe).unwrap();
-        std::fs::write(folder.join(version).join(".in-use"), b"").unwrap();
-        let entry = |v: &str| Entry { version: v.into(), executable: "bin/tool".into(), sha256: sha(&exe) };
-        let file = ActiveFile { active: entry(version), previous: previous.map(entry) };
-        std::fs::write(folder.join("active.json"), serde_json::to_vec(&file).unwrap()).unwrap();
-        if harness == Harness::Codex {
-            verified(&folder.join(version), &["bin/tool"]);
-        }
-        exe
-    }
-
-    /// Writes `.verified.json` listing `files` with their digests now.
-    pub fn verified(version: &Path, files: &[&str]) {
-        let files = files.iter().map(|f| VerifiedFile { path: (*f).into(), sha256: sha(&version.join(f)) }).collect();
-        std::fs::write(version.join(".verified.json"), serde_json::to_vec(&Verified { files }).unwrap()).unwrap();
-    }
-
-    pub fn config(dir: &Path) -> HarnessesConfig {
-        HarnessesConfig { managed_dir: Some(dir.to_path_buf()), ..HarnessesConfig::default() }
-    }
+    pub(super) use crate::testkit::managed::*;
 
     #[tokio::test]
     async fn the_active_version_is_verified_probed_and_offered_with_its_rollback() {
@@ -234,29 +171,6 @@ pub(crate) mod managed {
         let InstallState::Failed { message } = installs.inspect(Harness::Antigravity).await else { panic!("not failed") };
         assert!(message.contains("does not match"), "{message}");
         assert!(!marker.exists(), "nothing ran");
-    }
-
-    #[tokio::test]
-    async fn managed_codex_launch_refuses_the_previous_release_and_runs_the_minimum() {
-        let dir = Scratch::new();
-        let exe = install(&dir.0, Harness::Codex, "0.173.0", "codex-cli 0.173.0", None);
-        let engine = crate::Engine::new(EngineConfig {
-            harnesses: config(&dir.0), codex_home: Some(dir.0.join("home")), state_dir: dir.0.join("state"),
-            workflow_roots: vec![], codex_settings: vec![], tools: None,
-        }).unwrap();
-        engine.checked().await;
-        assert_eq!(engine.sign_out().await, Err(EngineError::CodexUnavailable { message: "Codex 0.173.0 is older than 0.174.0".into() }));
-        let state = InstallState::Incompatible { version: "0.173.0".into(), minimum: "0.174.0".into(), path: exe, update_available: None, rollback_version: None };
-        let installs = &engine.inner().installs;
-        assert_eq!(installs.store().harness(Harness::Codex).install, state);
-        assert!(!started(&dir.0, Harness::Codex, "0.173.0").exists());
-
-        install(&dir.0, Harness::Codex, "0.174.0", "codex-cli 0.174.0", None);
-        let exe = installs.launch(Harness::Codex).await.unwrap();
-        let spec = chirality_engine_anchor::SpawnSpec { lease: exe.lease.as_ref(), ..Default::default() };
-        assert!(exe.anchor.spawn(&spec).unwrap().stop_handle().exited().await.success());
-        assert!(started(&dir.0, Harness::Codex, "0.174.0").exists());
-        engine.shutdown().await;
     }
 
     /// Codex's `.verified.json` is required and covers its executable and every helper put on its `PATH`.
@@ -384,7 +298,7 @@ pub(crate) mod managed {
         let dir = Scratch::new();
         install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332", None);
         let installs = Installs::alone(&config(&dir.0));
-        let launch = installs.launch(Harness::ClaudeCode).await.unwrap();
+        let launch = installs.launchable(Harness::ClaudeCode).await.1.unwrap();
         assert!(launch.managed());
         let in_use = File::open(dir.0.join("claude-code/2.1.332/.in-use")).unwrap();
         assert!(in_use.try_lock().is_err(), "leased");
@@ -418,37 +332,13 @@ pub(crate) mod managed {
         }
         lock.try_lock().expect(".lock is free again");
     }
-
-    /// Another process holding `.lock` cannot stall shutdown or the
-    /// runtime's end: the wait for it looks at the stop signal, and the
-    /// blocking resolver is joined.
-    #[test]
-    fn shutdown_and_the_runtime_end_promptly_while_another_holds_the_lock() {
-        let dir = Scratch::new();
-        install(&dir.0, Harness::ClaudeCode, "2.1.332", "2.1.332 (Claude Code)", None);
-        let held = File::open(dir.0.join("claude-code/.lock")).or_else(|_| File::create(dir.0.join("claude-code/.lock"))).unwrap();
-        held.lock().unwrap();
-        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        let started = std::time::Instant::now();
-        runtime.block_on(async {
-            let root = dir.0.join("engine");
-            std::fs::create_dir_all(root.join("state")).unwrap();
-            let config = EngineConfig { harnesses: config(&dir.0), codex_home: Some(root.join("home")), state_dir: root.join("state"), workflow_roots: Vec::new(), codex_settings: Vec::new(), tools: None };
-            let engine = crate::Engine::new(config).unwrap();
-            assert_eq!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::Checking);
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            engine.shutdown().await;
-        });
-        drop(runtime);
-        assert!(started.elapsed() < std::time::Duration::from_secs(3), "took {:?}", started.elapsed());
-    }
 }
 
 /// Settling waits for a first check at most its limit, then ends it.
 #[tokio::test(start_paused = true)]
 async fn settling_ends_a_first_check_that_does_not_end_in_time() {
     let dir = Scratch::new();
-    let installs = Installs::alone(&crate::testkit::harness::harnesses(&dir.0, None, None, None));
+    let installs = Installs::alone(&HarnessesConfig { managed_dir: Some(dir.0.join("managed-harnesses")), ..HarnessesConfig::default() });
     installs.track(tokio::spawn(std::future::pending::<()>()));
     let began = tokio::time::Instant::now();
     installs.settle().await;

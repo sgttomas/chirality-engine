@@ -13,8 +13,8 @@ use super::codex_restart::{busy, restarted, running, turn};
 use super::codex_targets::{Preparing, Wires, answer_listing, apply, entry, held_listing, kept, make_active, preparing, preparing_with, working};
 use super::fake::{Wire, start_engine};
 use super::harness::codex_state;
-use crate::harness::install::tests::Entry;
-use crate::harness::install::tests::managed::{install, script, verified};
+use crate::harness::folder::Entry;
+use crate::harness::managed::{install, script, verified};
 use crate::*;
 
 /// An engine running 0.174.0 whose Apply is preparing 0.174.2, held in that

@@ -13,6 +13,7 @@ use chirality_engine_adapters::harness::output::Live;
 use chirality_engine_adapters::harness::Open;
 use crate::api::*;
 use crate::harness::install::Installs;
+use chirality_engine_adapters::installed::Launcher;
 use crate::frames::Frames;
 use crate::testkit::frames::{Tape, play, stand_in, taped};
 use crate::testkit::transcript::{self, Entry, Places};
@@ -121,10 +122,10 @@ async fn recorded_antigravity_frames_replay_through_the_frame_transport_seam() {
 
 /// The installed runtime `harness`, launched as the engine launches it, with
 /// its frames taped: the tape, the version it reported, and its frames.
-async fn taped_launch(root: &Path, harness: Harness, binary: std::path::PathBuf, frames: impl FnOnce(install::Launchable) -> Result<Frames>) -> (Arc<Tape>, String, Frames) {
+async fn taped_launch(root: &Path, harness: Harness, binary: std::path::PathBuf, frames: impl FnOnce(chirality_engine_adapters::installed::Launchable) -> Result<Frames>) -> (Arc<Tape>, String, Frames) {
     let (antigravity, claude_code) = if harness == Harness::Antigravity { (Some(binary), None) } else { (None, Some(binary)) };
     let installs = Installs::alone(&crate::testkit::harness::harnesses(root, None, antigravity, claude_code));
-    let launch = installs.launch(harness).await.unwrap();
+    let launch = crate::managed::Managed::over(&installs).launch(harness).await.unwrap();
     let InstallState::Ready { version, .. } = installs.store().harness(harness).install else { panic!("the runtime is ready") };
     let tape = Arc::new(Tape::default());
     (tape.clone(), version, taped(frames(launch).unwrap(), tape))

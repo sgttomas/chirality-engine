@@ -24,7 +24,7 @@ use crate::Engine;
 struct AppServers(mpsc::UnboundedSender<StandIn>);
 
 impl Connector for AppServers {
-    fn connect(&self, _prepared: Option<crate::harness::install::Launchable>) -> ConnectFuture {
+    fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         let (frames, app_server) = stand_in();
         let _ = self.0.send(app_server);
         Box::pin(async move { Ok(Connection::over(frames)) })

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::fake::{start_engine, start_engine_on};
 use super::harness::codex_state;
-use crate::harness::install::tests::managed::{install, script, sha, verified};
-use crate::harness::install::tests::{ActiveFile, Entry};
+use crate::harness::managed::{install, script, sha, verified};
+use crate::harness::folder::{ActiveFile, Entry};
 use crate::*;
 
 fn make_active(managed: &Path, active: Entry) {
