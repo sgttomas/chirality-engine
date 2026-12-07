@@ -219,3 +219,74 @@ async fn a_choice_made_for_a_thread_is_told_as_its_settings() {
     hub.options(&project.id, Harness::ClaudeCode, Some(&id), Some(chosen.values.clone())).await.unwrap();
     assert_eq!(core.summary(&id).and_then(|t| t.settings), Some(chosen));
 }
+
+/// A session whose choices follow what is chosen: model `b` adds a reasoning level.
+#[derive(Default)]
+struct Menu {
+    chosen: Mutex<Selections>,
+    configured: Mutex<Vec<Selections>>,
+    refuses: bool,
+}
+
+#[async_trait::async_trait]
+impl crate::harness::adapter::NativeSession for Menu {
+    fn alive(&self) -> bool {
+        true
+    }
+    fn id(&self) -> &str {
+        "s1"
+    }
+    fn options(&self) -> Vec<HarnessOption> {
+        let chosen = self.chosen.lock().unwrap();
+        let option = |id: &str, current: &str, choices: &[&str]| HarnessOption {
+            id: id.into(),
+            label: id.into(),
+            current: current.into(),
+            choices: choices.iter().map(|c| HarnessChoice { id: c.to_string(), label: c.to_string() }).collect(),
+        };
+        let model = chosen.get("model").map_or("a", String::as_str);
+        let mut options = vec![option("model", model, &["a", "b"])];
+        if model == "b" {
+            options.push(option("effort", chosen.get("effort").map_or("low", String::as_str), &["low", "high"]));
+        }
+        options
+    }
+    fn take_history(&self) -> Vec<Turn> {
+        Vec::new()
+    }
+    async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>> {
+        if self.refuses {
+            return Err(EngineError::Invalid { message: "refused".into() });
+        }
+        self.configured.lock().unwrap().push(settings.clone());
+        self.chosen.lock().unwrap().extend(settings);
+        Ok(self.options())
+    }
+    async fn prompt(&self, _: String, _: Selections, _: TurnOutput) -> Result<TurnState> {
+        Ok(TurnState::Completed)
+    }
+    async fn interrupt(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn close(&self) {}
+}
+
+#[tokio::test]
+async fn a_reopened_threads_choices_are_made_again_in_the_runtimes_order() {
+    let root = scratch("restored");
+    let project = crate::projects::project_for(&root.0).unwrap();
+    let store = native(&Gate::empty());
+    store.set_projects(vec![project.clone()]);
+    let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, None, None));
+    let hub = over_installs(installs, Default::default(), None, store);
+    let slot = hub.session_slot(&hub.session_key(&project.id, Harness::ClaudeCode, None).unwrap()).unwrap();
+    let open = |session: Arc<Menu>| crate::harness::Open { tools: None, session, live: Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 })), worker: None, running: None };
+    let saved = || Selections::from([("effort".into(), "high".into()), ("model".into(), "b".into()), ("mode".into(), "gone".into())]);
+    let menu = Arc::new(Menu::default());
+    hub.restore_saved(&slot, &open(menu.clone()), saved()).await.unwrap();
+    let one = |id: &str, value: &str| Selections::from([(id.to_string(), value.to_string())]);
+    assert_eq!(*menu.configured.lock().unwrap(), [one("model", "b"), one("effort", "high")], "the level once the model offers it; one not offered is left");
+    let refusing = Arc::new(Menu { refuses: true, ..Menu::default() });
+    let refused = hub.restore_saved(&slot, &open(refusing), saved()).await;
+    assert_eq!(refused, Err(EngineError::Invalid { message: "refused".into() }));
+}

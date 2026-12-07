@@ -171,4 +171,26 @@ describe("the client", () => {
     ]);
     expect(engineCommands).toHaveLength(26);
   });
+
+  it("names the harness for every harness's account, thread and options", async () => {
+    const calls: [string, unknown][] = [];
+    const transport: Transport = { invoke: async (command, args) => void calls.push([command, args]) as never, listen: async () => () => {} };
+    const client = createEngineClient(transport);
+    const message = { text: "Go.", attachments: [], workflow: null, threads: [] };
+    const settings = { access: "ask" as const, values: { model: "opus" } };
+    await client.signIn("claudeCode");
+    await client.cancelSignIn("claudeCode");
+    await client.signOut("antigravity");
+    await client.startThread("p", "claudeCode", message, settings);
+    await client.harnessOptions("p", "antigravity", null, settings);
+    await client.send("t", message, settings);
+    expect(calls).toEqual([
+      ["sign_in", { harness: "claudeCode" }],
+      ["cancel_sign_in", { harness: "claudeCode" }],
+      ["sign_out", { harness: "antigravity" }],
+      ["start_thread", { project: "p", harness: "claudeCode", message, settings }],
+      ["harness_options", { project: "p", harness: "antigravity", thread: null, settings }],
+      ["send", { thread: "t", message, settings }],
+    ]);
+  });
 });

@@ -13,7 +13,7 @@ use super::fake::{Wire, start_engine};
 use crate::Reach;
 use crate::Engine;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 
 const NOT_KEPT: &str = "thread t is not materialized yet; thread/turns/list is unavailable before first user message";
 const T: fn() -> ThreadId = || ThreadId("t".into());

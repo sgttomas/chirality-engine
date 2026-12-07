@@ -16,7 +16,7 @@ use super::fake::{FakeCodex, Wire};
 use crate::Engine;
 use crate::Reach;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 
 /// The thread another client of the same Codex profile made.
 const FOREIGN: &str = "foreign-root";

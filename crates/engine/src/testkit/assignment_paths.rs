@@ -13,7 +13,7 @@ use super::harness::{settings, text};
 use crate::Reach;
 use crate::Engine;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 use crate::assignment::delivery::{Delivery, Posted};
 use crate::marker::{self, Marker};
 

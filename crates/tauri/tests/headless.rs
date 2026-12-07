@@ -99,7 +99,8 @@ fn the_applications_tools_are_given_to_the_engine() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The desktop's launch settings for a harness reach the engine before a supplier is opened.
+/// The desktop's launch settings for a harness reach the engine before a supplier is opened,
+/// through the commands every harness takes.
 #[test]
 fn restricted_claude_requires_the_desktops_catalog() {
     use chirality_engine_tauri::chirality_engine::ToolPolicy;
@@ -116,6 +117,14 @@ fn restricted_claude_requires_the_desktops_catalog() {
     let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({"path":root.join("project")})).unwrap()).unwrap();
     let error = call(&webview, "engine:harness_options", json!({"project":project.id,"harness":"claudeCode"})).unwrap_err();
     assert!(matches!(serde_json::from_value::<EngineError>(error).unwrap(), EngineError::Invalid { message } if message.contains("requires application tools")));
+    let message = json!({"text": "Go.", "attachments": [], "workflow": null, "threads": []});
+    let start = json!({"project": project.id, "harness": "claudeCode", "message": message, "settings": {"access": "ask", "values": {}}});
+    let error = call(&webview, "engine:start_thread", start).unwrap_err();
+    assert!(matches!(serde_json::from_value::<EngineError>(error).unwrap(), EngineError::Invalid { message } if message.contains("requires application tools")), "the one start reaches Claude Code");
+    for command in ["engine:sign_in", "engine:cancel_sign_in", "engine:sign_out"] {
+        let refused = serde_json::from_value::<EngineError>(call(&webview, command, json!({"harness": "claudeCode"})).unwrap_err()).unwrap();
+        assert_eq!(refused, EngineError::Invalid { message: "This action is unavailable for this harness.".into() }, "{command} reaches Claude Code");
+    }
     tauri::async_runtime::block_on(shutdown(app.handle()));
     std::fs::remove_dir_all(root).unwrap();
 }

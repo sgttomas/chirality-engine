@@ -41,8 +41,6 @@ use assembly::{Assembly, Reach};
 #[cfg(test)]
 use chirality_engine_adapters::codex::{marker, protocol, rpc, session, tools, transport};
 #[cfg(test)]
-use chirality_engine_adapters::codex::codex_settings::CodexSettings;
-#[cfg(test)]
 use chirality_engine_adapters::{assignment, frames};
 
 /// Settings that choose nothing: the supplier's own selections, at an access the engine does not know.

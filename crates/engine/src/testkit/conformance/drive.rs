@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::Engine;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 
 use super::scenario::{Configure, Reply};
 

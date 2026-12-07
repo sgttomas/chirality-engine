@@ -9,6 +9,9 @@
 //!   skipped unless `CHIRALITY_TEST_CODEX` and `CHIRALITY_TEST_LIBRARY` are set
 //!   (`harness::codex`, `harness::library`).
 
+/// A Codex turn's settings, as the Codex adapter reads and tells them.
+pub(crate) use chirality_engine_adapters::codex::codex_settings::CodexSettings;
+
 mod admission;
 mod antigravity;
 mod claude;

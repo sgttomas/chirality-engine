@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::Reach;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 use crate::Engine;
 use crate::sink::CAPACITY;
 use crate::transport::{ConnectFuture, Connection, Connector, Ended, Stopper};
@@ -308,6 +308,23 @@ async fn a_sign_in_under_way_is_cancelled_with_codex() {
     wire.send(json!({ "id": frame["id"], "result": {} }));
     cancelling.await.unwrap().unwrap();
     assert_ne!(crate::testkit::harness::codex_state(&engine.snapshot()).account.clone(), Account::SigningIn { url: "https://example.invalid/auth".into() }, "the account is read again");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A sign-in Codex starts other than with ChatGPT is refused in Codex's words, and the account is as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_codex_does_not_start_with_chatgpt_is_refused() {
+    let (engine, mut wire, root) = engine("port-sign-in-other").await;
+    let before = crate::testkit::harness::codex_state(&engine.snapshot()).account.clone();
+    let signing = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.sign_in(Harness::Codex).await }
+    });
+    wire.answer("account/login/start", json!({ "type": "apiKey" })).await;
+    let refused = signing.await.unwrap();
+    assert_eq!(refused, Err(EngineError::Supplier { harness: Harness::Codex, message: "Codex did not start a ChatGPT sign-in".into() }));
+    assert_eq!(crate::testkit::harness::codex_state(&engine.snapshot()).account, before);
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }

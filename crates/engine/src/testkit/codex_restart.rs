@@ -67,6 +67,21 @@ async fn an_idle_codex_moves_to_the_newly_active_version() {
     engine.shutdown().await;
 }
 
+/// A restart whose own task fails says so, and Codex is unavailable until it is started again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_whose_task_fails_says_codex_could_not_be_restarted() {
+    let (engine, _wires, mut wire, connector) = promoted("restart-fault").await;
+    connector.fault_next();
+    let applying = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.apply_harness_update(Harness::Codex).await }
+    });
+    wire.answer("thread/loaded/list", json!({ "data": [], "nextCursor": null })).await;
+    let failed = tokio::time::timeout(Duration::from_secs(10), applying).await.expect("the apply answers").unwrap();
+    assert_eq!(failed, Err(EngineError::Unavailable { harness: Harness::Codex, message: "Codex could not be restarted".into() }));
+    engine.shutdown().await;
+}
+
 /// A turn running refuses an explicit apply, stopping nothing; the restart
 /// follows by itself once the turn ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

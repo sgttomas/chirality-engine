@@ -15,7 +15,7 @@ use super::stub::{Script, Stub};
 use super::transcript::{self, Places};
 use crate::Reach;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 use crate::transport::{Connector, Launch, ProcessConnector};
 use crate::Engine;
 

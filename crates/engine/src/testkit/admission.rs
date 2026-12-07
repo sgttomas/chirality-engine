@@ -13,7 +13,7 @@ use super::fake::{Wire, start_engine};
 use crate::Reach;
 use crate::Engine;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 
 fn thread(cwd: &Path, name: &str) -> Value {
     json!({"id": "t", "forkedFromId": null, "parentThreadId": null, "preview": "", "model": "m", "reasoningEffort": null,

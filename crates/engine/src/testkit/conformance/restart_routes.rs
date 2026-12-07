@@ -22,7 +22,7 @@ use super::supply::{Kept, Native, Recording};
 use crate::Engine;
 use crate::Reach;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 use crate::testkit::fake::{FakeCodex, Wire};
 use crate::testkit::harness::{Run, run_isolated, scratch, text};
 use crate::testkit::transcript::Entry;

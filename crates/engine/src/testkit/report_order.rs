@@ -15,7 +15,7 @@ use super::harness::settings;
 use crate::Reach;
 use crate::Engine;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 use crate::assignment::delivery::{Delivery, Posted, REPORT_LIMIT};
 use crate::marker;
 

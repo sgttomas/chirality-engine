@@ -16,7 +16,7 @@ use tokio::sync::{Notify, mpsc};
 use super::fake::{FakeCodex, Wire};
 use crate::Reach;
 use crate::api::*;
-use crate::CodexSettings;
+use crate::testkit::CodexSettings;
 use crate::Engine;
 
 const NS: &str = "estimate";
