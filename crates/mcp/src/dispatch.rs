@@ -112,7 +112,8 @@ impl Session {
             tool: call.tool,
             arguments: call.arguments,
         };
-        let work = std::panic::AssertUnwindSafe((self.catalog.handler)(raw)).catch_unwind();
+        // The handler is called inside the guarded future: one that panics before returning its future is caught too.
+        let work = std::panic::AssertUnwindSafe(async { (self.catalog.handler)(raw).await }).catch_unwind();
         tokio::select! {
             biased;
             _ = stop.wait_for(|cancelled| *cancelled) => Err(RpcError::refused("The tool call has been cancelled.")),

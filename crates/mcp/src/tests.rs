@@ -349,3 +349,37 @@ async fn outstanding_handlers_are_dropped_before_close_returns() {
     timeout(Duration::from_secs(2), b.close()).await.expect("close cannot wait for an unresponsive host operation");
     assert!(dropped.load(Ordering::SeqCst));
 }
+
+/// Panics on its first call before returning any future, then answers.
+struct PanicsFirst(AtomicUsize);
+
+impl ToolHandler for PanicsFirst {
+    fn call(&self, _: ToolCall) -> ToolFuture {
+        if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+            panic!("the handler panics before returning its future");
+        }
+        Box::pin(async { ToolOutput::text("ok") })
+    }
+}
+
+#[tokio::test]
+async fn a_handler_that_panics_before_returning_its_future_answers_its_call_as_failed() {
+    let app = AppTools { namespaces: example(), handler: Arc::new(PanicsFirst(AtomicUsize::new(0))) };
+    let hosted = Bridge::start(Arc::new(app), Attribution::SessionBound).await.unwrap();
+    let raw_calls = Arc::new(AtomicUsize::new(0));
+    let counted = raw_calls.clone();
+    let raw = Bridge::start_raw(&example(), Attribution::SessionBound, Limits::default(), move |_| {
+        assert_ne!(counted.fetch_add(1, Ordering::SeqCst), 0, "the raw handler panics before returning its future");
+        async { ToolOutput::text("ok") }
+    })
+    .await
+    .unwrap();
+    for b in [&hosted, &raw] {
+        let _turn = activate(b, "1");
+        let failed = call(b.endpoint(), 1).await;
+        assert_eq!(failed["result"]["isError"], true, "{failed}");
+        assert_eq!(failed["result"]["content"][0]["text"], "The application tool handler panicked.");
+        assert_eq!(call(b.endpoint(), 2).await["result"]["content"][0]["text"], "ok", "the bridge goes on");
+        b.close().await;
+    }
+}
