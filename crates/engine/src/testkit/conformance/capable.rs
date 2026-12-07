@@ -150,6 +150,17 @@ impl Runner {
         assert!(arrived.is_err(), "a dropped message started a turn");
     }
 
+    pub(super) async fn other_settings_refused(&mut self) {
+        let (engine, thread) = (self.engine().clone(), self.thread());
+        let message = self.message("STUB[never] With the other settings.", None);
+        let refused = match self.settings_now() {
+            Settings::Codex(_) => engine.send_harness(&thread, message, HarnessSettings::default()).await,
+            Settings::Native(_) => engine.send(&thread, message, TurnSettings { model: "m".into(), effort: None, access: Access::Ask }).await,
+        };
+        assert_eq!(refused, Err(crate::unavailable()), "the other settings were taken");
+        assert_eq!(self.failure(), None, "the refused message reached the supplier");
+    }
+
     /// The messages sent while the turn ran, from the person.
     pub(super) async fn arrives(&mut self, texts: &[String]) {
         let arrivals: Vec<Arrival> = texts.iter().map(|text| Arrival { sender: None, text: text.clone(), report: None }).collect();

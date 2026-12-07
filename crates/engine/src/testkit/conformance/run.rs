@@ -427,6 +427,7 @@ impl Runner {
             Step::ReceiverClosed => self.receiver_closed(),
             Step::ArrivesFrom(arrivals) => self.arrives_from(arrivals).await,
             Step::NothingArrives => self.nothing_arrives().await,
+            Step::OtherSettingsRefused => self.other_settings_refused().await,
         }
         let snapshot = self.engine().snapshot();
         self.out.keep("snapshot", snapshot);

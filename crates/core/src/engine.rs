@@ -275,7 +275,7 @@ impl Engine {
 
     /// Sends through the harness that owns the thread, as [`Engine::send`].
     pub async fn send_harness(&self, thread: &ThreadId, message: Message, settings: HarnessSettings) -> Result<()> {
-        let harness = self.core().store.summary(thread).and_then(|s| s.harness).ok_or_else(|| EngineError::NotFound { what: format!("harness thread {}", thread.0) })?;
+        let harness = self.adapter_for(thread)?.harness();
         self.message(thread, harness, Sender::Person, Delivery::Message, message, SessionSettings::Harness(settings)).await
     }
 
