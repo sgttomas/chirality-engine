@@ -21,6 +21,7 @@ mod claude_scratch;
 mod conformance;
 pub(crate) mod frames;
 mod mcp_replay;
+mod native_plane;
 #[cfg(unix)]
 mod codex_decision;
 #[cfg(unix)]

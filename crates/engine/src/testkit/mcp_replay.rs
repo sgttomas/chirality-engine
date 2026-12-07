@@ -23,6 +23,8 @@ pub(super) struct Plane {
     servers: HashMap<String, (String, String)>,
     /// Each call made, by its item.
     calls: HashMap<String, JoinHandle<Answer>>,
+    /// Namespaces already listed, as Codex lists each once its server is ready.
+    listed: std::collections::HashSet<String>,
     /// Calls waiting on the person, by the id of Codex's request to them: the item, its URL, authorization and body.
     held: HashMap<String, (String, [String; 3])>,
     next: u64,
@@ -86,6 +88,24 @@ impl Plane {
         }
     }
 
+    /// After Codex's `frame` is played: the tools of a server it says is ready
+    /// are listed, as Codex lists them when it connects.
+    pub async fn ready(&mut self, frame: &Value) -> Result<(), String> {
+        let params = &frame["params"];
+        if frame["method"] != "mcpServer/startupStatus/updated" || params["status"] != "ready" {
+            return Ok(());
+        }
+        let Some((name, (url, authorization))) = params["name"].as_str().and_then(|n| Some((n, self.servers.get(n)?.clone()))) else { return Ok(()) };
+        if !self.listed.insert(name.to_owned()) {
+            return Ok(());
+        }
+        let listed = post(&url, &authorization, &json!({"jsonrpc": "2.0", "id": 0, "method": "tools/list"}).to_string()).await?;
+        match listed["result"]["tools"].as_array() {
+            Some(tools) if !tools.is_empty() => Ok(()),
+            _ => Err(format!("{name} listed no tools: {listed}")),
+        }
+    }
+
     /// After Codex's `frame` is played: the call it says began is made, or
     /// held for the person's answer to the request among `upcoming` frames.
     pub fn after(&mut self, frame: &Value, upcoming: &[Value]) {
@@ -108,7 +128,7 @@ impl Plane {
 /// What the endpoint answers, once the calling turn's lease is in place:
 /// Codex calls only after it has told the engine the turn started, which the
 /// engine may not yet have acted on.
-async fn call(url: String, authorization: String, body: String) -> Answer {
+pub(super) async fn call(url: String, authorization: String, body: String) -> Answer {
     for _ in 0..100 {
         let answered = post(&url, &authorization, &body).await?;
         if answered["error"]["message"] != "There is no active turn for this call." {
@@ -119,7 +139,7 @@ async fn call(url: String, authorization: String, body: String) -> Answer {
     Err(format!("no lease admitted the call {body}"))
 }
 
-async fn post(url: &str, authorization: &str, body: &str) -> Answer {
+pub(super) async fn post(url: &str, authorization: &str, body: &str) -> Answer {
     let rest = url.strip_prefix("http://").ok_or_else(|| format!("not a loopback URL: {url}"))?;
     let (address, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     let mut stream = tokio::net::TcpStream::connect(address).await.map_err(|e| e.to_string())?;

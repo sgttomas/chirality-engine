@@ -24,10 +24,10 @@ const ANSWER: &str = "Hello from the stub.";
 /// Where each isolated run leaves its recording, under its scratch root.
 pub(crate) const RECORDING: &str = "frames.ndjson";
 
-struct Scratch(std::path::PathBuf);
+pub(super) struct Scratch(pub(super) std::path::PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("chirality-recorded-{}-{}", std::process::id(), output::next_id("test")));
         std::fs::create_dir_all(dir.join("project")).unwrap();
         Self(dir.canonicalize().unwrap())
@@ -42,14 +42,14 @@ impl Drop for Scratch {
 
 /// The run's folders, and the project's as Claude Code names it in its profile
 /// (every character but letters and digits a dash).
-fn places(root: &Path) -> Places {
+pub(super) fn places(root: &Path) -> Places {
     let path = |p: std::path::PathBuf| p.display().to_string();
     let project = path(root.join("project"));
     let key = project.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     Places::new(vec![("<project>".into(), project), ("<root>".into(), path(root.to_path_buf())), ("<project-key>".into(), key)])
 }
 
-fn project(root: &Path) -> Project {
+pub(super) fn project(root: &Path) -> Project {
     crate::projects::project_for(&root.join("project")).unwrap()
 }
 
@@ -122,7 +122,7 @@ async fn recorded_antigravity_frames_replay_through_the_frame_transport_seam() {
 
 /// The installed runtime `harness`, launched as the engine launches it, with
 /// its frames taped: the tape, the version it reported, and its frames.
-async fn taped_launch(root: &Path, harness: Harness, binary: std::path::PathBuf, frames: impl FnOnce(chirality_engine_adapters::installed::Launchable) -> Result<Frames>) -> (Arc<Tape>, String, Frames) {
+pub(super) async fn taped_launch(root: &Path, harness: Harness, binary: std::path::PathBuf, frames: impl FnOnce(chirality_engine_adapters::installed::Launchable) -> Result<Frames>) -> (Arc<Tape>, String, Frames) {
     let (antigravity, claude_code) = if harness == Harness::Antigravity { (Some(binary), None) } else { (None, Some(binary)) };
     let installs = Installs::alone(&crate::testkit::harness::harnesses(root, None, antigravity, claude_code));
     let launch = crate::managed::Managed::over(&installs).launch(harness).await.unwrap();

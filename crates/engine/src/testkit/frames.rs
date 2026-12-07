@@ -165,8 +165,8 @@ impl FrameSink for TapedSink {
 }
 
 /// Keeps the recording an isolated run left under `root` as `supplier`'s
-/// `text_turn`, with the installed executable's own path taken out.
-pub fn keep(root: &std::path::Path, supplier: &str, binary: &std::path::Path) {
+/// `scenario`, with the installed executable's own path taken out.
+pub fn keep(root: &std::path::Path, supplier: &str, scenario: &str, binary: &std::path::Path) {
     let recorded = std::fs::read_to_string(root.join(crate::harness::recorded_tests::RECORDING)).expect("the isolated run left its recording");
     let mut text = recorded;
     for path in [binary.canonicalize().unwrap(), binary.to_path_buf()] {
@@ -174,7 +174,7 @@ pub fn keep(root: &std::path::Path, supplier: &str, binary: &std::path::Path) {
     }
     let home = std::env::var("HOME").unwrap_or_default();
     assert!(!text.contains(&home) && !text.contains("/Users/") && !text.contains("/var/folders/"), "a path of this machine is left in the recording");
-    let path = super::transcript::fixture_of(supplier, "text_turn");
+    let path = super::transcript::fixture_of(supplier, scenario);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
@@ -188,13 +188,17 @@ pub fn keep(root: &std::path::Path, supplier: &str, binary: &std::path::Path) {
 /// Returns what differed, if anything did.
 pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) -> Result<(), String> {
     let ids = Ids::default();
-    for entry in entries {
+    let mut plane = super::native_plane::Plane::default();
+    let said: Vec<Value> = entries.iter().map(|entry| if let Entry::EmitInbound { frame, .. } = entry { frame.clone() } else { Value::Null }).collect();
+    for (at, entry) in entries.into_iter().enumerate() {
         match entry {
             Entry::TranscriptStart { .. } => {}
             Entry::RuntimeExit => return Ok(()),
             Entry::EmitInbound { frame, .. } => {
                 let frame = places.map_strings(frame, &|places, text| places.to_real(&ids.to_actual(text)));
+                plane.before(&frame).await?;
                 stand_in.say(&frame);
+                plane.after(&frame, &said[at + 1..]).await?;
             }
             Entry::ExpectOutbound { label, frame: expected } => {
                 let Ok(sent) = tokio::time::timeout(Duration::from_secs(10), stand_in.sent.recv()).await else {
@@ -202,6 +206,7 @@ pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) ->
                 };
                 let Some(sent) = sent else { return Err(format!("the adapter closed its supplier's input before sending {label}")) };
                 let actual: Value = serde_json::from_slice(&sent).map_err(|e| format!("the adapter sent no JSON for {label}: {e}"))?;
+                plane.sent(&actual);
                 let actual = places.map_strings(actual, &|places, text| places.to_placeholders(text));
                 if !ids.same(&expected, &actual) {
                     return Err(format!("frame {label} differs\nexpected: {expected}\n  actual: {actual}"));

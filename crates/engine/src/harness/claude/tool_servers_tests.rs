@@ -201,3 +201,36 @@ pub(super) async fn idle_once_ended(observed: &chirality_engine_core::Observed, 
     }
     panic!("{harness:?} still shows a session running");
 }
+
+/// The session manager launches Claude Code with the application's
+/// pre-approved tools, and only those, in `--allowedTools`.
+#[tokio::test]
+async fn claude_code_is_launched_with_the_pre_approved_tools_alone() {
+    let dir = std::env::temp_dir().join(format!("chirality-claude-allowed-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let args = dir.join("args");
+    let launched = format!("if [ \"$1\" = --version ]; then echo '2.1.337 (Claude Code)'; exit 0; fi\nprintf '%s\\n' \"$@\" > '{}'\nexit 0", args.display());
+    let script = crate::testkit::script_exe::script_exe(&dir.join("claude"), &launched);
+    let project = crate::projects::project_for(&dir.join("project")).unwrap();
+    let (_observed, native) = super::native_store::detached();
+    native.set_projects(vec![project.clone()]);
+    let installs = super::install::Installs::alone(&crate::testkit::harness::harnesses(&dir, None, None, Some(script)));
+    installs.refresh(Harness::ClaudeCode).await;
+    installs.mark_checked(Harness::ClaudeCode);
+    let tool = |name: &str, approval| AppTool { name: name.into(), description: "Does it.".into(), input_schema: json!({"type": "object"}), approval };
+    let app = AppTools {
+        namespaces: vec![ToolNamespace { name: "estimate".into(), description: "Estimate tools".into(), tools: vec![tool("read_label", ToolApproval::Ask), tool("read_total", ToolApproval::PreApproved)] }],
+        handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
+    };
+    let hub = super::over_installs(installs, Default::default(), Some(Arc::new(app)), native);
+    let message = Message { text: "Go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let sent = tokio::time::timeout(Duration::from_secs(10), hub.send(project.id, Harness::ClaudeCode, None, message, Default::default(), "Go".into())).await.unwrap();
+    assert!(sent.is_err(), "the stand-in exits without a session");
+    let given: Vec<String> = std::fs::read_to_string(&args).unwrap().lines().map(String::from).collect();
+    let at = given.iter().position(|a| a == "--allowedTools").expect("--allowedTools is given");
+    assert_eq!(given[at + 1], "mcp__estimate__read_total");
+    assert!(!given.iter().any(|a| a.contains("read_label")), "a tool that asks is not allowed ahead");
+    hub.close(None).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

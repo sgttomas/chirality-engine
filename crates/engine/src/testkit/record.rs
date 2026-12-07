@@ -377,6 +377,10 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_
                     return;
                 }
                 stand_in.say(&frame);
+                if let Err(differs) = plane.ready(&frame).await {
+                    fail(differs);
+                    return;
+                }
                 let upcoming = match super::mcp_replay::starts_call(&frame) {
                     true => {
                         let c = cursor.lock().unwrap();

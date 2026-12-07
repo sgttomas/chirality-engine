@@ -303,6 +303,8 @@ pub async fn app_tool(ctx: &mut Ctx) {
         arguments: r#"{"total":120}"#.into(),
     };
     assert_eq!(called, vec![call]);
+    let endpoint = ctx.engine.inner().plane.endpoint().expect("the running Codex's endpoint");
+    endpoint.wait_for_discovery().await.expect("Codex listed the namespace's tools");
     assert!(ctx.engine.snapshot().pending.is_empty(), "the person is not asked");
     let item = tool_item(&turn);
     let body = ItemBody::ToolCall { server: Some(NAMESPACE.into()), tool: CHECK.into(), arguments: r#"{"total":120}"#.into(),
@@ -379,6 +381,12 @@ pub async fn app_tool_cancelled(ctx: &mut Ctx) {
     }
     assert_eq!(tools.dropped.load(std::sync::atomic::Ordering::SeqCst), 1, "the call's future is dropped");
     assert_eq!(ctx.engine.inner().tool_calls.running(), 0);
+    // A call after Stop, as Codex would make it, is refused.
+    let endpoint = ctx.engine.inner().plane.endpoint().expect("the running Codex's endpoint");
+    let late = json!({"jsonrpc": "2.0", "id": 9001, "method": "tools/call", "params": {"name": CHECK, "arguments": {"total": 1}, "_meta": {"threadId": thread.0}}});
+    let refused = super::mcp_replay::post(endpoint.servers()[0].url(), endpoint.authorization(), &late.to_string()).await.unwrap();
+    assert!(refused["error"].is_object(), "{refused}");
+    assert_eq!(tools.calls.lock().unwrap().len(), 1, "it reaches no handler");
     // Codex 0.174.0 keeps no MCP call that Stop cut off.
     let turn = turns(ctx, &thread).await.remove(0);
     assert!(turn.items.iter().all(|i| !matches!(i.body, ItemBody::ToolCall { .. })), "{:?}", turn.items);
