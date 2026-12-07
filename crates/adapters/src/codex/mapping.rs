@@ -509,7 +509,7 @@ mod tests {
     fn an_mcp_elicitation_is_the_persons_request_and_their_answer_codexs() {
         let asked = json!({"threadId": "t", "turnId": "u", "serverName": "estimate", "mode": "url", "elicitationId": "e", "message": "Sign in", "url": "https://example.com"});
         let (thread, shown) = request(MCP_ELICITATION, &asked, |_| vec![]).unwrap();
-        assert!(thread == ThreadId("t".into()) && matches!(shown, Request::Choice { .. }));
+        assert!(thread == ThreadId("t".into()) && matches!(shown, Request::Url { .. }));
         assert_eq!(reply(MCP_ELICITATION, &asked, &Answer::Cancel).unwrap(), (json!({"action": "cancel"}), true), "Cancel stops the turn");
         assert!(reply(MCP_ELICITATION, &asked, &Answer::Answers { answers: vec![] }).is_err(), "an answer to another request");
         assert!(request(MCP_ELICITATION, &json!({"mode": "form"}), |_| vec![]).is_none(), "a request naming no thread");

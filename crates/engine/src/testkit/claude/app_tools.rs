@@ -189,6 +189,8 @@ async fn isolated_catalog() {
             .unwrap();
         decide(&reopened, &mut events, &thread, true).await;
         events.expect_end(TurnState::Completed).await;
+        bearers.push(endpoint_of(&reopened, &project.id, &thread).await);
+        assert_off_disk(&root, &bearers, "the first resumed turn");
         let view = reopened.read_thread(&thread).await.unwrap();
         {
             let calls = host.calls.lock().unwrap();
@@ -211,8 +213,7 @@ async fn isolated_catalog() {
         if policy == ToolPolicy::Standard {
             subagent_calls(&reopened, &host, &thread).await;
         }
-        bearers.push(endpoint_of(&reopened, &project.id, &thread).await);
-        assert_off_disk(&root, &bearers, "reopening");
+        assert_off_disk(&root, &bearers, "the resumed session's later turns");
         reopened.shutdown().await;
         assert_off_disk(&root, &bearers, "close");
     }

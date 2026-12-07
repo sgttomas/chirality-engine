@@ -74,9 +74,10 @@ tool is the harness's to ask for. Codex, under `approvalPolicy="on-request"`
 (Ask and Read only access), asks with `mcpServer/elicitation/request`. Its
 approval of an MCP tool call reaches the person as a choice of the answers it
 offers: allow, allow for this session or always (as its `_meta.persist`
-offers them), or decline. A URL it asks the person to open, and any other form
-(text, choices, yes or no, numbers), reach them as well. Each answer goes back
-unaltered, and Cancel declines and stops the turn. Under Full access
+offers them), or decline. A web page it asks the person to open reaches them
+as its address, which they open or decline. Any other form (text, choices, yes
+or no, numbers within their bounds) reaches them with the defaults it proposes.
+Each answer goes back unaltered, and Cancel declines and stops the turn. Under Full access
 (`approvalPolicy="never"` with `dangerFullAccess`) Codex 0.174.0 runs the
 tool with no prompt, by its own policy.
 Codex keeps no history item for an MCP call that Stop cut off.

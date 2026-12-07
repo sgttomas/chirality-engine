@@ -1,0 +1,64 @@
+{
+  "form": {
+    "fields": [
+      {
+        "default": null,
+        "id": "count",
+        "input": {
+          "integer": true,
+          "kind": "number",
+          "max": 5.0,
+          "min": 1.0
+        },
+        "label": "Count",
+        "required": true
+      },
+      {
+        "default": {
+          "kind": "text",
+          "value": "Ann"
+        },
+        "id": "name",
+        "input": {
+          "kind": "text"
+        },
+        "label": "Name",
+        "required": false
+      },
+      {
+        "default": {
+          "kind": "boolean",
+          "value": true
+        },
+        "id": "notify",
+        "input": {
+          "kind": "boolean"
+        },
+        "label": "Notify",
+        "required": false
+      },
+      {
+        "default": {
+          "kind": "number",
+          "value": "0.25"
+        },
+        "id": "ratio",
+        "input": {
+          "integer": false,
+          "kind": "number",
+          "max": null,
+          "min": null
+        },
+        "label": "Ratio",
+        "required": false
+      }
+    ],
+    "kind": "form",
+    "title": "Settings"
+  },
+  "url": {
+    "kind": "url",
+    "title": "Sign in to the service",
+    "url": "https://example.com/auth"
+  }
+}

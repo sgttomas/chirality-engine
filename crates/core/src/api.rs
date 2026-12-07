@@ -387,6 +387,8 @@ pub enum Request {
     FileChange { files: Vec<FileDiff>, reason: Option<String> },
     Permissions { reason: Option<String> },
     Question { questions: Vec<Question> },
+    /// A web page the harness asks the person to open; Allow opens it.
+    Url { title: String, url: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

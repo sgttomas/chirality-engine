@@ -73,6 +73,7 @@ fn fields(input: &Value) -> Result<Vec<FormField>> {
                 label: q.question,
                 required: true,
                 input,
+                default: None,
             })
         })
         .collect()

@@ -58,7 +58,8 @@ function fragmentTargets(labelId: string) {
   };
 }
 
-const web = (href: string) => /^https?:\/\//i.test(href);
+/** An address a browser opens: `http://` or `https://`. */
+export const web = (href: string) => /^https?:\/\//i.test(href);
 
 /** Scrolls to what a `#fragment` link names, a footnote or a heading, in the link's own Markdown
  * block, and moves focus there. A target named exactly as written comes before one named as decoded. */

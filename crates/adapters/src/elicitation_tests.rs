@@ -15,10 +15,10 @@ fn each_schema_field_is_a_form_field_in_order() {
     let fields = form(schema).fields().unwrap();
     let choice = |id: &str, label: &str| HarnessChoice { id: id.into(), label: label.into() };
     assert_eq!(fields, vec![
-        FormField { id: "a".into(), label: "Name".into(), required: true, input: FormInput::Text },
-        FormField { id: "b".into(), label: "Size".into(), required: false, input: FormInput::One { choices: vec![choice("s", "Small"), choice("l", "l")] } },
-        FormField { id: "c".into(), label: "c".into(), required: true, input: FormInput::Many { choices: vec![choice("x", "X")], min: 1, max: Some(2) } },
-        FormField { id: "d".into(), label: "d".into(), required: false, input: FormInput::Text },
+        FormField { id: "a".into(), label: "Name".into(), required: true, input: FormInput::Text, default: None },
+        FormField { id: "b".into(), label: "Size".into(), required: false, input: FormInput::One { choices: vec![choice("s", "Small"), choice("l", "l")] }, default: None },
+        FormField { id: "c".into(), label: "c".into(), required: true, input: FormInput::Many { choices: vec![choice("x", "X")], min: 1, max: Some(2) }, default: None },
+        FormField { id: "d".into(), label: "d".into(), required: false, input: FormInput::Text, default: None },
     ]);
 }
 
@@ -28,7 +28,7 @@ fn a_form_with_no_fields_asks_only_whether_to_go_on() {
     assert_eq!(asked.request().unwrap(), Request::Form { title: "Pick.".into(), fields: vec![] });
     let typed = form(json!({"type": "object", "properties": {"n": {"type": "integer"}, "r": {"type": "number"}, "y": {"type": "boolean"}}}));
     let inputs: Vec<_> = typed.fields().unwrap().into_iter().map(|f| f.input).collect();
-    assert_eq!(inputs, [FormInput::Number { integer: true }, FormInput::Number { integer: false }, FormInput::Boolean]);
+    assert_eq!(inputs, [FormInput::Number { integer: true, min: None, max: None }, FormInput::Number { integer: false, min: None, max: None }, FormInput::Boolean]);
     let bare: Elicitation = serde_json::from_value(json!({"mode": "form", "message": "Go?", "requestedSchema": {"type": "object"}})).unwrap();
     assert!(bare.fields().unwrap().is_empty());
 }
@@ -80,4 +80,47 @@ fn the_persons_answer_is_given_back_as_it_is() {
     }
     let url: Elicitation = serde_json::from_value(json!({"mode": "url", "message": "m", "requestedSchema": {"type": "object"}})).unwrap();
     assert_eq!(url.reply(&Answer::Form { values: Default::default() }), None, "no form to answer");
+}
+
+#[test]
+fn a_number_outside_its_bounds_is_refused() {
+    let asked = form(json!({"type": "object", "required": ["n"], "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 5}, "r": {"type": "number", "minimum": 0.5}}}));
+    let inputs: Vec<_> = asked.fields().unwrap().into_iter().map(|f| f.input).collect();
+    assert_eq!(inputs, [FormInput::Number { integer: true, min: Some(1.0), max: Some(5.0) }, FormInput::Number { integer: false, min: Some(0.5), max: None }]);
+    let answer = |n: &str, r: Option<&str>| {
+        let mut values = vec![("n".to_string(), FormValue::Number { value: n.into() })];
+        values.extend(r.map(|r| ("r".to_string(), FormValue::Number { value: r.into() })));
+        asked.reply(&Answer::Form { values: values.into_iter().collect() })
+    };
+    assert_eq!(answer("5", None), Some(json!({"action": "accept", "content": {"n": 5}})));
+    assert_eq!(answer("1", Some("0.5")), Some(json!({"action": "accept", "content": {"n": 1, "r": 0.5}})));
+    assert_eq!(answer("6", None), None, "above the maximum");
+    assert_eq!(answer("0", None), None, "below the minimum");
+    assert_eq!(answer("3", Some("0.25")), None, "below a number's minimum");
+    assert_eq!(answer("3.0", None), None, "not a whole number");
+    assert_eq!(answer("1e400", None), None, "not a number JSON can carry");
+}
+
+#[test]
+fn a_default_the_field_can_take_is_proposed() {
+    let asked = form(json!({"type": "object", "properties": {
+        "name": {"type": "string", "default": "Ann"}, "ok": {"type": "boolean", "default": true}, "n": {"type": "integer", "minimum": 1, "default": 3},
+        "r": {"type": "number", "default": 0.25}, "size": {"type": "string", "enum": ["s", "l"], "default": "l"},
+        "tags": {"type": "array", "items": {"enum": ["a", "b"]}, "default": ["b"]},
+        "low": {"type": "integer", "minimum": 1, "default": 0}, "odd": {"type": "string", "enum": ["s"], "default": "x"},
+        "wrong": {"type": "boolean", "default": "yes"}, "none": {"type": "string"}}}));
+    let defaults: std::collections::BTreeMap<_, _> = asked.fields().unwrap().into_iter().map(|f| (f.id, f.default)).collect();
+    let expected = [
+        ("low", None),
+        ("n", Some(FormValue::Number { value: "3".into() })),
+        ("name", Some(FormValue::Text { value: "Ann".into() })),
+        ("none", None),
+        ("odd", None),
+        ("ok", Some(FormValue::Boolean { value: true })),
+        ("r", Some(FormValue::Number { value: "0.25".into() })),
+        ("size", Some(FormValue::One { id: "l".into() })),
+        ("tags", Some(FormValue::Many { ids: vec!["b".into()] })),
+        ("wrong", None),
+    ];
+    assert_eq!(defaults, expected.into_iter().map(|(id, v)| (id.to_string(), v)).collect());
 }

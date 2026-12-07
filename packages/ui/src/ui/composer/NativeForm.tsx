@@ -14,8 +14,12 @@ function valid(field: FormField, value: FormValue | undefined) {
       if (value.kind === "text") return !!value.value.trim();
       if (value.kind === "manyWithText") return value.ids.length > 0 && !!value.text.trim();
       return value.kind === "many" && value.ids.length > 0;
-    case "number":
-      return value.kind === "number" && /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(value.value) && (!field.input.integer || /^-?\d+$/.test(value.value));
+    case "number": {
+      if (value.kind !== "number" || !/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(value.value)) return false;
+      const { integer, min, max } = field.input;
+      const n = Number(value.value);
+      return (!integer || /^-?\d+$/.test(value.value)) && (min === null || n >= min) && (max === null || n <= max);
+    }
     default:
       return field.input.kind === value.kind;
   }
@@ -40,7 +44,8 @@ function Field({ field, value, set }: { field: FormField; value?: FormValue; set
   if (input.kind === "number") return (
     <fieldset className="native-field">
       <legend>{field.label}{field.required ? "" : " (optional)"}</legend>
-      <input type="text" inputMode={input.integer ? "numeric" : "decimal"} aria-label={field.label} value={value?.kind === "number" ? value.value : ""}
+      <input type="number" step={input.integer ? 1 : "any"} min={input.min ?? undefined} max={input.max ?? undefined} aria-label={field.label}
+        value={value?.kind === "number" ? value.value : ""}
         onChange={(e) => set(e.target.value.trim() ? { kind: "number", value: e.target.value.trim() } : undefined)} />
     </fieldset>
   );
@@ -86,6 +91,7 @@ export function NativeForm({ id, request }: { id: RequestId; request: Extract<Re
   const store = useStoreHandle();
   const [answers, setAnswers] = useState(() => new Map<string, FormValue>(
     request.fields.flatMap((f): [string, FormValue][] => {
+      if (f.default) return [[f.id, f.default]];
       if (!f.required) return [];
       if (f.input.kind === "many") return [[f.id, { kind: "many", ids: [] }]];
       return f.input.kind === "boolean" ? [[f.id, { kind: "boolean", value: false }]] : [];

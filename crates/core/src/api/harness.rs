@@ -264,17 +264,19 @@ pub struct HarnessOption {
     pub choices: Vec<HarnessChoice>,
 }
 
-/// A native question field. Its values use the supplier's identifiers even when labels repeat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// A native question field. Its values use the supplier's identifiers even
+/// when labels repeat; `default` is the value the supplier proposes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct FormField {
     pub id: String,
     pub label: String,
     pub required: bool,
     pub input: FormInput,
+    pub default: Option<FormValue>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FormInput {
@@ -297,9 +299,11 @@ pub enum FormInput {
     },
     /// Yes or no.
     Boolean,
-    /// A number; with `integer`, a whole one.
+    /// A number; with `integer`, a whole one; within `min` and `max` where given.
     Number {
         integer: bool,
+        min: Option<f64>,
+        max: Option<f64>,
     },
 }
 

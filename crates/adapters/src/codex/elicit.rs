@@ -5,8 +5,8 @@
 //! - Codex's approval of an MCP tool call (`_meta.codex_approval_kind =
 //!   "mcp_tool_call"`, a form with no fields): a choice of allowing it, for this
 //!   session or always where `_meta.persist` offers them, or declining it;
-//! - a URL Codex asks the person to open (`mode: "url"`): a choice of opening it
-//!   or declining;
+//! - a URL Codex asks the person to open (`mode: "url"`): the URL, which they
+//!   open (Allow) or decline;
 //! - any other form: the form.
 //!
 //! Cancel declines and stops the turn, as for every request.
@@ -58,7 +58,7 @@ pub(crate) fn request(params: &Value) -> Option<Request> {
             let detail = params["_meta"]["tool_params"].as_object().filter(|p| !p.is_empty()).map(|p| Value::Object(p.clone()).to_string());
             Some(Request::Choice { title, detail, options: tool_call_choices(&persist) })
         }
-        Asked::Url { url } => Some(Request::Choice { title, detail: Some(url), options: vec![choice(ALLOW, "Open"), choice(DECLINE, "Decline")] }),
+        Asked::Url { url } => Some(Request::Url { title, url }),
         Asked::Form(form) => form.request().ok(),
     }
 }

@@ -39,6 +39,9 @@ struct Property {
     #[serde(default)]
     min_items: u32,
     max_items: Option<u32>,
+    minimum: Option<f64>,
+    maximum: Option<f64>,
+    default: Option<Value>,
 }
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -79,6 +82,28 @@ impl Choices {
     }
 }
 
+/// The value a schema's `default` proposes for a field of `input`.
+fn proposed(input: &FormInput, default: &Value) -> Option<FormValue> {
+    Some(match (input, default) {
+        (FormInput::Text, Value::String(value)) => FormValue::Text { value: value.clone() },
+        (FormInput::One { .. }, Value::String(id)) => FormValue::One { id: id.clone() },
+        (FormInput::Many { .. }, Value::Array(ids)) => FormValue::Many { ids: ids.iter().map(|v| v.as_str().map(String::from)).collect::<Option<_>>()? },
+        (FormInput::Boolean, Value::Bool(value)) => FormValue::Boolean { value: *value },
+        (FormInput::Number { .. }, Value::Number(n)) => FormValue::Number { value: n.to_string() },
+        _ => return None,
+    })
+}
+
+/// The JSON number the person wrote: a whole one exactly, any other as the
+/// nearest `f64`, written back with no digits lost or added.
+pub fn number(text: &str) -> Option<serde_json::Number> {
+    match (text.parse::<i64>(), text.parse::<u64>()) {
+        (Ok(whole), _) => Some(whole.into()),
+        (_, Ok(whole)) => Some(whole.into()),
+        _ => text.parse::<f64>().ok().and_then(serde_json::Number::from_f64),
+    }
+}
+
 impl Elicitation {
     /// The form's fields, in the schema's order; a form with none asks only
     /// whether to go on.
@@ -105,12 +130,15 @@ impl Elicitation {
                     FormInput::Many { choices, min: property.min_items, max: property.max_items }
                 }
                 "boolean" => FormInput::Boolean,
-                "number" => FormInput::Number { integer: false },
-                "integer" => FormInput::Number { integer: true },
+                "number" => FormInput::Number { integer: false, min: property.minimum, max: property.maximum },
+                "integer" => FormInput::Number { integer: true, min: property.minimum, max: property.maximum },
                 _ => return Err(invalid("Unsupported harness question field")),
             };
             let label = property.title.as_ref().or(property.description.as_ref()).unwrap_or(id).clone();
-            fields.push(FormField { id: id.clone(), label, required: schema.required.contains(id), input });
+            let mut field = FormField { id: id.clone(), label, required: schema.required.contains(id), input, default: None };
+            // A default the field could not take is not proposed.
+            field.default = property.default.as_ref().and_then(|d| proposed(&field.input, d)).filter(|value| valid_form(std::slice::from_ref(&field), &[(id.clone(), value.clone())].into()));
+            fields.push(field);
         }
         Ok(fields)
     }
@@ -132,7 +160,7 @@ impl Elicitation {
                         FormValue::One { id } => Value::String(id.clone()),
                         FormValue::Many { ids } => json!(ids),
                         FormValue::Boolean { value } => Value::Bool(*value),
-                        FormValue::Number { value } => Value::Number(value.parse().ok()?),
+                        FormValue::Number { value } => Value::Number(number(value)?),
                         FormValue::ManyWithText { .. } => return None,
                     };
                     content.insert(id.clone(), wire);

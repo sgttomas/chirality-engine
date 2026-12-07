@@ -31,6 +31,7 @@ code_paths:
 - crates/adapters/src/elicitation_tests.rs
 - crates/adapters/src/lib.rs
 - crates/adapters/src/harness/mod.rs
+- crates/adapters/src/harness/output.rs
 - crates/adapters/src/harness/port.rs
 - crates/adapters/src/harness/claude.rs
 - crates/adapters/src/harness/claude/**
@@ -44,8 +45,11 @@ code_paths:
 - packages/ui/src/engine/bindings/**
 - packages/ui/src/engine/types.ts
 - packages/ui/src/fake/harnesses.ts
+- packages/ui/src/ui/composer/Approval.tsx
 - packages/ui/src/ui/composer/NativeForm.tsx
+- packages/ui/src/ui/conversation/Markdown.tsx
 - packages/ui/src/ui/nativeForm.test.tsx
+- packages/ui/src/ui/urlRequest.test.tsx
 - packages/ui/src/testing/engine-data/**
 - docs/harnesses.md
 - docs/PRD.md

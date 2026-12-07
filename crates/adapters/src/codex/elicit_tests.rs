@@ -45,7 +45,7 @@ fn the_persons_choice_reaches_codex_as_it_is() {
 fn a_url_codex_asks_the_person_to_open_reaches_them() {
     let asked = json!({"threadId": "t", "serverName": "s", "mode": "url", "elicitationId": "e", "message": "Sign in to the service", "url": "https://example.com/auth"});
     let shown = request(&asked).unwrap();
-    assert_eq!(shown, Request::Choice { title: "Sign in to the service".into(), detail: Some("https://example.com/auth".into()), options: vec![choice("accept", "Open"), choice("decline", "Decline")] });
+    assert_eq!(shown, Request::Url { title: "Sign in to the service".into(), url: "https://example.com/auth".into() });
     assert_eq!(reply(&asked, &Answer::Choice { id: "accept".into() }), Some((json!({"action": "accept"}), false)));
     assert_eq!(reply(&asked, &Answer::Allow), Some((json!({"action": "accept"}), false)));
     assert_eq!(reply(&asked, &Answer::Decline), Some((json!({"action": "decline"}), false)));
@@ -64,7 +64,7 @@ fn a_form_of_every_field_type_codex_sends_reaches_the_person_and_its_answer_is_t
             "tags": {"type": "array", "items": {"anyOf": [{"const": "a", "title": "A"}]}}}}});
     let Request::Form { fields, .. } = request(&asked).unwrap() else { panic!("a form") };
     let inputs: Vec<_> = fields.iter().map(|f| (f.id.as_str(), f.input.clone())).collect();
-    assert!(inputs.contains(&("count", FormInput::Number { integer: true })) && inputs.contains(&("ratio", FormInput::Number { integer: false })) && inputs.contains(&("ok", FormInput::Boolean)));
+    assert!(inputs.contains(&("count", FormInput::Number { integer: true, min: None, max: None })) && inputs.contains(&("ratio", FormInput::Number { integer: false, min: None, max: None })) && inputs.contains(&("ok", FormInput::Boolean)));
     let values = [
         ("count".to_string(), FormValue::Number { value: "3".into() }),
         ("ratio".to_string(), FormValue::Number { value: "0.25".into() }),
@@ -83,4 +83,29 @@ fn a_form_of_every_field_type_codex_sends_reaches_the_person_and_its_answer_is_t
     assert_eq!(reply(&asked, &Answer::Decline), Some((json!({"action": "decline"}), false)));
     assert_eq!(reply(&asked, &Answer::Allow), None);
     assert!(request(&json!({"mode": "openai/userVerification", "message": "m"})).is_none(), "a kind the person cannot be shown");
+}
+
+/// A number goes to Codex as the person wrote it: no digit of it is lost or changed on the wire.
+#[test]
+fn a_number_reaches_codex_with_every_digit_the_person_wrote() {
+    let asked = json!({"threadId": "t", "serverName": "s", "mode": "form", "message": "Ratio",
+        "requestedSchema": {"type": "object", "properties": {"ratio": {"type": "number"}, "count": {"type": "integer"}}}});
+    let values = [("ratio".to_string(), FormValue::Number { value: "1.1000000000000005".into() }), ("count".to_string(), FormValue::Number { value: "9007199254740993".into() })];
+    let (sent, _) = reply(&asked, &Answer::Form { values: values.into() }).unwrap();
+    let wire = sent.to_string();
+    assert!(wire.contains(r#""ratio":1.1000000000000005"#) && wire.contains(r#""count":9007199254740993"#), "{wire}");
+}
+
+/// The interface's tests (`packages/ui`) show these requests as the engine makes them from Codex's.
+#[test]
+fn the_interface_is_tested_with_the_requests_the_engine_makes() {
+    let url = json!({"threadId": "t", "serverName": "s", "mode": "url", "elicitationId": "e", "message": "Sign in to the service", "url": "https://example.com/auth"});
+    let form = json!({"threadId": "t", "serverName": "s", "mode": "form", "message": "Settings", "requestedSchema": {"type": "object", "required": ["count"], "properties": {
+        "count": {"type": "integer", "title": "Count", "minimum": 1, "maximum": 5},
+        "name": {"type": "string", "title": "Name", "default": "Ann"},
+        "notify": {"type": "boolean", "title": "Notify", "default": true},
+        "ratio": {"type": "number", "title": "Ratio", "default": 0.25}}}});
+    let made = json!({"url": request(&url).unwrap(), "form": request(&form).unwrap()});
+    let kept: Value = serde_json::from_str(include_str!("elicit_requests.json")).unwrap();
+    assert_eq!(kept, made, "elicit_requests.json is now:\n{made:#}");
 }

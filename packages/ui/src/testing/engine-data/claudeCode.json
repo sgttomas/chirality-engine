@@ -704,6 +704,7 @@
         "request": {
           "fields": [
             {
+              "default": null,
               "id": "Pick a color?",
               "input": {
                 "choices": [
@@ -951,6 +952,7 @@
         "request": {
           "fields": [
             {
+              "default": null,
               "id": "Choose colors?",
               "input": {
                 "choices": [
