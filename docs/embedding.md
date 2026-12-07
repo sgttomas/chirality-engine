@@ -566,7 +566,7 @@ pub struct Exit { pub code: Option<i32> } // on Unix `None` when a signal ended 
 pub async fn probe(path: &Path, expected_sha256: Option<&[u8; 32]>, version_args: &[&OsStr]) -> Result<Probe, AnchorError>;
 pub enum AnchorError {
     NotRegularFile, Unreadable, DigestMismatch, Changed,
-    VersionFailed, VersionTimedOut, VersionStopped, Unsupported, NoHeldFileName, Spawn(std::io::ErrorKind),
+    VersionFailed, VersionTimedOut, VersionStopped, Unsupported, NoHeldFileName, HardLinked, Spawn(std::io::ErrorKind),
 }
 ```
 
@@ -592,7 +592,9 @@ pub enum AnchorError {
   pipes and a `Stop`. So nothing launched can outlive the file it checked,
   and no caller waits on, kills or reaps it. The `Anchor` holds the
   open file from `open` until `spawn` (and each `version`) has created its
-  child. Immediately before creating it, `spawn` checks the held file's
+  child, and the child's supervisor holds it from then until the child has
+  been reaped, so the inode is never freed and its number given to another
+  file while the child may still run it by name. Immediately before creating it, `spawn` checks the held file's
   identity again (`fstat` on Unix: `dev`, `ino`, size, mode, mtime and
   ctime, which change with any write); a difference is `Changed`. It never
   looks the original path up again. Per platform:
@@ -666,14 +668,16 @@ pub enum AnchorError {
   `AnchorError` and launches nothing; it never falls back to a weaker
   launch.
 - **A host launch wrapper.** A contained host may put a wrapper such as
-  `sandbox-exec` in front of the launch (`SpawnSpec::wrapper`). After the
-  identity check, `spawn` starts the wrapper's program with its arguments,
+  `sandbox-exec` in front of the launch (`SpawnSpec::wrapper`). Where the
+  platform has no held-file name, that is `NoHeldFileName` before anything
+  else is checked. Otherwise, after the identity check, `spawn` starts the
+  wrapper's program with its arguments,
   then the held-file name, then the supplier's arguments, so the wrapper runs
   the file that was hashed and never the path it was opened by. On macOS the
   held-file name is `/.vol/<dev>/<ino>`. No other platform has one yet: Linux's
   `/proc/self/fd/<fd>` names a descriptor of the process that reads it, which
   the wrapper is not, and a Windows path would be opened again. There a wrapped
-  launch is `NoHeldFileName` and nothing starts. The wrapper is the supplier as
+  launch is refused and nothing starts. The wrapper is the supplier as
   the supervisor sees it: it leads the process group, what it runs is in that
   group, and the environment, folder, streams and lease of the `SpawnSpec` are
   its own (a cleared environment gives it only the named variables). The
@@ -684,8 +688,12 @@ pub enum AnchorError {
   `canonical_path` is the path macOS resolves the held descriptor to
   (`F_GETPATH`), which is what a sandbox matches when the `/.vol` name is
   executed, so a deny-by-default profile allows exactly it. It is read again on
-  each call, and is `Changed` when that path no longer names the held inode (an
-  unlinked file keeps its old name, which a decoy may hold). A host reads it
+  each call, and the identity is checked after it is read, so it is `Changed`
+  wherever `spawn` would be: an unlinked or renamed file keeps its old name,
+  which a decoy may hold, and either changes its ctime. A file with more than
+  one name (hard links) is `HardLinked`: executed through `/.vol`, the sandbox
+  checks whichever name the kernel last looked the inode up by, which any
+  lookup through another name changes, so no one path can be promised. A host reads it
   after the last move of a folder on the path and just before `spawn`: a
   profile built from a path read before such a move allows a path that no
   longer names the held file, and the wrapped launch is denied, never run

@@ -51,6 +51,8 @@ pub enum AnchorError {
     Unsupported,
     #[error("this platform cannot name the checked file to a wrapper")]
     NoHeldFileName,
+    #[error("the file has more than one name, so no one path is its own")]
+    HardLinked,
     #[error("the process could not be started ({0:?})")]
     Spawn(std::io::ErrorKind),
 }
@@ -188,9 +190,11 @@ impl Anchor {
     /// call, so a host reads it after the last move of a folder on that path
     /// and just before [`Anchor::spawn`]; a move between the two leaves the
     /// profile allowing a path that no longer names the held file, and the
-    /// wrapped launch is denied. [`AnchorError::Changed`] when the path read no
-    /// longer names the held file (it was unlinked or renamed), and
-    /// [`AnchorError::NoHeldFileName`] where no wrapped launch is possible.
+    /// wrapped launch is denied. [`AnchorError::NoHeldFileName`] where no
+    /// wrapped launch is possible; otherwise [`AnchorError::Changed`] as
+    /// [`Anchor::spawn`] gives it (the file renamed, unlinked or written), and
+    /// [`AnchorError::HardLinked`] for a file with more than one name, whose
+    /// path as the sandbox sees it follows whichever name was last looked up.
     pub fn canonical_path(&self) -> Result<PathBuf, AnchorError> {
         platform::canonical_path(self)
     }
@@ -257,15 +261,21 @@ impl Anchor {
     /// checks the file's identity again ([`AnchorError::Changed`] on any
     /// difference), and it never looks the original path up again. With a
     /// [`Wrapper`], the wrapper is what starts, and runs the held file by its
-    /// held-file name; the group is the same.
+    /// held-file name; the group is the same. Where there is no held-file
+    /// name, a wrapped launch is [`AnchorError::NoHeldFileName`] whatever
+    /// else holds. The supervisor keeps the held file open until the child
+    /// has been reaped, so the inode a wrapper runs by name is not freed and
+    /// its number given to another file while the child may still run it.
     pub fn spawn(&self, spec: &SpawnSpec) -> Result<SupervisedChild, AnchorError> {
+        spec.wrapper.map(|_| platform::wrappable()).transpose()?;
         unchanged(&self.file, &self.identity)?;
+        // Where a wrapper may run, what the platform launches names the held file itself.
+        let program = platform::program(self)?;
         let mut command = match spec.wrapper {
-            None => Command::new(platform::program(self)?),
+            None => Command::new(program),
             Some(wrapper) => {
-                let held = platform::held_name(self)?;
                 let mut command = Command::new(wrapper.program);
-                command.args(wrapper.args).arg(held);
+                command.args(wrapper.args).arg(program);
                 command
             }
         };
@@ -283,13 +293,13 @@ impl Anchor {
             command.current_dir(dir);
         }
         command.stdin(spec.stdin.stdio()).stdout(spec.stdout.stdio()).stderr(spec.stderr.stdio());
-        supervisor::launch(command, spec.lease)
+        supervisor::launch(command, spec.lease, self.file.clone())
     }
 }
 
-/// The held file is as it was when `identity` was read, or it has [`AnchorError::Changed`].
-fn unchanged(file: &File, identity: &Identity) -> Result<(), AnchorError> {
-    if file.metadata().is_ok_and(|meta| Identity::of(&meta) == *identity) { Ok(()) } else { Err(AnchorError::Changed) }
+/// The held file's metadata, when it is as it was when `identity` was read; otherwise [`AnchorError::Changed`].
+fn unchanged(file: &File, identity: &Identity) -> Result<std::fs::Metadata, AnchorError> {
+    file.metadata().ok().filter(|meta| Identity::of(meta) == *identity).ok_or(AnchorError::Changed)
 }
 
 /// The SHA-256 of everything `file` reads, and its first two bytes.

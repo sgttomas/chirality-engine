@@ -65,7 +65,7 @@ pub(super) fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
 }
 
 /// No held-file name: a wrapper given the final path would open it again.
-pub(super) fn held_name(_: &Anchor) -> Result<PathBuf, AnchorError> {
+pub(super) fn wrappable() -> Result<(), AnchorError> {
     Err(AnchorError::NoHeldFileName)
 }
 
