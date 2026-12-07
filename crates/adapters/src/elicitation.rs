@@ -125,9 +125,6 @@ impl Elicitation {
     pub fn reply(&self, answer: &Answer) -> Option<Value> {
         match answer {
             Answer::Form { values } => {
-                if !valid_form(&self.fields().ok()?, values) {
-                    return None;
-                }
                 let mut content = BTreeMap::new();
                 for (id, value) in values {
                     let wire = match value {
@@ -140,7 +137,7 @@ impl Elicitation {
                     };
                     content.insert(id.clone(), wire);
                 }
-                Some(json!({"action": "accept", "content": content}))
+                valid_form(&self.fields().ok()?, values).then(|| json!({"action": "accept", "content": content}))
             }
             Answer::Decline => Some(json!({"action": "decline"})),
             Answer::Cancel => Some(json!({"action": "cancel"})),
