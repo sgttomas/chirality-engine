@@ -63,8 +63,6 @@ async fn a_frame_sent_before_the_scenario_ends_codex_differs() {
 /// the end comes before the replay looks again.
 #[tokio::test]
 async fn a_frame_sent_just_before_the_scenario_ends_codex_still_differs() {
-    use crate::frames::FrameSink;
-
     let replay = Replay::killed_by_scenario(vec![Entry::RuntimeExit], Places::new(vec![]));
     let (frames, stand_in) = super::super::frames::stand_in();
     let told = Told { differed: replay.differed.clone(), moved: replay.moved.clone() };
