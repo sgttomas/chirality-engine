@@ -38,7 +38,7 @@ It serves SOW-016 and SOW-017 under OBJ-004 and OBJ-008
 
 **Boundary.**
 
-- **CLM-001** — Offering or withholding actions in the interface by capability is `DEL-07-03`'s. Adopting the queue for assignment and removing `assignment/delivery.rs` are `DEL-02-04`'s. Fork and subagent visibility on Claude Code and Antigravity are `DEL-04-05`'s. The per-tool pre-approval capability is `DEL-05-02`'s, and the external-server auth capability is `DEL-05-03`'s. The harness-neutral access type is `DEL-02-05`'s. The conformance suite's runner is `DEL-04-02`'s; this deliverable adds scenario files to it.
+- **CLM-001** — Offering or withholding actions in the interface by capability is `DEL-07-03`'s. Adopting the queue for assignment and removing `assignment/delivery.rs` are `DEL-02-04`'s. Fork and subagent visibility on Claude Code and Antigravity are `DEL-04-05`'s. The per-tool pre-approval capability is `DEL-05-02`'s, and the external-server auth capability is `DEL-05-03`'s. The harness-neutral access type is `DEL-02-05`'s. The file-discovering conformance runner and its baseline steps are `DEL-04-02`'s; this deliverable adds the capability-flag and queued-send scenario files and the capability-aware step verbs that `DEL-04-02`'s CLM-001 reserves to it, and scenario discovery stays file-driven (`DEL-04-02` AC-003).
 - While `assignment/delivery.rs` remains beside the queue, the recorded assignment tests are the parity check that the two agree.
 
 ## Completion and Reliance Basis — Epistemology

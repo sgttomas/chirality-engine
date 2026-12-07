@@ -44,6 +44,10 @@ impl HarnessAdapter for CodexAdapter {
         capabilities()
     }
 
+    fn takes(&self, settings: &SessionSettings) -> bool {
+        matches!(settings, SessionSettings::Turn(_))
+    }
+
     async fn start(&self) -> Result<()> {
         self.ready().await
     }

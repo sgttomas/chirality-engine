@@ -9,8 +9,8 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 use crate::api::*;
-use crate::ports::{HarnessAdapter, HarnessInstalls, History, SessionSettings};
-use crate::queue::{Delivery, Queued, Sender};
+use crate::ports::{HarnessAdapter, HarnessInstalls, History, SessionSettings, unavailable};
+use crate::queue::{Delivery, Ending, Queued, Sender};
 use crate::sink::Gate;
 use crate::store::Store;
 use crate::{Engine, projects, workflows};
@@ -41,6 +41,19 @@ impl Core {
             true => Ok(()),
             false => Err(EngineError::unsupported(harness, action)),
         }
+    }
+
+    /// `Unsupported` unless the harness declares sending, and attaching and
+    /// mentioning threads where the message does either.
+    fn admits(&self, harness: Harness, message: &Message) -> Result<()> {
+        self.declares(harness, HarnessAction::Send)?;
+        if !message.attachments.is_empty() {
+            self.declares(harness, HarnessAction::Attach)?;
+        }
+        if !message.threads.is_empty() {
+            self.declares(harness, HarnessAction::Mention)?;
+        }
+        Ok(())
     }
 }
 
@@ -243,6 +256,7 @@ impl Engine {
             History::Fenced { turns, fence } => (turns, self.core().gate.resolve(fence).unwrap_or(seq)),
             History::Unkept { .. } => (Vec::new(), named.or_else(|| self.core().store.born(thread)).unwrap_or(seq)),
         };
+        let turns = self.core().store.marked(thread, turns);
         let summary = self.core().store.summary(thread).ok_or_else(|| EngineError::NotFound { what: format!("thread {}", thread.0) })?;
         Ok(ThreadView { summary, turns, seq })
     }
@@ -255,19 +269,19 @@ impl Engine {
 
     /// Starts a thread with a session-oriented harness, taking the project's prepared session if present.
     pub async fn start_harness_thread(&self, project: &ProjectId, harness: Harness, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
-        self.core().declares(harness, HarnessAction::Send)?;
+        self.core().admits(harness, &message)?;
         self.flushed(self.adapter(harness).open(project, message, SessionSettings::Harness(settings)).await).await
     }
 
     /// Sends through the harness that owns the thread, as [`Engine::send`].
     pub async fn send_harness(&self, thread: &ThreadId, message: Message, settings: HarnessSettings) -> Result<()> {
         let harness = self.core().store.summary(thread).and_then(|s| s.harness).ok_or_else(|| EngineError::NotFound { what: format!("harness thread {}", thread.0) })?;
-        self.message(thread, harness, message, SessionSettings::Harness(settings)).await
+        self.message(thread, harness, Sender::Person, Delivery::Message, message, SessionSettings::Harness(settings)).await
     }
 
     /// Starts a thread in a project and sends its first message.
     pub async fn start_thread(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
-        self.core().declares(Harness::Codex, HarnessAction::Send)?;
+        self.core().admits(Harness::Codex, &message)?;
         self.flushed(self.adapter(Harness::Codex).open(project, message, SessionSettings::Turn(settings)).await).await
     }
 
@@ -279,12 +293,18 @@ impl Engine {
     /// from its parent's agent.
     pub async fn send(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         let harness = self.adapter_for(thread)?.harness();
-        self.message(thread, harness, message, SessionSettings::Turn(settings)).await
+        self.message(thread, harness, Sender::Person, Delivery::Message, message, SessionSettings::Turn(settings)).await
     }
 
-    async fn message(&self, thread: &ThreadId, harness: Harness, message: Message, settings: SessionSettings) -> Result<()> {
-        self.core().declares(harness, HarnessAction::Send)?;
+    /// A message from `from` to the thread, refused before it is steered,
+    /// sent or queued when its harness does not declare what it needs or
+    /// takes other settings.
+    async fn message(&self, thread: &ThreadId, harness: Harness, from: Sender, kind: Delivery, message: Message, settings: SessionSettings) -> Result<()> {
+        self.core().admits(harness, &message)?;
         let adapter = self.adapter(harness);
+        if !adapter.takes(&settings) {
+            return Err(unavailable());
+        }
         if self.core().declares(harness, HarnessAction::Steer).is_ok() {
             return match self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
                 true => self.flushed(adapter.steer(thread, message, settings).await).await,
@@ -292,12 +312,38 @@ impl Engine {
             };
         }
         self.start_deliverer();
-        let queued = Queued { to: thread.clone(), harness, from: Sender::Person, kind: Delivery::Message, message, settings };
+        let queued = Queued { to: thread.clone(), harness, from, kind, message, settings };
         let Some((entry, token)) = self.core().store.turns().offer(queued) else { return Ok(()) };
+        let _ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token };
         let result = adapter.prompt(thread, entry.message, entry.settings).await;
         self.core().gate.flush().await;
-        self.core().store.turns().delivered(thread, token);
         result
+    }
+
+    /// A message another thread sends, or its report, as the turn-delivery queue carries it.
+    #[cfg(feature = "testkit")]
+    pub async fn send_from(&self, thread: &ThreadId, from: ThreadId, report: Option<TurnEnd>, message: Message, settings: SessionSettings) -> Result<()> {
+        let harness = self.adapter_for(thread)?.harness();
+        let kind = report.map_or(Delivery::Message, Delivery::Report);
+        self.message(thread, harness, Sender::Thread(from), kind, message, settings).await
+    }
+
+    /// What the core does when a thread that sent queued messages is archived.
+    #[cfg(feature = "testkit")]
+    pub fn sender_archived(&self, thread: &ThreadId) {
+        self.core().store.turns().archived(thread);
+    }
+
+    /// What the core does when a thread is closed: what waits for it is dropped.
+    #[cfg(feature = "testkit")]
+    pub fn receiver_closed(&self, thread: &ThreadId) {
+        self.core().store.turns().closed(thread);
+    }
+
+    /// The thread the thread's last ended turn owes a report.
+    #[cfg(feature = "testkit")]
+    pub fn owed_report(&self, thread: &ThreadId) -> Option<ThreadId> {
+        self.core().store.owed(thread)
     }
 
     /// Starts the task that makes the queue's deliveries, once.

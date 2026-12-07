@@ -53,6 +53,10 @@ impl HarnessAdapter for NativeAdapter {
         capabilities(self.harness)
     }
 
+    fn takes(&self, settings: &SessionSettings) -> bool {
+        matches!(settings, SessionSettings::Harness(_))
+    }
+
     async fn open(&self, project: &ProjectId, message: Message, settings: SessionSettings) -> Result<ThreadId> {
         let SessionSettings::Harness(settings) = settings else { return Err(unavailable()) };
         self.send(project.clone(), None, message, settings).await

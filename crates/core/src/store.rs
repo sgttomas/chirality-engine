@@ -29,6 +29,10 @@ struct State {
     fences: HashMap<u64, u64>,
     /// The number of the last event sent.
     seq: u64,
+    /// The thread each turn a queued delivery from another thread started came from.
+    marks: HashMap<(ThreadId, TurnId), MessageFrom>,
+    /// The thread each thread's last ended turn owes a report.
+    owed: HashMap<ThreadId, ThreadId>,
 }
 
 pub(crate) struct Store {
@@ -40,11 +44,15 @@ pub(crate) struct Store {
     turns: TurnQueue,
 }
 
-/// What an applied change did to a thread's turns.
-enum Turned {
-    Started(ThreadId),
-    Ended(ThreadId),
-    Removed(ThreadId),
+/// Marks the first message of a turn's `items` that has no sender with `from`.
+fn mark<'a>(items: impl IntoIterator<Item = &'a mut Item>, from: &MessageFrom) {
+    let first = items.into_iter().find_map(|item| match &mut item.body {
+        ItemBody::UserMessage { from, .. } => Some(from),
+        _ => None,
+    });
+    if let Some(unmarked @ None) = first {
+        *unmarked = Some(from.clone());
+    }
 }
 
 /// A harness before the engine has looked: not installed, idle, with no actions until its adapter declares them, and no version record until the installs give it.
@@ -189,13 +197,54 @@ impl Store {
         self.state.lock().unwrap().born.get(id).copied()
     }
 
+    /// Tells the turn-delivery queue of a turn's start or end before anyone
+    /// hears of it, and marks a message a queued delivery from another thread
+    /// brought with that thread.
+    fn turned(&self, state: &mut State, event: &mut StreamEvent) {
+        match event {
+            StreamEvent::TurnStarted { thread, turn } => {
+                if let Some(mark) = self.turns.started(thread) {
+                    let title = state.threads.get(&mark.from).and_then(|(_, t)| t.title.clone());
+                    state.marks.insert((thread.clone(), turn.clone()), MessageFrom { thread: mark.from, title, report: mark.report });
+                }
+            }
+            StreamEvent::TurnEnded { thread, .. } => {
+                let owed = self.turns.ended(thread);
+                state.owed.remove(thread);
+                state.owed.extend(owed.map(|to| (thread.clone(), to)));
+            }
+            StreamEvent::Item { thread, turn, item } => {
+                if let Some(from) = state.marks.get(&(thread.clone(), turn.clone())) {
+                    mark([item], from);
+                }
+            }
+            StreamEvent::ItemDelta { .. } => {}
+        }
+    }
+
+    /// `turns` of `thread`, each message a queued delivery from another thread brought marked with that thread.
+    pub fn marked(&self, thread: &ThreadId, mut turns: Vec<Turn>) -> Vec<Turn> {
+        let state = self.state.lock().unwrap();
+        for turn in turns.iter_mut() {
+            if let Some(from) = state.marks.get(&(thread.clone(), turn.id.clone())) {
+                mark(turn.items.iter_mut(), from);
+            }
+        }
+        turns
+    }
+
+    /// The thread the thread's last ended turn owes a report.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn owed(&self, thread: &ThreadId) -> Option<ThreadId> {
+        self.state.lock().unwrap().owed.get(thread).cloned()
+    }
+
     /// Applies an adapter's changes in order, each told as one numbered event,
     /// then records in the routing index what they did to threads in the
     /// projects the engine has. A thread that leaves with its project keeps its route.
     pub(crate) fn apply(&self, owner: Harness, updates: Vec<Update>) {
         let mut state = self.state.lock().unwrap();
         let mut routing = Vec::new();
-        let mut turned = Vec::new();
         let has = |state: &State, project: &ProjectId| state.projects.iter().any(|p| &p.id == project);
         for update in updates {
             match update {
@@ -214,7 +263,9 @@ impl Store {
                     }
                     state.threads.remove(&thread);
                     state.born.remove(&thread);
-                    turned.push(Turned::Removed(thread.clone()));
+                    state.marks.retain(|(t, _), _| *t != thread);
+                    state.owed.remove(&thread);
+                    self.turns.archived(&thread);
                     self.send(&mut state, Event::ThreadRemoved { thread });
                 }
                 Update::Pending(request) => {
@@ -225,12 +276,8 @@ impl Store {
                     state.requests.retain(|(_, r)| r.id != request);
                     self.send(&mut state, Event::Resolved { request });
                 }
-                Update::Stream(event) => {
-                    match &event {
-                        StreamEvent::TurnStarted { thread, .. } => turned.push(Turned::Started(thread.clone())),
-                        StreamEvent::TurnEnded { thread, .. } => turned.push(Turned::Ended(thread.clone())),
-                        _ => {}
-                    }
+                Update::Stream(mut event) => {
+                    self.turned(&mut state, &mut event);
                     self.send(&mut state, event.into());
                 }
                 Update::Account(account) => {
@@ -253,15 +300,6 @@ impl Store {
             }
         }
         drop(state);
-        for turn in turned {
-            match turn {
-                Turned::Started(thread) => self.turns.started(&thread),
-                Turned::Ended(thread) => {
-                    self.turns.ended(&thread);
-                }
-                Turned::Removed(thread) => self.turns.archived(&thread),
-            }
-        }
         if let Some(routes) = self.routes.get().filter(|_| !routing.is_empty()) {
             routes.apply(routing);
         }

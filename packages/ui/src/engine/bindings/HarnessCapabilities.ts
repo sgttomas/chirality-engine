@@ -3,15 +3,9 @@ import type { HarnessAction } from "./HarnessAction";
 import type { HarnessSetting } from "./HarnessSetting";
 
 /**
- * What a harness offers, as its adapter declares it: only what its supplier
- * offers at its Tested Version and the adapter carries out end to end.
+ * What a harness offers, as its adapter declares it: the actions its threads
+ * take and the settings its supplier offers for a thread, only where its
+ * supplier offers them at its Tested Version and the adapter carries them out
+ * end to end.
  */
-export type HarnessCapabilities = { 
-/**
- * The actions its threads take.
- */
-actions: Array<HarnessAction>, 
-/**
- * The settings its supplier offers for a thread.
- */
-settings: Array<HarnessSetting>, };
+export type HarnessCapabilities = { actions: Array<HarnessAction>, settings: Array<HarnessSetting>, };

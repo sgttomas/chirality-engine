@@ -422,6 +422,11 @@ impl Runner {
             Step::Declared => self.declared().await,
             Step::Tries(action) => self.tries(*action).await,
             Step::Arrives(texts) => self.arrives(texts).await,
+            Step::SendFrom { sender, text, report } => self.send_from(sender, text, *report).await,
+            Step::SenderArchived(sender) => self.sender_archived(sender),
+            Step::ReceiverClosed => self.receiver_closed(),
+            Step::ArrivesFrom(arrivals) => self.arrives_from(arrivals).await,
+            Step::NothingArrives => self.nothing_arrives().await,
         }
         let snapshot = self.engine().snapshot();
         self.out.keep("snapshot", snapshot);

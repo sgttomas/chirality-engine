@@ -1,9 +1,15 @@
 //! The steps that read what a harness declares and hold the engine to it:
 //! each declared action works, each undeclared one is refused before the
-//! supplier, and a message sent while a turn runs steers it or waits for it.
+//! supplier, and a message sent while a turn runs steers it or waits for it,
+//! keeping its sender.
+
+use std::time::Duration;
 
 use super::Runner;
+use super::drive::{self, Settings};
 use crate::api::*;
+use crate::testkit::conformance::scenario::Arrival;
+use crate::SessionSettings;
 
 /// The setting each of a harness's options is, by the option's own name.
 fn setting(option: &str) -> HarnessSetting {
@@ -22,9 +28,36 @@ fn sorted(mut settings: Vec<HarnessSetting>) -> Vec<HarnessSetting> {
     settings
 }
 
+/// The thread a scenario's sender stands for.
+fn sender(name: &str) -> ThreadId {
+    ThreadId(format!("sender-{name}"))
+}
+
+fn session(settings: &Settings) -> SessionSettings {
+    match settings {
+        Settings::Codex(settings) => SessionSettings::Turn(settings.clone()),
+        Settings::Native(_) => SessionSettings::Harness(HarnessSettings::default()),
+    }
+}
+
+/// The messages in a turn, each with the thread it came from.
+fn sent(turn: &Turn) -> Vec<(String, Option<MessageFrom>)> {
+    turn.items
+        .iter()
+        .filter_map(|i| match &i.body {
+            ItemBody::UserMessage { text, from, .. } => Some((text.clone(), from.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 impl Runner {
     fn declaration(&self) -> HarnessCapabilities {
         self.engine().snapshot().harnesses.into_iter().find(|h| h.harness == self.harness).expect("the harness is in the snapshot").capabilities
+    }
+
+    fn settings_now(&self) -> Settings {
+        self.settings.clone().unwrap_or_else(|| drive::default_settings(self.harness, self.engine()))
     }
 
     /// The settings the supplier offers: Codex's in its models and turn settings, the others' as their options.
@@ -48,11 +81,25 @@ impl Runner {
         self.out.keep("declared", &declared);
     }
 
+    /// A message that attaches a file or mentions a thread, as `action` needs.
+    fn needing(&self, action: HarnessAction) -> Message {
+        let mut message = self.message(&format!("STUB[{}] Look at this.", action.name()), None);
+        if action == HarnessAction::Attach {
+            let path = self.root.join("project/notes.md");
+            std::fs::write(&path, "Notes for the agent.\n").unwrap();
+            message.attachments.push(Attachment::File { path });
+        } else {
+            message.threads.push(ThreadRef { thread: self.thread(), title: Some("This thread".into()) });
+        }
+        message
+    }
+
     pub(super) async fn tries(&mut self, action: HarnessAction) {
         let (engine, thread) = (self.engine().clone(), self.thread());
         let turns = self.read().await.turns;
         let (first, last) = (turns.first().expect("a turn").id.clone(), turns.last().expect("a turn").id.clone());
         let tried = match action {
+            HarnessAction::Attach | HarnessAction::Mention => drive::send(&engine, &thread, self.needing(action), &self.settings_now()).await,
             HarnessAction::Fork => engine.fork(&thread, &first).await.map(|forked| assert!(engine.snapshot().threads.iter().any(|t| t.id == forked && t.forked_from.as_ref() == Some(&thread)), "the fork is not listed")),
             HarnessAction::Rename => engine.rename(&thread, "Renamed".into()).await,
             HarnessAction::Revert => engine.revert(&thread, &last).await,
@@ -67,6 +114,7 @@ impl Runner {
         }
         tried.unwrap_or_else(|e| panic!("{action:?} is declared but failed: {e}"));
         match action {
+            HarnessAction::Attach | HarnessAction::Mention => self.ends_completed().await,
             HarnessAction::Rename => self.wait("the new title", |e| matches!(e, Event::Thread { thread: t } if t.id == thread && t.title.as_deref() == Some("Renamed")).then_some(())).await,
             HarnessAction::Revert => assert_eq!(self.read().await.turns.len(), turns.len() - 1, "the last turn was not removed"),
             HarnessAction::Archive => assert!(!engine.snapshot().threads.iter().any(|t| t.id == thread), "the archived thread is still listed"),
@@ -74,39 +122,70 @@ impl Runner {
         }
     }
 
+    async fn ends_completed(&mut self) {
+        let thread = self.thread();
+        let state = self.wait("the turn's end", |e| match e {
+            Event::TurnEnded { thread: t, state, .. } if *t == thread => Some(state.clone()),
+            _ => None,
+        }).await;
+        assert_eq!(state, TurnState::Completed);
+    }
+
+    pub(super) async fn send_from(&mut self, from: &str, text: &str, report: Option<TurnEnd>) {
+        let (engine, thread, settings) = (self.engine().clone(), self.thread(), session(&self.settings_now()));
+        engine.send_from(&thread, sender(from), report, self.message(text, None), settings).await.expect("the message is sent");
+    }
+
+    pub(super) fn sender_archived(&self, from: &str) {
+        self.engine().sender_archived(&sender(from));
+    }
+
+    pub(super) fn receiver_closed(&self) {
+        self.engine().receiver_closed(&self.thread());
+    }
+
+    pub(super) async fn nothing_arrives(&mut self) {
+        let thread = self.thread();
+        let arrived = tokio::time::timeout(Duration::from_secs(1), self.wait("a turn", |e| matches!(e, Event::TurnStarted { thread: t, .. } if *t == thread).then_some(()))).await;
+        assert!(arrived.is_err(), "a dropped message started a turn");
+    }
+
+    /// The messages sent while the turn ran, from the person.
     pub(super) async fn arrives(&mut self, texts: &[String]) {
+        let arrivals: Vec<Arrival> = texts.iter().map(|text| Arrival { sender: None, text: text.clone(), report: None }).collect();
+        self.arrives_from(&arrivals).await;
+    }
+
+    /// The messages sent while the turn ran, which has ended: where the harness
+    /// declares steer, they joined that turn; where it does not, each started a
+    /// turn of its own after it, in the order sent, marked with its sender, and
+    /// owing that sender a report unless it is one.
+    pub(super) async fn arrives_from(&mut self, arrivals: &[Arrival]) {
         let steers = self.declaration().offers(HarnessAction::Steer);
         let thread = self.thread();
         if !steers {
-            for _ in texts {
+            for arrival in arrivals {
                 self.wait("a queued message's turn", |e| matches!(e, Event::TurnStarted { thread: t, .. } if *t == thread).then_some(())).await;
-                let state = self.wait("its end", |e| match e {
-                    Event::TurnEnded { thread: t, state, .. } if *t == thread => Some(state.clone()),
-                    _ => None,
-                }).await;
-                assert_eq!(state, TurnState::Completed);
+                self.ends_completed().await;
+                let owed = arrival.sender.as_deref().filter(|_| arrival.report.is_none()).map(sender);
+                assert_eq!(self.engine().owed_report(&thread), owed, "the report owed for {:?}", arrival.text);
             }
         }
         let turns = self.read().await.turns;
-        let sent = |turn: &Turn| -> Vec<String> {
-            turn.items
-                .iter()
-                .filter_map(|i| match &i.body {
-                    ItemBody::UserMessage { text, .. } => Some(text.clone()),
-                    _ => None,
-                })
-                .collect()
-        };
         let ended = turns.iter().rposition(|t| t.state == TurnState::Interrupted).expect("the turn the messages were sent during");
-        let after: Vec<Vec<String>> = turns[ended + 1..].iter().map(sent).collect();
+        let after: Vec<_> = turns[ended + 1..].iter().map(sent).collect();
         if steers {
             // Each was sent as the running turn's steer, which the recording holds; Codex keeps
             // no input a Stop cut off before the model read it.
             assert!(after.is_empty(), "a steered message started a turn of its own: {after:?}");
             return;
         }
-        assert!(texts.iter().all(|text| !sent(&turns[ended]).contains(text)), "a queued message joined the running turn");
-        assert_eq!(after, texts.iter().map(|t| vec![t.clone()]).collect::<Vec<_>>(), "each message a turn of its own, in the order sent");
+        assert!(arrivals.iter().all(|a| !sent(&turns[ended]).iter().any(|(text, _)| *text == a.text)), "a queued message joined the running turn");
+        let expected: Vec<_> = arrivals
+            .iter()
+            .map(|a| vec![(a.text.clone(), a.sender.as_deref().map(|s| MessageFrom { thread: sender(s), title: None, report: a.report }))])
+            .collect();
+        assert_eq!(after, expected, "each message a turn of its own, in the order sent, with its sender");
         assert!(turns[ended + 1..].iter().all(|t| t.state == TurnState::Completed));
     }
 }

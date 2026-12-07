@@ -164,15 +164,15 @@ pub enum ClaudeToolPolicy {
     ApplicationCatalog,
 }
 
-/// What a harness offers, as its adapter declares it: only what its supplier
-/// offers at its Tested Version and the adapter carries out end to end.
+/// What a harness offers, as its adapter declares it: the actions its threads
+/// take and the settings its supplier offers for a thread, only where its
+/// supplier offers them at its Tested Version and the adapter carries them out
+/// end to end.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HarnessCapabilities {
-    /// The actions its threads take.
     pub actions: Vec<HarnessAction>,
-    /// The settings its supplier offers for a thread.
     pub settings: Vec<HarnessSetting>,
 }
 

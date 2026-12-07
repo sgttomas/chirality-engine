@@ -107,6 +107,34 @@ pub enum Step {
     /// declares steer, they joined that turn; where it does not, each started a
     /// turn of its own after it, in the order sent.
     Arrives(Vec<String>),
+    /// A message on the thread from another thread, which the scenario names,
+    /// or that thread's report of how a turn the thread gave it ended.
+    SendFrom {
+        sender: String,
+        text: String,
+        #[serde(default)]
+        report: Option<crate::api::TurnEnd>,
+    },
+    /// The named sender is archived: what it sent that waits is dropped.
+    SenderArchived(String),
+    /// The thread is closed: what waits for it is dropped.
+    ReceiverClosed,
+    /// As `arrives`, each message also marked with its sender, and the turn it
+    /// started owing that sender a report unless it is one.
+    ArrivesFrom(Vec<Arrival>),
+    /// No turn starts on the thread.
+    NothingArrives,
+}
+
+/// A message that arrives, and the sender it came from, if not the person.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Arrival {
+    #[serde(default)]
+    pub sender: Option<String>,
+    pub text: String,
+    #[serde(default)]
+    pub report: Option<crate::api::TurnEnd>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

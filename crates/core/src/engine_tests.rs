@@ -23,6 +23,10 @@ impl HarnessAdapter for Idle {
         HarnessCapabilities::default()
     }
 
+    fn takes(&self, _settings: &SessionSettings) -> bool {
+        true
+    }
+
     async fn open(&self, _project: &ProjectId, _message: Message, _settings: SessionSettings) -> Result<ThreadId> {
         Err(crate::ports::unavailable())
     }
@@ -130,6 +134,10 @@ impl HarnessAdapter for Synthetic {
 
     fn capabilities(&self) -> HarnessCapabilities {
         HarnessCapabilities { actions: vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question, HarnessAction::Steer], settings: vec![HarnessSetting::Model] }
+    }
+
+    fn takes(&self, _settings: &SessionSettings) -> bool {
+        true
     }
 
     async fn open(&self, project: &ProjectId, _message: Message, _settings: SessionSettings) -> Result<ThreadId> {

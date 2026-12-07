@@ -64,6 +64,11 @@ pub trait HarnessAdapter: Send + Sync {
     /// other action.
     fn capabilities(&self) -> HarnessCapabilities;
 
+    /// Whether a message to its threads takes `settings`: Codex's turn
+    /// settings, or a session harness's selection. The core refuses any other
+    /// before the message is sent or queued.
+    fn takes(&self, settings: &SessionSettings) -> bool;
+
     /// Starts the supplier ahead of a call that needs it.
     async fn start(&self) -> Result<()> {
         Ok(())
