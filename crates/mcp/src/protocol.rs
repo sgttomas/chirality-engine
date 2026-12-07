@@ -118,25 +118,28 @@ fn ok(id: &Id, result: impl Serialize, limit: usize) -> Reply {
     }
 }
 
+/// Counts the bytes written to it, refusing any past `limit`.
+struct Measure {
+    len: usize,
+    limit: usize,
+}
+
+impl Write for Measure {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.len() > self.limit - self.len {
+            return Err(io::Error::other("MCP response exceeds byte limit"));
+        }
+        self.len += data.len();
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Encodes `value` into one buffer of exactly its length, measured first,
 /// and refuses it if that is over `limit`: the buffer never grows or doubles.
 pub(super) fn encode(value: &impl Serialize, limit: usize) -> serde_json::Result<Vec<u8>> {
-    struct Measure {
-        len: usize,
-        limit: usize,
-    }
-    impl Write for Measure {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            if data.len() > self.limit - self.len {
-                return Err(io::Error::other("MCP response exceeds byte limit"));
-            }
-            self.len += data.len();
-            Ok(data.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
     let mut measure = Measure { len: 0, limit };
     serde_json::to_writer(&mut measure, value)?;
     let mut bytes = Vec::with_capacity(measure.len);
@@ -264,3 +267,7 @@ fn answer(id: &Id, output: &ToolOutput, limit: usize) -> Reply {
     }
     ok(id, Result { content: Parts(&output.content), is_error: !output.success }, limit)
 }
+
+#[cfg(test)]
+#[path = "protocol_tests.rs"]
+mod tests;

@@ -9,11 +9,13 @@ use std::sync::{Arc, Mutex};
 use crate::api::*;
 use crate::mcp::{Attribution, Bridge, Endpoint, TurnLease};
 
+/// The running process's endpoint and leases. Dropping it withdraws the
+/// leases and ends the endpoint (`Bridge`'s drop): it admits nothing more.
 #[derive(Default)]
 struct Current {
     generation: u64,
-    bridge: Option<Arc<Bridge>>,
     leases: HashMap<ThreadId, TurnLease>,
+    bridge: Option<Bridge>,
 }
 
 pub struct Plane {
@@ -30,14 +32,9 @@ impl Plane {
     /// before. With no application tools there is none.
     pub async fn open(&self, generation: u64) -> Result<()> {
         let Some(tools) = &self.tools else { return Ok(()) };
-        let bridge = Arc::new(Bridge::start(tools.clone(), Attribution::SharedProcess).await?);
-        let earlier = {
-            let mut current = self.current.lock().unwrap();
-            let earlier = std::mem::take(&mut *current);
-            *current = Current { generation, bridge: Some(bridge), leases: HashMap::new() };
-            earlier
-        };
-        close(earlier);
+        let bridge = Bridge::start(tools.clone(), Attribution::SharedProcess).await?;
+        let earlier = std::mem::replace(&mut *self.current.lock().unwrap(), Current { generation, leases: HashMap::new(), bridge: Some(bridge) });
+        drop(earlier);
         Ok(())
     }
 
@@ -50,7 +47,7 @@ impl Plane {
             }
             std::mem::take(&mut *current)
         };
-        close(ended);
+        drop(ended);
     }
 
     /// The running Codex's endpoint, while it has one.
@@ -72,16 +69,5 @@ impl Plane {
     pub fn end(&self, thread: &ThreadId) {
         let lease = self.current.lock().unwrap().leases.remove(thread);
         drop(lease);
-    }
-}
-
-/// Withdraws an ended process's leases and closes its endpoint.
-fn close(ended: Current) {
-    drop(ended.leases);
-    if let Some(bridge) = ended.bridge {
-        bridge.deactivate();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move { bridge.close().await });
-        }
     }
 }

@@ -41,3 +41,6 @@ mod claude_tool_servers_tests;
 #[cfg(unix)]
 #[path = "antigravity/wire_tests.rs"]
 mod antigravity_wire_tests;
+#[cfg(unix)]
+#[path = "antigravity/tool_servers_tests.rs"]
+mod antigravity_tool_servers_tests;

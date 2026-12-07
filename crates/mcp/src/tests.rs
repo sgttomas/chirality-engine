@@ -171,6 +171,10 @@ async fn discovery_authentication_and_hosted_tool_result() {
     assert_eq!(input.namespace.as_deref(), Some("example"));
     assert_eq!(input.arguments, json!({"n":4}));
     assert!(input.item.0.starts_with("mcp-"));
+    let unrepresentable = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"check","arguments":{"n":1e400}}}"#;
+    let (_, reply) = post(ep, unrepresentable, address(ep), ep.authorization(), "").await;
+    assert_eq!(reply["result"]["content"][0]["text"], "Tool arguments cannot be represented as JSON.");
+    assert!(seen.try_recv().is_err(), "the handler never saw them");
     drop(turn);
     let _next = activate(&b, "turn-2");
     assert!(

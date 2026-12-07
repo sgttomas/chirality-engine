@@ -93,3 +93,71 @@ async fn a_namespace_claude_loads_differently_or_cannot_reach_is_refused() {
     }
     bridge.close().await;
 }
+
+/// What the stand-in Claude Code is to the session manager: its frames, once.
+struct Given(std::sync::Mutex<Option<chirality_engine_adapters::frames::Frames>>);
+
+impl chirality_engine_adapters::harness::supplied::Suppliers for Given {
+    fn instead(&self, _: Harness) -> Option<chirality_engine_adapters::frames::Frames> {
+        self.0.lock().unwrap().take()
+    }
+    fn launched(&self, _: Harness, frames: chirality_engine_adapters::frames::Frames) -> chirality_engine_adapters::frames::Frames {
+        frames
+    }
+    fn new_session(&self) -> Option<String> {
+        Some("00000000-0000-0000-0000-000000000002".into())
+    }
+}
+
+#[tokio::test]
+async fn a_native_session_opens_with_a_session_bound_endpoint_for_every_namespace() {
+    let dir = std::env::temp_dir().join(format!("chirality-claude-tool-servers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = crate::projects::project_for(&dir).unwrap();
+    let (_store, native) = super::native_store::detached();
+    native.set_projects(vec![project.clone()]);
+    let installs = super::install::Installs::alone(&crate::testkit::harness::harnesses(&dir, None, None, None));
+    installs.publish(Harness::ClaudeCode, InstallState::Ready { version: "2.1.337".into(), path: "/work/claude-code".into(), update_available: None, rollback_version: None });
+    installs.mark_checked(Harness::ClaudeCode);
+    let tool = |name: &str| AppTool { name: name.into(), description: "Does it.".into(), input_schema: json!({"type": "object"}) };
+    let app = AppTools {
+        namespaces: vec![
+            ToolNamespace { name: "estimate".into(), description: "Estimate tools".into(), tools: vec![tool("read_label")] },
+            ToolNamespace { name: "survey".into(), description: "Survey tools".into(), tools: vec![tool("plot"), tool("level")] },
+        ],
+        handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
+    };
+    let hub = Arc::new(super::over_installs(installs, Default::default(), Some(Arc::new(app)), native));
+    let (frames, mut claude) = stand_in();
+    let _ = hub.suppliers.set(Arc::new(Given(std::sync::Mutex::new(Some(frames)))));
+    let message = Message { text: "Go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let sending = tokio::spawn({
+        let (hub, project) = (hub.clone(), project.id.clone());
+        async move { hub.send(project, Harness::ClaudeCode, None, message, Default::default(), "Go".into()).await }
+    });
+    let initialize = claude.next().await.expect("the initialize request");
+    let registered = initialize["request"]["mcpServers"].as_object().expect("the application's servers").clone();
+    assert_eq!(registered.len(), 2, "one server per namespace");
+    claude.say(&reply(&initialize, initialized()));
+    let status = claude.next().await.expect("the tool servers' status request");
+    let connected: Vec<_> = registered
+        .iter()
+        .map(|(name, entry)| {
+            let tools = if name == "estimate" { json!([{"name": "read_label"}]) } else { json!([{"name": "plot"}, {"name": "level"}]) };
+            assert!(entry["url"].as_str().unwrap().ends_with(&format!("/mcp/{name}")));
+            json!({"name": name, "status": "connected", "source": "dynamic", "tools": tools})
+        })
+        .collect();
+    claude.say(&reply(&status, json!({"mcpServers": connected})));
+    // Opened: the prompt goes to the supplier.
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), claude.next()).await.expect("the session goes on").expect("a frame");
+        if frame["type"] == "user" {
+            break;
+        }
+        claude.say(&reply(&frame, json!({})));
+    }
+    sending.abort();
+    hub.close(None).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

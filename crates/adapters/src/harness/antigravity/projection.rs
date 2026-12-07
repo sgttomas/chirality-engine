@@ -284,3 +284,7 @@ fn tool_item(key: &str, tool: &Value, catalog: Option<&Catalog>) -> Item {
         done: status != ToolCallStatus::Running,
     }
 }
+
+#[cfg(test)]
+#[path = "projection_tests.rs"]
+mod tests;

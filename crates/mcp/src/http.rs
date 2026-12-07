@@ -97,12 +97,12 @@ async fn read(mut body: Incoming, declared: Option<usize>, max: usize) -> std::r
     let mut bytes = Vec::with_capacity(declared.unwrap_or(max));
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| StatusCode::BAD_REQUEST)?;
-        if let Ok(data) = frame.into_data() {
-            if data.len() > bytes.capacity() - bytes.len() {
-                return Err(StatusCode::PAYLOAD_TOO_LARGE);
-            }
-            bytes.extend_from_slice(&data);
+        // Trailers carry no body bytes.
+        let data = frame.into_data().unwrap_or_default();
+        if data.len() > bytes.capacity() - bytes.len() {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
+        bytes.extend_from_slice(&data);
     }
     Ok(bytes)
 }
