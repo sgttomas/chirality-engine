@@ -177,6 +177,9 @@ impl Harnesses {
     }
 
     fn key(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>) -> Result<Key> {
+        if harness == Harness::Codex {
+            return Err(invalid("Use the Codex thread settings."));
+        }
         if let Some(id) = thread {
             let r = self.record(id)?;
             if r.project != *project || owner(id) != harness {

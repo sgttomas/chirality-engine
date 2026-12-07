@@ -72,6 +72,7 @@ mod tests {
         assert_eq!(wired.iter().map(|w| (w.namespace.as_str(), w.header.as_ref().map(|h| h.value()))).collect::<Vec<_>>(), [("ledger", Some("Bearer 1")), ("survey", None)]);
         let expected = ExternalSession { namespace: "ledger".into(), harness: Harness::Codex, project, thread: None, forked_from: Some(thread) };
         assert_eq!(*asked.lock().unwrap(), [expected]);
+        assert!(!format!("{wired:?}").contains("Bearer 1"), "a header's value is never shown");
         let failing: Arc<dyn ExternalAuth> = Arc::new(|_: ExternalSession| async { Err(EngineError::Invalid { message: "no".into() }) });
         let servers = [ExternalServer { auth: Some(failing), ..servers[1].clone() }];
         assert!(issue(&servers, Harness::ClaudeCode, &ProjectId("p".into()), None, None).await.is_err(), "a callback's refusal refuses the session");

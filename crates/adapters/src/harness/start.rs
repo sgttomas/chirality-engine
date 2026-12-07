@@ -75,9 +75,6 @@ impl Harnesses {
     /// A session of `harness` in `project`, a new one or `native` resumed,
     /// given `endpoint` and the application's own servers.
     pub(super) async fn connect(&self, harness: Harness, project: &Project, native: Option<&str>, endpoint: Option<&Endpoint>) -> Result<Arc<dyn NativeSession>> {
-        if harness == Harness::Codex {
-            return Err(invalid("Use the Codex thread settings."));
-        }
         let config = self.config.get(harness);
         if config.tools == ToolPolicy::ApplicationCatalog && endpoint.is_none() {
             return Err(invalid(format!("The restricted {} launch requires application tools.", harness.name())));
