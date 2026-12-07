@@ -261,7 +261,7 @@ pub struct HarnessState {
     pub runtime: HarnessRuntime,
     pub running_version: Option<String>,      // Codex: the version its app-server runs; `None` otherwise
     pub pending_restart: bool,                // Codex: the active version differs from the running one
-    pub capabilities: Vec<HarnessAction>,
+    pub capabilities: HarnessCapabilities,    // what its adapter declares: actions, and the supplier's settings
     pub minimum_version: String,              // the oldest release accepted (Reference versions)
     pub tested_version: String,               // the release the engine's tests are taken at
 }
@@ -289,6 +289,16 @@ pub enum HarnessRuntime {
 }
 ```
 
+- **`capabilities`** is each adapter's declaration: only what its supplier
+  offers at its Tested Version and the adapter carries out end to end. The
+  core refuses any other action with `EngineError::Unsupported`, before
+  anything reaches the supplier; a message that attaches files or mentions
+  threads needs `attach` or `mention`. Codex declares mid-turn `steer`; on
+  Claude Code and Antigravity, a message sent while a turn runs waits in
+  memory and starts a turn of its own when that turn ends, in the order sent,
+  marked with the thread that sent it if another thread did. What waits for a
+  thread archived or removed, or sent by one, is dropped, and one still
+  waiting when the engine stops is not delivered.
 - **`managed`** says whether the interface offers Install, Update and Roll
   back for that harness. When it is `false`, a `NotInstalled` harness shows
   no Install.

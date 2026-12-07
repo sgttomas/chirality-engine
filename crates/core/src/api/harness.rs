@@ -79,6 +79,7 @@ impl Harness {
 /// `pending_restart`: Codex's installed version is `Ready` and differs from the running one.
 /// `minimum_version`: the oldest release the engine accepts; one below it is `Incompatible`.
 /// `tested_version`: the release the engine's tests are taken at.
+/// `capabilities`: what its adapter declares its threads offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -90,7 +91,7 @@ pub struct HarnessState {
     pub runtime: HarnessRuntime,
     pub running_version: Option<String>,
     pub pending_restart: bool,
-    pub capabilities: Vec<HarnessAction>,
+    pub capabilities: HarnessCapabilities,
     pub minimum_version: String,
     pub tested_version: String,
 }
@@ -163,6 +164,42 @@ pub enum ClaudeToolPolicy {
     ApplicationCatalog,
 }
 
+/// What a harness offers, as its adapter declares it: the actions its threads
+/// take and the settings its supplier offers for a thread, only where its
+/// supplier offers them at its Tested Version and the adapter carries them out
+/// end to end.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HarnessCapabilities {
+    pub actions: Vec<HarnessAction>,
+    pub settings: Vec<HarnessSetting>,
+}
+
+impl HarnessCapabilities {
+    pub fn offers(&self, action: HarnessAction) -> bool {
+        self.actions.contains(&action)
+    }
+}
+
+/// A setting a supplier offers for a thread, under the supplier's own name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum HarnessSetting {
+    Model,
+    /// The model's reasoning level.
+    Effort,
+    /// Codex's access level.
+    Access,
+    /// Claude Code's permission mode.
+    PermissionMode,
+    /// Antigravity's mode.
+    Mode,
+}
+
+/// `Steer`: a message sent while a turn runs joins that turn. Without it, the
+/// message waits for the turn to end and starts a turn of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -179,6 +216,26 @@ pub enum HarnessAction {
     Revert,
     Rename,
     Archive,
+}
+
+impl HarnessAction {
+    /// The action as the person knows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Send => "send",
+            Self::Stop => "stop",
+            Self::Approve => "approve",
+            Self::Question => "question",
+            Self::Resume => "resume",
+            Self::Steer => "steer",
+            Self::Attach => "attach",
+            Self::Mention => "mention",
+            Self::Fork => "fork",
+            Self::Revert => "revert",
+            Self::Rename => "rename",
+            Self::Archive => "archive",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

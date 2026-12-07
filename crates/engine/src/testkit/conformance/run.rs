@@ -11,6 +11,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
+#[path = "capable.rs"]
+mod capable;
+
 use super::drive::{self, Settings};
 use super::scenario::{Ending, Scenario, Step};
 use super::supply::{Native, Recording};
@@ -416,6 +419,15 @@ impl Runner {
                 self.read().await;
             }
             Step::Export => self.export().await,
+            Step::Declared => self.declared().await,
+            Step::Tries(action) => self.tries(*action).await,
+            Step::Arrives(texts) => self.arrives(texts).await,
+            Step::SendFrom { sender, text, report } => self.send_from(sender, text, *report).await,
+            Step::SenderArchived(sender) => self.sender_archived(sender),
+            Step::ReceiverClosed => self.receiver_closed(),
+            Step::ArrivesFrom(arrivals) => self.arrives_from(arrivals).await,
+            Step::NothingArrives => self.nothing_arrives().await,
+            Step::OtherSettingsRefused => self.other_settings_refused().await,
         }
         let snapshot = self.engine().snapshot();
         self.out.keep("snapshot", snapshot);

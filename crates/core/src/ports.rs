@@ -59,8 +59,15 @@ pub fn unavailable() -> EngineError {
 pub trait HarnessAdapter: Send + Sync {
     fn harness(&self) -> Harness;
 
-    /// The actions its threads offer.
-    fn capabilities(&self) -> Vec<HarnessAction>;
+    /// What its threads offer: only what its supplier offers at its Tested
+    /// Version and the adapter carries out end to end. The core forwards no
+    /// other action.
+    fn capabilities(&self) -> HarnessCapabilities;
+
+    /// Whether a message to its threads takes `settings`: Codex's turn
+    /// settings, or a session harness's selection. The core refuses any other
+    /// before the message is sent or queued.
+    fn takes(&self, settings: &SessionSettings) -> bool;
 
     /// Starts the supplier ahead of a call that needs it.
     async fn start(&self) -> Result<()> {

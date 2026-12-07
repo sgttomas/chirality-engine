@@ -98,6 +98,47 @@ pub enum Step {
     Read,
     /// Taping ends; what was kept is written out.
     Export,
+    /// The harness declares what it offers, and offers each setting it declares, no other.
+    Declared,
+    /// The action works on the thread where the harness declares it; where it
+    /// does not, the engine refuses it and nothing reaches the supplier.
+    Tries(crate::api::HarnessAction),
+    /// The messages sent while the turn ran, which has ended: where the harness
+    /// declares steer, they joined that turn; where it does not, each started a
+    /// turn of its own after it, in the order sent.
+    Arrives(Vec<String>),
+    /// A message on the thread from another thread, which the scenario names,
+    /// or that thread's report of how a turn the thread gave it ended.
+    SendFrom {
+        sender: String,
+        text: String,
+        #[serde(default)]
+        report: Option<crate::api::TurnEnd>,
+    },
+    /// The named sender is archived: what it sent that waits is dropped.
+    SenderArchived(String),
+    /// The thread is closed: what waits for it is dropped.
+    ReceiverClosed,
+    /// As `arrives`, each message also marked with its sender, and the turn it
+    /// started owing that sender a report unless it is one.
+    ArrivesFrom(Vec<Arrival>),
+    /// No turn starts on the thread.
+    NothingArrives,
+    /// A message with the settings of the other kind of harness (a session
+    /// harness's selection on Codex, Codex's turn settings elsewhere) is
+    /// refused, and nothing reaches the supplier.
+    OtherSettingsRefused,
+}
+
+/// A message that arrives, and the sender it came from, if not the person.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Arrival {
+    #[serde(default)]
+    pub sender: Option<String>,
+    pub text: String,
+    #[serde(default)]
+    pub report: Option<crate::api::TurnEnd>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

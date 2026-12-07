@@ -29,6 +29,13 @@ needs:
 code_paths:
 - crates/core/src/**
 - crates/adapters/src/**
+- crates/engine/src/assembly_tests.rs
+- crates/engine/src/testkit/conformance/**
+- crates/engine/fixtures/conformance/**
 - packages/ui/src/engine/bindings/**
 - packages/ui/src/engine/types.ts
-- crates/engine/tests/**
+- packages/ui/src/fake/harnesses.ts
+- packages/ui/src/state/harness.ts
+- packages/ui/src/testing/engine-data/**
+- docs/PRD.md
+- docs/harnesses.md

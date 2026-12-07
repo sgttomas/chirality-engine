@@ -21,6 +21,7 @@ mod neutrality_tests;
 mod observe;
 pub mod ports;
 pub mod projects;
+pub mod queue;
 mod routing;
 pub mod sink;
 mod store;

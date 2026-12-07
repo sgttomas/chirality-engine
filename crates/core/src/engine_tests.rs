@@ -11,7 +11,7 @@ use super::*;
 use crate::sink::{EventSink, SinkMode, StreamEvent, Update};
 
 /// A harness beneath the core that is never asked anything.
-struct Idle(Harness);
+pub(super) struct Idle(pub Harness);
 
 #[async_trait]
 impl HarnessAdapter for Idle {
@@ -19,8 +19,12 @@ impl HarnessAdapter for Idle {
         self.0
     }
 
-    fn capabilities(&self) -> Vec<HarnessAction> {
-        Vec::new()
+    fn capabilities(&self) -> HarnessCapabilities {
+        HarnessCapabilities::default()
+    }
+
+    fn takes(&self, _settings: &SessionSettings) -> bool {
+        true
     }
 
     async fn open(&self, _project: &ProjectId, _message: Message, _settings: SessionSettings) -> Result<ThreadId> {
@@ -61,12 +65,12 @@ impl HarnessAdapter for Idle {
 }
 
 /// Managed installs with nothing to install.
-struct NoInstalls;
+pub(super) struct NoInstalls;
 
 #[async_trait]
 impl HarnessInstalls for NoInstalls {
     fn state(&self, harness: Harness) -> HarnessState {
-        HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: Vec::new(), minimum_version: String::new(), tested_version: String::new() }
+        HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: HarnessCapabilities::default(), minimum_version: String::new(), tested_version: String::new() }
     }
     async fn check_updates(&self) -> Result<()> {
         Ok(())
@@ -128,8 +132,12 @@ impl HarnessAdapter for Synthetic {
         Harness::Antigravity
     }
 
-    fn capabilities(&self) -> Vec<HarnessAction> {
-        vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question]
+    fn capabilities(&self) -> HarnessCapabilities {
+        HarnessCapabilities { actions: vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question, HarnessAction::Steer], settings: vec![HarnessSetting::Model] }
+    }
+
+    fn takes(&self, _settings: &SessionSettings) -> bool {
+        true
     }
 
     async fn open(&self, project: &ProjectId, _message: Message, _settings: SessionSettings) -> Result<ThreadId> {
@@ -207,7 +215,7 @@ impl HarnessAdapter for Synthetic {
     async fn project_removed(&self, _project: &ProjectId) {}
 }
 
-fn config(name: &str) -> (EngineConfig, std::path::PathBuf) {
+pub(super) fn config(name: &str) -> (EngineConfig, std::path::PathBuf) {
     let root = std::env::temp_dir().join(format!("chirality-synthetic-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let config = EngineConfig {
@@ -222,7 +230,7 @@ fn config(name: &str) -> (EngineConfig, std::path::PathBuf) {
 }
 
 /// The project the synthetic engine starts with.
-fn project_p(root: &std::path::Path) -> Project {
+pub(super) fn project_p(root: &std::path::Path) -> Project {
     Project { id: ProjectId("p".into()), name: "p".into(), path: root.join("p") }
 }
 
@@ -265,7 +273,7 @@ async fn a_new_adapter_passes_its_suppliers_requests_and_the_persons_answers_una
     let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message, HarnessSettings::default()).await.unwrap();
     let snapshot = engine.snapshot();
     let state = &snapshot.harnesses[Harness::Antigravity as usize];
-    assert_eq!(state.capabilities, vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question], "the actions are the adapter's own");
+    assert_eq!(state.capabilities.actions, vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question, HarnessAction::Steer], "the actions are the adapter's own");
     let asked: Vec<_> = snapshot.pending.iter().map(|p| (p.thread.clone(), p.request.clone())).collect();
     assert_eq!(asked, vec![(thread.clone(), approval), (thread.clone(), question)], "the person sees what the supplier asked, as it asked it");
     let answers = [Answer::Choice { id: "once".into() }, Answer::Answers { answers: vec![("pick".into(), "a typed answer".into())] }];

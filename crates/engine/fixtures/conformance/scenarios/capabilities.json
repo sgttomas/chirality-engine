@@ -1,0 +1,21 @@
+{
+  "model": {
+    "greet": { "say": "Hello from the stub." },
+    "again": { "say": "Once more." },
+    "attach": { "say": "Read the attached notes." },
+    "mention": { "say": "Saw the mentioned thread." }
+  },
+  "steps": [
+    "declared",
+    { "start": { "text": "STUB[greet] Say hello." } },
+    { "turn_ends": "completed" },
+    { "send": { "text": "STUB[again] Once more." } },
+    { "turn_ends": "completed" },
+    { "tries": "attach" },
+    { "tries": "mention" },
+    { "tries": "fork" },
+    { "tries": "rename" },
+    { "tries": "revert" },
+    { "tries": "archive" }
+  ]
+}

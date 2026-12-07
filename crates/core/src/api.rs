@@ -525,6 +525,16 @@ pub enum EngineError {
     NotFound { what: String },
     #[error("{message}")]
     Invalid { message: String },
+    /// The thread's harness does not declare the action; nothing reached its supplier.
+    #[error("{message}")]
+    Unsupported { harness: Harness, action: HarnessAction, message: String },
+}
+
+impl EngineError {
+    pub fn unsupported(harness: Harness, action: HarnessAction) -> EngineError {
+        let message = format!("{} does not offer {}.", harness.name(), action.name());
+        EngineError::Unsupported { harness, action, message }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, EngineError>;

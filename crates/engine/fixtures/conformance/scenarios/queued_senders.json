@@ -1,0 +1,32 @@
+{
+  "model": {
+    "hold": { "hold": "Holding for Stop." },
+    "first": { "say": "The first sender's message arrived." },
+    "second": { "say": "The second sender's report arrived." },
+    "never": { "say": "A dropped message arrived." }
+  },
+  "steps": [
+    { "start": { "text": "STUB[hold] Take your time." } },
+    { "streams": "Holding for Stop." },
+    "other_settings_refused",
+    { "send_from": { "sender": "first", "text": "STUB[first] From the first sender." } },
+    { "send_from": { "sender": "dropped", "text": "STUB[never] From a sender then archived." } },
+    { "send_from": { "sender": "second", "text": "STUB[second] The second sender reports.", "report": "completed" } },
+    { "sender_archived": "dropped" },
+    "stop",
+    { "turn_ends": "interrupted" },
+    {
+      "arrives_from": [
+        { "sender": "first", "text": "STUB[first] From the first sender." },
+        { "sender": "second", "text": "STUB[second] The second sender reports.", "report": "completed" }
+      ]
+    },
+    { "send": { "text": "STUB[hold] Hold again." } },
+    { "streams": "Holding for Stop." },
+    { "send_from": { "sender": "first", "text": "STUB[never] For a thread then closed." } },
+    "receiver_closed",
+    "stop",
+    { "turn_ends": "interrupted" },
+    "nothing_arrives"
+  ]
+}

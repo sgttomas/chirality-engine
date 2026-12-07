@@ -5,20 +5,27 @@
     },
     "harnesses": [
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume",
-          "steer",
-          "attach",
-          "mention",
-          "fork",
-          "revert",
-          "rename",
-          "archive"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ]
+        },
         "harness": "codex",
         "install": {
           "path": "codex",
@@ -38,13 +45,20 @@
         "testedVersion": "0.174.0"
       },
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ]
+        },
         "harness": "antigravity",
         "install": {
           "state": "notInstalled"
@@ -60,13 +74,20 @@
         "testedVersion": "1.5.22"
       },
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ]
+        },
         "harness": "claudeCode",
         "install": {
           "state": "notInstalled"
@@ -310,20 +331,27 @@
     },
     "harnesses": [
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume",
-          "steer",
-          "attach",
-          "mention",
-          "fork",
-          "revert",
-          "rename",
-          "archive"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ]
+        },
         "harness": "codex",
         "install": {
           "path": "codex",
@@ -343,13 +371,20 @@
         "testedVersion": "0.174.0"
       },
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ]
+        },
         "harness": "antigravity",
         "install": {
           "state": "notInstalled"
@@ -365,13 +400,20 @@
         "testedVersion": "1.5.22"
       },
       {
-        "capabilities": [
-          "send",
-          "stop",
-          "approve",
-          "question",
-          "resume"
-        ],
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ]
+        },
         "harness": "claudeCode",
         "install": {
           "state": "notInstalled"

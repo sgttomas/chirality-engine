@@ -10,10 +10,15 @@ use super::Harnesses;
 use crate::api::*;
 use crate::ports::{HarnessAdapter, History, SessionSettings, unavailable};
 
-/// What a session harness's threads offer.
-pub(crate) fn capabilities() -> Vec<HarnessAction> {
+/// What a session harness's threads offer: no mid-turn steer, so a message
+/// sent while a turn runs waits for it in the core.
+pub(crate) fn capabilities(harness: Harness) -> HarnessCapabilities {
     use HarnessAction::*;
-    vec![Send, Stop, Approve, Question, Resume]
+    let own = match harness {
+        Harness::ClaudeCode => HarnessSetting::PermissionMode,
+        _ => HarnessSetting::Mode,
+    };
+    HarnessCapabilities { actions: vec![Send, Stop, Approve, Question, Resume], settings: vec![HarnessSetting::Model, HarnessSetting::Effort, own] }
 }
 
 pub struct NativeAdapter {
@@ -44,8 +49,12 @@ impl HarnessAdapter for NativeAdapter {
         self.harness
     }
 
-    fn capabilities(&self) -> Vec<HarnessAction> {
-        capabilities()
+    fn capabilities(&self) -> HarnessCapabilities {
+        capabilities(self.harness)
+    }
+
+    fn takes(&self, settings: &SessionSettings) -> bool {
+        matches!(settings, SessionSettings::Harness(_))
     }
 
     async fn open(&self, project: &ProjectId, message: Message, settings: SessionSettings) -> Result<ThreadId> {

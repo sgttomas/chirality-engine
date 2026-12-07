@@ -41,14 +41,18 @@ async fn a_session_harness_refuses_what_its_supplier_does_not_offer() {
     let message = || Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
     let refused = unavailable().to_string();
     let turn = TurnId("t".into());
-    let errors = [
-        engine.fork(&thread, &turn).await.unwrap_err(),
-        engine.revert(&thread, &turn).await.unwrap_err(),
-        engine.rename(&thread, "x".into()).await.unwrap_err(),
-        engine.archive(&thread).await.unwrap_err(),
-        engine.send(&thread, message(), TurnSettings { model: "m".into(), effort: None, access: Access::Ask }).await.unwrap_err(),
+    // The core refuses what Claude Code does not declare before its adapter is asked.
+    let undeclared = [
+        (HarnessAction::Fork, engine.fork(&thread, &turn).await.map(|_| ())),
+        (HarnessAction::Revert, engine.revert(&thread, &turn).await),
+        (HarnessAction::Rename, engine.rename(&thread, "x".into()).await),
+        (HarnessAction::Archive, engine.archive(&thread).await),
     ];
-    assert!(errors.iter().all(|e| e.to_string() == refused), "{errors:?}");
+    for (action, result) in undeclared {
+        assert_eq!(result, Err(EngineError::unsupported(Harness::ClaudeCode, action)));
+    }
+    let turn_message = engine.send(&thread, message(), TurnSettings { model: "m".into(), effort: None, access: Access::Ask }).await.unwrap_err();
+    assert_eq!(turn_message.to_string(), refused, "Claude Code takes no Codex turn settings");
     let claude = engine.harness_adapter(Harness::ClaudeCode);
     let turn_settings = || SessionSettings::Turn(TurnSettings { model: "m".into(), effort: None, access: Access::Ask });
     assert_eq!(claude.steer(&thread, message(), turn_settings()).await.unwrap_err().to_string(), refused);
