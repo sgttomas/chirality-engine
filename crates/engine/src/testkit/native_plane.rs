@@ -95,10 +95,10 @@ impl Plane {
             true => (frame["response"]["request_id"].as_str().map(String::from), frame["response"]["response"]["behavior"] == "allow"),
             false => (frame.get("method").is_none().then(|| frame["id"].to_string()), frame["result"]["outcome"]["optionId"].as_str().is_some_and(|o| o.starts_with("allow"))),
         };
-        if let Some((id, url, header, body)) = key.and_then(|key| self.held.remove(&key)) {
-            if allowed {
-                self.calls.insert(id, tokio::spawn(call(url, header, body)));
-            }
+        if let Some((id, url, header, body)) = key.and_then(|key| self.held.remove(&key))
+            && allowed
+        {
+            self.calls.insert(id, tokio::spawn(call(url, header, body)));
         }
     }
 
