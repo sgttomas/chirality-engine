@@ -58,3 +58,22 @@ async fn a_frame_sent_before_the_scenario_ends_codex_differs() {
     let failure = tokio::time::timeout(Duration::from_secs(5), replay.failed()).await.expect("told");
     assert!(failure.starts_with("a frame before the scenario ended Codex"), "{failure}");
 }
+
+/// A frame the engine sent before the scenario ended Codex still differs when
+/// the end comes before the replay looks again.
+#[tokio::test]
+async fn a_frame_sent_just_before_the_scenario_ends_codex_still_differs() {
+    use crate::frames::FrameSink;
+
+    let replay = Replay::killed_by_scenario(vec![Entry::RuntimeExit], Places::new(vec![]));
+    let (frames, stand_in) = super::super::frames::stand_in();
+    let told = Told { differed: replay.differed.clone(), moved: replay.moved.clone() };
+    let ending = Ending { by_engine: false, kills: replay.kills.clone() };
+    let playing = tokio::spawn(play(replay.cursor.clone(), replay.places.clone(), told, stand_in, ending));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(replay.stands(), "its recording is being played");
+    frames.sink.send(json!({"id": 1, "method": "thread/list", "params": {}}).to_string().as_bytes()).await.unwrap();
+    replay.kill();
+    tokio::time::timeout(Duration::from_secs(5), playing).await.expect("the replay ends").unwrap();
+    assert!(replay.failure().is_some_and(|f| f.starts_with("a frame before the scenario ended Codex")), "{:?}", replay.failure());
+}

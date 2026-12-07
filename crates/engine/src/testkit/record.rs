@@ -368,15 +368,16 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_
             }
             Some(Entry::RuntimeExit) => {
                 if let Some(kills) = &ending.kills {
+                    // A frame already sent is taken first, though the scenario has ended Codex since.
                     tokio::select! {
                         biased;
-                        permit = kills.acquire() => permit.expect("the kills are never closed").forget(),
                         sent = stand_in.sent.recv() => {
                             if let Some(line) = sent {
                                 fail(format!("a frame before the scenario ended Codex: {}", String::from_utf8_lossy(&line)));
                             }
                             return;
                         }
+                        permit = kills.acquire() => permit.expect("the kills are never closed").forget(),
                     }
                 }
                 advance();
