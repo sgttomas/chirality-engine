@@ -214,6 +214,43 @@ async fn concurrent_loads_of_a_thread_resume_it_once_with_one_header() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A caller that stops waiting once its load has sent `thread/resume` leaves
+/// the load to finish: the caller waiting behind it finds the thread loaded,
+/// and the thread is resumed once, with one header.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_load_whose_caller_stops_waiting_still_finishes_for_the_next() {
+    let root = super::harness::Run::new(&super::harness::scratch(), "external-codex-cancelled").root;
+    let issued = Arc::new(Issued::default());
+    let (engine, _wires, mut wire) = engine(&root, servers(&issued)).await;
+    let folder = root.join("project");
+    add_listing(&engine, &mut wire, &folder, vec![thread("lead", "", "Lead.")]).await;
+    let cwd = folder.display().to_string();
+    let fork = || {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.fork(&ThreadId("lead".into()), &TurnId("lead-0".into())).await })
+    };
+    let first = fork();
+    let resume = wire.next().await;
+    assert_eq!(resume["method"], "thread/resume", "{resume}");
+    let second = fork();
+    wire.quiet().await;
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    wire.quiet().await;
+    assert_eq!(issued.count(), 1, "no second load while the first is in flight");
+    wire.send(json!({"id": resume["id"], "result": {"thread": thread("lead", &cwd, "Lead."), "sandbox": {"type": "workspaceWrite"}}}));
+    let forked = wire.next().await;
+    assert_eq!(forked["method"], "thread/fork", "the waiting caller finds the thread loaded: {forked}");
+    let (session, header) = issued.last();
+    assert_eq!((session.forked_from, issued.count()), (Some(ThreadId("lead".into())), 2), "one header for the resume, one for the fork");
+    named(&forked, &header, &issued.headers.lock().unwrap());
+    wire.send(json!({"id": forked["id"], "result": {"thread": thread("fork-0", &cwd, "Lead."), "sandbox": {"type": "workspaceWrite"}}}));
+    assert_eq!(second.await.unwrap().expect("the fork is made"), ThreadId("fork-0".into()));
+    wire.quiet().await;
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_callback_that_refuses_sends_nothing_to_codex() {
     let root = super::harness::Run::new(&super::harness::scratch(), "external-codex-refused").root;

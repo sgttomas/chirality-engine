@@ -122,17 +122,27 @@ impl Inner {
     }
 
     /// Loads a thread into this Codex process if it is not yet, so turns can run on it.
-    pub(crate) async fn ensure_loaded(&self, session: &Session, thread: &ThreadId) -> Result<()> {
+    pub(crate) async fn ensure_loaded(self: &Arc<Self>, session: &Arc<Session>, thread: &ThreadId) -> Result<()> {
         self.load(session, thread).await.map(|_| ())
     }
 
     /// Loads a thread as [`Inner::ensure_loaded`] does, and gives the access
     /// Codex resumed or forked it with, if it did (see
     /// [`p::LoadResponse::access`]), which bounds an access the engine does not know.
-    /// Concurrent loads of one thread wait for the first, which alone resumes it.
-    pub(crate) async fn load(&self, session: &Session, thread: &ThreadId) -> Result<Option<Access>> {
-        let loading = session.loading(thread);
-        let _loading = loading.lock().await;
+    /// Concurrent loads of one thread wait for the first, which alone resumes
+    /// it; each runs as a task of its own, so a caller that stops waiting
+    /// leaves its load to finish, and the next caller finds the thread loaded.
+    pub(crate) async fn load(self: &Arc<Self>, session: &Arc<Session>, thread: &ThreadId) -> Result<Option<Access>> {
+        let (inner, session, thread, loading) = (self.clone(), session.clone(), thread.clone(), session.loading(thread));
+        let load = tokio::spawn(async move {
+            let _loading = loading.lock_owned().await;
+            inner.resume(&session, &thread).await
+        });
+        load.await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
+    }
+
+    /// Resumes a thread this Codex has not loaded, under its load's lock.
+    async fn resume(&self, session: &Session, thread: &ThreadId) -> Result<Option<Access>> {
         if let Some(access) = session.loaded_access(thread) {
             return Ok(access);
         }
@@ -230,7 +240,7 @@ impl Inner {
         Ok(id)
     }
 
-    pub(crate) async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
+    pub(crate) async fn fork(self: &Arc<Self>, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
         let session = self.session()?;
         if self.known_thread(thread)?.active_turn.as_ref() == Some(through) {
             return Err(EngineError::Invalid { message: "A turn can be forked once it has ended.".into() });
@@ -257,7 +267,7 @@ impl Inner {
         Ok(id)
     }
 
-    pub(crate) async fn revert(&self, thread: &ThreadId, from: &TurnId) -> Result<()> {
+    pub(crate) async fn revert(self: &Arc<Self>, thread: &ThreadId, from: &TurnId) -> Result<()> {
         let session = self.session()?;
         self.ensure_loaded(&session, thread).await?;
         let _: p::ThreadResponse = session.call("thread/revert", json!({ "threadId": thread.0, "beforeTurnId": from.0 })).await?;
