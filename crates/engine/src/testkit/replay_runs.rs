@@ -93,7 +93,7 @@ async fn a_thread_resumed_before_a_restarted_codex_is_asked_for_its_threads_keep
 async fn a_run_that_departs_from_its_recording_fails_at_once_though_a_call_still_waits() {
     replayed_through("text_turn", Duration::from_secs(30), |replay| replay, async |ctx| {
         let project = ctx.engine.add_project(ctx.run.project()).await.unwrap();
-        let _ = ctx.engine.start_thread(&project.id, text("STUB[hello] another message"), settings(Access::Ask)).await;
+        let _ = ctx.engine.start_thread(&project.id, crate::api::Harness::Codex, text("STUB[hello] another message"), settings(Access::Ask)).await;
     })
     .await;
 }

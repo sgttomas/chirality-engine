@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { buildScene } from "../fake/scenes";
 import { mount, settle } from "../testing/render";
-import { engineData, ReplayTransport } from "../testing/replay";
+import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 import { nameOf } from "../state/selectors";
 
 const nav = () => screen.getByRole("navigation", { name: "Projects" });
@@ -17,7 +17,7 @@ beforeEach(() => localStorage.clear());
 
 describe("assignment", () => {
   it("shows each thread's messages as from the other, opens either from the other, and nests neither", async () => {
-    const engine = new ReplayTransport(engineData("assignment"), (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+    const engine = new ReplayTransport(engineData("assignment"), (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
     const { store } = await mount(engine.client);
     await act(async () => void engine.play());
     await settle();
@@ -58,7 +58,7 @@ describe("assignment", () => {
 
   it("shows a report as the Markdown its agent wrote", async () => {
     const recorded = JSON.stringify(engineData("assignment")).replaceAll("The piles are within tolerance. STUB[heard]", "**The piles** are within `tolerance`. STUB[heard]");
-    const engine = new ReplayTransport(JSON.parse(recorded), (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+    const engine = new ReplayTransport(JSON.parse(recorded), (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
     const { store } = await mount(engine.client);
     await act(async () => void engine.play());
     await settle();
@@ -72,7 +72,7 @@ describe("assignment", () => {
   });
 
   it("folds a read of another thread into the work, naming it, and a refused one too", async () => {
-    const engine = new ReplayTransport(engineData("assignment_read"), (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+    const engine = new ReplayTransport(engineData("assignment_read"), (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
     const { store } = await mount(engine.client);
     await act(async () => void engine.play());
     await settle();

@@ -146,7 +146,7 @@ async fn live_main_path() {
 #[tokio::test]
 async fn logout_has_null_params() {
     let (engine, _connections, mut wire, _codex, _project) = fake::start_engine("logout", None).await;
-    let (result, ()) = tokio::join!(engine.sign_out(), async {
+    let (result, ()) = tokio::join!(engine.sign_out(crate::api::Harness::Codex), async {
         let request = wire.next().await;
         assert_eq!(request["method"], "account/logout");
         assert!(request["params"].is_null());

@@ -186,10 +186,8 @@ pub async fn start_engine_on(name: &str, tools: Option<AppTools>, codex: impl Fn
     std::fs::create_dir_all(&root).unwrap();
     let config = EngineConfig {
         harnesses: super::harness::harnesses(&root, codex(&root), None, None),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools,
     };
     let (connector, mut wires) = FakeCodex::new();
@@ -206,8 +204,7 @@ pub fn routed(engine: &Engine, folder: &std::path::Path, threads: &[serde_json::
     let project = crate::projects::project_for(folder).expect("the project's folder").id;
     for thread in threads.iter().filter(|t| t["parentThreadId"].is_null()) {
         engine.record_route(Harness::Codex, ThreadSummary {
-            harness: None,
-            harness_settings: None,
+            harness: Harness::Codex,
             id: ThreadId(thread["id"].as_str().expect("an id").into()),
             project: project.clone(),
             title: thread["name"].as_str().map(str::to_string),

@@ -4,6 +4,6 @@ import type { RequestId } from "./RequestId";
 import type { ThreadId } from "./ThreadId";
 
 /**
- * Something Codex waits on the person for.
+ * Something a supplier waits on the person for.
  */
 export type PendingRequest = { id: RequestId, thread: ThreadId, request: Request, };

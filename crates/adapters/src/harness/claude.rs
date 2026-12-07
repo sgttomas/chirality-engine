@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use tokio::task::{AbortHandle, JoinSet};
 use uuid::Uuid;
 
-use super::{NativeSession, TurnOutput, invalid};
+use super::{NativeSession, Selections, TurnOutput, invalid};
 use crate::api::*;
 use crate::frames::Frames;
 use super::start::Start;
@@ -44,7 +44,7 @@ pub async fn open(
     project: &Project,
     resume: Option<&str>,
     endpoint: Option<&Endpoint>,
-    policy: ClaudeToolPolicy,
+    policy: ToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
     let (id, history) = prepare(project, resume, start.new_session()).await?;
     let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), policy))?;
@@ -80,7 +80,7 @@ pub async fn over(
     mut history: Vec<Turn>,
     fresh: bool,
     endpoint: Option<&Endpoint>,
-    policy: ClaudeToolPolicy,
+    policy: ToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
     let conn = Connection::over(frames, &id);
     let reply = match mcp::initialize(&conn, endpoint, policy).await {
@@ -124,8 +124,8 @@ impl NativeSession for Session {
     fn options(&self) -> Vec<HarnessOption> {
         self.options.lock().unwrap().view()
     }
-    async fn configure(&self, settings: HarnessSettings) -> Result<Vec<HarnessOption>> {
-        let mut values: Vec<_> = settings.values.into_iter().collect();
+    async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>> {
+        let mut values: Vec<_> = settings.into_iter().collect();
         values.sort_by_key(|(key, _)| key != "model");
         for (key, value) in values {
             let mut next = self.options.lock().unwrap().clone();
@@ -135,7 +135,7 @@ impl NativeSession for Session {
         }
         Ok(self.options())
     }
-    async fn prompt(&self, input: String, settings: HarnessSettings, out: TurnOutput) -> Result<TurnState> {
+    async fn prompt(&self, input: String, settings: Selections, out: TurnOutput) -> Result<TurnState> {
         self.configure(settings).await?;
         let prompt_id = Uuid::new_v4().to_string();
         let mut rx = self.conn.turn(&prompt_id)?;

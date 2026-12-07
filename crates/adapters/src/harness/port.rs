@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use super::Harnesses;
 use crate::api::*;
-use crate::ports::{HarnessAdapter, History, SessionSettings, unavailable};
+use crate::ports::{HarnessAdapter, History};
 
 /// What a session harness's threads offer: no mid-turn steer, so a message
 /// sent while a turn runs waits for it in the core.
@@ -33,11 +33,11 @@ impl NativeAdapter {
     }
 
     /// Sends in a task of its own, so a caller that stops waiting does not stop the send halfway.
-    async fn send(&self, project: ProjectId, thread: Option<ThreadId>, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
+    async fn send(&self, project: ProjectId, thread: Option<ThreadId>, message: Message, settings: TurnSettings) -> Result<ThreadId> {
         let (harnesses, harness, roots) = (self.harnesses.clone(), self.harness, self.workflow_roots.clone());
         let task = tokio::spawn(async move {
             let input = super::prompt(&roots, || harnesses.find_project(&project), &message)?;
-            harnesses.send(project, harness, thread, message, settings, input).await
+            harnesses.send(project, harness, thread, message, settings.values, input).await
         });
         task.await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
     }
@@ -53,17 +53,13 @@ impl HarnessAdapter for NativeAdapter {
         capabilities(self.harness)
     }
 
-    fn takes(&self, settings: &SessionSettings) -> bool {
-        matches!(settings, SessionSettings::Harness(_))
-    }
-
-    async fn open(&self, project: &ProjectId, message: Message, settings: SessionSettings) -> Result<ThreadId> {
-        let SessionSettings::Harness(settings) = settings else { return Err(unavailable()) };
+    /// The settings' selections apply; the supplier's own selections set the
+    /// access a session runs with, which its threads report as unknown.
+    async fn open(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
         self.send(project.clone(), None, message, settings).await
     }
 
-    async fn prompt(&self, thread: &ThreadId, message: Message, settings: SessionSettings) -> Result<()> {
-        let SessionSettings::Harness(settings) = settings else { return Err(unavailable()) };
+    async fn prompt(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         let project = self.harnesses.project_of(thread).ok_or_else(|| EngineError::NotFound { what: format!("harness thread {}", thread.0) })?;
         self.send(project, Some(thread.clone()), message, settings).await.map(|_| ())
     }
@@ -88,8 +84,8 @@ impl HarnessAdapter for NativeAdapter {
         self.harnesses.mark_read(thread)
     }
 
-    async fn options(&self, project: &ProjectId, thread: Option<&ThreadId>, settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
-        self.harnesses.options(project, self.harness, thread, settings).await
+    async fn options(&self, project: &ProjectId, thread: Option<&ThreadId>, settings: Option<TurnSettings>) -> Result<Vec<HarnessOption>> {
+        self.harnesses.options(project, self.harness, thread, settings.map(|s| s.values)).await
     }
 
     fn projects_changed(&self, projects: &[Project]) {

@@ -2,7 +2,7 @@
 // transcripts (crates/engine/src/testkit/export.rs) to the real client.
 import { createEngineClient, type EngineClient, type Transport } from "../engine/client";
 import { engineEvent, type EngineCommand } from "../engine/commands";
-import type { Answer, EngineError, Event, HarnessOption, Numbered, ProjectId, Snapshot, ThreadView, Workflow, WorkflowDocument, WorkflowId } from "../engine/types";
+import type { Account, Answer, EngineError, Event, HarnessOption, Numbered, ProjectId, Snapshot, ThreadView, Workflow, WorkflowDocument, WorkflowId } from "../engine/types";
 import { threadOf } from "../state/reduce";
 
 export interface EngineData {
@@ -21,6 +21,11 @@ export interface EngineData {
 }
 
 const notRecorded = { kind: "invalid", message: "not in the recording" };
+
+/** `snapshot` with Codex's account as given. */
+export function codexAccount(snapshot: Snapshot, account: Account): Snapshot {
+  return { ...snapshot, harnesses: snapshot.harnesses.map((h) => (h.harness === "codex" ? { ...h, account } : h)) };
+}
 
 /** Plays recorded events on demand; records what the interface asks of it. */
 export class ReplayTransport implements Transport {
@@ -81,7 +86,7 @@ export class ReplayTransport implements Transport {
   private async answer(command: EngineCommand, args: Record<string, unknown>): Promise<unknown> {
     const refused = this.refuse.get(command);
     if (refused) throw refused;
-    if (["send", "start_thread", "send_harness", "start_harness_thread"].includes(command)) this.sent.push({ command, args: structuredClone(args) });
+    if (["send", "start_thread"].includes(command)) this.sent.push({ command, args: structuredClone(args) });
     switch (command) {
       case "snapshot":
         return this.patch(structuredClone(this.data.before));
@@ -103,7 +108,6 @@ export class ReplayTransport implements Transport {
         this.optionReads.push(structuredClone(args));
         if (!this.data.options) throw notRecorded;
         return structuredClone((args.thread || args.settings ? this.data.configuredOptions : undefined) ?? this.data.options);
-      case "start_harness_thread":
       case "start_thread":
         return this.startThread();
       case "add_project":

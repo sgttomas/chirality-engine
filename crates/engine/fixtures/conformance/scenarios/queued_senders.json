@@ -8,7 +8,6 @@
   "steps": [
     { "start": { "text": "STUB[hold] Take your time." } },
     { "streams": "Holding for Stop." },
-    "other_settings_refused",
     { "send_from": { "sender": "first", "text": "STUB[first] From the first sender." } },
     { "send_from": { "sender": "dropped", "text": "STUB[never] From a sender then archived." } },
     { "send_from": { "sender": "second", "text": "STUB[second] The second sender reports.", "report": "completed" } },

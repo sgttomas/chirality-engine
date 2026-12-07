@@ -105,7 +105,7 @@ async fn an_override_that_keeps_dying_stays_stopped() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let connected = tokio::time::timeout(Duration::from_secs(10), inner.connect()).await.expect("answers");
-    assert!(matches!(&connected, Err(EngineError::CodexUnavailable { message }) if message.contains("keeps stopping")), "{connected:?}");
+    assert!(matches!(&connected, Err(EngineError::Unavailable { harness: Harness::Codex, message }) if message.contains("keeps stopping")), "{connected:?}");
     assert!(tokio::time::timeout(Duration::from_millis(300), wires.recv()).await.is_err(), "no fifth Codex is started");
     engine.shutdown().await;
 }

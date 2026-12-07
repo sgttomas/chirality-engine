@@ -28,8 +28,7 @@ fn project(id: &str) -> Project {
 
 fn thread(id: &str, project: &str, updated_at: i64) -> ThreadSummary {
     ThreadSummary {
-        harness: None,
-        harness_settings: None,
+        harness: Harness::Codex,
         id: ThreadId(id.into()),
         project: ProjectId(project.into()),
         title: Some(format!("Title of {id}")),
@@ -44,11 +43,11 @@ fn thread(id: &str, project: &str, updated_at: i64) -> ThreadSummary {
 }
 
 fn turn(access: Access) -> TurnSettings {
-    TurnSettings { model: "gpt-6.2-astra".into(), effort: Some(Effort("high".into())), access }
+    TurnSettings { access, values: [("model".to_string(), "gpt-6.2-astra".to_string()), ("effort".to_string(), "high".to_string())].into() }
 }
 
-fn chosen(mode: &str) -> HarnessSettings {
-    HarnessSettings { values: [("mode".to_string(), mode.to_string())].into() }
+fn chosen(mode: &str) -> TurnSettings {
+    TurnSettings { access: Access::Unknown, values: [("mode".to_string(), mode.to_string())].into() }
 }
 
 /// A store recording into the index in `dir`, with the projects `p` and `q`.
@@ -65,8 +64,8 @@ fn each_harness_records_what_opens_its_threads_and_they_come_back_from_disk() {
     let store = store(&dir.0);
     let codex = ThreadSummary { settings: Some(turn(Access::FullAccess)), ..thread("019a", "p", 30) };
     let subagent = ThreadSummary { subagent: Some(Subagent { parent: ThreadId("019a".into()), path: "/root/worker".into(), nickname: Some("Boole".into()) }), ..thread("019b", "p", 10) };
-    let claude = ThreadSummary { harness: Some(Harness::ClaudeCode), harness_settings: Some(chosen("plan")), ..thread("claudeCode:s1", "p", 20) };
-    let agy = ThreadSummary { harness: Some(Harness::Antigravity), harness_settings: Some(chosen("auto")), ..thread("antigravity:s1", "q", 5) };
+    let claude = ThreadSummary { harness: Harness::ClaudeCode, settings: Some(chosen("plan")), ..thread("claudeCode:s1", "p", 20) };
+    let agy = ThreadSummary { harness: Harness::Antigravity, settings: Some(chosen("auto")), ..thread("antigravity:s1", "q", 5) };
     store.apply(Harness::Codex, vec![Update::Thread(codex), Update::Thread(subagent)]);
     store.apply(Harness::ClaudeCode, vec![Update::Thread(claude)]);
     store.apply(Harness::Antigravity, vec![Update::Thread(agy)]);
@@ -76,15 +75,15 @@ fn each_harness_records_what_opens_its_threads_and_they_come_back_from_disk() {
     let ids: Vec<(Harness, &str)> = recorded.iter().map(|(h, t)| (*h, t.id.0.as_str())).collect();
     assert_eq!(ids, [(Harness::Codex, "019a"), (Harness::ClaudeCode, "claudeCode:s1"), (Harness::Codex, "019b")], "newest first");
     let (_, codex) = &recorded[0];
-    assert_eq!((codex.harness, codex.settings.clone(), codex.harness_settings.clone()), (None, Some(turn(Access::FullAccess)), None));
+    assert_eq!((codex.harness, codex.settings.clone()), (Harness::Codex, Some(turn(Access::FullAccess))));
     assert_eq!((codex.title.as_deref(), codex.updated_at, &codex.project), (Some("Title of 019a"), 30, &ProjectId("p".into())));
     assert_eq!((&codex.status, codex.unread, &codex.forked_from, &codex.assigned_by), (&ThreadStatus::Idle, false, &None, &None), "only what opens it");
     let (_, claude) = &recorded[1];
-    assert_eq!((claude.harness, claude.harness_settings.clone(), claude.settings.clone()), (Some(Harness::ClaudeCode), Some(chosen("plan")), None));
+    assert_eq!((claude.harness, claude.settings.clone()), (Harness::ClaudeCode, Some(chosen("plan"))));
     let (_, subagent) = &recorded[2];
     assert_eq!(subagent.subagent, Some(Subagent { parent: ThreadId("019a".into()), path: String::new(), nickname: None }), "under its parent");
     let agy = reopened.recorded(&ProjectId("q".into()));
-    assert_eq!((agy[0].0, agy[0].1.harness_settings.clone()), (Harness::Antigravity, Some(chosen("auto"))));
+    assert_eq!((agy[0].0, agy[0].1.settings.clone()), (Harness::Antigravity, Some(chosen("auto"))));
     assert_eq!(reopened.harness(&ThreadId("antigravity:s1".into())), Some(Harness::Antigravity));
     assert_eq!(reopened.harness(&ThreadId("019b".into())), Some(Harness::Codex));
     assert_eq!(reopened.harness(&ThreadId("unknown".into())), None);
@@ -238,4 +237,19 @@ fn threads_of_the_same_second_come_later_id_first() {
     routes.apply(vec![Change::Record(Harness::Codex, Box::new(thread("019a-0", "p", 6)))]);
     let ids: Vec<String> = routes.recorded(&ProjectId("p".into())).into_iter().map(|(_, t)| t.id.0).collect();
     assert_eq!(ids, ["019a-0", "019a-3", "019a-2", "019a-1"]);
+}
+
+#[test]
+fn settings_that_cannot_be_read_are_not_kept_and_the_route_is() {
+    let dir = scratch("unreadable-settings");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let index = r#"{"threads":[
+        {"harness":"codex","project":"p","native":"a","settings":{"turn":{"model":"m","effort":null,"access":"ask"}},"updatedAt":2},
+        {"harness":"codex","project":"p","native":"b","settings":{"access":"readOnly","values":{"model":"m"}},"updatedAt":1}
+    ]}"#;
+    std::fs::write(dir.0.join(FILE), index).unwrap();
+    let recorded = Routes::load(&dir.0).unwrap().recorded(&ProjectId("p".into()));
+    let read: Vec<(&str, Option<TurnSettings>)> = recorded.iter().map(|(_, t)| (t.id.0.as_str(), t.settings.clone())).collect();
+    let kept = TurnSettings { access: Access::ReadOnly, values: [("model".to_string(), "m".to_string())].into() };
+    assert_eq!(read, [("a", None), ("b", Some(kept))]);
 }

@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::api::*;
+use crate::codex_settings::CodexSettings;
 use crate::mapping;
 use crate::marker::{Marker, Mention};
 use crate::protocol as p;
@@ -65,7 +66,7 @@ pub(crate) struct Sent {
 /// A turn prepared under a thread's admission lock, ready to send to Codex.
 pub(crate) struct PreparedTurn {
     pub message: Message,
-    pub settings: TurnSettings,
+    pub settings: CodexSettings,
     pub from: Option<Marker>,
     /// The thread's latest turn before `turn/start`, carried back in [`NotStarted::sent`] on failure.
     pub after: Option<TurnId>,
@@ -81,12 +82,12 @@ where
 
 impl Inner {
     /// Sends a message: starts a turn, or steers the one running.
-    pub(crate) async fn send(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
+    pub(crate) async fn send(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings) -> Result<()> {
         self.send_from(thread, message, settings, None).await
     }
 
     /// Sends a message, marked as from another thread when `from` is set.
-    pub(crate) async fn send_from(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: TurnSettings, from: Option<Marker>) -> Result<()> {
+    pub(crate) async fn send_from(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, from: Option<Marker>) -> Result<()> {
         let (inner, thread) = (self.clone(), thread.clone());
         owned(async move {
             let _admitted = inner.admission.admit(&thread).await;
@@ -147,7 +148,7 @@ impl Inner {
     }
 
     /// `sent` is set once `turn/start` goes to Codex.
-    async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: TurnSettings, from: Option<&Marker>, may_steer: bool, sent: &mut bool) -> Result<()> {
+    async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, from: Option<&Marker>, may_steer: bool, sent: &mut bool) -> Result<()> {
         // Counted as Codex work until Codex answers; waits while Codex moves to another version.
         let _work = self.work.request().await;
         let session = self.session()?;
@@ -246,7 +247,7 @@ impl Inner {
                     e.unsettled = Some(turn.clone());
                 }
             });
-            Err(EngineError::Codex { message: "Codex did not stop the turn".into() })
+            Err(EngineError::Supplier { harness: Harness::Codex, message: "Codex did not stop the turn".into() })
         })
     }
 

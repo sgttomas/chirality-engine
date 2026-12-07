@@ -97,15 +97,15 @@ async fn isolated_app_tools() {
     let reports_output = version != "1.5.13";
     let first_value = format!("measurement-{}", uuid::Uuid::new_v4());
     let (tools, mut calls) = measurement_tools(first_value.clone());
-    let engine = engine_with(&root, Some(tools), NativeHarnessOptions::default());
+    let engine = engine_with(&root, Some(tools), None);
     let project = engine.add_project(root.join("project")).await.unwrap();
     let mut events = engine.subscribe();
     let thread = engine
-        .start_harness_thread(
+        .start_thread(
             &project.id,
             Harness::Antigravity,
             message("Measure application west", None),
-            HarnessSettings::default(),
+            unset(),
         )
         .await
         .unwrap();
@@ -121,7 +121,7 @@ async fn isolated_app_tools() {
     assert!(calls.try_recv().is_err());
 
     engine
-        .send_harness(&thread, message("Measure application west", None), HarnessSettings::default())
+        .send(&thread, message("Measure application west", None), unset())
         .await
         .unwrap();
     let turn = permission(&engine, &mut events, &thread, "allow").await;
@@ -138,7 +138,7 @@ async fn isolated_app_tools() {
     // session/load gets a new endpoint and handler for this same thread.
     let second_value = format!("measurement-{}", uuid::Uuid::new_v4());
     let (tools, mut calls) = measurement_tools(second_value.clone());
-    let reopened = engine_with(&root, Some(tools), NativeHarnessOptions::default());
+    let reopened = engine_with(&root, Some(tools), None);
     let old = reopened.read_thread(&thread).await.unwrap();
     assert!(has_tool_card(&old, "west", reports_output.then_some(first_value.as_str())));
     assert!(
@@ -149,14 +149,14 @@ async fn isolated_app_tools() {
     );
     let mut events = reopened.subscribe();
     reopened
-        .send_harness(&thread, message("Measure application east", None), HarnessSettings::default())
+        .send(&thread, message("Measure application east", None), unset())
         .await
         .unwrap();
     let turn = permission(&reopened, &mut events, &thread, "allow").await;
     entered(&mut calls, &project.id, &thread, &turn, "east").await;
     text_and_end(&mut events, &second_value).await;
     reopened
-        .send_harness(&thread, message("Measure application wait", None), HarnessSettings::default())
+        .send(&thread, message("Measure application wait", None), unset())
         .await
         .unwrap();
     let turn = permission(&reopened, &mut events, &thread, "allow").await;
@@ -185,10 +185,7 @@ async fn named_agent(root: &Path, project: &ProjectId) {
     let app = engine_with(
         root,
         Some(tools),
-        NativeHarnessOptions {
-            antigravity_agent: Some("measurements".into()),
-            ..Default::default()
-        },
+        Some("measurements"),
     );
     let refused = app.harness_options(project, Harness::Antigravity, None, None).await;
     assert!(refused.is_err(), "do not launch agy with a missing agent definition");
@@ -197,11 +194,11 @@ async fn named_agent(root: &Path, project: &ProjectId) {
     std::fs::write(defs.join("measurements.md"), "---\nname: measurements\ndescription: Domain measurements.\nmainAgent: true\nsubagent: false\ntools: []\nmcpServers:\n  - name: domain\n---\nUse the measurement tool.\n").unwrap();
     let mut events = app.subscribe();
     let thread = app
-        .start_harness_thread(
+        .start_thread(
             project,
             Harness::Antigravity,
             message("Measure application named", None),
-            HarnessSettings::default(),
+            unset(),
         )
         .await
         .unwrap();

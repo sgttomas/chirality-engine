@@ -27,14 +27,9 @@ fn anchored(path: &Path) -> Launchable {
 /// wins; the subagent tools come last.
 #[test]
 fn the_application_can_set_its_own_subagent_limits() {
-    let config = crate::api::EngineConfig {
-        harnesses: Default::default(),
-        codex_home: None,
-        state_dir: "state".into(),
-        workflow_roots: Vec::new(),
-        codex_settings: vec!["features.multi_agent_v2.max_concurrent_threads_per_session=4".into()],
-        tools: None,
-    };
+    let codex = crate::api::HarnessConfig { settings: vec!["features.multi_agent_v2.max_concurrent_threads_per_session=4".into()], ..Default::default() };
+    let harnesses = crate::api::HarnessesConfig { each: [(crate::api::Harness::Codex, codex)].into(), ..Default::default() };
+    let config = crate::api::EngineConfig { harnesses, state_dir: "state".into(), workflow_roots: Vec::new(), tools: None };
     let settings = settings(&config);
     let at = |s: &str| settings.iter().position(|x| x == s).unwrap();
     assert!(at("features.multi_agent_v2.max_concurrent_threads_per_session=8") < at("features.multi_agent_v2.max_concurrent_threads_per_session=4"));

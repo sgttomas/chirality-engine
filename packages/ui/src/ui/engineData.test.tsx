@@ -3,12 +3,19 @@ import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import type { Snapshot } from "../engine/types";
 import { mount, settle } from "../testing/render";
-import { engineData, ReplayTransport } from "../testing/replay";
+import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 
-const signedIn = (name: string) => new ReplayTransport(engineData(name), (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+const signedIn = (name: string) => new ReplayTransport(engineData(name), (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
 
 /** Mounts over a recording and follows its first thread from its start, as after starting it. */
+/** Codex tells the person is signed out. */
+function signedOut(engine: ReplayTransport, store: { get(): { model: { snapshot: Snapshot } | null } }) {
+  const codex = store.get().model!.snapshot.harnesses.find((h) => h.harness === "codex")!;
+  engine.emit({ type: "harness", state: { ...codex, account: { state: "signedOut" } } });
+}
+
 async function open(name: string) {
   const engine = signedIn(name);
   const mounted = await mount(engine.client);
@@ -94,7 +101,7 @@ describe("over the real engine's data", () => {
     await settle();
     expect(engine.reads).toEqual(["/work/run/project/hello.txt"]);
     expect(within(panel).getByText("hello")).toBeInTheDocument();
-    expect({ ...store.get().model!.snapshot, account: null }).toEqual({ ...engine.data.after, account: null });
+    expect(codexAccount(store.get().model!.snapshot, { state: "unknown" })).toEqual(codexAccount(engine.data.after, { state: "unknown" }));
   });
 
   it("answers the agent's question with one press", async () => {
@@ -107,12 +114,12 @@ describe("over the real engine's data", () => {
   });
 
   it("keeps Stop, and the draft, when the person is signed out during a running turn", async () => {
-    const { engine } = await open("interrupt");
+    const { engine, store } = await open("interrupt");
     await playTo(engine, "turnStarted");
     await userEvent.type(screen.getByRole("textbox"), "Use the other folder");
     expect(screen.getByRole("button", { name: "Steer" })).toBeEnabled();
 
-    await act(async () => engine.emit({ type: "account", account: { state: "signedOut" } }));
+    await act(async () => signedOut(engine, store));
     await settle();
     expect(screen.queryByRole("button", { name: "Steer" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox")).toHaveValue("Use the other folder");
@@ -176,8 +183,7 @@ describe("a running Codex whose installation would not start again", () => {
   const failedInstall = (name: string) =>
     new ReplayTransport(engineData(name), (s) => ({
       ...s,
-      account: { state: "signedIn", email: "person@example.com", plan: null },
-      harnesses: s.harnesses.map((h) => (h.harness === "codex" ? { ...h, install: { state: "failed", message: "The installed Codex cannot be read." } } : h)),
+      harnesses: s.harnesses.map((h) => (h.harness === "codex" ? { ...h, account: { state: "signedIn", email: "person@example.com", plan: null }, install: { state: "failed", message: "The installed Codex cannot be read." } } : h)),
     }));
 
   it("keeps the workspace, the turn's Stop and its approval, and lets the thread steer and send", async () => {
@@ -215,7 +221,7 @@ describe("a running Codex whose installation would not start again", () => {
     await playTo(engine, "thread");
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
 
-    await act(async () => engine.emit({ type: "account", account: { state: "signedOut" } }));
+    await act(async () => signedOut(engine, mounted.store));
     await settle();
     expect(mounted.store.get().model!.snapshot.harnesses.find((h) => h.harness === "codex")?.runtime.state).toBe("running");
     expect(screen.queryByRole("list", { name: "Harnesses" })).not.toBeInTheDocument();

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Workflow } from "../engine/types";
 import { mount, settle } from "../testing/render";
-import { engineData, ReplayTransport } from "../testing/replay";
+import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 import { listedWorkflows } from "./composer/WorkflowPicker";
 import { StandardLayout } from "./StandardLayout";
 
@@ -34,7 +34,7 @@ describe("the workflows the picker lists", () => {
 
 describe("the picker in the standard layout", () => {
   it("lists the featured workflows and finds the rest by search", async () => {
-    const engine = new ReplayTransport({ ...recorded, workflows }, (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+    const engine = new ReplayTransport({ ...recorded, workflows }, (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
     const mounted = await mount(engine.client, <StandardLayout featuredWorkflows={["project-setup"]} />);
     await act(async () => void engine.play());
     await act(() => mounted.store.selectThread(mounted.store.get().model!.snapshot.threads[0].id));

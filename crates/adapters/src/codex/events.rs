@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use crate::api::*;
+use crate::codex_settings::CodexSettings;
 use crate::mapping;
 use crate::marker;
 use crate::protocol as p;
@@ -327,7 +328,7 @@ impl Inner {
             updated_at: existing.map(|e| e.updated_at.max(thread.updated_at)).unwrap_or(thread.updated_at),
             access_known: existing.is_some_and(|e| e.access_known),
             settings: existing.and_then(|e| e.settings.clone()).or_else(|| {
-                thread.model.clone().map(|model| TurnSettings { model, effort: thread.reasoning_effort.clone().map(Effort), access: Access::default() })
+                thread.model.clone().map(|model| CodexSettings { model, effort: thread.reasoning_effort.clone().map(Effort), access: Access::Ask })
             }),
             starting: existing.and_then(|e| e.starting.clone()),
             active_turn: existing.and_then(|e| e.active_turn.clone()).or(active_turn),

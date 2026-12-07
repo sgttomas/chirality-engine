@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chirality_engine::{EngineConfig, HarnessOverride, HarnessesConfig};
+use chirality_engine::{EngineConfig, Harness, HarnessConfig, HarnessesConfig};
 #[path = "../../engine/src/testkit/script_exe.rs"]
 mod script_exe;
 use script_exe::script_exe;
@@ -35,9 +35,10 @@ fn a_mark_is_the_last_number_sent() {
 /// The tests that start a Codex, one at a time, so each counts only its own.
 static ONE_CODEX: Mutex<()> = Mutex::new(());
 
-/// Codex named by the test, in a scratch managed folder.
-fn harnesses(root: &std::path::Path, codex: std::path::PathBuf) -> HarnessesConfig {
-    HarnessesConfig { managed_dir: Some(root.join("managed-harnesses")), codex: HarnessOverride { path_override: Some(codex) }, ..HarnessesConfig::default() }
+/// Codex named by the test, with its scratch home `root/home` and `settings`, in a scratch managed folder.
+fn harnesses(root: &std::path::Path, codex: std::path::PathBuf, settings: Vec<String>) -> HarnessesConfig {
+    let codex = HarnessConfig { path_override: Some(codex), home: Some(root.join("home")), settings, ..HarnessConfig::default() };
+    HarnessesConfig { managed_dir: Some(root.join("managed-harnesses")), each: [(Harness::Codex, codex)].into(), ..HarnessesConfig::default() }
 }
 
 /// A project the person added earlier, so Codex starts as the app starts.
@@ -71,11 +72,9 @@ fn quitting_holds_the_exit_until_the_engine_has_shut_down() {
     }
     with_a_project(&root);
     let config = EngineConfig {
-        harnesses: harnesses(&root, codex.unwrap_or_else(|| root.join("no-codex"))),
-        codex_home: Some(root.join("home")),
+        harnesses: harnesses(&root, codex.unwrap_or_else(|| root.join("no-codex")), vec!["analytics.enabled=false".into()]),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: vec!["analytics.enabled=false".into()],
         tools: None,
     };
     let exits = Arc::new(Mutex::new(Vec::<i32>::new()));
@@ -123,11 +122,9 @@ fn quitting_ends_a_codex_that_never_finishes_starting() {
     script_exe(&bin, &format!("test \"$1\" != --version || {{ echo 'codex-cli 0.174.0'; exit 0; }}\necho $$ > '{}'\nexec /bin/sleep 90", pid_file.display()));
     with_a_project(&root);
     let config = EngineConfig {
-        harnesses: harnesses(&root, bin),
-        codex_home: Some(root.join("home")),
+        harnesses: harnesses(&root, bin, Vec::new()),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     };
     let (exit_tx, exit_rx) = std::sync::mpsc::channel();

@@ -224,11 +224,9 @@ impl Scratch {
 
     pub fn config(&self) -> crate::api::EngineConfig {
         crate::api::EngineConfig {
-            harnesses: crate::api::HarnessesConfig { managed_dir: Some(self.managed()), ..Default::default() },
-            codex_home: Some(self.0.join("home")),
+            harnesses: super::harness::codex_home(crate::api::HarnessesConfig { managed_dir: Some(self.managed()), ..Default::default() }, self.0.join("home")),
             state_dir: self.0.join("state"),
             workflow_roots: Vec::new(),
-            codex_settings: Vec::new(),
             tools: None,
         }
     }

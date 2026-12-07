@@ -6,6 +6,7 @@ reached! {
     mod account;
     mod calls;
     mod codex_port;
+    mod codex_settings;
     mod codex_store;
     mod codex_work;
     mod events;

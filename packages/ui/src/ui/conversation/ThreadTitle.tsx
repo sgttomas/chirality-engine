@@ -9,8 +9,8 @@ import { Icon } from "../Icon";
 /** The thread's title, renamed in place, with a menu to rename or archive it. */
 export function ThreadTitle({ thread }: { thread: ThreadSummary }) {
   const store = useStoreHandle();
-  const rename = useStore((s) => supports(s.model!.snapshot, thread.harness ?? "codex", "rename"));
-  const canArchive = useStore((s) => supports(s.model!.snapshot, thread.harness ?? "codex", "archive"));
+  const rename = useStore((s) => supports(s.model!.snapshot, thread.harness, "rename"));
+  const canArchive = useStore((s) => supports(s.model!.snapshot, thread.harness, "archive"));
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState(false);
   const [title, setTitle] = useState("");

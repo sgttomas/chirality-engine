@@ -76,19 +76,15 @@ async fn run_isolated(case: &str) {
 }
 
 fn engine(root: &Path) -> Engine {
-    engine_with(root, None, NativeHarnessOptions::default())
+    engine_with(root, None, None)
 }
 
-fn engine_with(root: &Path, tools: Option<AppTools>, options: NativeHarnessOptions) -> Engine {
-    let config = EngineConfig {
-        harnesses: super::harness::harnesses(root, Some(root.join("unavailable-codex")), std::env::var_os("CHIRALITY_TEST_AGY").map(Into::into), None),
-        codex_home: Some(root.join("home")),
-        state_dir: root.join("state"),
-        workflow_roots: vec![root.join("library")],
-        codex_settings: vec![],
-        tools,
-    };
-    Engine::new_with_native_options(config, options).unwrap()
+/// An engine whose Antigravity is launched with the agent definition `agent`.
+fn engine_with(root: &Path, tools: Option<AppTools>, agent: Option<&str>) -> Engine {
+    let mut harnesses = super::harness::harnesses(root, Some(root.join("unavailable-codex")), std::env::var_os("CHIRALITY_TEST_AGY").map(Into::into), None);
+    harnesses.each.entry(Harness::Antigravity).or_default().agent = agent.map(Into::into);
+    let config = EngineConfig { harnesses, state_dir: root.join("state"), workflow_roots: vec![root.join("library")], tools };
+    Engine::new(config).unwrap()
 }
 
 fn message(text: &str, workflow: Option<WorkflowId>) -> Message {
@@ -179,7 +175,8 @@ async fn isolated_workflow() {
         .iter()
         .find(|c| c.id != model.current)
         .expect("another model");
-    let selected = HarnessSettings {
+    let selected = TurnSettings {
+        access: Access::Unknown,
         values: [(model.id.clone(), choice.id.clone())].into(),
     };
     let configured = app
@@ -198,7 +195,7 @@ async fn isolated_workflow() {
     let mut tape = app.subscribe();
     let mut events = app.subscribe();
     let id = app
-        .start_harness_thread(
+        .start_thread(
             &project.id,
             harness,
             message("Evaluate the example", Some(doc.workflow.id.clone())),
@@ -228,7 +225,7 @@ async fn isolated_workflow() {
     .await
     .unwrap();
     text_and_end(&mut events, "Approved command completed.").await;
-    app.send_harness(&id, message("Ask about the result", None), selected.clone())
+    app.send(&id, message("Ask about the result", None), selected.clone())
         .await
         .unwrap();
     let Event::Pending { request } =
@@ -260,7 +257,7 @@ async fn isolated_workflow() {
     .unwrap();
     text_and_end(&mut events, "The person chose Green.").await;
 
-    app.send_harness(&id, message("Ask for two choices", None), selected.clone())
+    app.send(&id, message("Ask for two choices", None), selected.clone())
         .await
         .unwrap();
     let Event::Pending { request } =
@@ -300,7 +297,7 @@ async fn isolated_workflow() {
     .await
     .unwrap();
     text_and_end(&mut events, "Both answers reached the model.").await;
-    app.send_harness(&id, message("Pause for Stop", None), selected.clone())
+    app.send(&id, message("Pause for Stop", None), selected.clone())
         .await
         .unwrap();
     timeout(Duration::from_secs(20), async {
@@ -332,7 +329,8 @@ async fn isolated_workflow() {
     let original_levels = levels(&options);
     let extra = levels(&configured).into_iter().find(|c| !original_levels.iter().any(|old| old.id == c.id))
         .expect("the selected model offers an additional reasoning level");
-    app.harness_options(&project.id, harness, Some(&id), Some(HarnessSettings {
+    app.harness_options(&project.id, harness, Some(&id), Some(TurnSettings {
+        access: Access::Unknown,
         values: [("thought_level".into(), extra.id.clone())].into(),
     })).await.unwrap();
     app.shutdown().await;
@@ -346,7 +344,7 @@ async fn isolated_workflow() {
             .find(|t| t.id == id)
             .unwrap()
             .harness,
-        Some(harness)
+        harness
     );
     let history = reopened.read_thread(&id).await.unwrap();
     assert!(history.turns.iter().flat_map(|t| &t.items).any(|i| matches!(&i.body,ItemBody::AgentMessage{text} if text.contains("Approved command completed."))));
@@ -365,10 +363,10 @@ async fn isolated_workflow() {
     ));
     let mut events = reopened.subscribe();
     reopened
-        .send_harness(
+        .send(
             &id,
             message("Continue the same conversation", None),
-            HarnessSettings::default(),
+            unset(),
         )
         .await
         .unwrap();

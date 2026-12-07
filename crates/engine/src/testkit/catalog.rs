@@ -30,7 +30,7 @@ async fn codex_takes(tools: AppTools) -> Result<bool> {
         Reply::Items(vec![message("msg_probe", if offered { "offered" } else { "absent" })])
     }));
     let project = ctx.engine.add_project(ctx.run.project()).await.unwrap();
-    let taken = match ctx.engine.start_thread(&project.id, text("STUB[probe] go"), settings(Access::Ask)).await {
+    let taken = match ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[probe] go"), settings(Access::Ask)).await {
         Err(error) => Err(error),
         Ok(thread) => {
             ctx.turn_ended(&thread).await;
@@ -79,7 +79,7 @@ async fn the_catalog_check_matches_codex() {
         let codex = match codex_takes(tools).await {
             Ok(offered) => offered,
             // A schema Codex refuses reaches the application as Codex's own message.
-            Err(EngineError::Codex { message }) => {
+            Err(EngineError::Supplier { harness: Harness::Codex, message }) => {
                 assert!(message.contains("input schema is not supported for t"), "{message}");
                 false
             }

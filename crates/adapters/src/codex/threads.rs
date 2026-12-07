@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::api::*;
+use crate::codex_settings::CodexSettings;
 use crate::hooks::EngineHooks;
 use crate::marker::Marker;
 use crate::ports::History;
@@ -170,13 +171,13 @@ impl Inner {
         }
     }
 
-    pub(crate) async fn start_thread(self: &Arc<Self>, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
+    pub(crate) async fn start_thread(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings) -> Result<ThreadId> {
         self.start_thread_from(project, message, settings, None).await
     }
 
     /// Starts a thread another thread assigned, with its brief marked as from that thread, and
     /// gives it its title once its first turn has started.
-    pub(crate) async fn start_assigned(self: &Arc<Self>, project: &ProjectId, brief: Message, settings: TurnSettings, from: Marker, title: String) -> Result<ThreadId> {
+    pub(crate) async fn start_assigned(self: &Arc<Self>, project: &ProjectId, brief: Message, settings: CodexSettings, from: Marker, title: String) -> Result<ThreadId> {
         let id = self.start_thread_from(project, brief, settings, Some((from, title.clone()))).await?;
         // Codex keeps the title once the thread has its first turn; one it does not take leaves the brief's own when listed.
         self.store.renamed();
@@ -187,7 +188,7 @@ impl Inner {
     }
 
     /// `assigned`: the assigning thread's mark and the title it gave, which the thread has from the start.
-    async fn start_thread_from(self: &Arc<Self>, project: &ProjectId, message: Message, settings: TurnSettings, assigned: Option<(Marker, String)>) -> Result<ThreadId> {
+    async fn start_thread_from(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, assigned: Option<(Marker, String)>) -> Result<ThreadId> {
         let project = self.project(project)?;
         // Counted as Codex work until Codex answers; waits while Codex moves to another version.
         let _work = self.work.request().await;
@@ -205,7 +206,7 @@ impl Inner {
         let started: p::ThreadResponse = session.call("thread/start", params).await?;
         // Unkept before anyone hears of it: a read made on the news of it is the empty one.
         session.mark_unborn(&ThreadId(started.thread.id.clone()));
-        let id = self.adopt_thread(&started.thread, None).ok_or_else(|| EngineError::Codex { message: "Codex started the thread in another folder".into() })?;
+        let id = self.adopt_thread(&started.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex started the thread in another folder".into() })?;
         session.mark_loaded(&id, None);
         if let Some((from, title)) = &assigned {
             self.store.update_thread(&id, |e| {
@@ -231,7 +232,7 @@ impl Inner {
         self.ensure_loaded(&session, thread).await?;
         let params = json!({ "threadId": thread.0, "lastTurnId": through.0, "excludeTurns": true });
         let forked: p::LoadResponse = session.call("thread/fork", params).await?;
-        let id = self.adopt_thread(&forked.thread, None).ok_or_else(|| EngineError::Codex { message: "Codex forked the thread into another folder".into() })?;
+        let id = self.adopt_thread(&forked.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex forked the thread into another folder".into() })?;
         let parent = self.store.thread(thread);
         self.store.update_thread(&id, |e| {
             e.forked_from = Some(thread.clone());

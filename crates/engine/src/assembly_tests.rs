@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::assembly::Reach;
+use crate::unset;
 use crate::transport::{ConnectFuture, Connector};
 use crate::*;
 
@@ -22,10 +23,8 @@ fn config(name: &str) -> (EngineConfig, std::path::PathBuf) {
     let _ = std::fs::remove_dir_all(&root);
     let config = EngineConfig {
         harnesses: crate::testkit::harness::harnesses(&root, None, None, None),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     };
     (config, root)
@@ -36,7 +35,7 @@ async fn a_session_harness_refuses_what_its_supplier_does_not_offer() {
     let (config, root) = config("refusals");
     let engine = Engine::made_with(config, Arc::new(NoCodex), None).unwrap();
     let thread = ThreadId("claudeCode:absent".into());
-    let routed = ThreadSummary { harness: Some(Harness::ClaudeCode), harness_settings: None, id: thread.clone(), project: ProjectId("p".into()), title: None, status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 0, settings: None };
+    let routed = ThreadSummary { harness: Harness::ClaudeCode, id: thread.clone(), project: ProjectId("p".into()), title: None, status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 0, settings: None };
     engine.record_route(Harness::ClaudeCode, routed);
     let message = || Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
     let refused = unavailable().to_string();
@@ -51,17 +50,13 @@ async fn a_session_harness_refuses_what_its_supplier_does_not_offer() {
     for (action, result) in undeclared {
         assert_eq!(result, Err(EngineError::unsupported(Harness::ClaudeCode, action)));
     }
-    let turn_message = engine.send(&thread, message(), TurnSettings { model: "m".into(), effort: None, access: Access::Ask }).await.unwrap_err();
-    assert_eq!(turn_message.to_string(), refused, "Claude Code takes no Codex turn settings");
     let claude = engine.harness_adapter(Harness::ClaudeCode);
-    let turn_settings = || SessionSettings::Turn(TurnSettings { model: "m".into(), effort: None, access: Access::Ask });
-    assert_eq!(claude.steer(&thread, message(), turn_settings()).await.unwrap_err().to_string(), refused);
-    assert_eq!(claude.open(&ProjectId("p".into()), message(), turn_settings()).await.unwrap_err().to_string(), refused);
+    assert_eq!(claude.steer(&thread, message(), unset()).await.unwrap_err().to_string(), refused);
     for refusal in [claude.sign_in().await, claude.cancel_sign_in().await, claude.sign_out().await] {
         assert_eq!(refusal.unwrap_err().to_string(), refused);
     }
     claude.apply_update().await.expect("a new session runs the active version");
-    let unknown = claude.prompt(&thread, message(), SessionSettings::Harness(HarnessSettings::default())).await.unwrap_err();
+    let unknown = claude.prompt(&thread, message(), unset()).await.unwrap_err();
     assert!(matches!(unknown, EngineError::NotFound { .. }), "{unknown:?}");
     // Nothing to mark: the thread is not there, and nothing is told.
     let before = engine.snapshot().seq;
@@ -102,8 +97,8 @@ async fn the_installs_change_harness_state_in_the_cores_one_order() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn start_refuses_while_codex_cannot_start() {
     let (config, root) = config("start-refused");
-    let started = tokio::time::timeout(std::time::Duration::from_secs(10), crate::start(config, NativeHarnessOptions::default())).await.expect("start answers");
-    assert!(matches!(started, Err(EngineError::CodexUnavailable { .. })), "{:?}", started.err());
+    let started = tokio::time::timeout(std::time::Duration::from_secs(10), crate::start(config)).await.expect("start answers");
+    assert!(matches!(started, Err(EngineError::Unavailable { harness: Harness::Codex, .. })), "{:?}", started.err());
     let _ = std::fs::remove_dir_all(root);
 }
 

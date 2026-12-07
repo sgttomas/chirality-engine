@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use chirality_engine_adapters::harness::port::*;
 use crate::api::*;
+use chirality_engine_adapters::harness::Selections;
 use crate::harness::over_installs;
 use crate::harness::install::Installs;
 use crate::harness::native_store::NativeStore;
@@ -31,8 +32,7 @@ fn scratch(name: &str) -> Scratch {
 /// A Claude Code thread as the core's routing index hands it to the adapter.
 fn recorded(id: &ThreadId, project: &ProjectId, title: Option<&str>) -> ThreadSummary {
     ThreadSummary {
-        harness: Some(Harness::ClaudeCode),
-        harness_settings: Some(HarnessSettings::default()),
+        harness: Harness::ClaudeCode,
         id: id.clone(),
         project: project.clone(),
         title: title.map(str::to_string),
@@ -42,7 +42,7 @@ fn recorded(id: &ThreadId, project: &ProjectId, title: Option<&str>) -> ThreadSu
         subagent: None,
         assigned_by: None,
         updated_at: 1,
-        settings: None,
+        settings: Some(TurnSettings { access: Access::Unknown, values: Default::default() }),
     }
 }
 
@@ -110,10 +110,10 @@ impl crate::harness::adapter::NativeSession for Quiet {
     fn take_history(&self) -> Vec<Turn> {
         Vec::new()
     }
-    async fn configure(&self, _: HarnessSettings) -> Result<Vec<HarnessOption>> {
+    async fn configure(&self, _: Selections) -> Result<Vec<HarnessOption>> {
         Ok(Vec::new())
     }
-    async fn prompt(&self, _: String, _: HarnessSettings, _: TurnOutput) -> Result<TurnState> {
+    async fn prompt(&self, _: String, _: Selections, _: TurnOutput) -> Result<TurnState> {
         Ok(TurnState::Completed)
     }
     async fn interrupt(&self) -> Result<()> {
@@ -186,11 +186,11 @@ impl crate::harness::adapter::NativeSession for Taking {
     fn take_history(&self) -> Vec<Turn> {
         Vec::new()
     }
-    async fn configure(&self, settings: HarnessSettings) -> Result<Vec<HarnessOption>> {
+    async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>> {
         let option = |(id, current): (String, String)| HarnessOption { id: id.clone(), label: id, current: current.clone(), choices: vec![HarnessChoice { id: current.clone(), label: current }] };
-        Ok(settings.values.into_iter().map(option).collect())
+        Ok(settings.into_iter().map(option).collect())
     }
-    async fn prompt(&self, _: String, _: HarnessSettings, _: TurnOutput) -> Result<TurnState> {
+    async fn prompt(&self, _: String, _: Selections, _: TurnOutput) -> Result<TurnState> {
         Ok(TurnState::Completed)
     }
     async fn interrupt(&self) -> Result<()> {
@@ -215,7 +215,7 @@ async fn a_choice_made_for_a_thread_is_told_as_its_settings() {
     let slot = hub.session_slot(&hub.session_key(&project.id, Harness::ClaudeCode, Some(&id)).unwrap()).unwrap();
     let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
     *slot.open().lock().await = Some(crate::harness::Open { tools: None, session: Arc::new(Taking), live, worker: None, running: None });
-    let chosen = HarnessSettings { values: [("model".to_string(), "opus".to_string())].into() };
-    hub.options(&project.id, Harness::ClaudeCode, Some(&id), Some(chosen.clone())).await.unwrap();
-    assert_eq!(core.summary(&id).and_then(|t| t.harness_settings), Some(chosen));
+    let chosen = TurnSettings { access: Access::Unknown, values: [("model".to_string(), "opus".to_string())].into() };
+    hub.options(&project.id, Harness::ClaudeCode, Some(&id), Some(chosen.values.clone())).await.unwrap();
+    assert_eq!(core.summary(&id).and_then(|t| t.settings), Some(chosen));
 }

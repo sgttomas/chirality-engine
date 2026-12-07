@@ -13,6 +13,7 @@ use super::harness::{settings, text};
 use crate::Reach;
 use crate::Engine;
 use crate::api::*;
+use crate::CodexSettings;
 use crate::assignment::delivery::{Delivery, Posted};
 use crate::marker::{self, Marker};
 
@@ -118,7 +119,7 @@ pub(super) async fn delivered_after_loading(wire: &mut Wire, turn_id: &str, sand
 
 pub(super) fn post_from(engine: &Engine, to: &str, text: &str, access: Access) -> tokio::task::JoinHandle<Posted> {
     let (engine, to, text) = (engine.clone(), id(to), text.to_string());
-    tokio::spawn(async move { engine.inner().post(to, Delivery::new(mark("a", None), text, access, settings(access))).await })
+    tokio::spawn(async move { engine.inner().post(to, Delivery::new(mark("a", None), text, access, CodexSettings::of(&settings(access)))).await })
 }
 
 pub(super) async fn quiet_for(wire: &mut Wire, times: usize) {
@@ -145,7 +146,7 @@ async fn a_delivery_waits_out_an_unsettled_stop_and_takes_the_access_lowered_mea
     let (engine, _wires, mut wire, _) = engine_with("deliver-stop", vec![thread("a", "", "lead"), thread("b", "", "worker")]).await;
     person_turn(&engine, &mut wire, "b", "t1", Access::FullAccess, Some(json!({"type": "dangerFullAccess"}))).await;
     let inner = engine.inner();
-    let posted = inner.post(id("b"), Delivery::new(mark("a", None), "And this.".into(), Access::FullAccess, settings(Access::FullAccess))).await;
+    let posted = inner.post(id("b"), Delivery::new(mark("a", None), "And this.".into(), Access::FullAccess, CodexSettings::of(&settings(Access::FullAccess)))).await;
     assert_eq!(posted, Posted::Later);
 
     // Stop is sent, answered, and the turn never ends.
@@ -189,7 +190,7 @@ async fn archiving_the_assigned_thread_drops_its_waiting_report() {
     let (engine, _wires, mut wire, _) = engine_with("deliver-archive", vec![thread("a", "", "lead"), thread("b", "", &brief)]).await;
     assert_eq!(engine.snapshot().threads.iter().find(|t| t.id.0 == "b").unwrap().assigned_by, Some(id("a")));
     person_turn(&engine, &mut wire, "a", "t1", Access::Ask, Some(json!({"type": "workspaceWrite"}))).await;
-    let report = Delivery::new(mark("b", Some(TurnEnd::Completed)), "Done.".into(), Access::Ask, settings(Access::Ask));
+    let report = Delivery::new(mark("b", Some(TurnEnd::Completed)), "Done.".into(), Access::Ask, CodexSettings::of(&settings(Access::Ask)));
     assert_eq!(engine.inner().post(id("a"), report).await, Posted::Later);
     let archiving = tokio::spawn({
         let engine = engine.clone();
@@ -228,7 +229,7 @@ async fn reports_are_looked_at_in_the_order_their_turns_ended() {
 async fn a_refused_delivery_is_told_on_the_thread() {
     let (engine, _wires, mut wire, _) = engine_with("deliver-refused", vec![thread("a", "", "lead"), thread("b", "", "worker")]).await;
     person_turn(&engine, &mut wire, "b", "t1", Access::Ask, Some(json!({"type": "workspaceWrite"}))).await;
-    let posted = engine.inner().post(id("b"), Delivery::new(mark("a", None), "Go.".into(), Access::Ask, settings(Access::Ask))).await;
+    let posted = engine.inner().post(id("b"), Delivery::new(mark("a", None), "Go.".into(), Access::Ask, CodexSettings::of(&settings(Access::Ask)))).await;
     assert_eq!(posted, Posted::Later);
     wire.send(note("turn/completed", "b", "t1", "completed"));
     let frame = wire.next().await;
@@ -246,7 +247,7 @@ async fn a_refused_delivery_is_told_on_the_thread() {
 async fn a_start_whose_answer_was_lost_is_not_sent_again_when_history_has_it() {
     let (engine, mut wires, mut wire, cwd) = engine_with("deliver-lost", vec![thread("a", "", "lead"), thread("b", "", "worker")]).await;
     person_turn(&engine, &mut wire, "b", "t1", Access::Ask, Some(json!({"type": "workspaceWrite"}))).await;
-    let delivery = Delivery::new(mark("a", None), "Go.".into(), Access::Ask, settings(Access::Ask));
+    let delivery = Delivery::new(mark("a", None), "Go.".into(), Access::Ask, CodexSettings::of(&settings(Access::Ask)));
     assert_eq!(engine.inner().post(id("b"), delivery).await, Posted::Later);
     wire.send(note("turn/completed", "b", "t1", "completed"));
     let frame = wire.next().await;

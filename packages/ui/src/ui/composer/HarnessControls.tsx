@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { Harness, HarnessOption, HarnessSettings, ProjectId, ThreadId } from "../../engine/types";
+import type { Harness, HarnessOption, ProjectId, ThreadId, TurnSettings } from "../../engine/types";
 import { describe, useStoreHandle } from "../../state/store";
 import { Dropdown } from "./Dropdown";
 
@@ -15,11 +15,10 @@ export function useHarnessOptions(project: ProjectId, thread: ThreadId | null, h
   const { engine } = store;
   const [menu, setMenu] = useState<Menu>({ state: "loading" });
   const latest = useRef(0);
-  const load = useCallback(async (settings?: HarnessSettings) => {
+  const load = useCallback(async (settings?: TurnSettings) => {
     const ticket = ++latest.current;
     setMenu({ state: "loading" });
     try {
-      if (!engine.harnessOptions) throw new Error("Harness settings are unavailable.");
       const options = await engine.harnessOptions(project, harness, thread, settings);
       if (ticket === latest.current) {
         setMenu({ state: "ready", options });
@@ -53,7 +52,7 @@ export function HarnessControls({ menu, load }: ReturnType<typeof useHarnessOpti
       value={option.current}
       label={option.choices.find((c) => c.id === option.current)?.label ?? option.label}
       options={option.choices.map((c) => ({ key: c.id, value: c.id, label: c.label }))}
-      onPick={(id) => void load({ values: { [option.id]: id } })}
+      onPick={(id) => void load({ access: "unknown", values: { [option.id]: id } })}
     />
   ))}</>;
 }

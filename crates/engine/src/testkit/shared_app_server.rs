@@ -150,9 +150,9 @@ async fn a_stop_on_one_thread_s_turn_leaves_the_other_running_on_the_shared_app_
         }
     };
 
-    let stopped = engine.start_thread(&project.id, text("STUB[wait] take your time"), settings(Access::Ask)).await.unwrap();
+    let stopped = engine.start_thread(&project.id, Harness::Codex, text("STUB[wait] take your time"), settings(Access::Ask)).await.unwrap();
     turn_event(&mut events, "the first thread's turn to start", started(&stopped)).await;
-    let goes_on = engine.start_thread(&project.id, text("STUB[hello] go"), settings(Access::Ask)).await.unwrap();
+    let goes_on = engine.start_thread(&project.id, Harness::Codex, text("STUB[hello] go"), settings(Access::Ask)).await.unwrap();
     turn_event(&mut events, "the second thread's turn to start", started(&goes_on)).await;
     let working = |thread: &ThreadId| engine.snapshot().threads.into_iter().find(|t| &t.id == thread).map(|t| t.status);
     assert_eq!((working(&stopped), working(&goes_on)), (Some(ThreadStatus::Working), Some(ThreadStatus::Working)), "both turns run on the one app-server");

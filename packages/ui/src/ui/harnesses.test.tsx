@@ -45,7 +45,7 @@ describe.each(["antigravity", "claudeCode"] as const)("%s through the shared UI"
     expect(transport.optionReads.at(-1)).toMatchObject({
       harness,
       thread: null,
-      settings: { values: { [option.id]: selected.id } },
+      settings: { access: "unknown", values: { [option.id]: selected.id } },
     });
     expect(screen.getByTitle(option.label)).toHaveTextContent(selected.label);
     expect(screen.queryByTitle("Access")).not.toBeInTheDocument();
@@ -58,8 +58,8 @@ describe.each(["antigravity", "claudeCode"] as const)("%s through the shared UI"
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     await settle();
     expect(transport.sent[0]).toMatchObject({
-      command: "start_harness_thread",
-      args: { harness, message: { text: "Follow this workflow.", workflow: workflow.id }, settings: { values: Object.fromEntries(configured.map((o) => [o.id, o.current])) } },
+      command: "start_thread",
+      args: { harness, message: { text: "Follow this workflow.", workflow: workflow.id }, settings: { access: "unknown", values: Object.fromEntries(configured.map((o) => [o.id, o.current])) } },
     });
     expect(store.get().thread).toBe(transport.data.after.threads[0].id);
     expect(screen.queryByTitle("Harness")).not.toBeInTheDocument();
@@ -100,15 +100,15 @@ describe.each(["antigravity", "claudeCode"] as const)("%s through the shared UI"
     expect(screen.queryByRole("button", { name: "Fork" })).not.toBeInTheDocument();
     await type("Continue.");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(transport.sent[0]).toMatchObject({ command: "send_harness", args: { thread: thread.id, message: { text: "Continue." } } });
+    expect(transport.sent[0]).toMatchObject({ command: "send", args: { thread: thread.id, message: { text: "Continue." }, settings: { access: "unknown" } } });
   });
 });
 
 it("starts a Codex conversation when an installed harness cannot start", async () => {
   const codex = engineData("text_turn");
   const transport = new ReplayTransport(codex, (s) => ({
-    ...s, account: { state: "signedIn", email: null, plan: null },
-    harnesses: harnessStates(["codex", "antigravity"]),
+    ...s,
+    harnesses: harnessStates(["codex", "antigravity"], { codex: { account: { state: "signedIn", email: null, plan: null } } }),
   }));
   transport.refuse.set("harness_options", { kind: "invalid", message: "Executable unavailable" });
   const { store } = await mount(transport.client);
@@ -135,7 +135,7 @@ it("adds the first project while Codex is signed out when a native harness is re
   expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "Choose folder" }));
   await settle();
-  expect(store.get().model!.snapshot.account.state).toBe("signedOut");
+  expect(store.get().model!.snapshot.harnesses[0].account.state).toBe("signedOut");
   expect(store.get().project).not.toBeNull();
   expect(screen.getByTitle("Harness")).toHaveTextContent("Antigravity");
 });
@@ -184,7 +184,7 @@ it("offers Claude Code alone when Antigravity’s executable is missing", async 
   expect(transport.optionReads.at(-1)).toMatchObject({ harness: "claudeCode" });
   await type("Hello.");
   await userEvent.click(screen.getByRole("button", { name: "Send" }));
-  expect(transport.sent[0]).toMatchObject({ command: "start_harness_thread", args: { harness: "claudeCode" } });
+  expect(transport.sent[0]).toMatchObject({ command: "start_thread", args: { harness: "claudeCode" } });
 });
 
 it("answers Claude Code’s question and stops its streaming response", async () => {
@@ -256,13 +256,13 @@ it("routes by harness when both catalogs offer the same Claude model", async () 
   await settle();
   await type("Use this model.");
   await userEvent.click(screen.getByRole("button", { name: "Send" }));
-  expect(transport.sent[0].args).toMatchObject({ harness: "antigravity", settings: { values: { model: choice.id } } });
+  expect(transport.sent[0].args).toMatchObject({ harness: "antigravity", settings: { access: "unknown", values: { model: choice.id } } });
 });
 
 it("keeps the Codex default while it starts and its account is loading", async () => {
   const data = engineData("antigravity");
   const transport = new ReplayTransport(data, (snapshot) => ({
-    ...snapshot, harnesses: harnessStates(["codex", "antigravity"], { codex: { runtime: { state: "starting" } } }), account: { state: "unknown" },
+    ...snapshot, harnesses: harnessStates(["codex", "antigravity"], { codex: { runtime: { state: "starting" }, account: { state: "unknown" } } }),
   }));
   transport.refuse.set("harness_options", { kind: "invalid", message: "Executable unavailable" });
   await mount(transport.client);

@@ -3,7 +3,7 @@
 // to the real client.
 import type { EngineData } from "./transport";
 
-export { ReplayTransport, type EngineData } from "./transport";
+export { codexAccount, ReplayTransport, type EngineData } from "./transport";
 
 const files = import.meta.glob<EngineData>("./engine-data/*.json", { eager: true, import: "default" });
 

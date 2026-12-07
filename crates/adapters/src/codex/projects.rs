@@ -2,6 +2,7 @@
 //! go, and the workflows a thread of theirs can pick.
 
 use crate::api::*;
+use crate::codex_settings::CodexSettings;
 use crate::codex_store::ThreadEntry;
 use crate::session::Inner;
 
@@ -25,7 +26,7 @@ impl Inner {
             title: thread.title,
             forked_from: None,
             updated_at: thread.updated_at,
-            settings: thread.settings,
+            settings: thread.settings.as_ref().map(CodexSettings::of),
             access_known: false,
             starting: None,
             active_turn: None,

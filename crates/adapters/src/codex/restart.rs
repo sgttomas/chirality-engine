@@ -184,7 +184,7 @@ impl Inner {
             Ok(Ok(())) => Ok(()),
             Ok(Err(Refused::Busy)) => Err(EngineError::Invalid { message: BUSY.into() }),
             Ok(Err(Refused::Abandoned(error))) => Err(error),
-            Err(_) => Err(EngineError::CodexUnavailable { message: "Codex could not be restarted".into() }),
+            Err(_) => Err(EngineError::Unavailable { harness: Harness::Codex, message: "Codex could not be restarted".into() }),
         }
     }
 
@@ -395,7 +395,7 @@ impl Inner {
         if retiring != Some(true) {
             return Err(Refused::Busy);
         }
-        if self.retire(session) { Ok(Move::Make) } else { Err(Refused::Abandoned(EngineError::CodexUnavailable { message: "Codex stopped".into() })) }
+        if self.retire(session) { Ok(Move::Make) } else { Err(Refused::Abandoned(EngineError::Unavailable { harness: Harness::Codex, message: "Codex stopped".into() })) }
     }
 
     /// How long Codex has to confirm that nothing runs.

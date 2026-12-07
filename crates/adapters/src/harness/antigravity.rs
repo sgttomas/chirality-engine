@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use super::{NativeSession, TurnOutput};
+use super::{NativeSession, Selections, TurnOutput};
 use crate::api::*;
 use crate::frames::Frames;
 use super::start::Start;
@@ -172,9 +172,9 @@ impl NativeSession for Session {
         std::mem::take(&mut *self.history.lock().unwrap())
     }
 
-    async fn configure(&self, settings: HarnessSettings) -> Result<Vec<HarnessOption>> {
+    async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>> {
         // Setting the model may change the available thinking levels.
-        let mut values: Vec<_> = settings.values.into_iter().collect();
+        let mut values: Vec<_> = settings.into_iter().collect();
         values.sort_by_key(|(k, _)| k != "model");
         for (key, value) in values {
             let option = self
@@ -210,7 +210,7 @@ impl NativeSession for Session {
         Ok(self.options())
     }
 
-    async fn prompt(&self, input: String, settings: HarnessSettings, events: TurnOutput) -> Result<TurnState> {
+    async fn prompt(&self, input: String, settings: Selections, events: TurnOutput) -> Result<TurnState> {
         self.configure(settings).await?;
         self.cancel_requests.send_replace(false);
         let mut turns = Projection::new(self.catalog.as_ref());

@@ -1,4 +1,4 @@
-import type { Harness, HarnessAction, HarnessState, Snapshot } from "../engine/types";
+import type { Account, Harness, HarnessAction, HarnessState, Model, Snapshot } from "../engine/types";
 
 export const harnessNames: Record<Harness, string> = {
   codex: "Codex",
@@ -10,6 +10,16 @@ const key = "chirality.harness";
 
 export function harnessState(snapshot: Snapshot, harness: Harness): HarnessState | undefined {
   return snapshot.harnesses.find((h) => h.harness === harness);
+}
+
+/** The person's account with the harness's supplier. */
+export function accountOf(snapshot: Snapshot, harness: Harness): Account {
+  return harnessState(snapshot, harness)?.account ?? { state: "unknown" };
+}
+
+/** The models the harness lists before any thread. */
+export function modelsOf(snapshot: Snapshot, harness: Harness): Model[] {
+  return harnessState(snapshot, harness)?.models ?? [];
 }
 
 /** The harness has a usable installation. */
@@ -71,7 +81,7 @@ export function defaultHarness(snapshot: Snapshot): Harness {
     // Storage may be disabled in an embedded webview.
   }
   const natives = ready.filter((h) => h !== "codex");
-  if (ready.includes("codex") && (snapshot.account.state !== "signedOut" || natives.length === 0)) return "codex";
+  if (ready.includes("codex") && (accountOf(snapshot, "codex").state !== "signedOut" || natives.length === 0)) return "codex";
   return natives[0] ?? "codex";
 }
 
@@ -95,7 +105,7 @@ export function isLive(state: HarnessState | undefined) {
 /** A running Codex has a turn under way or a request waiting on the person: Stop and the answer must stay at hand. */
 export function hasLiveWork(snapshot: Snapshot) {
   if (!isLive(harnessState(snapshot, "codex"))) return false;
-  const codex = new Set(snapshot.threads.filter((t) => (t.harness ?? "codex") === "codex").map((t) => t.id));
+  const codex = new Set(snapshot.threads.filter((t) => t.harness === "codex").map((t) => t.id));
   const waiting = ["working", "needsApproval", "needsAnswer"];
   return snapshot.threads.some((t) => codex.has(t.id) && waiting.includes(t.status.state)) || snapshot.pending.some((p) => codex.has(p.thread));
 }
@@ -105,6 +115,6 @@ export function hasLiveWork(snapshot: Snapshot) {
 export function canWork(snapshot: Snapshot) {
   const usable = snapshot.harnesses.filter((h) => h.install.state === "ready" || isLive(h)).map((h) => h.harness);
   if (usable.some((h) => h !== "codex")) return true;
-  const account = snapshot.account.state;
+  const account = accountOf(snapshot, "codex").state;
   return (usable.includes("codex") && account !== "signedOut" && account !== "signingIn") || hasLiveWork(snapshot);
 }

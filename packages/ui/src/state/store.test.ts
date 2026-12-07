@@ -9,7 +9,7 @@ import { noticeFor } from "../ui/notify";
 import { Store } from "./store";
 import { testHost } from "../testing/render";
 
-import { Wire, account, message, signedIn, snapshot, summary, tick } from "./store.test-helpers";
+import { Wire, account, harnesses, message, signedIn, snapshot, summary, tick } from "./store.test-helpers";
 
 describe("the store follows the engine's numbered events", () => {
   it("listens before it reads the snapshot", async () => {
@@ -22,14 +22,14 @@ describe("the store follows the engine's numbered events", () => {
     const store = new Store(createEngineClient(wire), testHost);
     await store.start();
     await tick();
-    expect(store.get().model!.snapshot.account.state).toBe("signedIn");
+    expect(store.get().model!.snapshot.harnesses[0].account.state).toBe("signedIn");
     expect(store.get().model!.snapshot.seq).toBe(1);
   });
 
   it("reads the snapshot and the thread in view again after a gap", async () => {
     let reads = 0;
     const wire = new Wire(async (command) => {
-      if (command === "snapshot") return wire.asked.filter((c) => c === "snapshot").length === 1 ? snapshot(0) : snapshot(3, { account });
+      if (command === "snapshot") return wire.asked.filter((c) => c === "snapshot").length === 1 ? snapshot(0) : snapshot(3, { harnesses: harnesses(account) });
       if (command === "read_thread") return { summary, turns: [], seq: reads++ === 0 ? 0 : 3 } satisfies ThreadView;
       return [];
     });
@@ -42,7 +42,7 @@ describe("the store follows the engine's numbered events", () => {
     for (let i = 0; i < 5; i++) await tick();
     expect(wire.asked.filter((c) => c === "snapshot")).toHaveLength(2);
     expect(wire.asked.filter((c) => c === "read_thread")).toHaveLength(2);
-    expect(store.get().model!.snapshot.account.state).toBe("signedIn");
+    expect(store.get().model!.snapshot.harnesses[0].account.state).toBe("signedIn");
     expect(store.get().model!.snapshot.seq).toBe(3);
     expect(store.get().thread).toBe("t");
     expect(store.get().model!.views.t.seq).toBe(3);
@@ -123,7 +123,7 @@ describe("the store recovers what it missed, and starts and stops cleanly", () =
       reads++;
       if (reads === 1) return snapshot(0);
       if (reads === 2) return new Promise((resolve) => (answerSnapshot = resolve));
-      return snapshot(4, { account });
+      return snapshot(4, { harnesses: harnesses(account) });
     });
     const store = new Store(createEngineClient(wire), testHost);
     await store.start();
@@ -133,7 +133,7 @@ describe("the store recovers what it missed, and starts and stops cleanly", () =
     // The snapshot misses 3: it is read again after a moment.
     await vi.waitFor(() => expect(store.get().model?.snapshot.seq).toBe(4), { timeout: 1000 });
     expect(reads).toBe(3);
-    expect(store.get().model?.snapshot.account.state).toBe("signedIn");
+    expect(store.get().model?.snapshot.harnesses[0].account.state).toBe("signedIn");
   });
 
   it("keeps the latest read of a thread when an earlier one answers last", async () => {
@@ -171,7 +171,7 @@ describe("the store recovers what it missed, and starts and stops cleanly", () =
     await second;
     wire.emit(1, signedIn);
     expect(store.get().model?.snapshot.seq).toBe(1);
-    expect(store.get().model?.snapshot.account.state).toBe("signedIn");
+    expect(store.get().model?.snapshot.harnesses[0].account.state).toBe("signedIn");
   });
 
   it("drops a read the store was disposed during", async () => {

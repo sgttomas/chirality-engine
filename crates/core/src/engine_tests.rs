@@ -23,15 +23,11 @@ impl HarnessAdapter for Idle {
         HarnessCapabilities::default()
     }
 
-    fn takes(&self, _settings: &SessionSettings) -> bool {
-        true
-    }
-
-    async fn open(&self, _project: &ProjectId, _message: Message, _settings: SessionSettings) -> Result<ThreadId> {
+    async fn open(&self, _project: &ProjectId, _message: Message, _settings: TurnSettings) -> Result<ThreadId> {
         Err(crate::ports::unavailable())
     }
 
-    async fn prompt(&self, _thread: &ThreadId, _message: Message, _settings: SessionSettings) -> Result<()> {
+    async fn prompt(&self, _thread: &ThreadId, _message: Message, _settings: TurnSettings) -> Result<()> {
         Err(crate::ports::unavailable())
     }
 
@@ -49,7 +45,7 @@ impl HarnessAdapter for Idle {
 
     fn mark_read(&self, _thread: &ThreadId) {}
 
-    async fn options(&self, _project: &ProjectId, _thread: Option<&ThreadId>, _settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
+    async fn options(&self, _project: &ProjectId, _thread: Option<&ThreadId>, _settings: Option<TurnSettings>) -> Result<Vec<HarnessOption>> {
         Ok(Vec::new())
     }
 
@@ -70,7 +66,7 @@ pub(super) struct NoInstalls;
 #[async_trait]
 impl HarnessInstalls for NoInstalls {
     fn state(&self, harness: Harness) -> HarnessState {
-        HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: HarnessCapabilities::default(), minimum_version: String::new(), tested_version: String::new() }
+        HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: HarnessCapabilities::default(), minimum_version: String::new(), tested_version: String::new(), account: Account::Unknown, models: Vec::new() }
     }
     async fn check_updates(&self) -> Result<()> {
         Ok(())
@@ -109,11 +105,15 @@ struct Synthetic {
 
 const THREAD: &str = "antigravity:synthetic";
 
+/// Settings a test's message is sent with, which no test adapter reads.
+pub(super) fn any_settings() -> TurnSettings {
+    TurnSettings { access: Access::Ask, values: Default::default() }
+}
+
 fn summary(project: &ProjectId, status: ThreadStatus) -> ThreadSummary {
     ThreadSummary {
         id: ThreadId(THREAD.into()),
-        harness: Some(Harness::Antigravity),
-        harness_settings: None,
+        harness: Harness::Antigravity,
         project: project.clone(),
         title: Some("Synthetic".into()),
         status,
@@ -136,11 +136,7 @@ impl HarnessAdapter for Synthetic {
         HarnessCapabilities { actions: vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question, HarnessAction::Steer], settings: vec![HarnessSetting::Model] }
     }
 
-    fn takes(&self, _settings: &SessionSettings) -> bool {
-        true
-    }
-
-    async fn open(&self, project: &ProjectId, _message: Message, _settings: SessionSettings) -> Result<ThreadId> {
+    async fn open(&self, project: &ProjectId, _message: Message, _settings: TurnSettings) -> Result<ThreadId> {
         let status = if self.asks.lock().unwrap().is_empty() { ThreadStatus::Working } else { ThreadStatus::NeedsApproval };
         let mut updates = vec![Update::Thread(summary(project, status))];
         for (n, request) in self.asks.lock().unwrap().drain(..).enumerate() {
@@ -160,12 +156,12 @@ impl HarnessAdapter for Synthetic {
         Ok(ThreadId(THREAD.into()))
     }
 
-    async fn prompt(&self, _thread: &ThreadId, _message: Message, _settings: SessionSettings) -> Result<()> {
+    async fn prompt(&self, _thread: &ThreadId, _message: Message, _settings: TurnSettings) -> Result<()> {
         self.sent.lock().unwrap().push("prompt");
         Ok(())
     }
 
-    async fn steer(&self, _thread: &ThreadId, _message: Message, _settings: SessionSettings) -> Result<()> {
+    async fn steer(&self, _thread: &ThreadId, _message: Message, _settings: TurnSettings) -> Result<()> {
         self.sent.lock().unwrap().push("steer");
         Ok(())
     }
@@ -194,7 +190,7 @@ impl HarnessAdapter for Synthetic {
         self.sent.lock().unwrap().push("read");
     }
 
-    async fn options(&self, _project: &ProjectId, _thread: Option<&ThreadId>, _settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
+    async fn options(&self, _project: &ProjectId, _thread: Option<&ThreadId>, _settings: Option<TurnSettings>) -> Result<Vec<HarnessOption>> {
         Ok(Vec::new())
     }
 
@@ -220,10 +216,8 @@ pub(super) fn config(name: &str) -> (EngineConfig, std::path::PathBuf) {
     let _ = std::fs::remove_dir_all(&root);
     let config = EngineConfig {
         harnesses: HarnessesConfig::default(),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     };
     (config, root)
@@ -270,7 +264,7 @@ async fn a_new_adapter_passes_its_suppliers_requests_and_the_persons_answers_una
     let question = Request::Question { questions: vec![Question { id: "pick".into(), header: Some("Pick".into()), text: "Which?".into(), options: vec!["A".into(), "B".into()], free_text: true }] };
     let (engine, synthetic, root) = synthetic("requests", vec![approval.clone(), question.clone()]);
     let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message, HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::Antigravity, message, any_settings()).await.unwrap();
     let snapshot = engine.snapshot();
     let state = &snapshot.harnesses[Harness::Antigravity as usize];
     assert_eq!(state.capabilities.actions, vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question, HarnessAction::Steer], "the actions are the adapter's own");
@@ -304,7 +298,7 @@ async fn a_read_is_numbered_by_the_core_before_its_adapter_is_asked() {
     let (engine, _received, root) = synthetic("numbered", Vec::new());
     let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
     let mut events = engine.subscribe();
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message, HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::Antigravity, message, any_settings()).await.unwrap();
     let born = events.try_recv().unwrap().seq - 1;
     let view = engine.read_thread(&thread).await.unwrap();
     let late = events.try_recv().unwrap();
@@ -322,8 +316,8 @@ async fn a_read_is_numbered_by_the_core_before_its_adapter_is_asked() {
 async fn a_message_to_a_working_thread_steers_it_and_any_other_starts_a_turn() {
     let (engine, synthetic, root) = synthetic("steer", Vec::new());
     let message = || Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
-    let settings = || TurnSettings { model: "m".into(), effort: None, access: Access::Ask };
-    let working = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message(), HarnessSettings::default()).await.unwrap();
+    let settings = || any_settings();
+    let working = engine.start_thread(&ProjectId("p".into()), Harness::Antigravity, message(), any_settings()).await.unwrap();
     engine.send(&working, message(), settings()).await.unwrap();
     let idle = ThreadSummary { id: ThreadId("antigravity:idle".into()), ..summary(&ProjectId("p".into()), ThreadStatus::Idle) };
     synthetic.sink.commit(vec![Update::Thread(idle)]).unwrap();
@@ -368,14 +362,14 @@ async fn a_restarted_engine_tells_each_adapter_its_recorded_threads_and_routes_t
     let (config, root) = config("restarted");
     let (engine, _) = synthetic_over(config.clone(), &root, Vec::new());
     let message = || Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message(), HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::Antigravity, message(), any_settings()).await.unwrap();
     drop(engine);
 
     let (engine, synthetic) = synthetic_over(config, &root, Vec::new());
     let told = synthetic.recorded.lock().unwrap().clone();
     assert_eq!(told.len(), 1, "once, for the project it starts with");
     assert_eq!(told[0].iter().map(|t| (&t.id, t.title.as_deref(), &t.status)).collect::<Vec<_>>(), [(&thread, Some("Synthetic"), &ThreadStatus::Idle)]);
-    let settings = TurnSettings { model: "m".into(), effort: None, access: Access::Ask };
+    let settings = any_settings();
     engine.send(&thread, message(), settings).await.unwrap();
     assert_eq!(*synthetic.sent.lock().unwrap(), ["prompt"], "routed to its harness by the index");
     std::fs::create_dir_all(root.join("q")).unwrap();
@@ -396,7 +390,7 @@ async fn a_route_not_written_while_running_is_written_at_shutdown() {
     let blocked = root.join("state/routing.json.tmp");
     std::fs::create_dir_all(&blocked).unwrap();
     let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message, HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::Antigravity, message, any_settings()).await.unwrap();
     assert!(!root.join("state/routing.json").exists());
     std::fs::remove_dir(&blocked).unwrap();
     engine.shutdown().await;
@@ -414,7 +408,7 @@ async fn two_engines_on_one_state_folder_both_keep_their_threads() {
     let (first, _) = synthetic_over(config.clone(), &root, Vec::new());
     let (second, other) = synthetic_over(config.clone(), &root, Vec::new());
     let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
-    let lead = first.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message, HarnessSettings::default()).await.unwrap();
+    let lead = first.start_thread(&ProjectId("p".into()), Harness::Antigravity, message, any_settings()).await.unwrap();
     let id = ThreadId("antigravity:second".into());
     other.sink.commit(vec![Update::Thread(ThreadSummary { id: id.clone(), ..summary(&ProjectId("p".into()), ThreadStatus::Idle) })]).unwrap();
     first.shutdown().await;
@@ -424,7 +418,7 @@ async fn two_engines_on_one_state_folder_both_keep_their_threads() {
     let mut told: Vec<ThreadId> = synthetic.recorded.lock().unwrap()[0].iter().map(|t| t.id.clone()).collect();
     told.sort();
     assert_eq!(told, [id.clone(), lead]);
-    let settings = TurnSettings { model: "m".into(), effort: None, access: Access::Ask };
+    let settings = any_settings();
     third.send(&id, Message { text: "again".into(), attachments: vec![], workflow: None, threads: vec![] }, settings).await.unwrap();
     assert_eq!(*synthetic.sent.lock().unwrap(), ["prompt"], "routed to its harness");
     let _ = std::fs::remove_dir_all(root);
@@ -435,7 +429,7 @@ async fn two_engines_on_one_state_folder_both_keep_their_threads() {
 async fn only_a_routed_thread_is_marked_read() {
     let (engine, synthetic, root) = synthetic("mark-read", Vec::new());
     let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message, HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::Antigravity, message, any_settings()).await.unwrap();
     let before = engine.snapshot().seq;
     engine.mark_read(&ThreadId("antigravity:unknown".into()));
     engine.mark_read(&thread);

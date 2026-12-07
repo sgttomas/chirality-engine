@@ -13,6 +13,7 @@ use super::fake::{Wire, start_engine};
 use crate::Reach;
 use crate::Engine;
 use crate::api::*;
+use crate::CodexSettings;
 
 const NOT_KEPT: &str = "thread t is not materialized yet; thread/turns/list is unavailable before first user message";
 const T: fn() -> ThreadId = || ThreadId("t".into());
@@ -27,7 +28,7 @@ fn message(workflow: Option<&str>) -> Message {
 }
 
 fn settings() -> TurnSettings {
-    TurnSettings { model: "m".into(), effort: None, access: Access::Ask }
+    CodexSettings { model: "m".into(), effort: None, access: Access::Ask }.told()
 }
 
 /// An engine with thread `t` in its project; with `started`, as the engine
@@ -117,7 +118,7 @@ async fn a_thread_not_just_started_gets_codexs_refusal() {
     let reading = read(&engine);
     wire.answer("thread/read", thread(&project)).await;
     refuse(&mut wire, "thread/turns/list", -32600, NOT_KEPT).await;
-    assert_eq!(reading.await.unwrap().unwrap_err(), EngineError::Codex { message: NOT_KEPT.into() });
+    assert_eq!(reading.await.unwrap().unwrap_err(), EngineError::Supplier { harness: Harness::Codex, message: NOT_KEPT.into() });
     engine.shutdown().await;
 }
 
@@ -150,7 +151,7 @@ async fn a_refused_fork_leaves_the_parent() {
         async move { engine.fork(&T(), &TurnId("stale".into())).await }
     });
     refuse(&mut wire, "thread/fork", -32600, "no rollout found for thread id t").await;
-    assert!(matches!(forking.await.unwrap(), Err(EngineError::Codex { .. })));
+    assert!(matches!(forking.await.unwrap(), Err(EngineError::Supplier { .. })));
     assert!(listed(&engine));
     engine.shutdown().await;
 }
@@ -161,12 +162,12 @@ async fn a_refused_fork_leaves_the_parent() {
 async fn a_first_message_that_cannot_go_leaves_no_thread() {
     let (engine, mut wire, project, _) = with_thread("unkept-first-send", false).await;
     let project_id = engine.snapshot().projects[0].id.clone();
-    assert!(matches!(engine.start_thread(&project_id, message(Some("nope")), settings()).await, Err(EngineError::NotFound { .. })));
+    assert!(matches!(engine.start_thread(&project_id, Harness::Codex, message(Some("nope")), settings()).await, Err(EngineError::NotFound { .. })));
     wire.quiet().await;
 
     let starting = tokio::spawn({
         let (engine, project_id) = (engine.clone(), project_id.clone());
-        async move { engine.start_thread(&project_id, message(None), settings()).await }
+        async move { engine.start_thread(&project_id, Harness::Codex, message(None), settings()).await }
     });
     let start = wire.next().await;
     assert_eq!(start["method"], "thread/start");

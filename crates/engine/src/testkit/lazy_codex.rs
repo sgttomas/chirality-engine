@@ -25,11 +25,9 @@ impl Root {
 
     pub fn config(&self, harnesses: HarnessesConfig) -> EngineConfig {
         EngineConfig {
-            harnesses,
-            codex_home: Some(self.0.join("home")),
+            harnesses: super::harness::codex_home(harnesses, self.0.join("home")),
             state_dir: self.0.join("state"),
             workflow_roots: Vec::new(),
-            codex_settings: Vec::new(),
             tools: None,
         }
     }
@@ -66,8 +64,8 @@ async fn with_no_harness_installed_everything_else_is_usable_and_codex_never_sta
     assert_eq!(snapshot.harnesses.iter().map(|h| (h.harness, h.install.clone(), h.runtime.clone())).collect::<Vec<_>>(), Harness::ALL.map(|h| (h, InstallState::NotInstalled, HarnessRuntime::Idle)));
     assert!(snapshot.harnesses.iter().all(|h| h.managed), "the engine would install each on this platform");
     assert_eq!(snapshot.projects.len(), 1);
-    let error = engine.sign_in().await.unwrap_err();
-    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex is not installed".into() });
+    let error = engine.sign_in(Harness::Codex).await.unwrap_err();
+    assert_eq!(error, EngineError::Unavailable { harness: Harness::Codex, message: "Codex is not installed".into() });
     std::fs::create_dir_all(root.0.join("second")).unwrap();
     engine.add_project(root.0.join("second")).await.unwrap();
     assert_eq!(codex_state(&engine.snapshot()).runtime, HarnessRuntime::Idle, "never started");
@@ -112,7 +110,7 @@ async fn a_ready_codex_without_projects_waits_for_a_project_or_a_sign_in() {
             tokio::spawn(async move {
                 match first {
                     "add_project" => engine.add_project(project).await.map(|_| ()),
-                    _ => engine.sign_in().await,
+                    _ => engine.sign_in(Harness::Codex).await,
                 }
             })
         };
@@ -144,8 +142,8 @@ async fn codex_below_its_minimum_is_incompatible_and_never_started() {
     let state = codex_state(&engine.snapshot()).clone();
     assert!(!state.managed, "a path override is not managed");
     assert_eq!(state.install, InstallState::Incompatible { version: "0.173.0".into(), minimum: "0.174.0".into(), path: codex, update_available: None, rollback_version: None });
-    let error = engine.start_thread(&engine.snapshot().projects[0].id, super::harness::text("Hello"), super::harness::settings(Access::Ask)).await.unwrap_err();
-    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex 0.173.0 is older than 0.174.0".into() });
+    let error = engine.start_thread(&engine.snapshot().projects[0].id, Harness::Codex, super::harness::text("Hello"), super::harness::settings(Access::Ask)).await.unwrap_err();
+    assert_eq!(error, EngineError::Unavailable { harness: Harness::Codex, message: "Codex 0.173.0 is older than 0.174.0".into() });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!started.exists(), "Codex was never started");
     engine.shutdown().await;
@@ -248,8 +246,9 @@ async fn native_options_are_kept_by_the_engine() {
     let claude = root.0.join("claude");
     let started = root.0.join("started");
     script(&claude, &format!("test \"$1\" = --version && {{ echo '2.1.338 (Claude Code)'; exit 0; }}\ntouch '{}'", started.display()));
-    let options = NativeHarnessOptions { claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog, ..Default::default() };
-    let engine = Engine::new_with_native_options(root.config(harnesses(&root.0, None, None, Some(claude))), options).unwrap();
+    let mut harnesses = harnesses(&root.0, None, None, Some(claude));
+    harnesses.each.entry(Harness::ClaudeCode).or_default().tools = ToolPolicy::ApplicationCatalog;
+    let engine = Engine::new(root.config(harnesses)).unwrap();
     engine.checked().await;
     assert!(matches!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::Ready { .. }));
     let error = engine.harness_options(&project.id, Harness::ClaudeCode, None, None).await.unwrap_err();

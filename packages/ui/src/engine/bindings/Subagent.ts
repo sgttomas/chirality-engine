@@ -3,8 +3,8 @@ import type { ThreadId } from "./ThreadId";
 
 /**
  * A subagent: a thread of its own, which its parent's agent started and
- * directs. Codex takes no message from the person for it; it can be read,
- * followed and stopped like any thread, and its approvals are its own.
+ * directs. It takes no message from the person; it can be read, followed and
+ * stopped like any thread, and its approvals are its own.
  */
 export type Subagent = { 
 /**
@@ -12,10 +12,10 @@ export type Subagent = {
  */
 parent: ThreadId, 
 /**
- * Its task path as Codex gives it (`/root/worker`), the last part its name.
+ * Its task path as the supplier gives it (`/root/worker`), the last part its name.
  */
 path: string, 
 /**
- * The nickname Codex gave it, once the engine has read or listed it.
+ * The nickname the supplier gave it, once the engine has read or listed it.
  */
 nickname: string | null, };

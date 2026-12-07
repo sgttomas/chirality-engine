@@ -71,10 +71,10 @@ impl NativeSession for Delayed {
     fn take_history(&self) -> Vec<Turn> {
         vec![]
     }
-    async fn configure(&self, _: HarnessSettings) -> Result<Vec<HarnessOption>> {
+    async fn configure(&self, _: Selections) -> Result<Vec<HarnessOption>> {
         Ok(vec![])
     }
-    async fn prompt(&self, _: String, _: HarnessSettings, out: TurnOutput) -> Result<TurnState> {
+    async fn prompt(&self, _: String, _: Selections, out: TurnOutput) -> Result<TurnState> {
         self.release.notified().await;
         out.started();
         out.delta(ItemId("assistant".into()), TextKind::AgentMessage, "partial text".into());
@@ -180,9 +180,9 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     .unwrap();
     assert!(completed_item);
     let view = hub.read(&id).await.unwrap();
-    assert_eq!(view.summary.harness, Some(Harness::Antigravity));
+    assert_eq!(view.summary.harness, Harness::Antigravity);
     assert_eq!(
-        view.summary.harness_settings.unwrap().values["mode"],
+        view.summary.settings.unwrap().values["mode"],
         "plan",
         "the native transition is visible by TurnEnded"
     );
@@ -197,11 +197,11 @@ async fn early_stop_waits_for_the_wire_and_native_reads_match_streamed_items() {
     new_hub.take(store.snapshot().threads);
     assert_eq!(reopened.snapshot().threads[0].id, id);
     assert_eq!(
-        reopened_native.native_summary(&id).unwrap().harness_settings.unwrap().values["mode"],
+        reopened_native.native_summary(&id).unwrap().settings.unwrap().values["mode"],
         "plan",
         "reopen keeps the final native mode"
     );
-    assert_eq!(reopened.summary(&id).and_then(|t| t.harness), Some(Harness::Antigravity), "the core keeps whose thread it is");
+    assert_eq!(reopened.summary(&id).map(|t| t.harness), Some(Harness::Antigravity), "the core keeps whose thread it is");
 }
 
 #[tokio::test]
@@ -332,7 +332,7 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
             .send(project.id.clone(), harness, None, message(), Default::default(), "visible".into())
             .await
             .unwrap();
-        assert_eq!(hub.read(&id).await.unwrap().summary.harness, Some(harness));
+        assert_eq!(hub.read(&id).await.unwrap().summary.harness, harness);
         ids.push(id);
     }
     assert_ne!(ids[0], ids[1]);
@@ -352,8 +352,8 @@ async fn identical_supplier_session_ids_stay_on_their_original_harness_after_res
     hub.take(first.snapshot().threads);
     assert_eq!(store.snapshot().harnesses.iter().map(|s| s.harness).collect::<Vec<_>>(), Harness::ALL);
     for (id, harness) in ids.iter().zip([Harness::Antigravity, Harness::ClaudeCode]) {
-        assert_eq!(native.native_summary(id).unwrap().harness, Some(harness));
-        assert_eq!(store.summary(id).and_then(|t| t.harness), Some(harness));
+        assert_eq!(native.native_summary(id).unwrap().harness, harness);
+        assert_eq!(store.summary(id).map(|t| t.harness), Some(harness));
     }
     assert!(hub.options(&project.id, Harness::ClaudeCode, Some(&ids[0]), None).await.is_err());
     assert!(hub.read(&ids[0]).await.unwrap_err().to_string().contains("Antigravity is not installed"));
@@ -408,8 +408,7 @@ fn aborting_a_worker_tells_the_changed_permission_mode_with_the_stopped_turn() {
     let id = ThreadId("claudeCode:session".into());
     let (_store, native) = native_store::detached();
     native.publish_native(ThreadSummary {
-        harness: Some(Harness::ClaudeCode),
-        harness_settings: Some(current_settings(&session.options())),
+        harness: Harness::ClaudeCode,
         id: id.clone(),
         project: project.id,
         title: None,
@@ -419,7 +418,7 @@ fn aborting_a_worker_tells_the_changed_permission_mode_with_the_stopped_turn() {
         subagent: None,
         assigned_by: None,
         updated_at: now(),
-        settings: None,
+        settings: Some(current_settings(&session.options())),
     });
     let live = Arc::new(Mutex::new(Live {
         turns: vec![],
@@ -431,7 +430,7 @@ fn aborting_a_worker_tells_the_changed_permission_mode_with_the_stopped_turn() {
     session.interrupted.store(true, Ordering::Release);
     drop(completion);
     let summary = native.native_summary(&id).unwrap();
-    assert_eq!(summary.harness_settings.unwrap().values["mode"], "plan");
+    assert_eq!(summary.settings.unwrap().values["mode"], "plan");
     assert_eq!(summary.status, ThreadStatus::Idle, "stopped, with nothing failed");
 }
 
@@ -448,10 +447,7 @@ async fn restricted_native_launch_requires_a_host_catalog() {
     });
     let hub = over_installs(
         installs,
-        NativeHarnessOptions {
-            claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog,
-            ..Default::default()
-        },
+        HarnessesConfig { each: [(Harness::ClaudeCode, HarnessConfig { tools: ToolPolicy::ApplicationCatalog, ..HarnessConfig::default() })].into(), ..HarnessesConfig::default() },
         None,
         native,
     );
@@ -578,7 +574,7 @@ async fn a_turn_that_ends_withdraws_its_open_requests_once() {
             break request.id;
         }
     };
-    out.finish(TurnState::Completed, HarnessSettings::default());
+    out.finish(TurnState::Completed, crate::unset());
     assert!(asking.await.unwrap().is_err(), "the request has ended");
     let resolved: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|n| match n.event {

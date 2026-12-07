@@ -9,11 +9,11 @@ import type { Event, Item, ThreadId, TurnId } from "../engine/types";
 import { nameOf } from "../state/selectors";
 import { EngineProvider } from "../state/store";
 import { mount, settle } from "../testing/render";
-import { engineData, ReplayTransport, type EngineData } from "../testing/replay";
+import { codexAccount, engineData, type EngineData, ReplayTransport } from "../testing/replay";
 import { ItemView, type ItemViewer } from "./conversation/itemView";
 import { StandardLayout } from "./StandardLayout";
 
-const signedIn = (data: EngineData) => new ReplayTransport(data, (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+const signedIn = (data: EngineData) => new ReplayTransport(data, (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
 
 /** Mounts `ui` over a recording, follows its first thread from its start, and plays `events` of it. */
 async function open(data: EngineData, ui: ReactNode, events = 0) {

@@ -18,8 +18,9 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::Assignments;
-use super::tools::{lower, settings_of};
+use super::tools::settings_of;
 use crate::api::*;
+use crate::codex_settings::CodexSettings;
 use crate::marker::{self, Marker};
 use crate::protocol as p;
 use crate::session::{Inner, Session};
@@ -43,13 +44,13 @@ pub struct Delivery {
     /// The most access its turn may have when the receiving thread's is not known: the sender's.
     pub bound: Access,
     /// Model and effort for a receiving thread whose own are not known: the sender's.
-    pub fallback: TurnSettings,
+    pub fallback: CodexSettings,
     /// Its `turn/start` went to Codex, which stopped before it answered: it may have taken the turn.
     uncertain: Option<Sent>,
 }
 
 impl Delivery {
-    pub fn new(from: Marker, text: String, bound: Access, fallback: TurnSettings) -> Delivery {
+    pub fn new(from: Marker, text: String, bound: Access, fallback: CodexSettings) -> Delivery {
         Delivery { id: 0, from, text, bound, fallback, uncertain: None }
     }
 }
@@ -57,14 +58,14 @@ impl Delivery {
 /// The settings a delivered turn runs with: the receiving thread's own, and
 /// where its access is not known, no more than Ask, the sender's, or what Codex
 /// resumed or forked it with; read only if Codex did not say.
-pub(crate) fn resolve(entry: &ThreadEntry, resumed: Option<Access>, bound: Access, fallback: &TurnSettings) -> TurnSettings {
+pub(crate) fn resolve(entry: &ThreadEntry, resumed: Option<Access>, bound: Access, fallback: &CodexSettings) -> CodexSettings {
     let own = entry.starting.clone().or(entry.settings.clone());
     let (model, effort) = own.as_ref().map_or_else(|| (fallback.model.clone(), fallback.effort.clone()), |s| (s.model.clone(), s.effort.clone()));
     let access = match own {
         Some(own) if entry.access_known => own.access,
-        _ => lower(lower(Access::Ask, bound), resumed.unwrap_or(Access::ReadOnly)),
+        _ => Access::Ask.at_most(bound).at_most(resumed.unwrap_or(Access::ReadOnly)),
     };
-    TurnSettings { model, effort, access }
+    CodexSettings { model, effort, access }
 }
 
 /// Each thread's deliveries waiting, in order; a thread has an entry while
@@ -324,7 +325,7 @@ impl Assignments {
                 deliveries.remove(thread, next.id);
                 Step::Dropped
             }
-            Err(NotStarted { error: EngineError::CodexUnavailable { .. }, sent }) => {
+            Err(NotStarted { error: EngineError::Unavailable { harness: Harness::Codex, .. }, sent }) => {
                 // Sent, Codex may have taken the turn before it stopped answering: look before trying again.
                 if let Some(sent) = sent {
                     deliveries.mark_uncertain(thread, next.id, sent);
@@ -522,7 +523,7 @@ mod tests {
     fn a_delivery_is_taken_out_by_its_own_id_whatever_was_taken_out_before() {
         let deliveries = Deliveries::default();
         let lead = ThreadId("lead".into());
-        let one = |from: &str, report| Delivery::new(Marker { from: ThreadId(from.into()), title: None, report }, "x".into(), Access::Ask, TurnSettings { model: "m".into(), effort: None, access: Access::Ask });
+        let one = |from: &str, report| Delivery::new(Marker { from: ThreadId(from.into()), title: None, report }, "x".into(), Access::Ask, CodexSettings { model: "m".into(), effort: None, access: Access::Ask });
         assert!(deliveries.push(&lead, one("worker", Some(TurnEnd::Completed))).0);
         assert!(!deliveries.push(&lead, one("other", None)).0);
         // The deliverer has the report in hand when the assignment is closed, then delivers it.
@@ -532,7 +533,7 @@ mod tests {
         assert_eq!(deliveries.next(&lead).map(|d| d.from.from), Some(ThreadId("other".into())), "the message after it is still there");
     }
 
-    fn entry(settings: Option<TurnSettings>, access_known: bool) -> ThreadEntry {
+    fn entry(settings: Option<CodexSettings>, access_known: bool) -> ThreadEntry {
         ThreadEntry {
             project: ProjectId("p".into()),
             cwd: "/p".into(),
@@ -554,8 +555,8 @@ mod tests {
 
     #[test]
     fn a_delivered_turn_never_has_access_the_engine_invents() {
-        let with = |access| TurnSettings { model: "m".into(), effort: Some(Effort("high".into())), access };
-        let sender = TurnSettings { model: "s".into(), effort: None, access: Access::FullAccess };
+        let with = |access| CodexSettings { model: "m".into(), effort: Some(Effort("high".into())), access };
+        let sender = CodexSettings { model: "s".into(), effort: None, access: Access::FullAccess };
         // Known: the receiving thread's own, whatever the sender's.
         assert_eq!(resolve(&entry(Some(with(Access::FullAccess)), true), None, Access::ReadOnly, &sender), with(Access::FullAccess));
         assert_eq!(resolve(&entry(Some(with(Access::ReadOnly)), true), Some(Access::FullAccess), Access::FullAccess, &sender), with(Access::ReadOnly));
@@ -566,6 +567,6 @@ mod tests {
         // Codex did not say what it loaded the thread with: read only.
         assert_eq!(resolve(&entry(Some(with(Access::FullAccess)), false), None, Access::FullAccess, &sender), with(Access::ReadOnly));
         // Nothing known of it: the sender's model and effort.
-        assert_eq!(resolve(&entry(None, false), Some(Access::FullAccess), Access::FullAccess, &sender), TurnSettings { access: Access::Ask, ..sender });
+        assert_eq!(resolve(&entry(None, false), Some(Access::FullAccess), Access::FullAccess, &sender), CodexSettings { access: Access::Ask, ..sender });
     }
 }

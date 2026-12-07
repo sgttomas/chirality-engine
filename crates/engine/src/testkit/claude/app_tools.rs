@@ -36,7 +36,7 @@ impl Drop for Waiting {
 }
 
 impl Host {
-    fn engine(self: &Arc<Self>, root: &Path, policy: ClaudeToolPolicy) -> Engine {
+    fn engine(self: &Arc<Self>, root: &Path, policy: ToolPolicy) -> Engine {
         let host = self.clone();
         let tools = AppTools {
             namespace: ToolNamespace {
@@ -63,21 +63,9 @@ impl Host {
                 }
             }),
         };
-        Engine::new_with_native_options(
-            EngineConfig {
-                harnesses: crate::testkit::harness::harnesses(root, Some(root.join("no-codex")), None, std::env::var_os("CHIRALITY_TEST_CLAUDE").map(Into::into)),
-                codex_home: Some(root.join("codex")),
-                state_dir: root.join("state"),
-                workflow_roots: vec![],
-                codex_settings: vec![],
-                tools: Some(tools),
-            },
-            NativeHarnessOptions {
-                claude_code_tool_policy: policy,
-                ..Default::default()
-            },
-        )
-        .unwrap()
+        let mut harnesses = crate::testkit::harness::harnesses(root, Some(root.join("no-codex")), None, std::env::var_os("CHIRALITY_TEST_CLAUDE").map(Into::into));
+        harnesses.each.entry(Harness::ClaudeCode).or_default().tools = policy;
+        Engine::new(EngineConfig { harnesses: crate::testkit::harness::codex_home(harnesses, root.join("codex")), state_dir: root.join("state"), workflow_roots: vec![], tools: Some(tools) }).unwrap()
     }
 }
 
@@ -120,15 +108,15 @@ async fn isolated_catalog() {
         return;
     };
     for (policy, request) in [
-        (ClaudeToolPolicy::Standard, "APPTOOL_STANDARD"),
-        (ClaudeToolPolicy::ApplicationCatalog, "APPTOOL_RESTRICTED"),
+        (ToolPolicy::Standard, "APPTOOL_STANDARD"),
+        (ToolPolicy::ApplicationCatalog, "APPTOOL_RESTRICTED"),
     ] {
         let host = Arc::new(Host::default());
         let engine = host.engine(&root, policy);
         let project = engine.add_project(root.join("project")).await.unwrap();
         let mut events = tape(&engine);
         let thread = engine
-            .start_harness_thread(&project.id, Harness::ClaudeCode, message(request, None), HarnessSettings::default())
+            .start_thread(&project.id, Harness::ClaudeCode, message(request, None), unset())
             .await
             .unwrap();
         decide(&engine, &mut events, &thread, true).await;
@@ -155,7 +143,7 @@ async fn isolated_catalog() {
         std::fs::create_dir_all(root.join("second-project")).unwrap();
         let second = engine.add_project(root.join("second-project")).await.unwrap();
         let other = engine
-            .start_harness_thread(&second.id, Harness::ClaudeCode, message(request, None), HarnessSettings::default())
+            .start_thread(&second.id, Harness::ClaudeCode, message(request, None), unset())
             .await
             .unwrap();
         assert_ne!(thread, other);
@@ -164,7 +152,7 @@ async fn isolated_catalog() {
         assert_eq!(host.calls.lock().unwrap().len(), 1, "denied call must not reach the app");
         assert!(has_text(&engine.read_thread(&other).await.unwrap(), "Application tool refused"));
         engine
-            .send_harness(&other, message(&format!("{request} WAIT"), None), HarnessSettings::default())
+            .send(&other, message(&format!("{request} WAIT"), None), unset())
             .await
             .unwrap();
         decide(&engine, &mut events, &other, true).await;
@@ -185,7 +173,7 @@ async fn isolated_catalog() {
         assert!(restored.turns.iter().flat_map(|turn| &turn.items).any(is_app_item));
         let mut events = tape(&reopened);
         reopened
-            .send_harness(&thread, message(request, None), HarnessSettings::default())
+            .send(&thread, message(request, None), unset())
             .await
             .unwrap();
         decide(&reopened, &mut events, &thread, true).await;

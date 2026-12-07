@@ -9,10 +9,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { engineCommands } from "../engine/commands";
 import type { Snapshot, ThreadSummary } from "../engine/types";
 import { mount, settle } from "../testing/render";
-import { engineData, ReplayTransport } from "../testing/replay";
+import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 import { mentionFrom, mentionGroups, typedMention } from "./composer/Mentions";
 
-const signedIn = (s: Snapshot): Snapshot => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } });
+const signedIn = (s: Snapshot): Snapshot => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null });
 const main = () => screen.getByRole("main");
 const composer = () => document.querySelector<HTMLTextAreaElement>(".composer-input")!;
 const type = async (text: string, caret = text.length) => {

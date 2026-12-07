@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { Attachment, Harness, ThreadSummary, TurnSettings, Workflow } from "../../engine/types";
-import { defaultHarness, harnessNames, harnessState, installProblem, isLive, readyHarnesses, rememberHarness, runtimeProblem, supports } from "../../state/harness";
+import { accountOf, defaultHarness, harnessNames, harnessState, installProblem, isLive, modelsOf, readyHarnesses, rememberHarness, runtimeProblem, supports } from "../../state/harness";
 import { draftKey, emptyDraft, type Draft } from "../../state/drafts";
 import { isRunning, nameOf, pendingFor, shortPath } from "../../state/selectors";
 import { remember, remembered, resolveSettings } from "../../state/settings";
@@ -64,7 +64,7 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const store = useStoreHandle();
   const thread = useStore((s) => s.thread);
   const project = useStore((s) => s.project)!;
-  const models = useStore((s) => s.model!.snapshot.models);
+  const models = useStore((s) => modelsOf(s.model!.snapshot, harness));
   const summary = useStore((s) => s.model!.snapshot.threads.find((t) => t.id === s.thread));
   const view = useStore((s) => (s.thread ? s.model!.views[s.thread] : undefined));
   const pending = useStore((s) => pendingFor(s.model!.snapshot, s.thread));
@@ -91,7 +91,8 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const canAttach = supports(snapshot, harness, "attach");
   const canMention = supports(snapshot, harness, "mention");
   const problem = unavailable ?? (native ? null : runtimeProblem(state));
-  const needsSignIn = !native && !problem && (snapshot.account.state === "signedOut" || snapshot.account.state === "signingIn");
+  const account = accountOf(snapshot, harness).state;
+  const needsSignIn = !native && !problem && (account === "signedOut" || account === "signingIn");
   const [wanted, setSettings] = useState(() => summary?.settings ?? remembered());
   const settings = resolveSettings(models, wanted);
   const canSend = native
@@ -136,12 +137,12 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const send = () => {
     setMention(null);
     if (!canSend) return;
-    if (!native) return store.sendDraft(key, project, thread, settings);
+    if (!native) return store.sendDraft(key, project, thread, harness, settings);
     if (nativeOptions.menu.state !== "ready") return;
     const values = Object.fromEntries(nativeOptions.menu.options
       .filter((o) => o.choices.some((c) => c.id === o.current))
       .map((o) => [o.id, o.current]));
-    return store.sendDraft(key, project, thread, { harness, settings: { values } });
+    return store.sendDraft(key, project, thread, harness, { access: "unknown", values });
   };
 
   const stop = () => thread && store.attempt(() => store.engine.interrupt(thread));

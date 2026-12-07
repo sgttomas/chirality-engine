@@ -55,7 +55,7 @@ pub async fn subagent(ctx: &mut Ctx) {
     ctx.script("lead", steps("lead", vec![spawn("call_spawn", "worker", "STUB[worker] check the piles"), wait("call_wait")], "Lead done."));
     ctx.script("worker", steps("worker", vec![shell_call("call_piles", "printf ok > piles.txt", true), spawn("call_inner", "inner", "STUB[inner] check one pile"), wait("call_inner_wait")], "Worker done."));
     ctx.script("inner", steps("inner", vec![], "Inner done."));
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[lead] delegate the piles"), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[lead] delegate the piles"), settings(Access::Ask)).await.unwrap();
 
     // The subagent is a thread of the project, under its parent; its approval is its own.
     let worker = new_subagent(ctx, "/root/worker").await;
@@ -109,7 +109,7 @@ pub async fn subagent_message(ctx: &mut Ctx) {
     ctx.script("lead", steps("lead", vec![spawn("call_spawn", "worker", "STUB[worker] report back"), wait("call_wait")], "Lead done."));
     let to_root = agent_call("call_report", "send_message", json!({"target": "/root", "message": "The piles are fine."}));
     ctx.script("worker", steps("worker", vec![to_root], "Worker done."));
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[lead] delegate and hear back"), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[lead] delegate and hear back"), settings(Access::Ask)).await.unwrap();
     let worker = new_subagent(ctx, "/root/worker").await.id;
     assert_eq!(ctx.turn_ended(&lead).await.1, TurnState::Completed);
     let worker_view = ctx.read_thread(&worker).await;
@@ -137,7 +137,7 @@ pub async fn subagent_tools(ctx: &mut Ctx) {
         (Some(_), None) => Reply::Items(vec![assign.clone()]),
         (Some(checked), Some(assigned)) => Reply::Items(vec![message("msg_worker_done", &format!("{checked} {assigned}"))]),
     }));
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[lead] delegate the check"), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[lead] delegate the check"), settings(Access::Ask)).await.unwrap();
     let worker = new_subagent(ctx, "/root/worker").await.id;
     assert_eq!(ctx.turn_ended(&lead).await.1, TurnState::Completed);
 
@@ -169,7 +169,7 @@ pub async fn subagent_stop(ctx: &mut Ctx) {
     let project = ctx.engine.add_project(ctx.run.project()).await.unwrap();
     ctx.script("hold", steps("hold", vec![spawn("call_spawn", "worker", "STUB[stall] take your time"), wait("call_wait")], "Hold done."));
     ctx.script("stall", hangs());
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[hold] delegate and wait"), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[hold] delegate and wait"), settings(Access::Ask)).await.unwrap();
     let worker = new_subagent(ctx, "/root/worker").await.id;
     ctx.wait("the subagent's turn", |e| matches!(e, Event::TurnStarted { thread, .. } if thread == &worker).then_some(())).await;
     assert_eq!(summary(ctx, &worker).status, ThreadStatus::Working);
@@ -256,7 +256,7 @@ async fn a_subagent_read_at_once_is_whole_with_its_events() {
         ctx.script(&lead, steps("lead", vec![spawn("call_spawn", "worker", &format!("STUB[{worker}] go")), wait("call_wait")], "Lead done."));
         ctx.script(&worker, steps("worker", vec![shell_call("call_ls", "ls", false)], "Worker done."));
         let mut events = ctx.engine.subscribe();
-        let thread = ctx.engine.start_thread(&project.id, text(&format!("STUB[{lead}] go")), settings(Access::FullAccess)).await.unwrap();
+        let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text(&format!("STUB[{lead}] go")), settings(Access::FullAccess)).await.unwrap();
         let child = new_subagent(&mut ctx, "/root/worker").await.id;
         let first = ctx.engine.read_thread(&child).await.expect("the new subagent reads");
         assert_eq!(ctx.turn_ended(&thread).await.1, TurnState::Completed);

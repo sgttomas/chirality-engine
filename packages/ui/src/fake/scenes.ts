@@ -3,7 +3,7 @@
 import type { EngineClient } from "../engine/client";
 import type { Answer, Message, ProjectId, Request, ThreadId, TurnSettings } from "../engine/types";
 import assignment from "../testing/engine-data/assignment.json";
-import { ReplayTransport, type EngineData } from "../testing/transport";
+import { codexAccount, ReplayTransport, type EngineData } from "../testing/transport";
 import type { PanelTab } from "../ui/panel";
 import { FakeEngine } from "./engine";
 import { bridge, clinic } from "./fixtures";
@@ -19,7 +19,7 @@ export interface Scene {
 export const sceneNames = ["firstUse", "empty", "running", "approval", "question", "diff", "fork", "subagents", "assignment", "home"] as const;
 export type SceneName = (typeof sceneNames)[number];
 
-const settings: TurnSettings = { model: "gpt-5.5", effort: "high", access: "ask" };
+const settings: TurnSettings = { access: "ask", values: { model: "gpt-5.5", effort: "high" } };
 const msg = (text: string, workflow: string | null = null): Message => ({ text, attachments: [], workflow, threads: [] });
 
 const allowAll = (request: Request): Answer =>
@@ -31,7 +31,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function play(engine: FakeEngine, project: ProjectId, texts: Message[], thread?: ThreadId) {
   for (const message of texts) {
     if (thread) await engine.send(thread, message, settings);
-    else thread = await engine.startThread(project, message, settings);
+    else thread = await engine.startThread(project, "codex", message, settings);
     await engine.settled(thread);
   }
   return thread!;
@@ -53,7 +53,7 @@ async function history(engine: FakeEngine) {
 function assignmentScene(): Scene {
   const data = structuredClone(assignment) as unknown as EngineData;
   const after = data.after;
-  const signedIn = { ...after, account: { state: "signedIn" as const, email: "person@example.com", plan: "Pro" } };
+  const signedIn = codexAccount(after, { state: "signedIn", email: "person@example.com", plan: "Pro" });
   const transport = new ReplayTransport(data, () => structuredClone(signedIn));
   // Every event is in the snapshot after them; each thread reads as the engine last read it.
   transport.play();
@@ -87,7 +87,7 @@ export async function buildScene(name: SceneName): Promise<Scene> {
     }
     case "running": {
       const stopped = engine.stopAtMark("streamed");
-      const thread = await engine.startThread(bridge.id, scopeAsk, settings);
+      const thread = await engine.startThread(bridge.id, "codex", scopeAsk, settings);
       await stopped;
       live();
       return { engine, thread };
@@ -111,7 +111,7 @@ export async function buildScene(name: SceneName): Promise<Scene> {
     case "subagents": {
       // One subagent has finished; the other waits on the person, and its parent waits on it.
       engine.options.autoAnswer = () => null;
-      const thread = await engine.startThread(bridge.id, msg("Check the pile lengths and the deck takeoff in parallel, with a subagent each."), settings);
+      const thread = await engine.startThread(bridge.id, "codex", msg("Check the pile lengths and the deck takeoff in parallel, with a subagent each."), settings);
       for (let i = 0; i < 20; i++) await flush();
       live();
       return { engine, thread };

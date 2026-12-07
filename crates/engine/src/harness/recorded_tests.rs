@@ -105,7 +105,7 @@ async fn recorded_claude_code_frames_replay_through_the_frame_transport_seam() {
     });
     let (frames, supplier) = stand_in();
     let played = tokio::spawn(play(entries, places(&root.0), supplier));
-    let session = in_time(claude::over(frames, id.expect("a recorded user message"), Vec::new(), true, None, ClaudeToolPolicy::default())).await.unwrap();
+    let session = in_time(claude::over(frames, id.expect("a recorded user message"), Vec::new(), true, None, ToolPolicy::default())).await.unwrap();
     assert_eq!(in_time(turn(&root.0, Harness::ClaudeCode, session)).await, (ANSWER.to_string(), TurnState::Completed));
     in_time(played).await.unwrap().expect("every recorded frame was sent, and none differed");
 }
@@ -136,7 +136,7 @@ async fn taped_launch(root: &Path, harness: Harness, binary: std::path::PathBuf,
 async fn isolated_claude_code_recording() {
     let Some(root) = std::env::var_os("CHIRALITY_CLAUDE_TEST_CHILD").map(std::path::PathBuf::from) else { return };
     let binary = std::path::PathBuf::from(std::env::var_os("CHIRALITY_TEST_CLAUDE").unwrap());
-    let (project, policy) = (project(&root), ClaudeToolPolicy::default());
+    let (project, policy) = (project(&root), ToolPolicy::default());
     let id = uuid::Uuid::new_v4().to_string();
     let (tape, version, frames) = taped_launch(&root, Harness::ClaudeCode, binary, |launch| claude::launch(launch, &project.path, &id, false, false, policy)).await;
     let session = claude::over(frames, id, Vec::new(), true, None, policy).await.unwrap();

@@ -2,6 +2,6 @@
 import type { Effort } from "./Effort";
 
 /**
- * A model Codex offers, with the reasoning levels it accepts.
+ * A model a harness offers, with the reasoning levels it accepts.
  */
 export type Model = { id: string, name: string, efforts: Array<Effort>, defaultEffort: Effort | null, isDefault: boolean, };

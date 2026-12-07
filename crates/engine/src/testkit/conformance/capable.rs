@@ -9,7 +9,6 @@ use super::Runner;
 use super::drive::{self, Settings};
 use crate::api::*;
 use crate::testkit::conformance::scenario::Arrival;
-use crate::SessionSettings;
 
 /// The setting each of a harness's options is, by the option's own name.
 fn setting(option: &str) -> HarnessSetting {
@@ -33,13 +32,6 @@ fn sender(name: &str) -> ThreadId {
     ThreadId(format!("sender-{name}"))
 }
 
-fn session(settings: &Settings) -> SessionSettings {
-    match settings {
-        Settings::Codex(settings) => SessionSettings::Turn(settings.clone()),
-        Settings::Native(_) => SessionSettings::Harness(HarnessSettings::default()),
-    }
-}
-
 /// The messages in a turn, each with the thread it came from.
 fn sent(turn: &Turn) -> Vec<(String, Option<MessageFrom>)> {
     turn.items
@@ -52,8 +44,12 @@ fn sent(turn: &Turn) -> Vec<(String, Option<MessageFrom>)> {
 }
 
 impl Runner {
+    fn declared_state(&self) -> HarnessState {
+        self.engine().snapshot().harnesses.into_iter().find(|h| h.harness == self.harness).expect("the harness is in the snapshot")
+    }
+
     fn declaration(&self) -> HarnessCapabilities {
-        self.engine().snapshot().harnesses.into_iter().find(|h| h.harness == self.harness).expect("the harness is in the snapshot").capabilities
+        self.declared_state().capabilities
     }
 
     fn settings_now(&self) -> Settings {
@@ -63,7 +59,7 @@ impl Runner {
     /// The settings the supplier offers: Codex's in its models and turn settings, the others' as their options.
     async fn offered(&self) -> Vec<HarnessSetting> {
         if self.harness == Harness::Codex {
-            let models = self.engine().snapshot().models;
+            let models = self.declared_state().models;
             let mut offered = vec![HarnessSetting::Access];
             offered.extend((!models.is_empty()).then_some(HarnessSetting::Model));
             offered.extend(models.iter().any(|m| m.efforts.len() > 1).then_some(HarnessSetting::Effort));
@@ -132,7 +128,7 @@ impl Runner {
     }
 
     pub(super) async fn send_from(&mut self, from: &str, text: &str, report: Option<TurnEnd>) {
-        let (engine, thread, settings) = (self.engine().clone(), self.thread(), session(&self.settings_now()));
+        let (engine, thread, settings) = (self.engine().clone(), self.thread(), self.settings_now().sent());
         engine.send_from(&thread, sender(from), report, self.message(text, None), settings).await.expect("the message is sent");
     }
 
@@ -148,17 +144,6 @@ impl Runner {
         let thread = self.thread();
         let arrived = tokio::time::timeout(Duration::from_secs(1), self.wait("a turn", |e| matches!(e, Event::TurnStarted { thread: t, .. } if *t == thread).then_some(()))).await;
         assert!(arrived.is_err(), "a dropped message started a turn");
-    }
-
-    pub(super) async fn other_settings_refused(&mut self) {
-        let (engine, thread) = (self.engine().clone(), self.thread());
-        let message = self.message("STUB[never] With the other settings.", None);
-        let refused = match self.settings_now() {
-            Settings::Codex(_) => engine.send_harness(&thread, message, HarnessSettings::default()).await,
-            Settings::Native(_) => engine.send(&thread, message, TurnSettings { model: "m".into(), effort: None, access: Access::Ask }).await,
-        };
-        assert_eq!(refused, Err(crate::unavailable()), "the other settings were taken");
-        assert_eq!(self.failure(), None, "the refused message reached the supplier");
     }
 
     /// The messages sent while the turn ran, from the person.

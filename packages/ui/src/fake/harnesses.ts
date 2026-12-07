@@ -38,6 +38,8 @@ export function harnessStates(ready: Harness[] = ["codex"], patch: Partial<Recor
     capabilities: capabilities[harness],
     minimumVersion: records[harness],
     testedVersion: records[harness],
+    account: { state: "unknown" },
+    models: [],
     ...patch[harness],
   }));
 }

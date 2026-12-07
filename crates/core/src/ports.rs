@@ -12,13 +12,6 @@ use async_trait::async_trait;
 use crate::api::*;
 use crate::sink::Fence;
 
-/// The settings a message is sent with: a Codex turn's, or a session harness's selection.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SessionSettings {
-    Turn(TurnSettings),
-    Harness(HarnessSettings),
-}
-
 /// What a thread's supplier holds of it. Unless fenced, the core reads its
 /// own number before it asks, and every event after that number is applied over this.
 #[derive(Debug, PartialEq)]
@@ -64,24 +57,19 @@ pub trait HarnessAdapter: Send + Sync {
     /// other action.
     fn capabilities(&self) -> HarnessCapabilities;
 
-    /// Whether a message to its threads takes `settings`: Codex's turn
-    /// settings, or a session harness's selection. The core refuses any other
-    /// before the message is sent or queued.
-    fn takes(&self, settings: &SessionSettings) -> bool;
-
     /// Starts the supplier ahead of a call that needs it.
     async fn start(&self) -> Result<()> {
         Ok(())
     }
 
     /// A new thread in `project`, with its first message.
-    async fn open(&self, project: &ProjectId, message: Message, settings: SessionSettings) -> Result<ThreadId>;
+    async fn open(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId>;
 
     /// A message to a thread: a new turn, or for a supplier that takes it, the running turn steered.
-    async fn prompt(&self, thread: &ThreadId, message: Message, settings: SessionSettings) -> Result<()>;
+    async fn prompt(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()>;
 
     /// A message to the running turn only.
-    async fn steer(&self, _thread: &ThreadId, _message: Message, _settings: SessionSettings) -> Result<()> {
+    async fn steer(&self, _thread: &ThreadId, _message: Message, _settings: TurnSettings) -> Result<()> {
         Err(unavailable())
     }
 
@@ -112,8 +100,8 @@ pub trait HarnessAdapter: Send + Sync {
     /// The person has looked at the thread.
     fn mark_read(&self, thread: &ThreadId);
 
-    /// The models and settings the supplier offers, with `settings` applied if given.
-    async fn options(&self, project: &ProjectId, thread: Option<&ThreadId>, settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>>;
+    /// The models and settings the supplier offers, with `settings`' selections applied if given.
+    async fn options(&self, project: &ProjectId, thread: Option<&ThreadId>, settings: Option<TurnSettings>) -> Result<Vec<HarnessOption>>;
 
     /// The projects as the core has them now.
     fn projects_changed(&self, projects: &[Project]);

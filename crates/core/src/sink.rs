@@ -31,7 +31,9 @@ pub enum Update {
     Pending(PendingRequest),
     Resolved(RequestId),
     Stream(StreamEvent),
+    /// The person's account with the adapter's own harness's supplier.
     Account(Account),
+    /// The models the adapter's own harness's supplier lists.
     Models(Vec<Model>),
     /// The adapter's own harness's runtime.
     Runtime(RuntimePatch),

@@ -28,7 +28,7 @@ pub async fn assignment_untooled(ctx: &mut Ctx) {
     target.set(&old);
     let t = target.clone();
     ctx.script("ask", steps("ask", move || vec![engine_call("call_ask", "message", json!({"thread": t.get(), "text": "STUB[asked] Are you there?"}))], "Asked."));
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[ask] Ask the old thread."), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[ask] Ask the old thread."), settings(Access::Ask)).await.unwrap();
     turns_end(ctx, &[(&lead, 2), (&old, 1)]).await;
     until(ctx, "the reply looked at", |ctx| reports(ctx) == 1 && idle(ctx, &[&lead, &old])).await;
 
@@ -52,7 +52,7 @@ fn long_reply() -> String {
 pub async fn assignment_read(ctx: &mut Ctx) {
     let project = ctx.engine.add_project(ctx.run.project()).await.unwrap();
     ctx.script("peer", steps("peer", || vec![shell_call("call_survey", "printf ok", false)], "Survey done."));
-    let peer = ctx.engine.start_thread(&project.id, text("STUB[peer] Survey."), settings(Access::Ask)).await.unwrap();
+    let peer = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[peer] Survey."), settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&peer).await.1, TurnState::Completed);
     let long = long_reply();
     ctx.script("peer2", Arc::new(move |_| Reply::Items(vec![message("msg_peer2", &long)])));
@@ -77,7 +77,7 @@ pub async fn assignment_read(ctx: &mut Ctx) {
         ]
     };
     ctx.script("reader", steps("reader", reads, "Read."));
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[reader] Read the peer and the worker."), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[reader] Read the peer and the worker."), settings(Access::Ask)).await.unwrap();
     let worker = new_subagent(ctx, "/root/worker").await.id;
     to_worker.set(&worker);
     assert_eq!(ctx.turn_ended(&lead).await.1, TurnState::Completed);
@@ -119,7 +119,7 @@ pub async fn assignment_read(ctx: &mut Ctx) {
 /// A thread with one turn, renamed.
 async fn named(ctx: &mut Ctx, project: &ProjectId, key: &str, title: &str) -> ThreadId {
     ctx.script(key, says(key, "Ready."));
-    let thread = ctx.engine.start_thread(project, text(&format!("STUB[{key}] Start.")), settings(Access::Ask)).await.unwrap();
+    let thread = ctx.engine.start_thread(project, Harness::Codex, text(&format!("STUB[{key}] Start.")), settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&thread).await.1, TurnState::Completed);
     ctx.engine.rename(&thread, title.into()).await.unwrap();
     thread
@@ -145,7 +145,7 @@ pub async fn thread_refs(ctx: &mut Ctx) {
     // A new thread whose first message mentions one: its title, read from Codex's listing, is the text alone.
     ctx.script("compare", says("compare", "Compared."));
     let first = Message { text: "STUB[compare] Check @Pile plan".into(), attachments: vec![], workflow: None, threads: refs[..1].to_vec() };
-    let compare = ctx.engine.start_thread(&here.id, first, settings(Access::Ask)).await.unwrap();
+    let compare = ctx.engine.start_thread(&here.id, Harness::Codex, first, settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&compare).await.1, TurnState::Completed);
     ctx.engine.remove_project(&here.id).await.unwrap();
     let here = ctx.engine.add_project(ctx.run.project()).await.unwrap();

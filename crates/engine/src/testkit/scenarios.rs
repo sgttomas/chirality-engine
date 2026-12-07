@@ -36,7 +36,7 @@ fn status(ctx: &Ctx, thread: &ThreadId) -> ThreadSummary {
 /// A thread with one finished turn saying `key`'s text.
 async fn one_turn(ctx: &mut Ctx, project: &Project, key: &str, reply: &str, access: Access) -> (ThreadId, TurnId) {
     ctx.script(key, says(key, reply));
-    let thread = ctx.engine.start_thread(&project.id, text(&format!("STUB[{key}] go")), settings(access)).await.expect("the thread starts");
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text(&format!("STUB[{key}] go")), settings(access)).await.expect("the thread starts");
     let (turn, state) = ctx.turn_ended(&thread).await;
     assert_eq!(state, TurnState::Completed);
     (thread, turn)
@@ -54,8 +54,8 @@ pub async fn start_and_models(ctx: &mut Ctx) {
     let snapshot = ctx.engine.snapshot();
     let codex = super::harness::codex_state(&snapshot);
     assert_eq!((&codex.runtime, codex.running_version.as_deref(), codex.pending_restart), (&HarnessRuntime::Running, Some("0.174.0"), false));
-    assert_eq!(snapshot.account, Account::SignedOut);
-    let default = snapshot.models.iter().find(|m| m.is_default).expect("a default model");
+    assert_eq!(codex.account, Account::SignedOut);
+    let default = codex.models.iter().find(|m| m.is_default).expect("a default model");
     assert!(!default.efforts.is_empty());
     assert!(default.default_effort.as_ref().is_some_and(|e| default.efforts.contains(e)));
 }
@@ -95,7 +95,7 @@ pub async fn workflow_turn(ctx: &mut Ctx) {
     std::fs::write(ctx.run.project().join("sketch.png"), PNG).unwrap();
     let attachments = vec![Attachment::File { path: ctx.run.project().join("scope.md") }, Attachment::Image { path: ctx.run.project().join("sketch.png") }];
     let message = Message { text: "STUB[flow] Estimate this".into(), attachments: attachments.clone(), workflow: Some(estimate.id.clone()), threads: vec![] };
-    let thread = ctx.engine.start_thread(&project.id, message, settings(Access::Ask)).await.unwrap();
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, message, settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&thread).await.1, TurnState::Completed);
     let turns = turns(ctx, &thread).await;
     assert_eq!(turns[0].items[0].body, ItemBody::UserMessage { text: "STUB[flow] Estimate this".into(), attachments, workflow: Some(estimate.id), threads: vec![], from: None });
@@ -139,7 +139,7 @@ async fn command(ctx: &mut Ctx, key: &str, answer: Answer) -> (ThreadId, Turn) {
     let project = project(ctx).await;
     let file = format!("{key}.txt");
     ctx.script(key, calls(key, shell_call(&format!("call_{key}"), &format!("printf ok > {file}"), true), false));
-    let thread = ctx.engine.start_thread(&project.id, text(&format!("STUB[{key}] write a file")), settings(Access::Ask)).await.unwrap();
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text(&format!("STUB[{key}] write a file")), settings(Access::Ask)).await.unwrap();
     let pending = ctx.pending(&thread).await;
     match &pending.request {
         Request::Command { command, cwd, .. } => {
@@ -182,7 +182,7 @@ pub async fn file_change(ctx: &mut Ctx) {
     let project = project(ctx).await;
     let patch = "*** Begin Patch\n*** Add File: hello.txt\n+hello\n*** End Patch\n";
     ctx.script("patch", calls("patch", patch_call("call_patch", patch), false));
-    let thread = ctx.engine.start_thread(&project.id, text("STUB[patch] add a file"), settings(Access::ReadOnly)).await.unwrap();
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[patch] add a file"), settings(Access::ReadOnly)).await.unwrap();
     let pending = ctx.pending(&thread).await;
     let Request::FileChange { files, .. } = &pending.request else { panic!("not a file change: {:?}", pending.request) };
     assert!(files.len() == 1 && files[0].path.ends_with("hello.txt") && files[0].diff.contains("hello"), "{files:?}");
@@ -203,7 +203,7 @@ pub async fn question(ctx: &mut Ctx) {
     let project = project(ctx).await;
     let questions = json!([{"id": "colour", "header": "Colour", "question": "Which colour?", "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue", "description": "Cool"}]}]);
     ctx.script("ask", calls("ask", question_call("call_ask", questions), true));
-    let thread = ctx.engine.start_thread(&project.id, text("STUB[ask] ask me"), settings(Access::Ask)).await.unwrap();
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[ask] ask me"), settings(Access::Ask)).await.unwrap();
     let pending = ctx.pending(&thread).await;
     let Request::Question { questions } = &pending.request else { panic!("not a question: {:?}", pending.request) };
     assert_eq!(questions[0].text, "Which colour?");
@@ -218,7 +218,7 @@ pub async fn question(ctx: &mut Ctx) {
 pub async fn interrupt(ctx: &mut Ctx) {
     let project = project(ctx).await;
     ctx.script("wait", hangs());
-    let thread = ctx.engine.start_thread(&project.id, text("STUB[wait] take your time"), settings(Access::Ask)).await.unwrap();
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[wait] take your time"), settings(Access::Ask)).await.unwrap();
     ctx.wait("the turn to start", |e| matches!(e, Event::TurnStarted { thread: t, .. } if t == &thread).then_some(())).await;
     assert_eq!(status(ctx, &thread).status, ThreadStatus::Working);
     ctx.engine.send(&thread, text("STUB[wait] and this"), settings(Access::Ask)).await.expect("a steer");
@@ -274,7 +274,7 @@ pub(super) async fn check_turn(ctx: &mut Ctx, thread: Option<&ThreadId>, project
             ctx.engine.send(thread, message, settings(Access::Ask)).await.expect("the message is sent");
             thread.clone()
         }
-        None => ctx.engine.start_thread(&project.id, message, settings(Access::Ask)).await.expect("the thread starts"),
+        None => ctx.engine.start_thread(&project.id, Harness::Codex, message, settings(Access::Ask)).await.expect("the thread starts"),
     };
     let (turn, state) = ctx.turn_ended(&thread).await;
     assert_eq!(state, TurnState::Completed);
@@ -337,7 +337,7 @@ pub async fn app_tool_cancelled(ctx: &mut Ctx) {
     let project = project(ctx).await;
     let tools = ctx.app_tools();
     ctx.script("wait", calls("wait", tool_call("call_wait", NAMESPACE, WAIT, json!({})), false));
-    let thread = ctx.engine.start_thread(&project.id, text("STUB[wait] build the network"), settings(Access::Ask)).await.unwrap();
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[wait] build the network"), settings(Access::Ask)).await.unwrap();
     tools.called(1).await;
     assert_eq!(status(ctx, &thread).status, ThreadStatus::Working);
     ctx.engine.interrupt(&thread).await.unwrap();
@@ -363,7 +363,7 @@ pub async fn main_path(ctx: &mut Ctx) {
     let review = workflows.iter().find(|w| w.source == library && w.name == "review").expect("the library's review workflow").clone();
     ctx.script("main", calls("main", shell_call("call_main", "printf ok > main.txt", true), false));
     let message = Message { text: "STUB[main] review this".into(), attachments: vec![], workflow: Some(review.id.clone()), threads: vec![] };
-    let thread = ctx.engine.start_thread(&project.id, message, settings(Access::Ask)).await.unwrap();
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, message, settings(Access::Ask)).await.unwrap();
     let pending = ctx.pending(&thread).await;
     ctx.engine.answer(&pending.id, Answer::Allow).await.unwrap();
     assert_eq!(ctx.turn_ended(&thread).await.1, TurnState::Completed);

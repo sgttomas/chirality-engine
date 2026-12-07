@@ -105,7 +105,8 @@ struct Registry {
 }
 
 pub struct Harnesses {
-    native_options: NativeHarnessOptions,
+    /// How each harness is launched.
+    config: HarnessesConfig,
     app_tools: Option<Arc<AppTools>>,
     installs: Arc<dyn Installed>,
     launcher: Arc<dyn Launcher>,
@@ -122,12 +123,12 @@ impl Harnesses {
     pub fn new(
         installs: Arc<dyn Installed>,
         launcher: Arc<dyn Launcher>,
-        native_options: NativeHarnessOptions,
+        config: HarnessesConfig,
         app_tools: Option<Arc<AppTools>>,
         store: Arc<NativeStore>,
     ) -> Self {
         Self {
-            native_options,
+            config,
             app_tools,
             installs,
             launcher,
@@ -199,14 +200,14 @@ impl Harnesses {
         if harness == Harness::Codex {
             return Err(invalid("Use the Codex thread settings."));
         }
-        let policy = self.native_options.claude_code_tool_policy;
-        if harness == Harness::ClaudeCode && policy == ClaudeToolPolicy::ApplicationCatalog && endpoint.is_none() {
-            return Err(invalid("The restricted Claude Code launch requires application tools."));
+        let config = self.config.get(harness);
+        if config.tools == ToolPolicy::ApplicationCatalog && endpoint.is_none() {
+            return Err(invalid(format!("The restricted {} launch requires application tools.", harness.name())));
         }
         let start = self.start(harness).await?;
         match harness {
-            Harness::Antigravity => antigravity::open(start, project, native, endpoint, self.native_options.antigravity_agent.as_deref()).await,
-            _ => claude::open(start, project, native, endpoint, policy).await,
+            Harness::Antigravity => antigravity::open(start, project, native, endpoint, config.agent.as_deref()).await,
+            _ => claude::open(start, project, native, endpoint, config.tools).await,
         }
     }
 
@@ -304,7 +305,7 @@ impl Harnesses {
             // Select in the runtime's menu order. Changing a model can introduce an
             // effort selector or choices its initial model did not offer.
             let mut options = open.session.options();
-            let mut remaining = saved.harness_settings.unwrap_or_default().values;
+            let mut remaining = saved.settings.map(|s| s.values).unwrap_or_default();
             loop {
                 let choice = options.iter().find_map(|option| {
                     let value = remaining.get(&option.id)?;
@@ -313,9 +314,7 @@ impl Harnesses {
                 });
                 let Some((id, value)) = choice else { break };
                 remaining.remove(&id);
-                let settings = HarnessSettings {
-                    values: BTreeMap::from([(id, value)]),
-                };
+                let settings = BTreeMap::from([(id, value)]);
                 options = match slot.during(open.session.configure(settings)).await {
                     Ok(options) => options,
                     Err(error) => {
@@ -333,20 +332,20 @@ impl Harnesses {
         project: &ProjectId,
         harness: Harness,
         thread: Option<&ThreadId>,
-        settings: Option<HarnessSettings>,
+        settings: Option<Selections>,
     ) -> Result<Vec<HarnessOption>> {
         let key = self.key(project, harness, thread)?;
         let slot = self.slot(&key)?;
         let entry = self.opened(&slot, &key).await?;
         let open = entry.as_ref().unwrap();
-        match settings.filter(|s| !s.values.is_empty()) {
+        match settings.filter(|s| !s.is_empty()) {
             Some(settings) => {
                 if open.live.lock().unwrap().running() {
                     return Err(invalid("Wait for this turn to end before changing its settings."));
                 }
                 let options = slot.during(open.session.configure(settings)).await?;
                 if let Some(id) = thread {
-                    self.store.change_native(id, |t| t.harness_settings = Some(current_settings(&options)));
+                    self.store.change_native(id, |t| t.settings = Some(current_settings(&options)));
                 }
                 Ok(options)
             }
@@ -383,7 +382,7 @@ impl Harnesses {
         harness: Harness,
         thread: Option<ThreadId>,
         message: Message,
-        settings: HarnessSettings,
+        settings: Selections,
         input: String,
     ) -> Result<ThreadId> {
         let key = self.key(&project, harness, thread.as_ref())?;
@@ -395,7 +394,7 @@ impl Harnesses {
         }
         // Validate settings before creating a visible thread. The adapter updates its native
         // session, so the turn below starts with exactly this selection.
-        let options = if settings.values.is_empty() {
+        let options = if settings.is_empty() {
             open.session.options()
         } else {
             slot.during(open.session.configure(settings)).await?
@@ -423,8 +422,7 @@ impl Harnesses {
                     slot.clone(),
                 );
                 self.store.publish_native(ThreadSummary {
-                    harness: Some(harness),
-                    harness_settings: Some(applied),
+                    harness,
                     id: id.clone(),
                     project,
                     title: Some(message.text.chars().take(100).collect()),
@@ -434,10 +432,10 @@ impl Harnesses {
                     subagent: None,
                     assigned_by: None,
                     updated_at: now(),
-                    settings: None,
+                    settings: Some(applied),
                 });
             } else {
-                self.store.change_native(&id, |t| t.harness_settings = Some(applied));
+                self.store.change_native(&id, |t| t.settings = Some(applied));
             }
         }
         let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
@@ -448,7 +446,7 @@ impl Harnesses {
             return Err(error);
         }
         open.worker = Some(tokio::spawn(async move {
-            let result = session.prompt(input, HarnessSettings::default(), out).await;
+            let result = session.prompt(input, Selections::new(), out).await;
             completion.end(result);
         }));
         Ok(id)
@@ -576,8 +574,11 @@ pub fn sentence(message: String) -> String {
     if message.ends_with('.') { message } else { format!("{message}.") }
 }
 
-pub fn current_settings(options: &[HarnessOption]) -> HarnessSettings {
-    HarnessSettings {
-        values: options.iter().map(|o| (o.id.clone(), o.current.clone())).collect(),
-    }
+/// A supplier's own selections, by option id.
+pub type Selections = BTreeMap<String, String>;
+
+/// The settings a session runs with: its options' current selections, at an
+/// access the engine does not know.
+pub fn current_settings(options: &[HarnessOption]) -> TurnSettings {
+    TurnSettings { access: Access::Unknown, values: options.iter().map(|o| (o.id.clone(), o.current.clone())).collect() }
 }

@@ -243,10 +243,11 @@ pub(crate) fn account(info: Option<p::AccountInfo>) -> Account {
 
 // ---------- access ----------
 
-/// Codex's own presets: read only, ask (Codex's default), full access.
+/// Codex's own presets: read only, ask (Codex's default), full access. A
+/// level the engine does not know runs read only.
 pub(crate) fn access_policy(access: Access) -> (Value, Value) {
     match access {
-        Access::ReadOnly => (json!("on-request"), json!({ "type": "readOnly", "networkAccess": false })),
+        Access::ReadOnly | Access::Unknown => (json!("on-request"), json!({ "type": "readOnly", "networkAccess": false })),
         Access::Ask => (
             json!("on-request"),
             json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false }),

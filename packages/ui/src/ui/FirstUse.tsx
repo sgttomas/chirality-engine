@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { harnessNames, harnessState, installText, isReady, readyHarnesses } from "../state/harness";
+import { accountOf, harnessNames, harnessState, installText, isReady, readyHarnesses } from "../state/harness";
 import { useStore, useStoreHandle } from "../state/store";
 import { HarnessActions } from "./Harnesses";
 import "./styles/first-use.css";
@@ -12,7 +12,7 @@ export function FirstUse({ brand = "Chirality" }: { brand?: ReactNode }) {
   const ready = readyHarnesses(snapshot);
   const codexReady = ready.includes("codex");
   const nativeReady = ready.some((h) => h !== "codex");
-  const signedIn = snapshot.account.state === "signedIn";
+  const signedIn = accountOf(snapshot, "codex").state === "signedIn";
   const canAdd = nativeReady || signedIn;
   const codexRuntime = harnessState(snapshot, "codex")?.runtime;
 
@@ -74,7 +74,7 @@ export function HarnessList() {
  * Enabled once Codex is installed, before it has started. */
 export function SignIn() {
   const store = useStoreHandle();
-  const account = useStore((s) => s.model!.snapshot.account);
+  const account = useStore((s) => accountOf(s.model!.snapshot, "codex"));
   const installed = useStore((s) => isReady(s.model!.snapshot, "codex"));
   if (account.state === "signedIn") return <div className="faint">{account.email ?? "Signed in"}</div>;
   if (account.state === "signingIn")
@@ -83,14 +83,14 @@ export function SignIn() {
         <button className="primary" onClick={() => store.attempt(() => store.host.openUrl(account.url))}>
           Open sign-in page
         </button>
-        <button className="quiet" onClick={() => store.attempt(() => store.engine.cancelSignIn())}>
+        <button className="quiet" onClick={() => store.attempt(() => store.engine.cancelSignIn("codex"))}>
           Cancel
         </button>
       </div>
     );
   return (
     <div className="first-use-actions">
-      <button className="primary" disabled={!installed} onClick={() => store.attempt(() => store.engine.signIn())}>
+      <button className="primary" disabled={!installed} onClick={() => store.attempt(() => store.engine.signIn("codex"))}>
         Sign in
       </button>
     </div>

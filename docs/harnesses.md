@@ -3,13 +3,13 @@
 Each harness is the person's managed install in the shared folder
 ([Managed harnesses](#managed-harnesses-v040)), installed from first use or
 the harnesses view. For the checks below, a Rust host can instead name an
-installed executable with `HarnessOverride::path_override` in
-`EngineConfig::harnesses`. Use the same engine revision for the Cargo
+installed executable with that harness's `HarnessConfig::path_override` in
+`HarnessesConfig::each`. Use the same engine revision for the Cargo
 dependency and `@chirality/engine-ui`. The standard layout supplies the
 harness picker when more than one is ready. Apps that copied
 `permissions/engine.toml` into a custom ACL must refresh that copy.
 
-For Antigravity, set `HarnessesConfig::antigravity` to the installed CLI.
+For Antigravity, set its `path_override` to the installed CLI.
 For the owner's live check, run the following in a terminal as the desktop user,
 using the same executable and profile as the app.
 
@@ -21,7 +21,7 @@ Google supplies the models and settings available to this account. Chirality
 starts the executable with `acp` and uses its stdio connection.
 [Google’s ACP guide](https://antigravity.google/docs/cli/acp/) · [Antigravity terms](https://antigravity.google/terms/)
 
-For Claude Code, set `HarnessesConfig::claude_code` to the installed `claude`
+For Claude Code, set its `path_override` to the installed `claude`
 executable. The person can run the official sign-in in a terminal, or use one
 of Claude Code’s other built-in authentication methods.
 
@@ -35,8 +35,8 @@ billed directly. [Claude Code product terms](https://code.claude.com/docs/en/leg
 
 Rust hosts that exhaustively match the engine's request or answer enums should
 handle the native choice and form variants when adopting this revision. Hosts
-that construct snapshots or thread summaries by literal also need the new
-optional harness fields.
+that construct snapshots or thread summaries by literal give each thread its
+`harness` and each harness its `account` and `models`.
 
 ## Application tools
 
@@ -48,16 +48,15 @@ the engine supplies a fresh loopback MCP endpoint via stdio. Antigravity
 1.5.22 can retain registration details in its private session database. Close
 revokes the endpoint; the old header grants no authority to a reopened session.
 
-A host can request Claude Code's restricted tool launch with
-`plugin_with_native_options(config, options)` or
-`chirality_engine::new(config, options)`. Set
-`options.claude_code_tool_policy` to `ClaudeToolPolicy::ApplicationCatalog`.
-That policy requires an application catalog. The adapter waits for Claude to
+A host can request Claude Code's restricted tool launch by setting `tools` to
+`ToolPolicy::ApplicationCatalog` in Claude Code's `HarnessConfig`
+([Launch configuration](#launch-configuration)). That policy requires an
+application catalog. The adapter waits for Claude to
 confirm the server's dynamic registration and tool names. Administrative
 policy can refuse the configuration. The effective tools a model sees depend
 on its runtime; scripted qualification inspects that model request.
 
-For Antigravity, `options.antigravity_agent` selects an existing named agent
+For Antigravity, its `HarnessConfig::agent` selects an existing named agent
 in the host-controlled project. The caller supplies its definition in
 `.agents/agents/<name>.md`. An eager MCP tool declaration can expose a domain
 operation directly; the ordinary lazy gateway can also dispatch it. A named
@@ -182,40 +181,64 @@ view.
 
 ```rust
 pub struct EngineConfig {
-    pub harnesses: HarnessesConfig,   // replaces `codex_bin` and the separate `HarnessConfig`
-    pub codex_home: Option<PathBuf>,
+    pub harnesses: HarnessesConfig,
     pub state_dir: PathBuf,
     pub workflow_roots: Vec<PathBuf>,
-    pub codex_settings: Vec<String>,
     pub tools: Option<AppTools>,
 }
 pub struct HarnessesConfig {
     pub managed_dir: Option<PathBuf>, // `None`: the shared folder below
     pub allow_managed_installs: bool, // `false`: install, update and roll back are refused; the shared active version still runs
     pub check_updates: bool,          // `false`: no update check leaves the machine
-    pub codex: HarnessOverride,
-    pub antigravity: HarnessOverride,
-    pub claude_code: HarnessOverride,
+    pub each: BTreeMap<Harness, HarnessConfig>, // a harness not named takes the defaults
 }
 #[derive(Default)]
-pub struct HarnessOverride {
+pub struct HarnessConfig {
     pub path_override: Option<PathBuf>, // Rust only: tests and specialized hosts
+    pub home: Option<PathBuf>,          // the supplier's own home; `None`: the person's own
+    pub settings: Vec<String>,          // passed to the supplier as it starts, in its own form
+    pub tools: ToolPolicy,              // `Standard`, or `ApplicationCatalog` only
+    pub agent: Option<String>,          // an agent definition of the supplier's, by name
 }
 
 // crates/engine
-pub fn new(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine>;
-pub async fn start(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine>;
+pub fn new(config: EngineConfig) -> Result<Engine>;
+pub async fn start(config: EngineConfig) -> Result<Engine>;
 // crates/tauri
 pub fn plugin<R, F>(config: F) -> TauriPlugin<R>;
-pub fn plugin_with_native_options<R, F>(config: F, options: NativeHarnessOptions) -> TauriPlugin<R>;
 ```
 
-The default is the shared folder, installs allowed, update checks on and no
-overrides. `NativeHarnessOptions` is unchanged, so
-`claude_code_tool_policy` (`ClaudeToolPolicy::ApplicationCatalog`) and
-`antigravity_agent` keep their meaning. `plugin` uses the default options. `Engine::new_with_harnesses` and `plugin_with_harnesses` are
-removed, as their only difference, the separate `HarnessConfig`, is now in
-`EngineConfig`.
+The default is the shared folder, installs allowed, update checks on and
+every harness at its defaults.
+
+#### Launch configuration
+
+Each harness's adapter carries out the launch settings its supplier has; the
+engine refuses to be made (`Invalid`) when a harness is given one its adapter
+does not carry out.
+
+| Setting | Codex | Claude Code | Antigravity |
+| --- | --- | --- | --- |
+| `path_override` | yes | yes | yes |
+| `home` | `CODEX_HOME` | refused | refused |
+| `settings` | each a `-c key=value` of `codex app-server`, after the engine's subagent limits | refused | refused |
+| `tools: ApplicationCatalog` | refused | restricted launch (`--restricted --tools "" --strict-mcp-config`) | refused |
+| `agent` | refused | refused | `.agents/agents/<name>.md` in the project |
+
+#### One API for every harness
+
+Every harness is reached through the same operations: `start_thread` names
+the harness, and `send`, `harness_options`, `sign_in`, `cancel_sign_in` and
+`sign_out` take the thread or harness they act on. A thread's settings are one
+`TurnSettings` on every harness: its `Access` and the supplier's own
+selections by the ids `harness_options` gives (Codex's `model` and `effort`).
+Each harness's account and models are on its `HarnessState`, and change with
+`Event::Harness`. `Access` orders `ReadOnly`, `Ask` and `FullAccess`, and says
+`Unknown` where the engine does not know a supplier's level; `within` and
+`at_most` compare a level with a ceiling, treating an unknown one
+conservatively. Codex runs an unknown level read only. Claude Code and
+Antigravity take the access with a thread's start and send, run at the level
+their own selections set, and report it as unknown.
 
 A harness with a `path_override` is not managed. The engine probes it at
 start and when it is launched, and refuses to install, update or roll it

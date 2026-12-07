@@ -2,12 +2,12 @@
 //! control replies can echo connection headers; keep those replies inside this adapter.
 use super::{invalid, wire::Connection};
 use crate::mcp::Endpoint;
-use crate::{ClaudeToolPolicy, Result};
+use crate::{ToolPolicy, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-pub(super) async fn initialize(conn: &Connection, endpoint: Option<&Endpoint>, policy: ClaudeToolPolicy) -> Result<Value> {
+pub(super) async fn initialize(conn: &Connection, endpoint: Option<&Endpoint>, policy: ToolPolicy) -> Result<Value> {
     let Some(endpoint) = endpoint else {
         return conn.control(json!({"subtype":"initialize"}), None).await;
     };
@@ -52,7 +52,7 @@ struct Tool {
     name: String,
 }
 
-async fn wait_for_catalog(conn: &Connection, endpoint: &Endpoint, policy: ClaudeToolPolicy) -> Result<()> {
+async fn wait_for_catalog(conn: &Connection, endpoint: &Endpoint, policy: ToolPolicy) -> Result<()> {
     let mut expected = endpoint.tool_names().to_vec();
     expected.sort();
     loop {
@@ -61,7 +61,7 @@ async fn wait_for_catalog(conn: &Connection, endpoint: &Endpoint, policy: Claude
             .await
             .map_err(|_| invalid("Claude Code could not report the application's loaded tools."))?;
         let status: Status = serde_json::from_value(reply).map_err(|_| invalid("Invalid Claude Code MCP status."))?;
-        if policy == ClaudeToolPolicy::ApplicationCatalog
+        if policy == ToolPolicy::ApplicationCatalog
             && status.servers.iter().any(|s| s.name != endpoint.name() && s.status != "disabled")
         {
             return Err(invalid("Claude Code found an additional tool server in restricted mode."));

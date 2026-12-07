@@ -5,7 +5,6 @@ import type {
   Answer,
   Harness,
   HarnessOption,
-  HarnessSettings,
   Message,
   Numbered,
   Project,
@@ -28,9 +27,9 @@ export interface EngineClient {
    * Resolves once listening, with a function that stops it. */
   subscribe(onEvent: (event: Numbered) => void, onMark?: (mark: Mark) => void): Promise<() => void>;
 
-  signIn(): Promise<void>;
-  cancelSignIn(): Promise<void>;
-  signOut(): Promise<void>;
+  signIn(harness: Harness): Promise<void>;
+  cancelSignIn(harness: Harness): Promise<void>;
+  signOut(harness: Harness): Promise<void>;
 
   addProject(path: string): Promise<Project>;
   removeProject(project: ProjectId): Promise<void>;
@@ -40,11 +39,9 @@ export interface EngineClient {
   readWorkflow(project: ProjectId, workflow: WorkflowId): Promise<WorkflowDocument>;
 
   readThread(thread: ThreadId): Promise<ThreadView>;
-  startThread(project: ProjectId, message: Message, settings: TurnSettings): Promise<ThreadId>;
-  /** A native session's choices, refreshed after a setting changes. Optional on Codex-only hosts. */
-  harnessOptions?(project: ProjectId, harness: Harness, thread: ThreadId | null, settings?: HarnessSettings): Promise<HarnessOption[]>;
-  startHarnessThread?(project: ProjectId, harness: Harness, message: Message, settings: HarnessSettings): Promise<ThreadId>;
-  sendHarness?(thread: ThreadId, message: Message, settings: HarnessSettings): Promise<void>;
+  startThread(project: ProjectId, harness: Harness, message: Message, settings: TurnSettings): Promise<ThreadId>;
+  /** The harness's choices for a new or existing thread, refreshed after a setting changes. */
+  harnessOptions(project: ProjectId, harness: Harness, thread: ThreadId | null, settings?: TurnSettings): Promise<HarnessOption[]>;
   send(thread: ThreadId, message: Message, settings: TurnSettings): Promise<void>;
   interrupt(thread: ThreadId): Promise<void>;
   fork(thread: ThreadId, through: TurnId): Promise<ThreadId>;
@@ -64,7 +61,7 @@ export interface EngineClient {
   updateHarness(harness: Harness): Promise<void>;
   cancelHarnessInstall(harness: Harness): Promise<void>;
   rollbackHarness(harness: Harness): Promise<void>;
-  /** Codex: restarts it on the installed version when nothing runs. */
+  /** Restarts a harness whose one process serves every thread on the installed version when nothing runs. */
   applyHarnessUpdate(harness: Harness): Promise<void>;
 }
 
@@ -94,18 +91,16 @@ export function createEngineClient(t: Transport): EngineClient {
   return {
     snapshot: () => t.invoke("snapshot"),
     subscribe: (onEvent, onMark) => t.listen<Numbered | Mark>(engineEvent, (p) => ("event" in p ? onEvent(p) : onMark?.(p))),
-    signIn: () => t.invoke("sign_in"),
-    cancelSignIn: () => t.invoke("cancel_sign_in"),
-    signOut: () => t.invoke("sign_out"),
+    signIn: (harness) => t.invoke("sign_in", { harness }),
+    cancelSignIn: (harness) => t.invoke("cancel_sign_in", { harness }),
+    signOut: (harness) => t.invoke("sign_out", { harness }),
     addProject: (path) => t.invoke("add_project", { path }),
     removeProject: (project) => t.invoke("remove_project", { project }),
     workflows: (project) => t.invoke("workflows", { project }),
     readWorkflow: (project, workflow) => t.invoke("read_workflow", { project, workflow }),
     readThread: (thread) => t.invoke("read_thread", { thread }),
-    startThread: (project, message, settings) => t.invoke("start_thread", { project, message, settings }),
+    startThread: (project, harness, message, settings) => t.invoke("start_thread", { project, harness, message, settings }),
     harnessOptions: (project, harness, thread, settings) => t.invoke("harness_options", { project, harness, thread, settings }),
-    startHarnessThread: (project, harness, message, settings) => t.invoke("start_harness_thread", { project, harness, message, settings }),
-    sendHarness: (thread, message, settings) => t.invoke("send_harness", { thread, message, settings }),
     send: (thread, message, settings) => t.invoke("send", { thread, message, settings }),
     interrupt: (thread) => t.invoke("interrupt", { thread }),
     fork: (thread, through) => t.invoke("fork", { thread, through }),

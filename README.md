@@ -79,16 +79,16 @@ the snapshot gives each one's state. Tests and specialized hosts can name an
 executable instead, in Rust only:
 
 ```rust
-use chirality_engine_tauri::chirality_engine::{HarnessOverride, HarnessesConfig};
+use chirality_engine_tauri::chirality_engine::{Harness, HarnessConfig, HarnessesConfig};
 
 let harnesses = HarnessesConfig {
-    claude_code: HarnessOverride { path_override: Some(claude_path) },
+    each: [(Harness::ClaudeCode, HarnessConfig { path_override: Some(claude_path), ..HarnessConfig::default() })].into(),
     ..HarnessesConfig::default()
 };
 ```
 
 For live sign-in and acceptance steps, see [Running a Library workflow](docs/harnesses.md).
-A Rust host outside Tauri uses `chirality_engine::new(config, NativeHarnessOptions::default())`.
+A Rust host outside Tauri uses `chirality_engine::new(config)`.
 
 The engine starts with the app and never waits for Codex: Codex starts in the
 background when it is installed and projects exist, otherwise when a project

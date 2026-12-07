@@ -48,8 +48,8 @@ async fn a_slow_probe_holds_up_neither_the_engine_nor_another_harness() {
     assert!(started.elapsed() < Duration::from_millis(200), "made in {:?}", started.elapsed());
     assert_eq!(snapshot.harnesses[Harness::Antigravity as usize].install, InstallState::Checking);
     assert_eq!(snapshot.projects.len(), 1);
-    let error = engine.sign_in().await.unwrap_err();
-    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex is not installed".into() });
+    let error = engine.sign_in(Harness::Codex).await.unwrap_err();
+    assert_eq!(error, EngineError::Unavailable { harness: Harness::Codex, message: "Codex is not installed".into() });
     assert!(started.elapsed() < Duration::from_millis(200), "Codex answered in {:?}", started.elapsed());
     engine.checked().await;
     assert!(started.elapsed() >= Duration::from_millis(900), "the probe took its second");
@@ -75,8 +75,8 @@ async fn a_path_override_replaced_after_startup_is_checked_again_before_it_runs(
     let older = root.0.join("older");
     script(&older, &body("0.173.0"));
     std::fs::rename(&older, &codex).unwrap();
-    let error = engine.sign_in().await.unwrap_err();
-    assert_eq!(error, EngineError::CodexUnavailable { message: "Codex 0.173.0 is older than 0.174.0".into() });
+    let error = engine.sign_in(Harness::Codex).await.unwrap_err();
+    assert_eq!(error, EngineError::Unavailable { harness: Harness::Codex, message: "Codex 0.173.0 is older than 0.174.0".into() });
     let incompatible = InstallState::Incompatible { version: "0.173.0".into(), minimum: "0.174.0".into(), path: codex, update_available: None, rollback_version: None };
     assert_eq!(install(&engine, Harness::Codex), incompatible);
     assert!(!started.exists(), "the replacement never ran");
@@ -95,8 +95,8 @@ async fn a_managed_codex_changed_after_startup_is_refused_at_launch() {
     engine.checked().await;
     assert!(matches!(install(&engine, Harness::Codex), InstallState::Ready { .. }));
     std::fs::OpenOptions::new().append(true).open(&exe).unwrap().write_all(b"\n").unwrap();
-    let error = engine.sign_in().await.unwrap_err();
-    assert!(matches!(&error, EngineError::CodexUnavailable { message } if message.contains("does not match")), "{error:?}");
+    let error = engine.sign_in(Harness::Codex).await.unwrap_err();
+    assert!(matches!(&error, EngineError::Unavailable { harness: Harness::Codex, message } if message.contains("does not match")), "{error:?}");
     let InstallState::Failed { message } = install(&engine, Harness::Codex) else { panic!("not failed") };
     assert!(message.contains("does not match"), "{message}");
     assert!(!crate::harness::managed::started(&managed, Harness::Codex, "0.174.0").exists(), "nothing ran");

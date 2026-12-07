@@ -14,7 +14,6 @@ use tokio::sync::mpsc;
 
 use crate::api::*;
 use crate::engine::Core;
-use crate::ports::SessionSettings;
 
 /// Who sent a queued message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,7 +39,7 @@ pub(crate) struct Queued {
     pub from: Sender,
     pub kind: Delivery,
     pub message: Message,
-    pub settings: SessionSettings,
+    pub settings: TurnSettings,
 }
 
 /// Who started a delivered turn, and with what.

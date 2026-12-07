@@ -15,6 +15,7 @@ use super::harness::settings;
 use crate::Reach;
 use crate::Engine;
 use crate::api::*;
+use crate::CodexSettings;
 use crate::assignment::delivery::{Delivery, Posted, REPORT_LIMIT};
 use crate::marker;
 
@@ -195,7 +196,7 @@ async fn only_the_look_has_a_deadline_not_the_delivery() {
     assert_eq!(report["params"]["input"][1]["text"], "B done.", "{report}");
     wire.send(note("turn/started", "a", "r1", "inProgress"));
     // A message to a while its report's turn runs waits, and goes when that turn ends.
-    let message = engine.inner().post(id("a"), Delivery::new(mark("b", None), "And this.".into(), Access::Ask, settings(Access::Ask)));
+    let message = engine.inner().post(id("a"), Delivery::new(mark("b", None), "And this.".into(), Access::Ask, CodexSettings::of(&settings(Access::Ask))));
     assert_eq!(message.await, Posted::Later);
     wire.send(json!({"method": "thread/status/changed", "params": {"threadId": "a", "status": {"type": "idle"}}}));
     wire.send(note("turn/completed", "a", "r1", "completed"));

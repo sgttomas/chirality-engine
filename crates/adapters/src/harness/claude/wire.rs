@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::invalid;
 use crate::frames::{self, FrameError, FrameSink, FrameSource, Frames, Supplier};
 use crate::installed::Launchable;
-use crate::{ClaudeToolPolicy, EngineError, Result};
+use crate::{ToolPolicy, EngineError, Result};
 use chirality_engine_anchor::{Pipe, SpawnSpec};
 
 /// The most one stream-json message may hold.
@@ -110,14 +110,14 @@ pub struct Connection {
 }
 
 /// Launches Claude Code for the session `id`, and gives its frames.
-pub fn launch(launch: Launchable, cwd: &Path, id: &str, resume: bool, app_tools: bool, policy: ClaudeToolPolicy) -> Result<Frames> {
+pub fn launch(launch: Launchable, cwd: &Path, id: &str, resume: bool, app_tools: bool, policy: ToolPolicy) -> Result<Frames> {
     let mut args: Vec<&OsStr> = Vec::new();
     let mut env: Vec<(&OsStr, Option<&OsStr>)> = Vec::new();
     if app_tools {
         // The MCP endpoint and its authorization header arrive in initialize on stdin.
         args.push(OsStr::new("--await-initialize"));
     }
-    if policy == ClaudeToolPolicy::ApplicationCatalog {
+    if policy == ToolPolicy::ApplicationCatalog {
         if !app_tools {
             return Err(invalid("Claude Code needs an application tool catalog for restricted mode."));
         }

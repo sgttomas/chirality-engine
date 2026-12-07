@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { Harness, HarnessState, Snapshot } from "../engine/types";
+import type { Account, Harness, HarnessState, Snapshot } from "../engine/types";
 import { harnessStates } from "../fake/harnesses";
 import { bridge } from "../fake/fixtures";
 import { applyEvent } from "../state/reduce";
@@ -10,11 +10,12 @@ import { fakeEngine, mount, settle } from "../testing/render";
 
 beforeEach(() => localStorage.clear());
 
-/** A fake engine whose snapshot has these harnesses. */
-function engineWith(harnesses: HarnessState[], options: { project?: boolean; account?: Snapshot["account"] } = {}) {
+/** A fake engine whose snapshot has these harnesses, Codex's with the account given (signed out unless named). */
+function engineWith(given: HarnessState[], options: { project?: boolean; account?: Account } = {}) {
   const engine = fakeEngine({ bare: true });
   if (options.project) engine.seedProject(bridge);
-  if (options.account) engine.seedAccount(options.account);
+  const account = options.account ?? { state: "signedOut" };
+  const harnesses = given.map((h) => (h.harness === "codex" ? { ...h, account } : h));
   // The fake's own harnesses too, so what its update check publishes matches.
   (engine as unknown as { snap: { harnesses: HarnessState[] } }).snap.harnesses = harnesses;
   const snapshot = engine.snapshot.bind(engine);
@@ -98,7 +99,7 @@ describe("a returning person", () => {
 });
 
 it("replaces one harness's state with the engine's event", () => {
-  const before = { snapshot: { harnesses: harnessStates(["codex"]), account: { state: "unknown" }, models: [], projects: [], threads: [], pending: [], seq: 0 } as Snapshot, views: {} };
+  const before = { snapshot: { harnesses: harnessStates(["codex"]), projects: [], threads: [], pending: [], seq: 0 } as Snapshot, views: {} };
   const running: HarnessState = { ...before.snapshot.harnesses[0], runtime: { state: "running" }, runningVersion: "0.174.0" };
   const after = applyEvent(before, { type: "harness", state: running }, 1);
   expect(after.snapshot.harnesses.map((h: HarnessState) => h.runtime.state)).toEqual(["running", "idle", "idle"]);

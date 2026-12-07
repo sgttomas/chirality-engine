@@ -128,7 +128,7 @@ pub async fn assignment(ctx: &mut Ctx) {
     };
     ctx.script("heard", steps("heard", heard, "Closed."));
     ctx.script("more", says("more", "Pile 4 is fine."));
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[lead] Assign the piles."), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[lead] Assign the piles."), settings(Access::Ask)).await.unwrap();
     let assigned = ctx.wait("the assigned thread", |e| match e {
         Event::Thread { thread } if thread.assigned_by.as_ref() == Some(&lead) => Some(thread.id.clone()),
         _ => None,
@@ -142,7 +142,7 @@ pub async fn assignment(ctx: &mut Ctx) {
     // An ordinary thread at the top, with the title, model and effort it was given, and the assigner's access.
     let s = summary(ctx, &assigned);
     assert_eq!((s.assigned_by.as_ref(), s.title.as_deref(), s.subagent.is_none(), &s.project), (Some(&lead), Some("Piles"), true, &project.id));
-    assert_eq!(s.settings, Some(TurnSettings { effort: Some(Effort("medium".into())), ..settings(Access::Ask) }));
+    assert_eq!(s.settings, Some(TurnSettings { values: [("model".into(), "gpt-6.2-sol".into()), ("effort".into(), "medium".into())].into(), ..settings(Access::Ask) }));
     assert_eq!(summary(ctx, &lead).assigned_by, None);
 
     let lead_view = ctx.read_thread(&lead).await;
@@ -176,7 +176,7 @@ pub async fn assignment(ctx: &mut Ctx) {
 pub async fn assignment_waits(ctx: &mut Ctx) {
     let project = ctx.engine.add_project(ctx.run.project()).await.unwrap();
     ctx.script("busy", super::stub::calls("busy", shell_call("call_busy", "printf ok > busy.txt", true), false));
-    let busy = ctx.engine.start_thread(&project.id, text("STUB[busy] Write the file."), settings(Access::Ask)).await.unwrap();
+    let busy = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[busy] Write the file."), settings(Access::Ask)).await.unwrap();
     let pending = ctx.pending(&busy).await;
     let target = Later::default();
     target.set(&busy);
@@ -184,7 +184,7 @@ pub async fn assignment_waits(ctx: &mut Ctx) {
     ctx.script("nudge", steps("nudge", move || vec![engine_call("call_nudge", "message", json!({"thread": t.get(), "text": "STUB[nudged] Also count the piles."}))], "Sent."));
     ctx.script("nudged", says("nudged", "Counted. STUB[counted]"));
     ctx.script("counted", says("counted", "Thanks."));
-    let sender = ctx.engine.start_thread(&project.id, text("STUB[nudge] Tell the other thread."), settings(Access::Ask)).await.unwrap();
+    let sender = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[nudge] Tell the other thread."), settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&sender).await.1, TurnState::Completed);
     assert_eq!(ctx.engine.inner().assignments().deliveries.waiting(&busy), 1, "it waits");
     assert_eq!(summary(ctx, &busy).status, ThreadStatus::NeedsApproval);
@@ -210,7 +210,7 @@ pub async fn assignment_waits(ctx: &mut Ctx) {
 pub async fn assignment_exchange(ctx: &mut Ctx) {
     let project = ctx.engine.add_project(ctx.run.project()).await.unwrap();
     ctx.script("b", says("b", "Ready."));
-    let b = ctx.engine.start_thread(&project.id, text("STUB[b] Wait for a question."), settings(Access::Ask)).await.unwrap();
+    let b = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[b] Wait for a question."), settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&b).await.1, TurnState::Completed);
     let (to_a, to_b) = (Later::default(), Later::default());
     to_b.set(&b);
@@ -223,7 +223,7 @@ pub async fn assignment_exchange(ctx: &mut Ctx) {
     ctx.script("back", after(Duration::from_millis(1000), says("back", "Thanks. STUB[thanked]")));
     ctx.script("thanked", says("thanked", "Welcome."));
     ctx.script("replied", says("replied", "Good."));
-    let a = ctx.engine.start_thread(&project.id, text("STUB[ping] Ask the other thread."), settings(Access::Ask)).await.unwrap();
+    let a = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[ping] Ask the other thread."), settings(Access::Ask)).await.unwrap();
     to_a.set(&a);
     turns_end(ctx, &[(&a, 3), (&b, 2)]).await;
     until(ctx, "both replies looked at", |ctx| reports(ctx) == 2 && idle(ctx, &[&a, &b])).await;
@@ -250,7 +250,7 @@ pub async fn assignment_projects(ctx: &mut Ctx) {
     std::fs::create_dir_all(&other_path).unwrap();
     let other = ctx.engine.add_project(other_path).await.unwrap();
     ctx.script("far", says("far", "Ready."));
-    let far = ctx.engine.start_thread(&other.id, text("STUB[far] Wait for word."), settings(Access::Ask)).await.unwrap();
+    let far = ctx.engine.start_thread(&other.id, Harness::Codex, text("STUB[far] Wait for word."), settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&far).await.1, TurnState::Completed);
     let target = Later::default();
     target.set(&far);
@@ -267,7 +267,7 @@ pub async fn assignment_projects(ctx: &mut Ctx) {
     ctx.script("heard", says("heard", "Good."));
     ctx.script("deck", after(Duration::from_millis(1500), says("deck", "Deck taken off. STUB[decked]")));
     ctx.script("decked", says("decked", "Noted."));
-    let lead = ctx.engine.start_thread(&here.id, text("STUB[across] Reach the other project."), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&here.id, Harness::Codex, text("STUB[across] Reach the other project."), settings(Access::Ask)).await.unwrap();
     let deck = ctx.wait("the assigned thread", |e| match e {
         Event::Thread { thread } if thread.assigned_by.as_ref() == Some(&lead) => Some(thread.id.clone()),
         _ => None,
@@ -295,7 +295,7 @@ pub async fn assignment_person(ctx: &mut Ctx) {
     ctx.script("worker", after(Duration::from_millis(1500), says("worker", "The piles are within tolerance. STUB[heard]")));
     ctx.script("heard", says("heard", "Good."));
     ctx.script("mine", says("mine", "The deck too."));
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[lead] Assign the piles."), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[lead] Assign the piles."), settings(Access::Ask)).await.unwrap();
     let assigned = ctx.wait("the assigned thread", |e| match e {
         Event::Thread { thread } if thread.assigned_by.as_ref() == Some(&lead) => Some(thread.id.clone()),
         _ => None,
@@ -322,7 +322,7 @@ pub async fn assignment_access(ctx: &mut Ctx) {
     ctx.script("lead", steps("lead", move || vec![engine_call("call_assign", "assign", assign.clone())], "Assigned."));
     ctx.script("worker", after(Duration::from_millis(1500), says("worker", "Checked. STUB[heard]")));
     ctx.script("heard", says("heard", "Noted."));
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[lead] Assign the piles."), settings(Access::ReadOnly)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[lead] Assign the piles."), settings(Access::ReadOnly)).await.unwrap();
     let assigned = ctx.wait("the assigned thread", |e| match e {
         Event::Thread { thread } if thread.assigned_by.as_ref() == Some(&lead) => Some(thread.id.clone()),
         _ => None,
@@ -405,7 +405,7 @@ async fn messages_and_reports_keep_their_order() {
         }
         ctx.script(&reply, says(&reply, "Ok."));
     }
-    let lead = ctx.engine.start_thread(&project.id, text("STUB[lead] Assign and follow up."), settings(Access::Ask)).await.unwrap();
+    let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[lead] Assign and follow up."), settings(Access::Ask)).await.unwrap();
     let assigned = ctx.wait("the assigned thread", |e| match e {
         Event::Thread { thread } if thread.assigned_by.as_ref() == Some(&lead) => Some(thread.id.clone()),
         _ => None,

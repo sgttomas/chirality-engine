@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::Reach;
 use crate::api::*;
+use crate::CodexSettings;
 use crate::Engine;
 use crate::sink::CAPACITY;
 use crate::transport::{ConnectFuture, Connection, Connector, Ended, Stopper};
@@ -106,10 +107,8 @@ async fn engine_over(name: &str, connector: impl FnOnce(Arc<Scripted>) -> Arc<dy
     std::fs::create_dir_all(root.join("project")).unwrap();
     let config = EngineConfig {
         harnesses: crate::testkit::harness::harnesses(&root, None, None, None),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     };
     let (to_test, from_engine) = mpsc::unbounded_channel();
@@ -277,16 +276,15 @@ async fn codex_plans_errors_and_death_reach_the_core_through_its_sink() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_core_refuses_what_codex_does_not_take_and_keeps_its_projects() {
-    let (engine, _wire, root) = engine("port-refusals").await;
+async fn codex_offers_the_models_it_lists_and_the_core_keeps_its_projects() {
+    let (engine, _wire, root) = engine("port-options").await;
     let project = engine.snapshot().projects[0].clone();
-    let message = Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
-    let settings = "Use the Codex thread settings.";
-    assert_eq!(engine.harness_options(&project.id, Harness::Codex, None, None).await.unwrap_err().to_string(), EngineError::Invalid { message: settings.into() }.to_string());
-    assert!(engine.start_harness_thread(&project.id, Harness::Codex, message, HarnessSettings::default()).await.unwrap_err().to_string().contains(settings));
+    let listed = crate::testkit::harness::codex_state(&engine.snapshot()).models.clone();
+    let offered = engine.harness_options(&project.id, Harness::Codex, None, None).await.expect("Codex offers its options");
+    assert_eq!(offered.first().map(|o| o.choices.len()), (!listed.is_empty()).then_some(listed.len()), "a model option of the models Codex lists, none before it lists them");
     assert_eq!(engine.add_project(project.path.clone()).await.unwrap(), project, "the same folder is the same project");
     assert!(matches!(engine.remove_project(&ProjectId("elsewhere".into())).await, Err(EngineError::NotFound { .. })));
-    engine.cancel_sign_in().await.expect("no sign-in to cancel");
+    engine.cancel_sign_in(Harness::Codex).await.expect("no sign-in to cancel");
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
@@ -296,20 +294,20 @@ async fn a_sign_in_under_way_is_cancelled_with_codex() {
     let (engine, mut wire, root) = engine("port-sign-in").await;
     let signing = tokio::spawn({
         let engine = engine.clone();
-        async move { engine.sign_in().await }
+        async move { engine.sign_in(Harness::Codex).await }
     });
     wire.answer("account/login/start", json!({ "type": "chatgpt", "loginId": "login-1", "authUrl": "https://example.invalid/auth" })).await;
     signing.await.unwrap().unwrap();
-    assert_eq!(engine.snapshot().account, Account::SigningIn { url: "https://example.invalid/auth".into() });
+    assert_eq!(crate::testkit::harness::codex_state(&engine.snapshot()).account.clone(), Account::SigningIn { url: "https://example.invalid/auth".into() });
     let cancelling = tokio::spawn({
         let engine = engine.clone();
-        async move { engine.cancel_sign_in().await }
+        async move { engine.cancel_sign_in(Harness::Codex).await }
     });
     let frame = tokio::time::timeout(Duration::from_secs(5), wire.from_engine.recv()).await.unwrap().unwrap();
     assert_eq!((&frame["method"], &frame["params"]["loginId"]), (&json!("account/login/cancel"), &json!("login-1")));
     wire.send(json!({ "id": frame["id"], "result": {} }));
     cancelling.await.unwrap().unwrap();
-    assert_ne!(engine.snapshot().account, Account::SigningIn { url: "https://example.invalid/auth".into() }, "the account is read again");
+    assert_ne!(crate::testkit::harness::codex_state(&engine.snapshot()).account.clone(), Account::SigningIn { url: "https://example.invalid/auth".into() }, "the account is read again");
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
@@ -352,7 +350,7 @@ async fn an_assigned_thread_starts_no_higher_than_its_assigners_access() {
     let thread = ThreadId("t".into());
     let codex = engine.harness_adapter(Harness::Codex);
     assert_eq!(codex.access_ceiling(&thread), Some(Access::ReadOnly), "a listed thread's access is a stand-in: read only");
-    let settings = TurnSettings { model: "m".into(), effort: None, access: Access::FullAccess };
+    let settings = CodexSettings { model: "m".into(), effort: None, access: Access::FullAccess };
     engine.inner().store.update_thread(&thread, |e| e.settings = Some(settings.clone()));
     assert_eq!(codex.access_ceiling(&thread), Some(Access::ReadOnly), "not known until the engine starts a turn");
     engine.inner().store.update_thread(&thread, |e| e.starting = Some(settings.clone()));
@@ -436,10 +434,8 @@ fn made(name: &str, connector: Arc<dyn Connector>) -> (Engine, std::path::PathBu
     let _ = std::fs::remove_dir_all(&root);
     let config = EngineConfig {
         harnesses: crate::testkit::harness::harnesses(&root, None, None, None),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     };
     (Engine::made_with(config, connector, None).expect("the engine is made"), root)
@@ -513,7 +509,7 @@ async fn a_codex_that_never_answers_initialize_has_not_started_in_time() {
     }
     let (engine, root) = made("initialize-timeout", Arc::new(Silent(Mutex::default())));
     let started = engine.connect().await;
-    assert!(matches!(&started, Err(EngineError::CodexUnavailable { message }) if message == "Codex did not start in time"), "{started:?}");
+    assert!(matches!(&started, Err(EngineError::Unavailable { harness: Harness::Codex, message }) if message == "Codex did not start in time"), "{started:?}");
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
@@ -533,10 +529,10 @@ async fn a_retired_codex_acts_on_nothing_it_still_sends() {
     })
     .await
     .expect("Codex's notification waits to be handled");
-    let before = engine.snapshot().account;
+    let before = crate::testkit::harness::codex_state(&engine.snapshot()).account.clone();
     session.retired.store(true, std::sync::atomic::Ordering::SeqCst);
     tokio::time::timeout(Duration::from_secs(5), engine.inner().clone().run(session, incoming)).await.expect("its loop ends");
-    assert_eq!(engine.snapshot().account, before, "what it sent is not acted on");
+    assert_eq!(crate::testkit::harness::codex_state(&engine.snapshot()).account.clone(), before, "what it sent is not acted on");
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
