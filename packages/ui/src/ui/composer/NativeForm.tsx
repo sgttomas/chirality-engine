@@ -14,6 +14,8 @@ function valid(field: FormField, value: FormValue | undefined) {
       if (value.kind === "text") return !!value.value.trim();
       if (value.kind === "manyWithText") return value.ids.length > 0 && !!value.text.trim();
       return value.kind === "many" && value.ids.length > 0;
+    case "number":
+      return value.kind === "number" && /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(value.value) && (!field.input.integer || /^-?\d+$/.test(value.value));
     default:
       return field.input.kind === value.kind;
   }
@@ -27,6 +29,21 @@ function multipleAnswer(ids: string[], text: string): FormValue | undefined {
 function Field({ field, value, set }: { field: FormField; value?: FormValue; set(value?: FormValue): void }) {
   const group = useId();
   const { input } = field;
+  if (input.kind === "boolean") return (
+    <fieldset className="native-field">
+      <label>
+        <input type="checkbox" checked={value?.kind === "boolean" && value.value} onChange={(e) => set({ kind: "boolean", value: e.target.checked })} />
+        {field.label}{field.required ? "" : " (optional)"}
+      </label>
+    </fieldset>
+  );
+  if (input.kind === "number") return (
+    <fieldset className="native-field">
+      <legend>{field.label}{field.required ? "" : " (optional)"}</legend>
+      <input type="text" inputMode={input.integer ? "numeric" : "decimal"} aria-label={field.label} value={value?.kind === "number" ? value.value : ""}
+        onChange={(e) => set(e.target.value.trim() ? { kind: "number", value: e.target.value.trim() } : undefined)} />
+    </fieldset>
+  );
   const own = value?.kind === "text" ? value.value : value?.kind === "manyWithText" ? value.text : "";
   const selected = value?.kind === "many" || value?.kind === "manyWithText" ? value.ids : [];
   const custom = input.kind === "text" || input.kind === "oneOrText" || input.kind === "manyOrText";
@@ -68,7 +85,11 @@ function Field({ field, value, set }: { field: FormField; value?: FormValue; set
 export function NativeForm({ id, request }: { id: RequestId; request: Extract<Request, { kind: "form" }> }) {
   const store = useStoreHandle();
   const [answers, setAnswers] = useState(() => new Map<string, FormValue>(
-    request.fields.filter((f) => f.required && f.input.kind === "many").map((f) => [f.id, { kind: "many", ids: [] }]),
+    request.fields.flatMap((f): [string, FormValue][] => {
+      if (!f.required) return [];
+      if (f.input.kind === "many") return [[f.id, { kind: "many", ids: [] }]];
+      return f.input.kind === "boolean" ? [[f.id, { kind: "boolean", value: false }]] : [];
+    }),
   ));
   const [sent, setSent] = useState(false);
   const complete = request.fields.every((field) => valid(field, answers.get(field.id)));

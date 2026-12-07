@@ -110,6 +110,8 @@ pub(super) async fn reply(request: &Value, out: TurnOutput) -> Result<Value> {
                         ids.push(text);
                         ids.join(", ")
                     }
+                    FormValue::Boolean { value } => value.to_string(),
+                    FormValue::Number { value } => value,
                 };
                 (question, text)
             })

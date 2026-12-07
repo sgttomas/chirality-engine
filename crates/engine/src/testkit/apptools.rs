@@ -20,7 +20,7 @@ pub const PLOT: &str = "plot_estimate";
 
 /// The scenarios run with the application's tools; every other runs without, as before.
 pub fn for_scenario(name: &str) -> Option<Arc<TestTools>> {
-    matches!(name, "app_tool" | "app_tool_kept" | "app_tool_cancelled" | "app_tool_approval" | "subagent_message" | "subagent_tools").then(|| Arc::new(TestTools::default()))
+    matches!(name, "app_tool" | "app_tool_kept" | "app_tool_cancelled" | "app_tool_approval" | "app_tool_full_access" | "subagent_message" | "subagent_tools").then(|| Arc::new(TestTools::default()))
 }
 
 #[derive(Default)]

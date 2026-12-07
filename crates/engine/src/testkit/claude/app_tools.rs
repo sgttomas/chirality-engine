@@ -1,6 +1,7 @@
 //! The actual CLI receives its MCP catalog on stdin, calls the app through its
 //! loopback MCP server, and passes the app's unpredictable answer to the model.
 use super::{Tape, has_text, message};
+use crate::testkit::off_disk::assert_off_disk;
 use crate::testkit::harness::{Run, scratch};
 use crate::*;
 use serde_json::json;
@@ -125,6 +126,9 @@ async fn isolated_catalog() {
         decide(&engine, &mut events, &thread, true).await;
         let mut bearers = vec![endpoint_of(&engine, &project.id, &thread).await];
         events.expect_end(TurnState::Completed).await;
+        // The bearer is searched for after each step: start, a second session, reopening and close.
+        // Claude Code declares no `Fork` action (IF-13), so no step forks.
+        assert_off_disk(&root, &bearers, "start");
         assert!(
             events
                 .events
@@ -154,6 +158,7 @@ async fn isolated_catalog() {
         decide(&engine, &mut events, &other, false).await;
         bearers.push(endpoint_of(&engine, &second.id, &other).await);
         events.expect_end(TurnState::Completed).await;
+        assert_off_disk(&root, &bearers, "a second session");
         assert_eq!(host.calls.lock().unwrap().len(), 1, "denied call must not reach the app");
         assert!(has_text(&engine.read_thread(&other).await.unwrap(), "Application tool refused"));
         engine
@@ -166,6 +171,7 @@ async fn isolated_catalog() {
         events.expect_end(TurnState::Interrupted).await;
         engine.shutdown().await;
         assert!(host.cancelled.load(Ordering::Acquire));
+        assert_off_disk(&root, &bearers, "close of the first sessions");
         {
             let calls = host.calls.lock().unwrap();
             assert_eq!(calls[1].0.thread, other);
@@ -206,8 +212,9 @@ async fn isolated_catalog() {
             subagent_calls(&reopened, &host, &thread).await;
         }
         bearers.push(endpoint_of(&reopened, &project.id, &thread).await);
+        assert_off_disk(&root, &bearers, "reopening");
         reopened.shutdown().await;
-        crate::testkit::off_disk::assert_off_disk(&root, &bearers);
+        assert_off_disk(&root, &bearers, "close");
     }
 }
 

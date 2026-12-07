@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 use crate::api::{Answer, EngineError, FormField, FormInput, FormValue, HarnessChoice, Request, Result};
+use crate::harness::output::valid_form;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +104,9 @@ impl Elicitation {
                     }
                     FormInput::Many { choices, min: property.min_items, max: property.max_items }
                 }
+                "boolean" => FormInput::Boolean,
+                "number" => FormInput::Number { integer: false },
+                "integer" => FormInput::Number { integer: true },
                 _ => return Err(invalid("Unsupported harness question field")),
             };
             let label = property.title.as_ref().or(property.description.as_ref()).unwrap_or(id).clone();
@@ -112,31 +116,36 @@ impl Elicitation {
     }
 
     /// The request the person is shown.
-    pub fn request(self) -> Result<Request> {
-        let fields = self.fields()?;
-        Ok(Request::Form { title: self.message, fields })
+    pub fn request(&self) -> Result<Request> {
+        Ok(Request::Form { title: self.message.clone(), fields: self.fields()? })
     }
-}
 
-/// MCP's answer to the form for `answer`; `None` for an answer that is not one to a form.
-pub fn reply(answer: &Answer) -> Option<Value> {
-    match answer {
-        Answer::Form { values } => {
-            let mut content = BTreeMap::new();
-            for (id, value) in values {
-                let wire = match value {
-                    FormValue::Text { value } => Value::String(value.clone()),
-                    FormValue::One { id } => Value::String(id.clone()),
-                    FormValue::Many { ids } => json!(ids),
-                    FormValue::ManyWithText { .. } => return None,
-                };
-                content.insert(id.clone(), wire);
+    /// MCP's answer to the form for `answer`, each value typed as the schema
+    /// says; `None` for an answer that is not one to this form.
+    pub fn reply(&self, answer: &Answer) -> Option<Value> {
+        match answer {
+            Answer::Form { values } => {
+                if !valid_form(&self.fields().ok()?, values) {
+                    return None;
+                }
+                let mut content = BTreeMap::new();
+                for (id, value) in values {
+                    let wire = match value {
+                        FormValue::Text { value } => Value::String(value.clone()),
+                        FormValue::One { id } => Value::String(id.clone()),
+                        FormValue::Many { ids } => json!(ids),
+                        FormValue::Boolean { value } => Value::Bool(*value),
+                        FormValue::Number { value } => Value::Number(value.parse().ok()?),
+                        FormValue::ManyWithText { .. } => return None,
+                    };
+                    content.insert(id.clone(), wire);
+                }
+                Some(json!({"action": "accept", "content": content}))
             }
-            Some(json!({"action": "accept", "content": content}))
+            Answer::Decline => Some(json!({"action": "decline"})),
+            Answer::Cancel => Some(json!({"action": "cancel"})),
+            Answer::Choice { .. } | Answer::Allow | Answer::AllowForSession | Answer::Answers { .. } => None,
         }
-        Answer::Decline => Some(json!({"action": "decline"})),
-        Answer::Cancel => Some(json!({"action": "cancel"})),
-        Answer::Choice { .. } | Answer::Allow | Answer::AllowForSession | Answer::Answers { .. } => None,
     }
 }
 

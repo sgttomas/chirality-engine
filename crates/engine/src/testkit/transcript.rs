@@ -114,14 +114,20 @@ impl Scrubber {
         }
     }
 
+    /// The frame scrubbed; the machine's name, which Codex gives in
+    /// `remoteControl/status/changed`, taken out.
     pub fn scrub(&mut self, value: Value) -> Value {
-        self.walk(None, value)
+        let host = value["method"] == "remoteControl/status/changed";
+        let mut value = self.walk(None, value);
+        if host && value["params"].get("serverName").is_some() {
+            value["params"]["serverName"] = Value::String("replay-host".into());
+        }
+        value
     }
 
     fn walk(&mut self, key: Option<&str>, value: Value) -> Value {
         match value {
             Value::String(s) => match key {
-                Some("serverName") => Value::String("replay-host".into()),
                 Some("userAgent") => Value::String(format!("{} (replay)", s.split_whitespace().next().unwrap_or_default())),
                 _ => Value::String(self.text(&s)),
             },
@@ -170,6 +176,17 @@ mod tests {
         assert_eq!(a, json!({"thread": {"id": "00000000-0000-0000-0000-000000000001", "cwd": "<project>", "createdAt": 0}, "x": "<root>/home/1970-01-01T00:00:00Z"}));
         assert_eq!(b, json!({"threadId": "00000000-0000-0000-0000-000000000001", "states": {"00000000-0000-0000-0000-000000000001": 1}}));
         assert_eq!(places.to_real("<project>/a"), "/tmp/run/project/a");
+    }
+
+    #[test]
+    fn the_machines_name_is_taken_out_and_an_mcp_servers_kept() {
+        let mut scrubber = Scrubber::new(Places::new(vec![]));
+        let remote = scrubber.scrub(json!({"method": "remoteControl/status/changed", "params": {"serverName": "Someones-Mac.local", "status": "disabled"}}));
+        assert_eq!(remote["params"]["serverName"], "replay-host");
+        let asked = scrubber.scrub(json!({"method": "mcpServer/elicitation/request", "params": {"serverName": "estimate"}}));
+        assert_eq!(asked["params"]["serverName"], "estimate");
+        let other = scrubber.scrub(json!({"method": "remoteControl/status/changed", "params": {"status": "disabled"}}));
+        assert!(other["params"].get("serverName").is_none());
     }
 
     #[test]

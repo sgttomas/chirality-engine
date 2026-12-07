@@ -9,6 +9,7 @@ reached! {
     mod codex_settings;
     mod codex_store;
     mod codex_work;
+    mod elicit;
     mod events;
     mod mapping;
     mod marker;

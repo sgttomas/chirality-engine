@@ -276,6 +276,7 @@ impl Inner {
         self.hooks.forget_thread(thread);
         self.store.remove_thread(thread);
         self.tool_calls.close_thread(&thread.0, false);
+        self.plane.end(thread);
         session.forget_loaded(thread);
         Ok(())
     }

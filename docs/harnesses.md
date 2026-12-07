@@ -70,11 +70,15 @@ server, and Claude Code takes the tool in `--allowedTools`
 (`mcp__<namespace>__<tool>`). Antigravity 1.5.22 takes per-tool rules only
 from its saved `settings.json` (`mcp(server/tool)`), which the engine does not
 write, and `agy acp` takes no session settings, so it declares none. Any other
-tool is the harness's to ask for: Codex, under `approvalPolicy="on-request"`
-(Ask and Read only access), asks with `mcpServer/elicitation/request`, shown to
-the person as a form with no fields whose answer goes back unaltered; under
-`"never"` (Full access) Codex 0.174.0 refuses the call ("MCP tool call
-requires approval, but approval policy is never") rather than run it.
+tool is the harness's to ask for. Codex, under `approvalPolicy="on-request"`
+(Ask and Read only access), asks with `mcpServer/elicitation/request`. Its
+approval of an MCP tool call reaches the person as a choice of the answers it
+offers: allow, allow for this session or always (as its `_meta.persist`
+offers them), or decline. A URL it asks the person to open, and any other form
+(text, choices, yes or no, numbers), reach them as well. Each answer goes back
+unaltered, and Cancel declines and stops the turn. Under Full access
+(`approvalPolicy="never"` with `dangerFullAccess`) Codex 0.174.0 runs the
+tool with no prompt, by its own policy.
 Codex keeps no history item for an MCP call that Stop cut off.
 
 A host can request Claude Code's restricted tool launch by setting `tools` to

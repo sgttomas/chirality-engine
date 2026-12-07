@@ -48,4 +48,4 @@ pub use chirality_engine_mcp as mcp;
 
 use chirality_engine_core::api::*;
 use chirality_engine_core::{api, ports, sink, workflows};
-use codex::{calls, codex_settings, codex_store, codex_work, mapping, marker, once, plane, protocol, restart, rpc, session, threads, tools, transport, turns};
+use codex::{calls, codex_settings, elicit, codex_store, codex_work, mapping, marker, once, plane, protocol, restart, rpc, session, threads, tools, transport, turns};

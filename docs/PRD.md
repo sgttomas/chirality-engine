@@ -189,7 +189,8 @@ Found at Codex `0.174.0` (`DEL-05-02`): per-thread Streamable HTTP
 `mcp_servers` in the request `config` hold across start, resume in a new
 process and fork; subagents inherit them and name their own thread in
 `_meta.threadId`; under `approvalPolicy="on-request"` a call not pre-approved
-per tool is asked of the person, and under `"never"` it is refused. Unknown:
+per tool is asked of the person, and under Full access (`"never"`,
+`dangerFullAccess`) Codex runs it with no prompt. Unknown:
 whether a strict catalog-only mode holds. Basis: REQ-017 moves contained
 sessions off dynamic tools only if it holds. Affects: REQ-009, REQ-015,
 REQ-017. Owner: engine agent investigates against Codex at its Tested Version;

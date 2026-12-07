@@ -295,6 +295,12 @@ pub enum FormInput {
     ManyOrText {
         choices: Vec<HarnessChoice>,
     },
+    /// Yes or no.
+    Boolean,
+    /// A number; with `integer`, a whole one.
+    Number {
+        integer: bool,
+    },
 }
 
 /// An omitted optional field and an explicitly supplied empty value remain distinct.
@@ -306,6 +312,9 @@ pub enum FormValue {
     One { id: String },
     Many { ids: Vec<String> },
     ManyWithText { ids: Vec<String>, text: String },
+    Boolean { value: bool },
+    /// The number as the person wrote it, in JSON's notation.
+    Number { value: String },
 }
 
 #[cfg(test)]

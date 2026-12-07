@@ -68,6 +68,8 @@ pub fn valid_form(fields: &[FormField], values: &BTreeMap<String, FormValue>) ->
             (FormInput::ManyOrText { choices }, FormValue::ManyWithText { ids, text }) => {
                 !ids.is_empty() && !text.trim().is_empty() && offered_ids(choices, ids)
             }
+            (FormInput::Boolean, FormValue::Boolean { .. }) => true,
+            (FormInput::Number { integer }, FormValue::Number { value }) => value.parse::<serde_json::Number>().is_ok_and(|n| !integer || n.is_i64() || n.is_u64()),
             _ => false,
         }
     })

@@ -15,7 +15,7 @@ fn recorded_codex_threads_reach_the_applications_tools_over_mcp_alone() {
     for folder in [fixtures.join("codex"), fixtures.join("conformance/recorded/codex")] {
         for file in std::fs::read_dir(&folder).unwrap().flatten().map(|e| e.path()) {
             let scenario = file.file_stem().unwrap().to_str().unwrap().to_owned();
-            let tooled = folder.ends_with("codex") && for_scenario(&scenario).is_some();
+            let tooled = folder.ends_with("fixtures/codex") && for_scenario(&scenario).is_some();
             for entry in read_at(&file) {
                 let Entry::ExpectOutbound { frame, .. } = entry else { continue };
                 if !["thread/start", "thread/resume", "thread/fork"].contains(&frame["method"].as_str().unwrap_or_default()) {

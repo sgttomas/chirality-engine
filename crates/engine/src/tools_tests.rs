@@ -13,3 +13,16 @@ fn catalogs_codex_refuses_at_its_tested_version_are_refused() {
         assert_eq!(tools.check().is_ok(), ok, "{namespace}.{name} {schema}");
     }
 }
+
+/// Each adapter declares per-tool pre-approval as its harness offers it at its
+/// Tested Version: Codex and Claude Code do, Antigravity 1.5.22 does not.
+#[tokio::test]
+async fn each_harness_declares_the_per_tool_pre_approval_it_offers() {
+    let root = std::env::temp_dir().join(format!("chirality-pre-approval-{}", std::process::id()));
+    let harnesses = crate::testkit::harness::harnesses(&root, Some(root.join("no-codex")), None, None);
+    let engine = Engine::new(EngineConfig { harnesses, state_dir: root.join("state"), workflow_roots: vec![], tools: None }).unwrap();
+    let declared: Vec<_> = engine.snapshot().harnesses.iter().map(|h| (h.harness, h.capabilities.tool_pre_approval)).collect();
+    assert_eq!(declared, [(Harness::Codex, true), (Harness::Antigravity, false), (Harness::ClaudeCode, true)]);
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
