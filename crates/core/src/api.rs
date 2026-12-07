@@ -98,6 +98,14 @@ pub struct Project {
     pub path: PathBuf,
 }
 
+/// A thread on its harness, as the snapshot lists it.
+/// `unread`: something happened the person has not looked at yet.
+/// `forked_from`: the thread this one was forked from.
+/// `subagent`: set when the thread is a subagent another thread's agent started.
+/// `assigned_by`: the thread whose agent assigned this one (its first message, the brief, came from there);
+/// the threads a thread assigned are those that name it here.
+/// `updated_at`: seconds since the Unix epoch.
+/// `settings`: what its turns run with, once known.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -107,19 +115,12 @@ pub struct ThreadSummary {
     pub project: ProjectId,
     pub title: Option<String>,
     pub status: ThreadStatus,
-    /// Something happened the person has not looked at yet.
     pub unread: bool,
-    /// The thread this one was forked from.
     pub forked_from: Option<ThreadId>,
-    /// Set when the thread is a subagent another thread's agent started.
     pub subagent: Option<Subagent>,
-    /// The thread whose agent assigned this one (its first message, the brief, came from there).
-    /// The threads a thread assigned are those that name it here.
     pub assigned_by: Option<ThreadId>,
-    /// Seconds since the Unix epoch.
     #[ts(type = "number")]
     pub updated_at: i64,
-    /// What its turns run with, once known.
     pub settings: Option<TurnSettings>,
 }
 

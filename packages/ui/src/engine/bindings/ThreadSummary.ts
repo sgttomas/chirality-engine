@@ -6,29 +6,14 @@ import type { ThreadId } from "./ThreadId";
 import type { ThreadStatus } from "./ThreadStatus";
 import type { TurnSettings } from "./TurnSettings";
 
-export type ThreadSummary = { harness: Harness, id: ThreadId, project: ProjectId, title: string | null, status: ThreadStatus, 
 /**
- * Something happened the person has not looked at yet.
+ * A thread on its harness, as the snapshot lists it.
+ * `unread`: something happened the person has not looked at yet.
+ * `forked_from`: the thread this one was forked from.
+ * `subagent`: set when the thread is a subagent another thread's agent started.
+ * `assigned_by`: the thread whose agent assigned this one (its first message, the brief, came from there);
+ * the threads a thread assigned are those that name it here.
+ * `updated_at`: seconds since the Unix epoch.
+ * `settings`: what its turns run with, once known.
  */
-unread: boolean, 
-/**
- * The thread this one was forked from.
- */
-forkedFrom: ThreadId | null, 
-/**
- * Set when the thread is a subagent another thread's agent started.
- */
-subagent: Subagent | null, 
-/**
- * The thread whose agent assigned this one (its first message, the brief, came from there).
- * The threads a thread assigned are those that name it here.
- */
-assignedBy: ThreadId | null, 
-/**
- * Seconds since the Unix epoch.
- */
-updatedAt: number, 
-/**
- * What its turns run with, once known.
- */
-settings: TurnSettings | null, };
+export type ThreadSummary = { harness: Harness, id: ThreadId, project: ProjectId, title: string | null, status: ThreadStatus, unread: boolean, forkedFrom: ThreadId | null, subagent: Subagent | null, assignedBy: ThreadId | null, updatedAt: number, settings: TurnSettings | null, };
