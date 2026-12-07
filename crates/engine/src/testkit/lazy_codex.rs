@@ -29,6 +29,7 @@ impl Root {
             state_dir: self.0.join("state"),
             workflow_roots: Vec::new(),
             tools: None,
+            external: Vec::new(),
         }
     }
 

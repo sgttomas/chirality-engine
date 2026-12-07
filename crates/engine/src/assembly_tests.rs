@@ -26,6 +26,7 @@ fn config(name: &str) -> (EngineConfig, std::path::PathBuf) {
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     };
     (config, root)
 }

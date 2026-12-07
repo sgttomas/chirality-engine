@@ -93,6 +93,7 @@ fn config(root: &Path, codex_settings: Vec<String>) -> EngineConfig {
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     }
 }
 

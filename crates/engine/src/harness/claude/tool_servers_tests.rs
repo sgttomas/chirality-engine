@@ -44,7 +44,7 @@ async fn open(endpoint: &Endpoint, statuses: Vec<Value>) -> (Result<()>, Value, 
     let (frames, mut claude) = stand_in();
     let opening = tokio::spawn({
         let endpoint = endpoint.clone();
-        async move { claude::over(frames, "session-1".into(), Vec::new(), true, Some(&endpoint), ToolPolicy::Standard).await.map(|_| ()) }
+        async move { claude::over(frames, "session-1".into(), Vec::new(), true, Some(&endpoint), &[], ToolPolicy::Standard).await.map(|_| ()) }
     });
     let initialize = claude.next().await.expect("the initialize request");
     claude.say(&reply(&initialize, initialized()));

@@ -215,6 +215,7 @@ pub(super) async fn preparing_with(name: &str, installs: bool) -> (Engine, Wires
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     };
     let (fake, mut wires) = FakeCodex::new();
     let connector = Arc::new(Preparing { fake, installs: Mutex::default(), prepared: AtomicUsize::new(0) });

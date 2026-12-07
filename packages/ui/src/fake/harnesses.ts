@@ -7,9 +7,10 @@ const capabilities: Record<Harness, HarnessCapabilities> = {
     actions: ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive", "signIn"],
     settings: ["model", "effort", "access"],
     toolPreApproval: true,
+    externalMcpAuth: true,
   },
-  antigravity: { actions: ["send", "stop", "approve", "question", "resume"], settings: ["model", "effort", "mode"], toolPreApproval: false },
-  claudeCode: { actions: ["send", "stop", "approve", "question", "resume"], settings: ["model", "effort", "permissionMode"], toolPreApproval: true },
+  antigravity: { actions: ["send", "stop", "approve", "question", "resume"], settings: ["model", "effort", "mode"], toolPreApproval: false, externalMcpAuth: false },
+  claudeCode: { actions: ["send", "stop", "approve", "question", "resume"], settings: ["model", "effort", "permissionMode"], toolPreApproval: true, externalMcpAuth: true },
 };
 
 const versions: Record<Harness, string> = { codex: "0.174.0", antigravity: "1.5.22", claudeCode: "2.1.337" };

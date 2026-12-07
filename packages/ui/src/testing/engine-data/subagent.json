@@ -21,6 +21,7 @@
             "archive",
             "signIn"
           ],
+          "externalMcpAuth": true,
           "settings": [
             "model",
             "effort",
@@ -210,6 +211,7 @@
             "question",
             "resume"
           ],
+          "externalMcpAuth": false,
           "settings": [
             "model",
             "effort",
@@ -244,6 +246,7 @@
             "question",
             "resume"
           ],
+          "externalMcpAuth": true,
           "settings": [
             "model",
             "effort",
@@ -372,6 +375,7 @@
             "archive",
             "signIn"
           ],
+          "externalMcpAuth": true,
           "settings": [
             "model",
             "effort",
@@ -561,6 +565,7 @@
             "question",
             "resume"
           ],
+          "externalMcpAuth": false,
           "settings": [
             "model",
             "effort",
@@ -595,6 +600,7 @@
             "question",
             "resume"
           ],
+          "externalMcpAuth": true,
           "settings": [
             "model",
             "effort",

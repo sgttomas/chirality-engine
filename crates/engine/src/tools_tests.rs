@@ -20,7 +20,7 @@ fn catalogs_codex_refuses_at_its_tested_version_are_refused() {
 async fn each_harness_declares_the_per_tool_pre_approval_it_offers() {
     let root = std::env::temp_dir().join(format!("chirality-pre-approval-{}", std::process::id()));
     let harnesses = crate::testkit::harness::harnesses(&root, Some(root.join("no-codex")), None, None);
-    let engine = Engine::new(EngineConfig { harnesses, state_dir: root.join("state"), workflow_roots: vec![], tools: None }).unwrap();
+    let engine = Engine::new(EngineConfig { harnesses, state_dir: root.join("state"), workflow_roots: vec![], tools: None, external: Vec::new() }).unwrap();
     let declared: Vec<_> = engine.snapshot().harnesses.iter().map(|h| (h.harness, h.capabilities.tool_pre_approval)).collect();
     assert_eq!(declared, [(Harness::Codex, true), (Harness::Antigravity, false), (Harness::ClaudeCode, true)]);
     engine.shutdown().await;

@@ -14,14 +14,18 @@ use crate::ports::{HarnessAdapter, History};
 /// What a session harness's threads offer: no mid-turn steer, so a message
 /// sent while a turn runs waits for it in the core. Claude Code pre-approves
 /// a tool named in `--allowedTools`; Antigravity 1.5.22 takes a per-tool rule
-/// only from its saved settings, not for one session, so it has none.
+/// only from its saved settings, not for one session, so it has none. Claude
+/// Code 2.1.337 holds the MCP servers its `initialize` names in memory alone;
+/// Antigravity 1.5.22 keeps a session's servers, headers included, in its
+/// live-session database (`0o600`), so it takes no external server's header.
 pub(crate) fn capabilities(harness: Harness) -> HarnessCapabilities {
     use HarnessAction::*;
-    let (own, tool_pre_approval) = match harness {
-        Harness::ClaudeCode => (HarnessSetting::PermissionMode, true),
-        _ => (HarnessSetting::Mode, false),
+    let (own, tool_pre_approval, external_mcp_auth) = match harness {
+        Harness::ClaudeCode => (HarnessSetting::PermissionMode, true, true),
+        _ => (HarnessSetting::Mode, false, false),
     };
-    HarnessCapabilities { actions: vec![Send, Stop, Approve, Question, Resume], settings: vec![HarnessSetting::Model, HarnessSetting::Effort, own], tool_pre_approval }
+    let settings = vec![HarnessSetting::Model, HarnessSetting::Effort, own];
+    HarnessCapabilities { actions: vec![Send, Stop, Approve, Question, Resume], settings, tool_pre_approval, external_mcp_auth }
 }
 
 pub struct NativeAdapter {

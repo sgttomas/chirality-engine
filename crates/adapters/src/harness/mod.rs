@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use crate::api::*;
-use crate::mcp::{Attribution, Bridge, Endpoint};
+use crate::mcp::{Attribution, Bridge};
 use crate::ports::owner;
 use crate::sink::Fence;
 use chirality_engine_core::now;
@@ -113,6 +113,8 @@ pub struct Harnesses {
     /// How each harness is launched.
     config: HarnessesConfig,
     app_tools: Option<Arc<AppTools>>,
+    /// The application's own servers, given to each session's supplier directly.
+    external: Vec<ExternalServer>,
     installs: Arc<dyn Installed>,
     launcher: Arc<dyn Launcher>,
     runtimes: Arc<runtime::Runtimes>,
@@ -135,6 +137,7 @@ impl Harnesses {
         Self {
             config,
             app_tools,
+            external: Vec::new(),
             installs,
             launcher,
             runtimes: runtime::Runtimes::new(store.clone()),
@@ -144,6 +147,11 @@ impl Harnesses {
             #[cfg(any(test, feature = "testkit"))]
             suppliers: Default::default(),
         }
+    }
+
+    /// With the application's own servers, which each session's supplier is given.
+    pub fn with_external(self, external: Vec<ExternalServer>) -> Self {
+        Self { external, ..self }
     }
 
     /// Takes in threads as the core's routing index recorded them; one already taken in stays as it is.
@@ -195,28 +203,9 @@ impl Harnesses {
         Ok(registry.slots.entry(key.clone()).or_default().clone())
     }
 
-    async fn connect(
-        &self,
-        harness: Harness,
-        project: &Project,
-        native: Option<&str>,
-        endpoint: Option<&Endpoint>,
-    ) -> Result<Arc<dyn NativeSession>> {
-        if harness == Harness::Codex {
-            return Err(invalid("Use the Codex thread settings."));
-        }
-        let config = self.config.get(harness);
-        if config.tools == ToolPolicy::ApplicationCatalog && endpoint.is_none() {
-            return Err(invalid(format!("The restricted {} launch requires application tools.", harness.name())));
-        }
-        let start = self.start(harness).await?;
-        match harness {
-            Harness::Antigravity => antigravity::open(start, project, native, endpoint, config.agent.as_deref()).await,
-            _ => claude::open(start, project, native, endpoint, &self.app_tools.as_deref().map(claude::approved).unwrap_or_default(), config.tools).await,
-        }
-    }
-
     async fn opened<'a>(&self, slot: &'a Slot, key: &Key) -> Result<tokio::sync::MutexGuard<'a, Option<Open>>> {
+        // Decided from the declared flag before any header is asked for, endpoint started or supplier launched.
+        crate::external::refuse(&self.external, key.harness, port::capabilities(key.harness).external_mcp_auth)?;
         let mut entry = slot.open.lock().await;
         if !self
             .registry

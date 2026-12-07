@@ -161,9 +161,9 @@ async fn replayed(harness: Harness, supplier: &str) {
                     Entry::ExpectOutbound { frame, .. } if frame["type"] == "user" => frame["session_id"].as_str().map(String::from),
                     _ => None,
                 });
-                claude::over(frames, id.expect("a recorded user message"), Vec::new(), true, Some(&endpoint), ToolPolicy::default()).await
+                claude::over(frames, id.expect("a recorded user message"), Vec::new(), true, Some(&endpoint), &[], ToolPolicy::default()).await
             }
-            _ => antigravity::over(frames, &project(&root.0), None, Some(&endpoint)).await,
+            _ => antigravity::over(frames, &project(&root.0), None, Some(&endpoint), &[]).await,
         }
     };
     let session = tokio::time::timeout(Duration::from_secs(30), opening).await.unwrap().unwrap();
@@ -193,7 +193,7 @@ async fn isolated_claude_code_tool_recording() {
     let id = uuid::Uuid::new_v4().to_string();
     let approved = claude::approved(&app);
     let (tape, version, frames) = taped_launch(&root, Harness::ClaudeCode, binary, |launch| claude::launch(launch, &project.path, &id, false, true, &approved, policy)).await;
-    let session = claude::over(frames, id, Vec::new(), true, Some(bridge.endpoint()), policy).await.unwrap();
+    let session = claude::over(frames, id, Vec::new(), true, Some(bridge.endpoint()), &[], policy).await.unwrap();
     scenario(&root, Harness::ClaudeCode, session, bridge, app, calls, None).await;
     transcript::write_at(&root.join(RECORDING), &tape.finish("claude-code.stream-json", &version, SCENARIO, places(&root)));
 }
@@ -208,7 +208,7 @@ async fn isolated_antigravity_tool_recording() {
     let app = Arc::new(tools(Harness::Antigravity, seen));
     let bridge = Arc::new(Bridge::start(app.clone(), Attribution::SessionBound).await.unwrap());
     let (tape, version, frames) = taped_launch(&root, Harness::Antigravity, binary, |launch| antigravity::launch(launch, &project.path, None)).await;
-    let session = antigravity::over(frames, &project, None, Some(bridge.endpoint())).await.unwrap();
+    let session = antigravity::over(frames, &project, None, Some(bridge.endpoint()), &[]).await.unwrap();
     scenario(&root, Harness::Antigravity, session, bridge, app, calls, Some(root.join("model-waiting"))).await;
     transcript::write_at(&root.join(RECORDING), &tape.finish("antigravity.acp", &version, SCENARIO, places(&root)));
 }

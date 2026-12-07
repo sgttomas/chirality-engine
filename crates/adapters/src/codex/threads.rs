@@ -134,7 +134,8 @@ impl Inner {
             return Ok(access);
         }
         let entry = self.known_thread(thread)?;
-        let params = p::ThreadResumeParams { thread_id: thread.0.clone(), cwd: entry.cwd, exclude_turns: true, config: self.plane.config(session.generation) };
+        let config = self.thread_config(session.generation, &entry.project, Some(thread), None).await?;
+        let params = p::ThreadResumeParams { thread_id: thread.0.clone(), cwd: entry.cwd, exclude_turns: true, config };
         let resumed: p::LoadResponse = session.call("thread/resume", params).await?;
         self.tool_calls.reopen_thread(&thread.0);
         let access = resumed.access();
@@ -203,7 +204,7 @@ impl Inner {
             cwd: project.path.display().to_string(),
             model: settings.model.clone(),
             dynamic_tools: Some(self.hooks.tool_spec().into_iter().collect()),
-            config: self.plane.config(session.generation),
+            config: self.thread_config(session.generation, &project.id, None, None).await?,
         };
         let started: p::ThreadResponse = session.call("thread/start", params).await?;
         // Unkept before anyone hears of it: a read made on the news of it is the empty one.
@@ -232,7 +233,8 @@ impl Inner {
             return Err(EngineError::Invalid { message: "A turn can be forked once it has ended.".into() });
         }
         self.ensure_loaded(&session, thread).await?;
-        let params = p::ThreadForkParams { thread_id: thread.0.clone(), last_turn_id: through.0.clone(), exclude_turns: true, config: self.plane.config(session.generation) };
+        let config = self.thread_config(session.generation, &self.known_thread(thread)?.project, None, Some(thread)).await?;
+        let params = p::ThreadForkParams { thread_id: thread.0.clone(), last_turn_id: through.0.clone(), exclude_turns: true, config };
         let forked: p::LoadResponse = session.call("thread/fork", params).await?;
         let id = self.adopt_thread(&forked.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex forked the thread into another folder".into() })?;
         let parent = self.store.thread(thread);
@@ -279,6 +281,21 @@ impl Inner {
         self.plane.end(thread);
         session.forget_loaded(thread);
         Ok(())
+    }
+
+    /// What a thread's start, resume or fork on the Codex process
+    /// `generation` carries: the engine's endpoint, and each external server,
+    /// an authenticated one with the header its callback issues for this
+    /// request alone. Codex names a thread it starts or forks only in its
+    /// answer, so those are asked for with none.
+    async fn thread_config(&self, generation: u64, project: &ProjectId, thread: Option<&ThreadId>, forked_from: Option<&ThreadId>) -> Result<Option<p::ThreadConfig>> {
+        let mut config = self.plane.config(generation);
+        for server in crate::external::issue(&self.config.external, Harness::Codex, project, thread, forked_from).await? {
+            let http_headers = server.header.into_iter().map(|h| (h.name().to_owned(), h.value().to_owned())).collect();
+            let wired = p::McpServer { url: server.url, http_headers, tools: Default::default() };
+            config.get_or_insert_with(Default::default).mcp_servers.insert(server.namespace, wired);
+        }
+        Ok(config)
     }
 
     pub(crate) fn mark_read(&self, thread: &ThreadId) {

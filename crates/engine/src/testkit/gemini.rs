@@ -78,6 +78,8 @@ async fn serve(mut stream: TcpStream, scratch: &Path) {
         // A subagent's task is its first message, not a person's request.
         let prompt = if last_request.contains("Measure application") { last_request } else { &transcript };
         measure(&body, prompt, last_parts.and_then(|parts| parts.iter().find_map(|p| p.get("functionResponse"))))
+    } else if last_request.contains("Read the ledger") {
+        ledger(&body, output.as_deref())
     } else if last_request.contains("Pause for Stop") {
         std::fs::write(scratch.join("model-waiting"), "").unwrap();
         let _ = tokio::time::timeout(std::time::Duration::from_secs(45), stream.read_u8()).await;
@@ -164,4 +166,16 @@ fn measure(body: &Value, prompt: &str, output: Option<&Value>) -> Value {
         json!({"location":location,"toolSummary":"Read the application measurement"})
     };
     json!({"functionCall":{"name":function,"args":args}})
+}
+
+/// The application's own server's `echo`, called for "Read the ledger"; its answer is repeated as given.
+fn ledger(body: &Value, output: Option<&str>) -> Value {
+    if let Some(output) = output {
+        return json!({"text":format!("The ledger said {output}")});
+    }
+    let offered = body["tools"].as_array().into_iter().flatten().filter_map(|t| t["functionDeclarations"].as_array()).flatten().any(|tool| tool["name"] == "mcp_ledger_echo");
+    match offered {
+        true => json!({"functionCall":{"name":"mcp_ledger_echo","args":{"toolSummary":"Read the ledger"}}}),
+        false => json!({"text":"The ledger tool is missing."}),
+    }
 }

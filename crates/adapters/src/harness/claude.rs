@@ -20,7 +20,8 @@ use uuid::Uuid;
 use super::{NativeSession, Selections, TurnOutput, invalid};
 use crate::api::*;
 use crate::frames::Frames;
-use super::start::Start;
+use super::start::{Servers, Start};
+use crate::external::Wired;
 use crate::mcp::Endpoint;
 use options::Options;
 use projection::{CatalogNames, Projection};
@@ -45,17 +46,22 @@ pub fn approved(tools: &AppTools) -> Vec<String> {
     tools.filter(|(_, t)| t.approval == ToolApproval::PreApproved).map(|(ns, t)| format!("mcp__{}__{}", ns.name, t.name)).collect()
 }
 
+/// The session's external headers are asked for once its id, and so its
+/// thread, is known, and before Claude Code starts.
 pub async fn open(
     start: Start,
     project: &Project,
     resume: Option<&str>,
-    endpoint: Option<&Endpoint>,
+    servers: Servers<'_>,
     approved: &[String],
     policy: ToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
     let (id, history) = prepare(project, resume, start.new_session()).await?;
-    let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), approved, policy))?;
-    over(frames, id, history, resume.is_none(), endpoint, policy).await
+    let thread = ThreadId(format!("{}:{id}", Harness::ClaudeCode.prefix()));
+    let external = crate::external::issue(servers.external, Harness::ClaudeCode, &project.id, Some(&thread), None).await?;
+    let initialized = servers.endpoint.is_some() || !external.is_empty();
+    let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, resume.is_some(), initialized, approved, policy))?;
+    over(frames, id, history, resume.is_none(), servers.endpoint, &external, policy).await
 }
 
 /// The session's id, `chosen` or a new one unless it `resume`s, and the history Claude Code keeps of it.
@@ -87,10 +93,11 @@ pub async fn over(
     mut history: Vec<Turn>,
     fresh: bool,
     endpoint: Option<&Endpoint>,
+    external: &[Wired],
     policy: ToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
     let conn = Connection::over(frames, &id);
-    let reply = match mcp::initialize(&conn, endpoint, policy).await {
+    let reply = match mcp::initialize(&conn, endpoint, external, policy).await {
         Ok(reply) => reply,
         Err(error) => {
             conn.close().await;

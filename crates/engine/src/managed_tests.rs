@@ -156,6 +156,7 @@ async fn a_managed_launch_below_the_minimum_is_refused_and_the_minimum_runs_on_e
     let engine = crate::Engine::new(EngineConfig {
         harnesses: crate::testkit::harness::codex_home(config(&dir.0), dir.0.join("home")), state_dir: dir.0.join("state"),
         workflow_roots: vec![], tools: None,
+        external: Vec::new(),
     }).unwrap();
     engine.checked().await;
     let installs = &engine.inner().installs;
@@ -210,7 +211,7 @@ fn shutdown_and_the_runtime_end_promptly_while_another_holds_the_lock() {
     runtime.block_on(async {
         let root = dir.0.join("engine");
         std::fs::create_dir_all(root.join("state")).unwrap();
-        let config = EngineConfig { harnesses: crate::testkit::harness::codex_home(config(&dir.0), root.join("home")), state_dir: root.join("state"), workflow_roots: Vec::new(), tools: None };
+        let config = EngineConfig { harnesses: crate::testkit::harness::codex_home(config(&dir.0), root.join("home")), state_dir: root.join("state"), workflow_roots: Vec::new(), tools: None, external: Vec::new() };
         let engine = crate::Engine::new(config).unwrap();
         assert_eq!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::Checking);
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;

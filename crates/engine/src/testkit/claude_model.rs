@@ -34,6 +34,8 @@ async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
         .and_then(|parts| parts.iter().find(|p| p["type"] == "tool_result"));
     let content = if let Some(content) = application_tool(messages, &body["tools"], &text, result) {
         content
+    } else if let Some(content) = external_tool(messages, &body["tools"], &text, result) {
+        content
     } else if text.contains("SUBAGENT_TOOL") && result.is_none() {
         // A native subagent whose task is to call the pre-approved application tool.
         let agent = ["Agent", "Task"].into_iter().find(|name| body["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == *name)));
@@ -161,4 +163,23 @@ fn application_tool(messages: &[Value], tools: &Value, text: &str, result: Optio
     let arg = if text.contains("WAIT") { "wait" } else { "ready" };
     let name = if text.contains("APPROVED") { APPROVED } else { NAME };
     Some(json!({"type":"tool_use","id":format!("toolu_{}",uuid::Uuid::new_v4().simple()),"name":name,"input":{"label":arg}}))
+}
+
+/// The application's own server's `echo`, called for `EXTERNAL_LEDGER`; its answer is repeated as given.
+fn external_tool(messages: &[Value], tools: &Value, text: &str, result: Option<&Value>) -> Option<Value> {
+    const NAME: &str = "mcp__ledger__echo";
+    if let Some(result) = result {
+        let requested = messages.iter().rev().filter(|m| m["role"] == "assistant").find_map(|m| m["content"].as_array()?.iter().rev().find(|b| b["type"] == "tool_use"));
+        if !requested.is_some_and(|call| call["name"] == NAME) {
+            return None;
+        }
+        return Some(json!({"type":"text","text":format!("The ledger said {}", result["content"])}));
+    }
+    if !text.contains("EXTERNAL_LEDGER") {
+        return None;
+    }
+    if !tools.as_array()?.iter().any(|t| t["name"] == NAME) {
+        return Some(json!({"type":"text","text":"The external tool is missing."}));
+    }
+    Some(json!({"type":"tool_use","id":format!("toolu_{}",uuid::Uuid::new_v4().simple()),"name":NAME,"input":{}}))
 }

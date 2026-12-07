@@ -1,29 +1,31 @@
 //! Claude's startup registration takes server credentials through stdin. Its
 //! control replies can echo connection headers; keep those replies inside this adapter.
 use super::{invalid, wire::Connection};
+use crate::external::Wired;
 use crate::mcp::Endpoint;
 use crate::{ToolPolicy, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-pub(super) async fn initialize(conn: &Connection, endpoint: Option<&Endpoint>, policy: ToolPolicy) -> Result<Value> {
-    let Some(endpoint) = endpoint else {
-        return conn.control(json!({"subtype":"initialize"}), None).await;
+pub(super) async fn initialize(conn: &Connection, endpoint: Option<&Endpoint>, external: &[Wired], policy: ToolPolicy) -> Result<Value> {
+    let entry = |url: &str, header: Option<(&str, &str)>| {
+        let mut entry = json!({ "type": "http", "alwaysLoad": true, "url": url });
+        if let Some((name, value)) = header {
+            entry["headers"] = Value::Object([(name.to_owned(), Value::from(value))].into_iter().collect());
+        }
+        entry
     };
-    let servers: serde_json::Map<String, Value> = endpoint
-        .servers()
-        .iter()
-        .map(|server| {
-            let entry = json!({
-                "type": "http",
-                "alwaysLoad": true,
-                "url": server.url(),
-                "headers": { "Authorization": endpoint.authorization() }
-            });
-            (server.name().to_owned(), entry)
-        })
-        .collect();
+    let mut servers = serde_json::Map::new();
+    for (e, server) in endpoint.into_iter().flat_map(|e| e.servers().iter().map(move |s| (e, s))) {
+        servers.insert(server.name().to_owned(), entry(server.url(), Some(("Authorization", e.authorization()))));
+    }
+    for server in external {
+        servers.insert(server.namespace.clone(), entry(&server.url, server.header.as_ref().map(|h| (h.name(), h.value()))));
+    }
+    if servers.is_empty() {
+        return conn.control(json!({"subtype":"initialize"}), None).await;
+    }
     let init = json!({ "subtype": "initialize", "mcpServers": servers });
     let reply = conn
         .control(init, None)
@@ -32,9 +34,11 @@ pub(super) async fn initialize(conn: &Connection, endpoint: Option<&Endpoint>, p
     if reply["mcp_servers_applied"] != true {
         return Err(invalid("This Claude Code installation could not register the application's tools."));
     }
-    tokio::time::timeout(Duration::from_secs(15), wait_for_catalog(conn, endpoint, policy))
-        .await
-        .map_err(|_| invalid("Claude Code did not finish loading the application's tools."))??;
+    if let Some(endpoint) = endpoint {
+        tokio::time::timeout(Duration::from_secs(15), wait_for_catalog(conn, endpoint, policy))
+            .await
+            .map_err(|_| invalid("Claude Code did not finish loading the application's tools."))??;
+    }
     Ok(reply)
 }
 

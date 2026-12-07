@@ -105,6 +105,7 @@ fn config(harness: Harness, root: &Path, binary: Option<&Path>) -> EngineConfig 
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     }
 }
 

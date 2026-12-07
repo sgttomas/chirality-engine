@@ -13,11 +13,13 @@ use crate::ports::{HarnessAdapter, History};
 use crate::session::Inner;
 
 /// What a Codex thread offers. A tool is pre-approved by its own
-/// `approval_mode` in the thread's `mcp_servers` (`plane.rs`).
+/// `approval_mode` in the thread's `mcp_servers` (`plane.rs`). Codex 0.174.0
+/// holds an external server's header, given in a request's `config`, in
+/// memory while the thread is loaded and writes it to no file.
 pub(crate) fn capabilities() -> HarnessCapabilities {
     use HarnessAction::*;
     let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn];
-    HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access], tool_pre_approval: true }
+    HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access], tool_pre_approval: true, external_mcp_auth: true }
 }
 
 pub struct CodexAdapter(pub Arc<Inner>);

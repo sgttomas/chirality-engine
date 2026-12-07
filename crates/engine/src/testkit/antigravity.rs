@@ -9,6 +9,7 @@ use tokio::time::timeout;
 use super::harness::{Run, library, run_isolated as run_isolated_test, scratch};
 
 mod app_tools;
+mod external;
 use crate::*;
 
 #[tokio::test]
@@ -19,6 +20,11 @@ async fn live_antigravity_workflow() {
 #[tokio::test]
 async fn live_antigravity_app_tools() {
     run_isolated("testkit::antigravity::app_tools::isolated_app_tools", "").await;
+}
+
+#[tokio::test]
+async fn live_antigravity_external_servers() {
+    run_isolated("testkit::antigravity::external::isolated_external_servers", "").await;
 }
 
 /// Records one text turn of the installed Antigravity's frames, from a scratch
@@ -93,7 +99,7 @@ fn engine(root: &Path) -> Engine {
 fn engine_with(root: &Path, tools: Option<AppTools>, agent: Option<&str>) -> Engine {
     let mut harnesses = super::harness::harnesses(root, Some(root.join("unavailable-codex")), std::env::var_os("CHIRALITY_TEST_AGY").map(Into::into), None);
     harnesses.each.entry(Harness::Antigravity).or_default().agent = agent.map(Into::into);
-    let config = EngineConfig { harnesses, state_dir: root.join("state"), workflow_roots: vec![root.join("library")], tools };
+    let config = EngineConfig { harnesses, state_dir: root.join("state"), workflow_roots: vec![root.join("library")], tools, external: Vec::new() };
     Engine::new(config).unwrap()
 }
 

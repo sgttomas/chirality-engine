@@ -160,6 +160,7 @@ fn config(codex: PathBuf, root: &Path) -> EngineConfig {
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     }
 }
 
