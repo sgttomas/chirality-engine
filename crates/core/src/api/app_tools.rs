@@ -1,21 +1,25 @@
 //! Tools supplied by the application and answered by its handler in the calling turn.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use super::{ItemId, ProjectId, ThreadId, TurnId};
+use super::{EngineError, ItemId, ProjectId, Result, ThreadId, TurnId};
 
-/// Tools the application gives the agent, answered by its [`ToolHandler`].
+/// Tools the application gives the agent, in `0..N` namespaces, all answered
+/// by its one [`ToolHandler`].
 ///
 /// Codex fixes a thread's tools when the thread starts and keeps them with it:
 /// a resumed or forked thread has the tools it was started with, and a thread
 /// started without them never has them. Claude Code and Antigravity receive
-/// the current catalog through a private MCP endpoint for each native session;
-/// reopening a thread creates a fresh endpoint.
+/// the current catalog through a private MCP endpoint for each native session,
+/// one MCP server per namespace; reopening a thread creates a fresh endpoint.
 ///
-/// `chirality_engine::start` refuses names Codex refuses, its own
-/// namespaces, and the engine's (`chirality`). A catalog Codex refuses otherwise (an argument schema it
+/// [`AppTools::check`] refuses a catalog no supplier can take, and the engine's
+/// own namespace ([`RESERVED_NAMESPACE`]), before any supplier is started with
+/// it. `chirality_engine::start` also refuses names Codex refuses and its own
+/// namespaces. A catalog Codex refuses otherwise (an argument schema it
 /// cannot use) makes [`crate::Engine::start_thread`] fail with Codex's own
 /// message. Under some Codex settings Codex has further tools of its own in
 /// namespaces of their own, and it leaves out, without saying, an
@@ -23,32 +27,115 @@ use super::{ItemId, ProjectId, ThreadId, TurnId};
 ///
 /// Subagents: a subagent has its parent's tools, these and the engine's, and
 /// its calls to these come to the handler as any other, naming the subagent's
-/// own thread and turn. The engine refuses its own tools to a subagent.
+/// own thread and turn where its supplier tells it, else its parent's. The
+/// engine refuses its own tools to a subagent.
 #[derive(Clone)]
 pub struct AppTools {
-    /// The one name the agent sees the tools under, with what they are for.
-    /// Always given, so no tool clashes with one of Codex's own.
-    pub namespace: ToolNamespace,
-    pub tools: Vec<AppTool>,
+    /// Each name the agent sees tools under, with what they are for and the
+    /// tools themselves. Always named, so no tool clashes with a supplier's own.
+    pub namespaces: Vec<ToolNamespace>,
     pub handler: Arc<dyn ToolHandler>,
 }
 
 impl std::fmt::Debug for AppTools {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AppTools").field("namespace", &self.namespace).field("tools", &self.tools).finish_non_exhaustive()
+        f.debug_struct("AppTools").field("namespaces", &self.namespaces).finish_non_exhaustive()
     }
+}
+
+/// The engine's own namespace, which no application may declare.
+pub const RESERVED_NAMESPACE: &str = "chirality";
+
+impl AppTools {
+    /// Refuses (`Invalid`) a catalog that declares [`RESERVED_NAMESPACE`], a
+    /// namespace twice, or a namespace [`ToolNamespace::check`] refuses.
+    pub fn check(&self) -> Result<()> {
+        check_namespaces(&self.namespaces)
+    }
+
+    /// The tool `tool` of namespace `namespace`, when the catalog has it.
+    pub fn offers(&self, namespace: &str, tool: &str) -> bool {
+        self.namespaces.iter().any(|ns| ns.name == namespace && ns.tools.iter().any(|t| t.name == tool))
+    }
+}
+
+/// [`AppTools::check`] on the namespaces alone.
+pub fn check_namespaces(namespaces: &[ToolNamespace]) -> Result<()> {
+    let mut seen = HashSet::new();
+    for ns in namespaces {
+        if ns.name.eq_ignore_ascii_case(RESERVED_NAMESPACE) {
+            return invalid(format!("tool namespace {:?} is the engine's own", ns.name));
+        }
+        if !seen.insert(ns.name.as_str()) {
+            return invalid(format!("tool namespace {:?} is given twice", ns.name));
+        }
+        ns.check()?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolNamespace {
-    /// Letters, digits, `_` and `-`.
+    /// At most 64 letters, digits, `_` and `-`.
     pub name: String,
+    /// At most 1024 characters.
     pub description: String,
+    /// At least one.
+    pub tools: Vec<AppTool>,
+}
+
+impl ToolNamespace {
+    /// Refuses (`Invalid`) a name or tool name that is not an identifier or
+    /// is MCP's own (`mcp`, `mcp__…`), an over-long description, no tools, a
+    /// tool given twice, or an argument schema that is not of an object.
+    pub fn check(&self) -> Result<()> {
+        let identifier = |name: &str, max: usize| !name.is_empty() && name.chars().count() <= max && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        let mcp = |name: &str| name == "mcp" || name.starts_with("mcp__");
+        if !identifier(&self.name, 64) || mcp(&self.name) {
+            return invalid(format!("tool namespace {:?} must be at most 64 letters, digits, _ or -, and not mcp", self.name));
+        }
+        if self.description.chars().count() > 1024 {
+            return invalid("the tool namespace's description must be at most 1024 characters".into());
+        }
+        if self.tools.is_empty() {
+            return invalid("there must be at least one tool".into());
+        }
+        let mut seen = HashSet::new();
+        for tool in &self.tools {
+            if !identifier(&tool.name, 128) || mcp(&tool.name) {
+                return invalid(format!("tool name {:?} must be at most 128 letters, digits, _ or -, and not mcp", tool.name));
+            }
+            if !seen.insert(tool.name.as_str()) {
+                return invalid(format!("tool {:?} is given twice", tool.name));
+            }
+            if !object_schema(&tool.input_schema) {
+                return invalid(format!("tool {:?} needs a JSON Schema of an object for its arguments", tool.name));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Arguments are an object, so their schema describes one: a schema object
+/// with no `type`, `"object"`, or a union naming `"object"`.
+pub fn object_schema(schema: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    let Some(schema) = schema.as_object() else { return false };
+    match schema.get("type") {
+        None => true,
+        Some(Value::String(kind)) => kind == "object",
+        Some(Value::Array(kinds)) => kinds.iter().any(|k| k == "object"),
+        Some(_) => false,
+    }
+}
+
+fn invalid(message: String) -> Result<()> {
+    Err(EngineError::Invalid { message })
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppTool {
-    /// Letters, digits, `_` and `-`; unique among the tools.
+    /// At most 128 letters, digits, `_` and `-`; unique in its namespace.
     pub name: String,
     /// What the tool does, for the agent.
     pub description: String,
@@ -59,11 +146,13 @@ pub struct AppTool {
 /// The agent's call to one of the application's tools.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolCall {
-    /// The thread that made the call, where it shows: a subagent's own when a
-    /// subagent made it (its parent is in the snapshot, [`crate::Subagent`]).
+    /// The thread that made the call: a subagent's own when its supplier names
+    /// it (its parent is in the snapshot, [`crate::Subagent`]), else the
+    /// thread whose session made it.
     pub thread: ThreadId,
-    /// The project of that thread, when it is one of the engine's.
-    pub project: Option<ProjectId>,
+    /// The project of that thread. A call whose thread is in no project of the
+    /// engine's never reaches the handler.
+    pub project: ProjectId,
     /// The turn of that thread that made the call.
     pub turn: TurnId,
     /// The Codex call item's ID. For MCP this is an engine-issued invocation
@@ -130,3 +219,7 @@ where
     }
 }
 
+
+#[cfg(test)]
+#[path = "app_tools_tests.rs"]
+mod tests;

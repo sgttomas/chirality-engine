@@ -5,8 +5,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Bytes, Incoming};
+use chirality_engine_core::api::Result;
+use http_body_util::{BodyExt, Full};
+use hyper::body::{Body, Bytes, Incoming};
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -20,16 +21,23 @@ use tokio::time::timeout;
 
 use super::dispatch::Session;
 use super::protocol::{self, Reply};
+use super::{CONNECTIONS, invalid};
 
-const CONNECTIONS: usize = 32;
 const RECEIVE_TIMEOUT: Duration = Duration::from_secs(10);
-const ENVELOPE_BYTES: usize = 64 * 1024;
 
 struct Server {
     host: String,
     origin: String,
     bearer: String,
     session: Arc<Session>,
+}
+
+/// A listener on `addr`, which must be a loopback address.
+pub(super) async fn listen(addr: SocketAddr) -> Result<TcpListener> {
+    if !addr.ip().is_loopback() {
+        return Err(invalid("The MCP endpoint listens on loopback only."));
+    }
+    TcpListener::bind(addr).await.map_err(invalid)
 }
 
 pub(super) async fn serve(
@@ -83,15 +91,34 @@ fn one<'a>(headers: &'a HeaderMap, key: &'static str) -> Option<&'a [u8]> {
     values.next().is_none().then_some(value.as_bytes())
 }
 
+/// Reads a body of at most `max` bytes into one buffer, of its declared
+/// length when it has one, else of `max`: the buffer never grows.
+async fn read(mut body: Incoming, declared: Option<usize>, max: usize) -> std::result::Result<Vec<u8>, StatusCode> {
+    let mut bytes = Vec::with_capacity(declared.unwrap_or(max));
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|_| StatusCode::BAD_REQUEST)?;
+        if let Ok(data) = frame.into_data() {
+            if data.len() > bytes.capacity() - bytes.len() {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            bytes.extend_from_slice(&data);
+        }
+    }
+    Ok(bytes)
+}
+
 impl Server {
     async fn reply(&self, request: Request<Incoming>) -> Response<Full<Bytes>> {
         let empty = |status| response(status, Bytes::new());
-        if request.uri().scheme().is_some()
-            || request.uri().authority().is_some()
-            || request.uri().path_and_query().is_none_or(|p| p.as_str() != "/mcp")
-        {
+        let index = request
+            .uri()
+            .path_and_query()
+            .filter(|_| request.uri().scheme().is_none() && request.uri().authority().is_none())
+            .and_then(|p| p.as_str().strip_prefix("/mcp/"))
+            .and_then(|name| self.session.catalog.find(name));
+        let Some(index) = index else {
             return empty(StatusCode::NOT_FOUND);
-        }
+        };
         let headers = request.headers();
         if one(headers, HOST.as_str()) != Some(self.host.as_bytes())
             || headers.contains_key(ORIGIN) && one(headers, ORIGIN.as_str()) != Some(self.origin.as_bytes())
@@ -115,15 +142,27 @@ impl Server {
         {
             return empty(StatusCode::UNSUPPORTED_MEDIA_TYPE);
         }
-        let generation = self.session.generation();
-        let body = Limited::new(request.into_body(), self.session.limits.argument_bytes + ENVELOPE_BYTES);
-        match timeout(RECEIVE_TIMEOUT, body.collect()).await {
-            Err(_) => empty(StatusCode::REQUEST_TIMEOUT),
-            Ok(Err(_)) => empty(StatusCode::PAYLOAD_TOO_LARGE),
-            Ok(Ok(data)) => match protocol::handle(&self.session, generation, &data.to_bytes()).await {
-                Reply::Accepted => empty(StatusCode::ACCEPTED),
-                Reply::Json(bytes) => response(StatusCode::OK, Bytes::from(bytes)),
-            },
+        let max = self.session.limits.body_bytes();
+        let declared = request.body().size_hint().exact().map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+        if declared.is_some_and(|n| n > max) {
+            return empty(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        // Read before the body: a lease begun after this does not admit the request.
+        let issued_then = self.session.issued();
+        let body = match timeout(RECEIVE_TIMEOUT, read(request.into_body(), declared, max)).await {
+            Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
+            Ok(Err(status)) => return empty(status),
+            Ok(Ok(body)) => body,
+        };
+        let parsed = protocol::parse(&body);
+        drop(body);
+        let reply = match parsed {
+            Err(reply) => reply,
+            Ok(request) => protocol::run(&self.session, index, issued_then, request).await,
+        };
+        match reply {
+            Reply::Accepted => empty(StatusCode::ACCEPTED),
+            Reply::Json(bytes) => response(StatusCode::OK, Bytes::from(bytes)),
         }
     }
 }

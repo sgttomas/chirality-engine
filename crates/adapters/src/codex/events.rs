@@ -68,6 +68,7 @@ impl Inner {
                 // Codex drops a closed thread's requests without saying so.
                 self.tool_calls.close_thread(&note.thread_id, true);
                 let thread = ThreadId(note.thread_id);
+                self.plane.end(&thread);
                 // Codex no longer has it loaded: a later turn resumes it first.
                 if let Ok(session) = self.session() {
                     session.forget_loaded(&thread);
@@ -85,6 +86,9 @@ impl Inner {
                 let Some(note) = decode::<p::TurnNote>(params) else { return };
                 self.tool_calls.thread_live(&note.thread_id);
                 let (thread, turn) = (ThreadId(note.thread_id), TurnId(note.turn.id));
+                if let Some(project) = self.project_of(&thread) {
+                    self.plane.begin(&thread, &turn, project);
+                }
                 let known = self.store.update_thread(&thread, |e| {
                     e.active_turn = Some(turn.clone());
                     e.failed = None;
@@ -99,6 +103,7 @@ impl Inner {
                 self.tool_calls.cancel(|place| place.thread == note.thread_id && place.turn == note.turn.id);
                 let state = mapping::turn_state(&note.turn);
                 let (thread, turn) = (ThreadId(note.thread_id), TurnId(note.turn.id));
+                self.plane.end(&thread);
                 let known = self.store.update_thread(&thread, |e| {
                     if e.active_turn.as_ref() == Some(&turn) {
                         e.active_turn = None;

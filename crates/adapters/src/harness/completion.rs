@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::{NativeSession, TurnOutput, current_settings};
 use crate::mcp::{Bridge, TurnLease};
-use crate::{Result, ThreadId, TurnId, TurnState};
+use crate::{ProjectId, Result, ThreadId, TurnId, TurnState};
 
 pub struct Completion {
     output: Option<TurnOutput>,
@@ -23,8 +23,8 @@ impl Completion {
         }
     }
 
-    pub fn admit_tools(&mut self, tools: &Bridge, turn: &TurnId) -> Result<()> {
-        self.tools = Some(tools.begin(self.id.clone(), turn.clone())?);
+    pub fn admit_tools(&mut self, tools: &Bridge, turn: &TurnId, project: ProjectId) -> Result<()> {
+        self.tools = Some(tools.begin(self.id.clone(), turn.clone(), project)?);
         Ok(())
     }
 

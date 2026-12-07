@@ -56,15 +56,18 @@ impl TestTools {
             }
         };
         AppTools {
-            namespace: ToolNamespace { name: NAMESPACE.into(), description: "The project's estimate.".into() },
-            tools: vec![
-                AppTool {
-                    name: CHECK.into(),
-                    description: "Check the estimate's total.".into(),
-                    input_schema: json!({"type": "object", "properties": {"total": {"type": "number"}}, "required": ["total"], "additionalProperties": false}),
-                },
-                AppTool { name: WAIT.into(), description: "Wait for the network to be built.".into(), input_schema: json!({"type": "object", "properties": {}}) },
-            ],
+            namespaces: vec![ToolNamespace {
+                name: NAMESPACE.into(),
+                description: "The project's estimate.".into(),
+                tools: vec![
+                    AppTool {
+                        name: CHECK.into(),
+                        description: "Check the estimate's total.".into(),
+                        input_schema: json!({"type": "object", "properties": {"total": {"type": "number"}}, "required": ["total"], "additionalProperties": false}),
+                    },
+                    AppTool { name: WAIT.into(), description: "Wait for the network to be built.".into(), input_schema: json!({"type": "object", "properties": {}}) },
+                ],
+            }],
             handler: Arc::new(handler),
         }
     }

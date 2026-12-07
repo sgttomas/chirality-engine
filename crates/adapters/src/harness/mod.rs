@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use crate::api::*;
-use crate::mcp::{Bridge, Endpoint};
+use crate::mcp::{Attribution, Bridge, Endpoint};
 use crate::ports::owner;
 use crate::sink::Fence;
 use chirality_engine_core::now;
@@ -272,7 +272,7 @@ impl Harnesses {
         let native = key.thread.as_ref().and_then(|id| id.0.split_once(':')).map(|(_, native)| native);
         let project = self.project(&key.project)?;
         let tools = match &self.app_tools {
-            Some(app) => Some(slot.during(Bridge::start(app.clone(), project.id.clone())).await?),
+            Some(app) => Some(slot.during(Bridge::start(app.clone(), Attribution::SessionBound)).await?),
             None => None,
         };
         let connected = slot
@@ -404,7 +404,7 @@ impl Harnesses {
                 self.store.publish_native(ThreadSummary {
                     harness,
                     id: id.clone(),
-                    project,
+                    project: project.clone(),
                     title: Some(message.text.chars().take(100).collect()),
                     status: ThreadStatus::Idle,
                     unread: false,
@@ -421,7 +421,7 @@ impl Harnesses {
         let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
         let session = open.session.clone();
         let mut completion = completion::Completion::new(out.clone(), session.clone(), id.clone());
-        if let Some(tools) = &open.tools && let Err(error) = completion.admit_tools(tools, out.turn_id()) {
+        if let Some(tools) = &open.tools && let Err(error) = completion.admit_tools(tools, out.turn_id(), project) {
             completion.end(Err(error.clone()));
             return Err(error);
         }

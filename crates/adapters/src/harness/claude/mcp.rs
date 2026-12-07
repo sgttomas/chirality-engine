@@ -11,15 +11,20 @@ pub(super) async fn initialize(conn: &Connection, endpoint: Option<&Endpoint>, p
     let Some(endpoint) = endpoint else {
         return conn.control(json!({"subtype":"initialize"}), None).await;
     };
-    let init = json!({
-        "subtype": "initialize",
-        "mcpServers": {(endpoint.name()): {
-            "type": "http",
-            "alwaysLoad": true,
-            "url": endpoint.url(),
-            "headers": { "Authorization": endpoint.authorization() }
-        }}
-    });
+    let servers: serde_json::Map<String, Value> = endpoint
+        .servers()
+        .iter()
+        .map(|server| {
+            let entry = json!({
+                "type": "http",
+                "alwaysLoad": true,
+                "url": server.url(),
+                "headers": { "Authorization": endpoint.authorization() }
+            });
+            (server.name().to_owned(), entry)
+        })
+        .collect();
+    let init = json!({ "subtype": "initialize", "mcpServers": servers });
     let reply = conn
         .control(init, None)
         .await
@@ -53,37 +58,40 @@ struct Tool {
 }
 
 async fn wait_for_catalog(conn: &Connection, endpoint: &Endpoint, policy: ToolPolicy) -> Result<()> {
-    let mut expected = endpoint.tool_names().to_vec();
-    expected.sort();
+    let ours = |name: &str| endpoint.servers().iter().any(|s| s.name() == name);
     loop {
         let reply = conn
             .control(json!({"subtype":"mcp_status","liveReply":true}), None)
             .await
             .map_err(|_| invalid("Claude Code could not report the application's loaded tools."))?;
         let status: Status = serde_json::from_value(reply).map_err(|_| invalid("Invalid Claude Code MCP status."))?;
-        if policy == ToolPolicy::ApplicationCatalog
-            && status.servers.iter().any(|s| s.name != endpoint.name() && s.status != "disabled")
-        {
+        if policy == ToolPolicy::ApplicationCatalog && status.servers.iter().any(|s| !ours(&s.name) && s.status != "disabled") {
             return Err(invalid("Claude Code found an additional tool server in restricted mode."));
         }
-
-        let mut matching = status.servers.iter().filter(|s| s.name == endpoint.name());
-        if let Some(server) = matching.next() {
+        let mut connected = 0;
+        for expected in endpoint.servers() {
+            let mut matching = status.servers.iter().filter(|s| s.name == expected.name());
+            let Some(server) = matching.next() else { continue };
             if matching.next().is_some() || server.source.as_deref() != Some("dynamic") {
                 return Err(invalid("Claude Code found a conflicting application tool server."));
             }
             match server.status.as_str() {
                 "connected" => {
-                    let mut actual: Vec<_> = server.tools.iter().flatten().map(|t| t.name.clone()).collect();
-                    actual.sort();
-                    if actual == expected {
-                        return Ok(());
+                    let mut actual: Vec<_> = server.tools.iter().flatten().map(|t| t.name.as_str()).collect();
+                    let mut wanted: Vec<_> = expected.tool_names().iter().map(String::as_str).collect();
+                    actual.sort_unstable();
+                    wanted.sort_unstable();
+                    if actual != wanted {
+                        return Err(invalid("Claude Code loaded a different application tool catalog."));
                     }
-                    return Err(invalid("Claude Code loaded a different application tool catalog."));
+                    connected += 1;
                 }
                 "pending" => {}
                 _ => return Err(invalid("Claude Code could not connect to the application's tool server.")),
             }
+        }
+        if connected == endpoint.servers().len() {
+            return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(75)).await;
     }

@@ -39,14 +39,14 @@ impl Host {
     fn engine(self: &Arc<Self>, root: &Path, policy: ToolPolicy) -> Engine {
         let host = self.clone();
         let tools = AppTools {
-            namespace: ToolNamespace {
+            namespaces: vec![ToolNamespace {
                 name: "estimate".into(),
                 description: "Estimate tools".into(),
-            },
-            tools: vec![AppTool {
-                name: "read_label".into(),
-                description: "Read an estimate label.".into(),
-                input_schema: json!({"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}),
+                tools: vec![AppTool {
+                    name: "read_label".into(),
+                    description: "Read an estimate label.".into(),
+                    input_schema: json!({"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}),
+                }],
             }],
             handler: Arc::new(move |call: ToolCall| {
                 let host = host.clone();
@@ -133,7 +133,7 @@ async fn isolated_catalog() {
             assert_eq!(calls.len(), 1);
             let (call, value) = &calls[0];
             assert_eq!(call.thread, thread);
-            assert_eq!(call.project.as_ref(), Some(&project.id));
+            assert_eq!(call.project, project.id);
             assert_eq!(&call.turn, &view.turns[0].id);
             assert_eq!(call.namespace.as_deref(), Some("estimate"));
             assert_eq!(call.tool, "read_label");
@@ -164,7 +164,7 @@ async fn isolated_catalog() {
         {
             let calls = host.calls.lock().unwrap();
             assert_eq!(calls[1].0.thread, other);
-            assert_eq!(calls[1].0.project.as_ref(), Some(&second.id));
+            assert_eq!(calls[1].0.project, second.id);
         }
 
         let reopened = host.engine(&root, policy);

@@ -292,7 +292,7 @@ pub async fn app_tool(ctx: &mut Ctx) {
     let (thread, turn) = check_turn(ctx, None, &project, "check", 120).await;
     let call = ToolCall {
         thread: thread.clone(),
-        project: Some(project.id.clone()),
+        project: project.id.clone(),
         turn: turn.id.clone(),
         item: ItemId("call_check".into()),
         namespace: Some(NAMESPACE.into()),

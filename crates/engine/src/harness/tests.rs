@@ -462,11 +462,12 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn call(endpoint: &Endpoint, id: u64) -> serde_json::Value {
-        let addr = endpoint.url().strip_prefix("http://").unwrap().strip_suffix("/mcp").unwrap();
+        let url = endpoint.servers()[0].url().strip_prefix("http://").unwrap();
+        let (addr, path) = url.split_at(url.find('/').unwrap());
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         let body = serde_json::json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"read","arguments":{}}}).to_string();
         let request = format!(
-            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             endpoint.authorization(),
             body.len()
         );
@@ -482,14 +483,14 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
     native.set_projects(vec![project.clone()]);
     let (calls_tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
     let app = Arc::new(AppTools {
-        namespace: ToolNamespace {
+        namespaces: vec![ToolNamespace {
             name: "estimate".into(),
             description: "Estimate tools".into(),
-        },
-        tools: vec![AppTool {
-            name: "read".into(),
-            description: "Read".into(),
-            input_schema: serde_json::json!({"type":"object"}),
+            tools: vec![AppTool {
+                name: "read".into(),
+                description: "Read".into(),
+                input_schema: serde_json::json!({"type":"object"}),
+            }],
         }],
         handler: Arc::new(move |call: ToolCall| {
             calls_tx.send(call).unwrap();
@@ -497,7 +498,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
         }),
     });
     let hub = Arc::new(over_installs(installs(&root.0), Default::default(), Some(app.clone()), native.clone()));
-    let bridge = Bridge::start(app, project.id.clone()).await.unwrap();
+    let bridge = Bridge::start(app, chirality_engine_adapters::mcp::Attribution::SessionBound).await.unwrap();
     let endpoint = bridge.endpoint().clone();
     let key = hub.session_key(&project.id, Harness::ClaudeCode, None).unwrap();
     let slot = hub.session_slot(&key).unwrap();
@@ -533,7 +534,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
         tokio::spawn(async move { call(&endpoint, 2).await })
     };
     let admitted = tokio::time::timeout(Duration::from_secs(3), calls.recv()).await.unwrap().unwrap();
-    assert_eq!((admitted.thread, admitted.project), (id.clone(), Some(project.id)));
+    assert_eq!((admitted.thread, admitted.project), (id.clone(), project.id));
     let turn = loop {
         if let Event::TurnStarted { turn, .. } = events.recv().await.unwrap().event {
             break turn;

@@ -16,8 +16,7 @@ const MARK: &str = "Probe tool, marked.";
 
 fn catalog(namespace: &str, tool: &str, schema: Value) -> AppTools {
     AppTools {
-        namespace: ToolNamespace { name: namespace.into(), description: "Probe.".into() },
-        tools: vec![AppTool { name: tool.into(), description: MARK.into(), input_schema: schema }],
+        namespaces: vec![ToolNamespace { name: namespace.into(), description: "Probe.".into(), tools: vec![AppTool { name: tool.into(), description: MARK.into(), input_schema: schema }] }],
         handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
     }
 }

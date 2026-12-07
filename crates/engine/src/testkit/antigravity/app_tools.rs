@@ -12,14 +12,14 @@ struct Invocation {
 fn measurement_tools(reading: String) -> (AppTools, mpsc::UnboundedReceiver<Invocation>) {
     let (seen, calls) = mpsc::unbounded_channel();
     let tools = AppTools {
-        namespace: ToolNamespace {
+        namespaces: vec![ToolNamespace {
             name: "domain".into(),
             description: "Project measurements.".into(),
-        },
-        tools: vec![AppTool {
-            name: "measure".into(),
-            description: "Read a test measurement.".into(),
-            input_schema: json!({"type":"object","properties":{"location":{"type":"string"}},"required":["location"]}),
+            tools: vec![AppTool {
+                name: "measure".into(),
+                description: "Read a test measurement.".into(),
+                input_schema: json!({"type":"object","properties":{"location":{"type":"string"}},"required":["location"]}),
+            }],
         }],
         handler: Arc::new(move |call: ToolCall| {
             let seen = seen.clone();
@@ -64,7 +64,7 @@ async fn entered(
     location: &str,
 ) -> Invocation {
     let invoked = timeout(Duration::from_secs(10), calls.recv()).await.unwrap().unwrap();
-    assert_eq!(invoked.call.project.as_ref(), Some(project));
+    assert_eq!(&invoked.call.project, project);
     assert_eq!(&invoked.call.thread, thread);
     assert_eq!(&invoked.call.turn, turn);
     assert_eq!(invoked.call.namespace.as_deref(), Some("domain"));

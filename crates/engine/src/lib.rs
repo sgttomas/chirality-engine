@@ -4,7 +4,7 @@
 //! [`new`] or [`start`], reads [`Engine::snapshot`], follows
 //! [`Engine::subscribe`] and acts through its methods. See `docs/PRD.md`.
 
-pub use chirality_engine_adapters::mcp;
+pub use chirality_engine_mcp as mcp;
 pub use chirality_engine_core::*;
 pub use chirality_engine_embedded as embedded;
 
@@ -107,6 +107,8 @@ fn assemble(config: EngineConfig, gate: Arc<Gate>, installs: Arc<Installs>, make
     if let Some(tools) = &config.tools {
         codex::validate(tools, hooks.namespace())?;
     }
+    // No namespace is no tools: no supplier is given an endpoint or tool specs for them.
+    let config = EngineConfig { tools: config.tools.filter(|t| !t.namespaces.is_empty()), ..config };
     let projects = projects::load(&config.state_dir)?;
     let managed = Managed::over(&installs);
     let installed: Arc<dyn Installed> = managed.clone();

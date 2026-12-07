@@ -144,7 +144,7 @@ pub async fn subagent_tools(ctx: &mut Ctx) {
     let worker_view = ctx.read_thread(&worker).await;
     let call = ToolCall {
         thread: worker.clone(),
-        project: Some(project.id.clone()),
+        project: project.id.clone(),
         turn: worker_view.turns[0].id.clone(),
         item: ItemId("call_check".into()),
         namespace: Some(NAMESPACE.into()),

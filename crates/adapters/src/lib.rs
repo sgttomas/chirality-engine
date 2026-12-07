@@ -1,8 +1,8 @@
 //! The harness adapters beneath the core's ports (`IF-13`): Codex, Claude
-//! Code and Antigravity, the frame transport every adapter reads and writes its
-//! supplier through, the MCP bridge (`IF-10`, here until it has a crate of its
-//! own), and thread assignment, which Codex reaches only through
-//! [`hooks::EngineHooks`] (`IF-05`). The desktop assembly (crate
+//! Code and Antigravity, each given the application's tools through the tool
+//! plane (`IF-10`, crate `chirality-engine-mcp`); the frame transport every
+//! adapter reads and writes its supplier through; and thread assignment,
+//! which Codex reaches only through [`hooks::EngineHooks`] (`IF-05`). The desktop assembly (crate
 //! `chirality-engine`) wires them, the managed installs and the core together.
 //!
 //! An adapter hands its changes to the core through its event sink and cannot
@@ -43,8 +43,8 @@ pub mod harness;
 pub mod hooks;
 pub mod installed;
 pub mod launch;
-pub mod mcp;
+pub use chirality_engine_mcp as mcp;
 
 use chirality_engine_core::api::*;
 use chirality_engine_core::{api, ports, sink, workflows};
-use codex::{calls, codex_settings, codex_store, codex_work, mapping, marker, once, protocol, restart, rpc, session, threads, tools, transport, turns};
+use codex::{calls, codex_settings, codex_store, codex_work, mapping, marker, once, plane, protocol, restart, rpc, session, threads, tools, transport, turns};

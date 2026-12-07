@@ -68,6 +68,8 @@ pub enum Ask {
     Invalid,
     /// A tool the application does not have, by its full name.
     Unknown(String),
+    /// Answered as failed with this text.
+    Refused(&'static str),
     /// One of the application's tools.
     Call { place: Place, call: Box<ToolCall>, handler: Arc<dyn ToolHandler> },
 }
@@ -207,6 +209,7 @@ impl Calls {
             Ask::Invalid => return Taken::Invalid,
             _ if thread.is_some_and(|t| state.closed.contains_key(t)) => return Taken::Refused("The thread is closed.".into()),
             Ask::Unknown(name) => return Taken::Refused(format!("This application has no tool {name}.")),
+            Ask::Refused(text) => return Taken::Refused(text.into()),
             Ask::Call { place, call, handler } => (place, call, handler),
         };
         state.next_token += 1;
@@ -280,7 +283,7 @@ mod tests {
     }
 
     fn call(thread: &str, handler: Arc<dyn ToolHandler>) -> Ask {
-        let call = ToolCall { thread: ThreadId(thread.into()), project: None, turn: TurnId("turn".into()), item: ItemId("call_0".into()), namespace: None, tool: "t".into(), arguments: json!({}) };
+        let call = ToolCall { thread: ThreadId(thread.into()), project: ProjectId("p".into()), turn: TurnId("turn".into()), item: ItemId("call_0".into()), namespace: None, tool: "t".into(), arguments: json!({}) };
         Ask::Call { place: place(thread), call: Box::new(call), handler }
     }
 
@@ -333,6 +336,14 @@ mod tests {
         calls.thread_live("a");
         assert_eq!(calls.take(to(&client, 1, 6), Some("a"), unknown(), answer), Taken::Refused("This application has no tool estimate.x.".into()));
         assert_eq!(calls.take(to(&client, 2, 7), Some("a"), unknown(), answer), Taken::Nothing, "not the current session");
+    }
+
+    #[tokio::test]
+    async fn a_refused_call_is_answered_with_its_text() {
+        let (client, _out) = client();
+        let calls = Calls::default();
+        calls.open(1);
+        assert_eq!(calls.take(to(&client, 1, 2), Some("a"), Ask::Refused("No."), answer), Taken::Refused("No.".into()));
     }
 
     #[tokio::test]

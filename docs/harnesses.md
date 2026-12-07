@@ -40,13 +40,21 @@ that construct snapshots or thread summaries by literal give each thread its
 
 ## Application tools
 
-Set `EngineConfig::tools` to the application's `AppTools`. The ordinary
+Set `EngineConfig::tools` to the application's `AppTools`: `0..N`
+namespaces, each with its tools, answered by one handler. The engine's own
+namespace (`chirality`) is refused before any supplier starts. The ordinary
 `plugin` and `chirality_engine::new` constructors offer that catalog to Claude Code and
 Antigravity alongside their native tools.
 The official CLIs manage approvals. On opening or resuming a native session,
-the engine supplies a fresh loopback MCP endpoint via stdio. Antigravity
+the engine supplies a fresh loopback MCP endpoint via stdio, one MCP server
+per namespace under the endpoint's one bearer. Every call on it is the
+session's thread's, made in its running turn. Antigravity
 1.5.22 can retain registration details in its private session database. Close
 revokes the endpoint; the old header grants no authority to a reopened session.
+Each Codex app-server process has an endpoint of its own, admitting each
+thread's calls under that thread's running turn; a restarted Codex gets a new
+one. Every call reaches the handler with its thread, turn and project; a
+Codex call from a thread in none of the engine's projects is refused.
 
 A host can request Claude Code's restricted tool launch by setting `tools` to
 `ToolPolicy::ApplicationCatalog` in Claude Code's `HarnessConfig`
@@ -67,8 +75,12 @@ result from some completed native tool items even when the model has already
 received it.
 
 A host that launches the supplier itself can use `chirality_engine::mcp::Bridge`.
-Give the endpoint only to that supplier. Hold the lease returned by `begin`
-for the active turn, revoke it on Stop, and call `close` at shutdown. Use
+Start it `SessionBound` for a supplier session serving one thread, or
+`SharedProcess` for a process whose calls name their thread in
+`_meta.threadId`. Give the endpoint only to that supplier. Hold the lease
+returned by `begin(thread, turn, project)` for that thread's active turn,
+revoke it on Stop, and call `close` at shutdown. `Limits::encoding_reservation`
+states the most the endpoint's encoding holds. Use
 `start_raw` when the application needs the original argument text for exact
 numeric or duplicate-key validation. The callback's MCP item ID identifies
 the engine invocation. Claude Code can attach a vendor tool-use ID; the

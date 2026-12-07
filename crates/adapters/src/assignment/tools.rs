@@ -363,13 +363,10 @@ mod tests {
         let p::DynamicToolSpec::Namespace { name, description, tools } = spec();
         assert!(!crate::tools::RESERVED_NAMESPACES.contains(&name.as_str()) && description.chars().count() <= 1024);
         for p::NamespaceTool::Function(f) in tools {
-            assert!(crate::tools::schema_supported(&f.input_schema), "{}", f.name);
+            assert!(object_schema(&f.input_schema), "{}", f.name);
         }
-        let clash = AppTools {
-            namespace: ToolNamespace { name: NAMESPACE.into(), description: "Clash.".into() },
-            tools: vec![AppTool { name: "x".into(), description: "x".into(), input_schema: json!({"type": "object"}) }],
-            handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
-        };
+        let tools = vec![AppTool { name: "x".into(), description: "x".into(), input_schema: json!({"type": "object"}) }];
+        let clash = AppTools { namespaces: vec![ToolNamespace { name: NAMESPACE.into(), description: "Clash.".into(), tools }], handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }) };
         assert!(crate::tools::validate(&clash, Some(NAMESPACE)).is_err());
         let specs = serde_json::to_value(crate::tools::specs(Some(spec()), None)).unwrap();
         assert_eq!(specs[0]["name"], NAMESPACE);

@@ -1,0 +1,114 @@
+//! The Codex adapter's shared-process endpoint, against the scripted Codex:
+//! one endpoint per app-server process, a lease for each thread's running
+//! turn, and a restarted Codex's endpoint admitting under its own leases while
+//! the one before admits nothing.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::fake::Wire;
+use super::tool_calls::place;
+use crate::Reach;
+use crate::api::*;
+use crate::mcp::Endpoint;
+
+fn tools() -> AppTools {
+    let tool = AppTool { name: "check".into(), description: "Check.".into(), input_schema: json!({"type": "object"}) };
+    AppTools {
+        namespaces: vec![ToolNamespace { name: "estimate".into(), description: "Estimate tools.".into(), tools: vec![tool] }],
+        handler: Arc::new(|call: ToolCall| async move { ToolOutput::text(format!("{} {} {}", call.thread.0, call.turn.0, call.project.0)) }),
+    }
+}
+
+/// A call of `check` by `thread`, as Codex names it; `None` once nothing listens.
+async fn call(endpoint: &Endpoint, id: u64, thread: &str) -> Option<Value> {
+    let url = endpoint.servers()[0].url().strip_prefix("http://").unwrap();
+    let (addr, path) = url.split_at(url.find('/').unwrap());
+    let mut stream = tokio::net::TcpStream::connect(addr).await.ok()?;
+    let body = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"check","arguments":{},"_meta":{"threadId":thread}}}).to_string();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        endpoint.authorization(),
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.ok()?;
+    serde_json::from_str(response.split_once("\r\n\r\n")?.1).ok()
+}
+
+/// The answer to `thread`'s call once its turn is admitted, within a few seconds.
+async fn admitted(endpoint: &Endpoint, first_id: u64, thread: &str) -> String {
+    for id in first_id..first_id + 100 {
+        if let Some(text) = call(endpoint, id, thread).await.and_then(|r| r["result"]["content"][0]["text"].as_str().map(str::to_owned)) {
+            return text;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    panic!("{thread}'s call was never admitted");
+}
+
+fn turn(method: &str, thread: &str, turn: &str) -> Value {
+    json!({"method": method, "params": {"threadId": thread, "turn": {"id": turn, "status": if method == "turn/started" { "inProgress" } else { "completed" }, "items": []}}})
+}
+
+async fn refused(endpoint: &Endpoint, id: u64, thread: &str) -> bool {
+    call(endpoint, id, thread).await.is_none_or(|reply| reply["error"].is_object())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_codex_process_has_an_endpoint_admitting_each_thread_under_its_own_turn() {
+    let (engine, mut wires, wire, _, _): (_, _, Wire, _, _) = super::fake::start_engine("tool-plane", Some(tools())).await;
+    place(&engine, &["a", "b"]);
+    let old = engine.inner().plane.endpoint().expect("an endpoint for the running Codex");
+    assert!(refused(&old, 1, "a").await, "no turn runs");
+    wire.send(turn("turn/started", "a", "t1"));
+    assert_eq!(admitted(&old, 2, "a").await, "a t1 scripted");
+    assert!(refused(&old, 200, "b").await, "b's turn is not a's");
+    assert!(refused(&old, 201, "stranger").await);
+    wire.send(turn("turn/completed", "a", "t1"));
+    for id in 300.. {
+        if refused(&old, id, "a").await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    wire.send(turn("turn/started", "a", "t2"));
+    assert_eq!(admitted(&old, 400, "a").await, "a t2 scripted");
+
+    // Codex dies and is started again: its endpoint ends with it.
+    wire.kill();
+    let next = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
+    for _ in 0..250 {
+        if super::harness::codex_state(&engine.snapshot()).runtime == HarnessRuntime::Running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let new = engine.inner().plane.endpoint().expect("an endpoint for the new Codex");
+    assert_ne!(new.authorization(), old.authorization());
+    assert_ne!(new.servers()[0].url(), old.servers()[0].url());
+    assert!(refused(&old, 500, "a").await, "the old endpoint admits nothing");
+    assert!(refused(&new, 501, "a").await, "no lease carries over to the new process");
+    next.send(turn("turn/started", "a", "t3"));
+    assert_eq!(admitted(&new, 600, "a").await, "a t3 scripted");
+    engine.shutdown().await;
+    assert!(engine.inner().plane.endpoint().is_none());
+    assert!(refused(&new, 700, "a").await, "nor after shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_application_tools_codex_has_no_endpoint() {
+    let (engine, _wires, _wire, _, _) = super::fake::start_engine("tool-plane-none", None).await;
+    assert!(engine.inner().plane.endpoint().is_none());
+    let empty = AppTools { namespaces: vec![], ..tools() };
+    engine.shutdown().await;
+    let (engine, _wires, wire, _, _) = super::fake::start_engine("tool-plane-empty", Some(empty)).await;
+    place(&engine, &["a"]);
+    wire.send(turn("turn/started", "a", "t1"));
+    assert!(engine.inner().plane.endpoint().is_none(), "no namespace is no tools");
+    engine.shutdown().await;
+}
