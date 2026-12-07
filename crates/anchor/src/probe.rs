@@ -49,6 +49,8 @@ pub enum AnchorError {
     VersionStopped,
     #[error("this platform cannot launch the checked file")]
     Unsupported,
+    #[error("this platform cannot name the checked file to a wrapper")]
+    NoHeldFileName,
     #[error("the process could not be started ({0:?})")]
     Spawn(std::io::ErrorKind),
 }
@@ -85,12 +87,30 @@ pub struct SpawnSpec<'a> {
     /// Held by the child: on Unix the descriptor, without `CLOEXEC` in the
     /// child only; on Windows a copy of the handle placed in that child alone.
     pub lease: Option<&'a File>,
+    /// Run in place of the supplier, in its process group and with its
+    /// environment, given the held-file name and then `args`.
+    pub wrapper: Option<Wrapper<'a>>,
 }
 
 impl Default for SpawnSpec<'_> {
     fn default() -> Self {
-        SpawnSpec { args: &[], env: &[], env_clear: false, current_dir: None, stdin: Pipe::Null, stdout: Pipe::Null, stderr: Pipe::Null, lease: None }
+        SpawnSpec { args: &[], env: &[], env_clear: false, current_dir: None, stdin: Pipe::Null, stdout: Pipe::Null, stderr: Pipe::Null, lease: None, wrapper: None }
     }
+}
+
+/// A host launch wrapper, such as `sandbox-exec`: `program` runs with `args`,
+/// then the held-file name, then the supplier's arguments. The held-file name
+/// names the hashed file itself, never the path it was opened by: on macOS
+/// `/.vol/<dev>/<ino>`. No other platform has one yet, and there a wrapped
+/// launch is [`AnchorError::NoHeldFileName`] before any process starts.
+///
+/// The wrapper binary is trusted by the host and lies outside the digest
+/// claim: `Anchor` checks only the file it holds, and `program` is started as
+/// named.
+#[derive(Clone, Copy, Debug)]
+pub struct Wrapper<'a> {
+    pub program: &'a Path,
+    pub args: &'a [&'a OsStr],
 }
 
 /// An open, hashed executable: what runs is the file it holds.
@@ -162,6 +182,19 @@ impl Anchor {
         self.sha256
     }
 
+    /// The path the operating system resolves the held file to now, read from
+    /// the held descriptor: the one path a deny-by-default sandbox profile
+    /// must allow for a wrapped launch to run it. It is read again on each
+    /// call, so a host reads it after the last move of a folder on that path
+    /// and just before [`Anchor::spawn`]; a move between the two leaves the
+    /// profile allowing a path that no longer names the held file, and the
+    /// wrapped launch is denied. [`AnchorError::Changed`] when the path read no
+    /// longer names the held file (it was unlinked or renamed), and
+    /// [`AnchorError::NoHeldFileName`] where no wrapped launch is possible.
+    pub fn canonical_path(&self) -> Result<PathBuf, AnchorError> {
+        platform::canonical_path(self)
+    }
+
     /// Runs the file with `args` and no input; its output, trimmed and cut to 256 bytes.
     pub async fn version(&self, args: &[&OsStr]) -> Result<String, AnchorError> {
         self.version_with(args, None, std::future::pending()).await
@@ -222,11 +255,20 @@ impl Anchor {
     /// The launcher seam: launches the held file in a process group of its
     /// own, under a supervisor. Immediately before creating the child it
     /// checks the file's identity again ([`AnchorError::Changed`] on any
-    /// difference), and it never looks the original path up again.
+    /// difference), and it never looks the original path up again. With a
+    /// [`Wrapper`], the wrapper is what starts, and runs the held file by its
+    /// held-file name; the group is the same.
     pub fn spawn(&self, spec: &SpawnSpec) -> Result<SupervisedChild, AnchorError> {
         unchanged(&self.file, &self.identity)?;
-        let program = platform::program(self)?;
-        let mut command = Command::new(&program);
+        let mut command = match spec.wrapper {
+            None => Command::new(platform::program(self)?),
+            Some(wrapper) => {
+                let held = platform::held_name(self)?;
+                let mut command = Command::new(wrapper.program);
+                command.args(wrapper.args).arg(held);
+                command
+            }
+        };
         command.args(spec.args);
         if spec.env_clear {
             command.env_clear();

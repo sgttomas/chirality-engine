@@ -73,3 +73,38 @@ pub(super) fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
 pub(super) fn program(_: &Anchor) -> Result<PathBuf, AnchorError> {
     Err(AnchorError::Unsupported)
 }
+
+/// The held-file name a wrapper is given: the `/.vol` name the launch runs.
+#[cfg(target_os = "macos")]
+pub(super) fn held_name(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
+    program(anchor)
+}
+
+/// The path the held descriptor resolves to (`F_GETPATH`), only while it
+/// still names the held inode: an unlinked file keeps the name it had, which
+/// another file may have taken.
+#[cfg(target_os = "macos")]
+pub(super) fn canonical_path(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::AsRawFd;
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: `F_GETPATH` writes at most `PATH_MAX` bytes, a terminating NUL included, into `buf`.
+    let read = unsafe { libc::fcntl(anchor.file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } != -1;
+    let path = PathBuf::from(OsStr::from_bytes(buf.split(|b| *b == 0).next().unwrap_or_default()));
+    if read && anchor.identity.is_at(&path) { Ok(path) } else { Err(AnchorError::Changed) }
+}
+
+/// No held-file name: Linux's `/proc/self/fd` names the descriptor in the
+/// process that reads it, which a wrapper is not.
+#[cfg(not(target_os = "macos"))]
+#[cfg_attr(false, mutants::skip)]
+pub(super) fn held_name(_: &Anchor) -> Result<PathBuf, AnchorError> {
+    Err(AnchorError::NoHeldFileName)
+}
+
+#[cfg(not(target_os = "macos"))]
+#[cfg_attr(false, mutants::skip)]
+pub(super) fn canonical_path(_: &Anchor) -> Result<PathBuf, AnchorError> {
+    Err(AnchorError::NoHeldFileName)
+}
