@@ -266,6 +266,7 @@ impl Inner {
         // The turn of the thread that asked, whichever thread the request is shown on; for one the
         // engine has not taken in, the turn Codex named.
         if stop {
+            self.plane.end(&pending.asked_by);
             match (self.store.thread(&pending.asked_by), pending.params["turnId"].as_str()) {
                 (None, Some(turn)) => {
                     let _work = self.work.request().await;

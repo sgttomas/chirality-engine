@@ -113,7 +113,8 @@ impl Server {
         let index = request
             .uri()
             .path_and_query()
-            .filter(|_| request.uri().scheme().is_none() && request.uri().authority().is_none())
+            // Origin form only: an absolute-form target names an authority.
+            .filter(|_| request.uri().authority().is_none())
             .and_then(|p| p.as_str().strip_prefix("/mcp/"))
             .and_then(|name| self.session.catalog.find(name));
         let Some(index) = index else {

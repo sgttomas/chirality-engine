@@ -48,3 +48,15 @@ fn a_namespace_needs_identifiers_a_short_description_tools_once_and_object_schem
         assert_eq!(!refused(ns), ok, "{schema}");
     }
 }
+
+#[test]
+fn tools_a_supplier_would_call_by_one_name_are_refused_in_either_order() {
+    for (a, b) in [(("site", "map__read"), ("site__map", "read")), (("a_b", "c"), ("a", "b_c"))] {
+        for (first, second) in [(a, b), (b, a)] {
+            let catalog = app(vec![namespace(first.0, &[first.1]), namespace(second.0, &[second.1])]);
+            let Err(EngineError::Invalid { message }) = catalog.check() else { panic!("{first:?} and {second:?} taken") };
+            assert!(message.contains("same supplier name"), "{message}");
+        }
+    }
+    assert!(app(vec![namespace("site", &["map"]), namespace("map", &["site"])]).check().is_ok());
+}

@@ -50,6 +50,22 @@ impl Plane {
         drop(ended);
     }
 
+    /// The engine is shutting down: the running Codex's endpoint closes, and
+    /// this returns once its listener and every connection have been dropped.
+    pub async fn shut_down(&self) {
+        let ended = std::mem::take(&mut *self.current.lock().unwrap());
+        drop(ended.leases);
+        if let Some(bridge) = ended.bridge {
+            bridge.close().await;
+        }
+    }
+
+    /// How many threads' leases the running Codex's endpoint holds.
+    #[cfg(feature = "testkit")]
+    pub fn leases(&self) -> usize {
+        self.current.lock().unwrap().leases.len()
+    }
+
     /// The running Codex's endpoint, while it has one.
     pub fn endpoint(&self) -> Option<Endpoint> {
         self.current.lock().unwrap().bridge.as_ref().map(|b| b.endpoint().clone())
@@ -60,9 +76,7 @@ impl Plane {
         let mut current = self.current.lock().unwrap();
         let Current { bridge: Some(bridge), leases, .. } = &mut *current else { return };
         leases.remove(thread);
-        if let Ok(lease) = bridge.begin(thread.clone(), turn.clone(), project) {
-            leases.insert(thread.clone(), lease);
-        }
+        leases.extend(bridge.begin(thread.clone(), turn.clone(), project).ok().map(|lease| (thread.clone(), lease)));
     }
 
     /// `thread`'s turn has ended or is being stopped: its calls are refused.

@@ -277,6 +277,8 @@ impl Inner {
     }
 
     async fn shut_down(&self) {
+        // The running Codex's tool calls are refused, and their handlers dropped, before it is stopped.
+        self.plane.shut_down().await;
         let reaped = {
             let mut current = self.current.lock().unwrap();
             self.shutting_down.store(true, Ordering::SeqCst);
@@ -286,7 +288,6 @@ impl Inner {
             });
             let mut reaped = Vec::new();
             if let Some(session) = current.take() {
-                self.plane.close(session.generation);
                 session.client.close();
                 session.stopper.stop();
                 reaped.push(session.stopper.reaped());

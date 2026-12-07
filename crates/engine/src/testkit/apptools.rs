@@ -44,7 +44,7 @@ impl TestTools {
                 tools.calls.lock().unwrap().push(call.clone());
                 match call.tool.as_str() {
                     CHECK => {
-                        let total = call.arguments["total"].as_f64().unwrap_or_default();
+                        let total = call.arguments_json().ok().and_then(|a| a["total"].as_f64()).unwrap_or_default();
                         if total > 0.0 { ToolOutput::text(format!("The estimate of {total} checks out.")) } else { ToolOutput::failure("The estimate has no total.") }
                     }
                     WAIT => {

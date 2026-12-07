@@ -67,3 +67,59 @@ async fn every_namespace_is_given_to_the_session_and_listed_before_it_opens() {
     bridge.close().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_native_session_has_a_session_bound_endpoint_until_its_process_ends() {
+    use super::claude_tool_servers_tests::{Given, endpoint_address, idle_once_ended, listed};
+    let dir = std::env::temp_dir().join(format!("chirality-agy-session-tools-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = crate::projects::project_for(&dir).unwrap();
+    let (observed, native) = super::native_store::detached();
+    native.set_projects(vec![project.clone()]);
+    let installs = super::install::Installs::alone(&crate::testkit::harness::harnesses(&dir, None, None, None));
+    installs.publish(Harness::Antigravity, InstallState::Ready { version: "1.5.22".into(), path: "/work/antigravity".into(), update_available: None, rollback_version: None });
+    installs.mark_checked(Harness::Antigravity);
+    let tool = AppTool { name: "measure".into(), description: "Does it.".into(), input_schema: json!({"type": "object"}) };
+    let app = AppTools {
+        namespaces: vec![ToolNamespace { name: "domain".into(), description: "Measurements.".into(), tools: vec![tool] }],
+        handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
+    };
+    let hub = Arc::new(super::over_installs(installs, Default::default(), Some(Arc::new(app)), native));
+    let (frames, mut agy) = stand_in();
+    let _ = hub.suppliers.set(Arc::new(Given(std::sync::Mutex::new(Some(frames)))));
+    let message = Message { text: "Go".into(), attachments: vec![], workflow: None, threads: vec![] };
+    let sending = tokio::spawn({
+        let (hub, project) = (hub.clone(), project.id.clone());
+        async move { hub.send(project, Harness::Antigravity, None, message, Default::default(), "Go".into()).await }
+    });
+    let initialize = agy.next().await.expect("initialize");
+    agy.say(&json!({"jsonrpc": "2.0", "id": initialize["id"], "result": recorded(2)}));
+    let new = agy.next().await.expect("session/new");
+    let given = new["params"]["mcpServers"][0].clone();
+    let authorization = given["headers"][0]["value"].as_str().unwrap().to_owned();
+    agy.say(&json!({"jsonrpc": "2.0", "id": new["id"], "result": recorded(4)}));
+    let address = endpoint_address(&given);
+    let url = given["url"].as_str().unwrap();
+    let path = &url[url.find("/mcp/").unwrap()..];
+    let mut stream = tokio::net::TcpStream::connect(&address).await.unwrap();
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let request = format!("POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: {authorization}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    // Opened: the prompt goes to the supplier.
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), agy.next()).await.expect("the session goes on").expect("a frame");
+        if frame["method"] == "session/prompt" {
+            break;
+        }
+        agy.say(&json!({"jsonrpc": "2.0", "id": frame["id"], "result": {}}));
+    }
+    sending.abort();
+    agy.process.exit(0);
+    idle_once_ended(&observed, Harness::Antigravity).await;
+    assert_ne!(listed(&given).await, Some(200), "the ended session's address and bearer admit nothing");
+    hub.close(None).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

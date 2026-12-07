@@ -149,7 +149,7 @@ pub async fn subagent_tools(ctx: &mut Ctx) {
         item: ItemId("call_check".into()),
         namespace: Some(NAMESPACE.into()),
         tool: CHECK.into(),
-        arguments: json!({"total": 9}),
+        arguments: r#"{"total":9}"#.into(),
     };
     assert_eq!(tools.called(1).await, vec![call]);
     let items = bodies(&worker_view);

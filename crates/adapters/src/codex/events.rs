@@ -23,6 +23,7 @@ fn decode<T: DeserializeOwned>(params: Value) -> Option<T> {
 impl Inner {
     /// No turn of the thread runs any more: one the snapshot still shows running has ended.
     fn no_turn_runs(&self, thread: &ThreadId) {
+        self.plane.end(thread);
         self.store.update_thread(thread, |e| {
             if let Some(turn) = e.active_turn.take() {
                 e.last_ended = Some(turn);

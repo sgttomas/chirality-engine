@@ -176,11 +176,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_current_catalog_names_get_the_app_namespace() {
-        let names = CatalogNames {
-            namespaces: vec![("my__app".into(), ["read__label".into()].into_iter().collect()), ("survey".into(), ["plot".into()].into_iter().collect())],
-        };
+    fn only_current_catalog_names_get_the_app_namespace_whatever_their_order() {
+        let mut namespaces = vec![
+            ("my__app".to_owned(), ["read__label".to_owned()].into_iter().collect::<HashSet<_>>()),
+            ("my".to_owned(), ["app".to_owned()].into_iter().collect()),
+            ("survey".to_owned(), ["plot".to_owned()].into_iter().collect()),
+        ];
+        for _ in 0..2 {
+            namespaces.reverse();
+            projects_each(&CatalogNames { namespaces: namespaces.clone() });
+        }
+    }
+
+    fn projects_each(names: &CatalogNames) {
         for (native, expected) in [
+            ("mcp__my__app", Some(("my", "app"))),
             ("mcp__my__app__read__label", Some(("my__app", "read__label"))),
             ("mcp__survey__plot", Some(("survey", "plot"))),
             ("mcp__my__app__removed", None),

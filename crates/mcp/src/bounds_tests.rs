@@ -158,3 +158,111 @@ async fn calls_past_the_concurrency_or_time_bound_are_refused() {
     assert_eq!(late["result"]["content"][0]["text"], "The application tool did not answer in time.");
     slow.close().await;
 }
+
+#[tokio::test]
+async fn a_request_without_the_bearer_gets_nothing_and_the_bearer_is_never_written_anywhere() {
+    let bridge = quiet(Limits::default()).await;
+    let ep = bridge.endpoint();
+    let bearer = ep.authorization().strip_prefix("Bearer ").unwrap().to_owned();
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let unauthenticated = format!(
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        path(ep, 0),
+        address(ep),
+        body.len()
+    );
+    assert_eq!(raw(ep, unauthenticated).await, (401, Value::Null));
+    // Every answer the endpoint gives, refusals and results alike, is free of it.
+    let mut answers = vec![post(ep, body, address(ep), "Bearer wrong", "").await.1, rpc(ep, 2, "tools/list", json!({})).await];
+    answers.push(rpc(ep, 3, "initialize", json!({"protocolVersion": "2025-06-18"})).await);
+    answers.push(call_by(ep, 4, None).await);
+    for answer in answers {
+        assert!(!answer.to_string().contains(&bearer), "{answer}");
+    }
+    // The crate writes no diagnostics of its own: nothing it holds can reach a log.
+    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    for file in std::fs::read_dir(src).unwrap().map(|e| e.unwrap().path()).filter(|p| !p.to_string_lossy().ends_with("tests.rs")) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for writer in ["println!", "eprintln!", "print!(", "eprint!(", "dbg!(", "use log", " log::", "tracing::", "stdout()", "stderr()"] {
+            assert!(!text.contains(writer), "{} uses {writer}", file.display());
+        }
+    }
+    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
+    assert!(!manifest.contains("\nlog") && !manifest.contains("\ntracing"), "no logging dependency");
+    bridge.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn discovery_no_client_asks_for_ends_in_time() {
+    let bridge = quiet(Limits::default()).await;
+    let Err(EngineError::Invalid { message }) = bridge.endpoint().wait_for_discovery().await else { panic!("discovered") };
+    assert_eq!(message, "The harness did not request its application tool catalog.");
+    bridge.close().await;
+}
+
+#[test]
+fn the_reservations_terms_are_the_ones_stated() {
+    assert_eq!((CONNECTIONS, CONNECTION_BYTES, ENVELOPE_BYTES, LIST_BYTES), (32, 65_536, 65_536, 1_050_624));
+    let base = Limits::default();
+    assert_eq!((base.request_reservation(), base.encoding_reservation()), (10_616_832, 339_738_624));
+    let at_most = Limits { argument_bytes: 8 * 1024 * 1024, call_timeout: Duration::from_secs(86_400), ..base };
+    assert!(at_most.check().is_ok());
+    assert!(Limits { argument_bytes: 8 * 1024 * 1024 + 1, ..base }.check().is_err());
+}
+
+#[tokio::test]
+async fn edges_of_each_bound_are_taken() {
+    let limits = Limits { argument_bytes: 16, concurrent_calls: 1, calls_per_turn: 2, ..Default::default() };
+    let mut described = example();
+    described[0].description = "d".repeat(1024);
+    let bridge = Bridge::start_raw(&described, Attribution::SessionBound, limits, |_| async { ToolOutput::text("ok") }).await.unwrap();
+    let ep = bridge.endpoint();
+    let init = rpc(ep, 1, "initialize", json!({"protocolVersion": "2025-06-18"})).await;
+    assert_eq!(init["result"]["instructions"].as_str().map(str::len), Some(1024), "a full description fits the initialize answer");
+    // One call at a time, one after another: each frees its place when it ends.
+    let _turn = begin(&bridge, "t", "1", "p");
+    for id in [2, 3] {
+        assert_eq!(call_by(ep, id, None).await["result"]["content"][0]["text"], "ok", "call {id}");
+    }
+    // A body exactly at the bound is read; it is no request, so it is answered as such.
+    let max = bridge.session.limits.body_bytes();
+    let exact = format!("{}{}", head(ep, "POST", "application/json", &format!("Content-Length: {max}\r\n")), " ".repeat(max));
+    assert_eq!(raw(ep, exact).await.1["error"]["code"], -32700);
+    // Well-formed JSON that is no request is invalid, not unparseable.
+    let wrong = r#"{"jsonrpc":"2.0","id":4,"method":5}"#;
+    assert_eq!(post(ep, wrong, address(ep), ep.authorization(), "").await.1["error"]["code"], -32600);
+    // An absolute-form target is not this endpoint's path.
+    let absolute = format!("http://{}{}", address(ep), path(ep, 0));
+    assert_eq!(super::tests::post_at(ep, &absolute, "{}", address(ep), ep.authorization(), "").await.0, 404);
+    bridge.close().await;
+}
+
+#[tokio::test]
+async fn only_an_image_data_url_is_an_image() {
+    let urls = ["data:text/plain;base64,AA==".to_owned(), format!("data:image/{};base64,AA==", "x".repeat(123)), "data:image/png;base64,AA==".to_owned()];
+    let answers = std::sync::Arc::new(std::sync::Mutex::new(urls.to_vec()));
+    let bridge = Bridge::start_raw(&example(), Attribution::SessionBound, Limits::default(), move |_| {
+        let url = answers.lock().unwrap().remove(0);
+        async move { ToolOutput { success: true, content: vec![ToolContent::Image(url)] } }
+    })
+    .await
+    .unwrap();
+    let _turn = begin(&bridge, "t", "1", "p");
+    let ep = bridge.endpoint();
+    assert!(call_by(ep, 1, None).await["error"].is_object(), "not an image");
+    assert!(call_by(ep, 2, None).await["error"].is_object(), "a media type over 128 bytes");
+    assert_eq!(call_by(ep, 3, None).await["result"]["content"][0]["mimeType"], "image/png");
+    bridge.close().await;
+}
+
+#[tokio::test]
+async fn a_bridge_dropped_unclosed_ends_its_endpoint() {
+    let bridge = quiet(Limits::default()).await;
+    let ep = bridge.endpoint().clone();
+    let session = bridge.session.clone();
+    drop(bridge);
+    // At once, before the listener's task has run again: nothing more is admitted.
+    assert!(session.begin(ThreadId("t".into()), TurnId("1".into()), ProjectId("p".into())).is_err());
+    let Err(EngineError::Invalid { message }) = ep.wait_for_discovery().await else { panic!("still open") };
+    assert_eq!(message, "The application tool catalog has closed.");
+}

@@ -155,7 +155,8 @@ struct CloseArgs {
     thread: String,
 }
 
-fn args<T: serde::de::DeserializeOwned>(value: Value) -> std::result::Result<T, String> {
+fn args<T: serde::de::DeserializeOwned>(text: &str) -> std::result::Result<T, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| format!("Invalid arguments: {e}"))?;
     serde_json::from_value(value).map_err(|e| format!("Invalid arguments: {e}"))
 }
 
@@ -205,11 +206,11 @@ impl Assignments {
             return Err(SUBAGENT_REFUSED.into());
         }
         match call.tool.as_str() {
-            ASSIGN => self.assign(&inner, &caller, args(call.arguments)?).await,
-            MESSAGE => self.message(&inner, &caller, args(call.arguments)?).await,
+            ASSIGN => self.assign(&inner, &caller, args(&call.arguments)?).await,
+            MESSAGE => self.message(&inner, &caller, args(&call.arguments)?).await,
             THREADS => Ok(threads(&inner, &caller)),
-            CLOSE => self.close_tool(&inner, &caller, args(call.arguments)?),
-            READ => self.read_for(&inner, &caller, args(call.arguments)?).await,
+            CLOSE => self.close_tool(&inner, &caller, args(&call.arguments)?),
+            READ => self.read_for(&inner, &caller, args(&call.arguments)?).await,
             other => Err(format!("There is no tool {NAMESPACE}.{other}.")),
         }
     }
@@ -356,6 +357,13 @@ mod tests {
     fn access_is_never_raised_and_an_unknown_level_runs_read_only() {
         assert_eq!(Access::FullAccess.at_most(Access::Ask), Access::Ask);
         assert_eq!(crate::mapping::access_policy(Access::Unknown), crate::mapping::access_policy(Access::ReadOnly));
+    }
+
+    #[test]
+    fn arguments_that_are_not_json_are_refused_as_invalid() {
+        assert!(args::<Value>("{").unwrap_err().starts_with("Invalid arguments: "));
+        assert!(args::<Vec<u8>>("{}").unwrap_err().starts_with("Invalid arguments: "));
+        assert_eq!(args::<Value>(r#"{"a":1}"#), Ok(json!({"a": 1})));
     }
 
     #[test]

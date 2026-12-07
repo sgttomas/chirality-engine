@@ -25,7 +25,7 @@ fn measurement_tools(reading: String) -> (AppTools, mpsc::UnboundedReceiver<Invo
             let seen = seen.clone();
             let reading = reading.clone();
             async move {
-                let wait = call.arguments["location"] == "wait";
+                let wait = call.arguments_json().unwrap()["location"] == "wait";
                 let (active, pending) = oneshot::channel();
                 seen.send(Invocation { call, pending }).unwrap();
                 if wait {
@@ -70,7 +70,7 @@ async fn entered(
     assert_eq!(invoked.call.namespace.as_deref(), Some("domain"));
     assert_eq!(invoked.call.tool, "measure");
     assert_eq!(
-        invoked.call.arguments,
+        invoked.call.arguments_json().unwrap(),
         json!({"location":location}),
         "agy strips its own toolSummary"
     );

@@ -95,7 +95,7 @@ async fn a_namespace_claude_loads_differently_or_cannot_reach_is_refused() {
 }
 
 /// What the stand-in Claude Code is to the session manager: its frames, once.
-struct Given(std::sync::Mutex<Option<chirality_engine_adapters::frames::Frames>>);
+pub(super) struct Given(pub(super) std::sync::Mutex<Option<chirality_engine_adapters::frames::Frames>>);
 
 impl chirality_engine_adapters::harness::supplied::Suppliers for Given {
     fn instead(&self, _: Harness) -> Option<chirality_engine_adapters::frames::Frames> {
@@ -110,11 +110,11 @@ impl chirality_engine_adapters::harness::supplied::Suppliers for Given {
 }
 
 #[tokio::test]
-async fn a_native_session_opens_with_a_session_bound_endpoint_for_every_namespace() {
+async fn a_native_session_has_a_session_bound_endpoint_for_every_namespace_until_its_process_ends() {
     let dir = std::env::temp_dir().join(format!("chirality-claude-tool-servers-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let project = crate::projects::project_for(&dir).unwrap();
-    let (_store, native) = super::native_store::detached();
+    let (observed, native) = super::native_store::detached();
     native.set_projects(vec![project.clone()]);
     let installs = super::install::Installs::alone(&crate::testkit::harness::harnesses(&dir, None, None, None));
     installs.publish(Harness::ClaudeCode, InstallState::Ready { version: "2.1.337".into(), path: "/work/claude-code".into(), update_available: None, rollback_version: None });
@@ -158,6 +158,46 @@ async fn a_native_session_opens_with_a_session_bound_endpoint_for_every_namespac
         claude.say(&reply(&frame, json!({})));
     }
     sending.abort();
+    // The process ends and is reaped: by the time the harness shows no session running, its endpoint is gone.
+    let server = registered.values().next().unwrap();
+    assert_eq!(listed(server).await, Some(200), "listening while the session runs");
+    claude.process.exit(0);
+    idle_once_ended(&observed, Harness::ClaudeCode).await;
+    assert_ne!(listed(server).await, Some(200), "the ended session's address and bearer admit nothing");
     hub.close(None).await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `host:port` of a registered server entry.
+pub(super) fn endpoint_address(entry: &Value) -> String {
+    let url = entry["url"].as_str().unwrap().strip_prefix("http://").unwrap();
+    url[..url.find('/').unwrap()].to_owned()
+}
+
+/// The status of a `tools/list` sent to a registered server entry with its own
+/// header, or `None` when nothing listens at its address.
+pub(super) async fn listed(entry: &Value) -> Option<u16> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let address = endpoint_address(entry);
+    let url = entry["url"].as_str().unwrap();
+    let path = &url[url.find("/mcp/").unwrap()..];
+    let authorization = entry["headers"]["Authorization"].as_str().or_else(|| entry["headers"][0]["value"].as_str()).unwrap();
+    let mut stream = tokio::net::TcpStream::connect(&address).await.ok()?;
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let request = format!("POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: {authorization}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    stream.write_all(request.as_bytes()).await.ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.ok()?;
+    response.get(9..12)?.parse().ok()
+}
+
+/// Waits until `harness` shows no session open.
+pub(super) async fn idle_once_ended(observed: &chirality_engine_core::Observed, harness: Harness) {
+    for _ in 0..250 {
+        if observed.snapshot().harnesses.iter().any(|h| h.harness == harness && h.runtime == HarnessRuntime::Idle) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{harness:?} still shows a session running");
 }

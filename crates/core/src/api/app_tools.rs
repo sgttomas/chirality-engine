@@ -48,7 +48,8 @@ pub const RESERVED_NAMESPACE: &str = "chirality";
 
 impl AppTools {
     /// Refuses (`Invalid`) a catalog that declares [`RESERVED_NAMESPACE`], a
-    /// namespace twice, or a namespace [`ToolNamespace::check`] refuses.
+    /// namespace twice, a namespace [`ToolNamespace::check`] refuses, or two
+    /// tools a supplier would call by the same name.
     pub fn check(&self) -> Result<()> {
         check_namespaces(&self.namespaces)
     }
@@ -62,6 +63,9 @@ impl AppTools {
 /// [`AppTools::check`] on the namespaces alone.
 pub fn check_namespaces(namespaces: &[ToolNamespace]) -> Result<()> {
     let mut seen = HashSet::new();
+    // Suppliers name a tool by joining its namespace and name: Claude Code's
+    // `mcp__{namespace}__{tool}`, Antigravity's `mcp_{namespace}_{tool}`.
+    let (mut claude, mut antigravity) = (HashSet::new(), HashSet::new());
     for ns in namespaces {
         if ns.name.eq_ignore_ascii_case(RESERVED_NAMESPACE) {
             return invalid(format!("tool namespace {:?} is the engine's own", ns.name));
@@ -70,6 +74,11 @@ pub fn check_namespaces(namespaces: &[ToolNamespace]) -> Result<()> {
             return invalid(format!("tool namespace {:?} is given twice", ns.name));
         }
         ns.check()?;
+        for tool in &ns.tools {
+            if !claude.insert(format!("{}__{}", ns.name, tool.name)) || !antigravity.insert(format!("{}_{}", ns.name, tool.name)) {
+                return invalid(format!("tool {:?} of namespace {:?} has the same supplier name as another namespace's tool", tool.name, ns.name));
+            }
+        }
     }
     Ok(())
 }
@@ -161,8 +170,17 @@ pub struct ToolCall {
     pub item: ItemId,
     pub namespace: Option<String>,
     pub tool: String,
-    /// As the agent wrote them; not checked against the schema.
-    pub arguments: serde_json::Value,
+    /// The argument object's JSON text as the supplier sent it, duplicate keys
+    /// and all (Codex's dynamic tools give them parsed, so theirs is that JSON
+    /// written out again); not checked against the schema.
+    pub arguments: String,
+}
+
+impl ToolCall {
+    /// [`ToolCall::arguments`] parsed, for a handler that has no need of its exact text.
+    pub fn arguments_json(&self) -> serde_json::Result<serde_json::Value> {
+        serde_json::from_str(&self.arguments)
+    }
 }
 
 /// The answer to a [`ToolCall`], given to the agent.

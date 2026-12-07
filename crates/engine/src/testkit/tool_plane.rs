@@ -100,6 +100,64 @@ async fn each_codex_process_has_an_endpoint_admitting_each_thread_under_its_own_
     assert!(refused(&new, 700, "a").await, "nor after shutdown");
 }
 
+/// Whenever the engine shows no turn of a thread running, the thread holds no lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_saying_no_turn_runs_withdraws_the_threads_lease() {
+    let (engine, _wires, wire, _, _): (_, _, Wire, _, _) = super::fake::start_engine("tool-plane-status", Some(tools())).await;
+    place(&engine, &["a"]);
+    let endpoint = engine.inner().plane.endpoint().unwrap();
+    for (n, status) in ["idle", "systemError", "notLoaded"].into_iter().enumerate() {
+        let started = format!("t{n}");
+        wire.send(turn("turn/started", "a", &started));
+        assert_eq!(admitted(&endpoint, 1000 * n as u64, "a").await, format!("a {started} scripted"));
+        assert_eq!(engine.inner().plane.leases(), 1);
+        wire.send(json!({"method": "thread/status/changed", "params": {"threadId": "a", "status": {"type": status}}}));
+        for _ in 0..100 {
+            if engine.inner().plane.leases() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(engine.inner().plane.leases(), 0, "{status}");
+        assert_eq!(engine.inner().store.thread(&ThreadId("a".into())).unwrap().active_turn, None, "{status}");
+        assert!(refused(&endpoint, 1000 * n as u64 + 500, "a").await, "{status}");
+    }
+    engine.shutdown().await;
+}
+
+/// A subagent the engine has not taken in holds a lease in its parent's
+/// project; stopping it through the person's answer withdraws that lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopping_answer_withdraws_the_asking_subagents_lease() {
+    let (engine, _wires, mut wire, _, _): (_, _, Wire, _, _) = super::fake::start_engine("tool-plane-stop", Some(tools())).await;
+    place(&engine, &["a"]);
+    engine.inner().store.set_parent(ThreadId("sub".into()), ThreadId("a".into()));
+    let endpoint = engine.inner().plane.endpoint().unwrap();
+    wire.send(turn("turn/started", "sub", "s1"));
+    assert_eq!(admitted(&endpoint, 1, "sub").await, "sub s1 scripted");
+    let question = json!({"questions": [{"header": "", "id": "q", "isOther": true, "question": "Which?"}], "threadId": "sub", "turnId": "s1", "itemId": "ask"});
+    wire.send(json!({"id": 50, "method": "item/tool/requestUserInput", "params": question}));
+    let mut pending = None;
+    for _ in 0..100 {
+        pending = engine.snapshot().pending.into_iter().next();
+        if pending.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let request = pending.expect("the question reaches the person").id;
+    let answering = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.answer(&request, Answer::Cancel).await }
+    });
+    assert_eq!(wire.next().await, json!({"id": 50, "result": {"answers": {}}}));
+    wire.answer("turn/interrupt", json!({})).await;
+    answering.await.unwrap().unwrap();
+    assert_eq!(engine.inner().plane.leases(), 0);
+    assert!(refused(&endpoint, 2, "sub").await);
+    engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_application_tools_codex_has_no_endpoint() {
     let (engine, _wires, _wire, _, _) = super::fake::start_engine("tool-plane-none", None).await;

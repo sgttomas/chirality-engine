@@ -51,7 +51,7 @@ impl Host {
             handler: Arc::new(move |call: ToolCall| {
                 let host = host.clone();
                 async move {
-                    let wait = call.arguments["label"] == "wait";
+                    let wait = call.arguments_json().unwrap()["label"] == "wait";
                     let answer = format!("estimate-{}", uuid::Uuid::new_v4());
                     host.calls.lock().unwrap().push((call, answer.clone()));
                     if wait {
@@ -137,7 +137,7 @@ async fn isolated_catalog() {
             assert_eq!(&call.turn, &view.turns[0].id);
             assert_eq!(call.namespace.as_deref(), Some("estimate"));
             assert_eq!(call.tool, "read_label");
-            assert_eq!(call.arguments, json!({"label":"ready"}));
+            assert_eq!(call.arguments_json().unwrap(), json!({"label":"ready"}));
             assert!(has_text(&view, value), "The model received the actual app answer");
         }
         std::fs::create_dir_all(root.join("second-project")).unwrap();

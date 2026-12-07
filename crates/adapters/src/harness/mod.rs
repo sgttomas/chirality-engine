@@ -47,7 +47,8 @@ pub struct Key {
 }
 
 pub struct Open {
-    pub tools: Option<Bridge>,
+    /// The session's endpoint, closed when the session closes or its process ends.
+    pub tools: Option<Arc<Bridge>>,
     pub session: Arc<dyn NativeSession>,
     pub live: Arc<Mutex<Live>>,
     pub worker: Option<JoinHandle<()>>,
@@ -82,6 +83,12 @@ impl Slot {
     }
 }
 
+/// Closes a session's endpoint, if it has one.
+async fn closed(tools: Option<Arc<Bridge>>) {
+    let Some(tools) = tools else { return };
+    tools.close().await;
+}
+
 impl Open {
     async fn close(self) {
         if let Some(tools) = &self.tools {
@@ -92,9 +99,7 @@ impl Open {
             worker.abort();
             let _ = worker.await;
         }
-        if let Some(tools) = self.tools {
-            tools.close().await;
-        }
+        closed(self.tools).await;
     }
 }
 
@@ -251,8 +256,13 @@ impl Harnesses {
             let starting = self.runtimes.starting(key.harness);
             match self.open(slot, key).await {
                 Ok(mut open) => {
-                    // Counted until its process ends, even with no call to notice.
-                    open.running = Some(runtime::Counted::until(starting.opened(), open.session.exited()));
+                    // Counted until its process ends, even with no call to notice; its endpoint ends with it.
+                    let (exited, tools) = (open.session.exited(), open.tools.clone());
+                    let ended = async move {
+                        exited.await;
+                        closed(tools).await;
+                    };
+                    open.running = Some(runtime::Counted::until(starting.opened(), ended));
                     *entry = Some(open);
                 }
                 Err(error) => {
@@ -272,11 +282,11 @@ impl Harnesses {
         let native = key.thread.as_ref().and_then(|id| id.0.split_once(':')).map(|(_, native)| native);
         let project = self.project(&key.project)?;
         let tools = match &self.app_tools {
-            Some(app) => Some(slot.during(Bridge::start(app.clone(), Attribution::SessionBound)).await?),
+            Some(app) => Some(Arc::new(slot.during(Bridge::start(app.clone(), Attribution::SessionBound)).await?)),
             None => None,
         };
         let connected = slot
-            .during(self.connect(key.harness, &project, native, tools.as_ref().map(Bridge::endpoint)))
+            .during(self.connect(key.harness, &project, native, tools.as_deref().map(Bridge::endpoint)))
             .await;
         let session = match connected {
             Ok(session) => session,

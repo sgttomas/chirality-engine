@@ -1,8 +1,8 @@
 //! The allocation baseline of one recorded turn on one adapter: Claude Code's
 //! `text_turn`, replayed at the frame transport seam, with every allocation
 //! on every thread counted by a global allocator. Peak and retained bytes are
-//! printed (`--nocapture`) for the record; the check is that the turn
-//! completes and the measure sees it.
+//! printed (`--nocapture`) for the record; the checks are that the turn
+//! completes, the measure sees it, and nothing it made is kept.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
@@ -104,35 +104,58 @@ fn recording() -> Vec<(bool, String)> {
         .collect()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn one_recorded_claude_code_turn_is_counted() {
+/// The turn, from reading its recording to its session's close, all made and dropped here.
+async fn one_turn() {
     let script = recording();
     let message = Message { text: "STUB[hello] go".into(), attachments: vec![], workflow: None, threads: vec![] };
-    let before = LIVE.load(SeqCst);
-    PEAK.store(before, SeqCst);
-    {
-        let (observed, store) = detached();
-        let (child, process) = SupervisedChild::double().unwrap();
-        let (sent_tx, sent) = mpsc::unbounded_channel();
-        let (says, said) = mpsc::unbounded_channel();
-        let frames = Frames { source: Box::new(Said(said)), sink: Arc::new(Sent(Mutex::new(Some(sent_tx)))), supplier: Supplier::new(child.stop_handle(), None) };
-        let supplier = tokio::spawn(supply(script, sent, says));
-        let session = claude::over(frames, SESSION.into(), Vec::new(), true, None, ToolPolicy::Standard).await.unwrap();
-        let thread = ThreadId(format!("{}:{SESSION}", Harness::ClaudeCode.prefix()));
-        let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
-        let out = TurnOutput::begin(store.clone(), live.clone(), Arc::new(Replies::default()), thread, message).unwrap();
-        let state = session.prompt("STUB[hello] go".into(), Selections::new(), out).await.unwrap();
-        assert_eq!(state, TurnState::Completed);
-        let turn = live.lock().unwrap().turns.pop().unwrap();
-        assert!(turn.items.iter().any(|i| matches!(&i.body, ItemBody::AgentMessage { text } if text == "Hello from the stub.")), "{turn:?}");
-        session.close().await;
-        process.exit(0);
-        let _ = supplier.await;
-        drop((session, store, observed, child, live));
+    let (observed, store) = detached();
+    let (child, process) = SupervisedChild::double().unwrap();
+    let (sent_tx, sent) = mpsc::unbounded_channel();
+    let (says, said) = mpsc::unbounded_channel();
+    let frames = Frames { source: Box::new(Said(said)), sink: Arc::new(Sent(Mutex::new(Some(sent_tx)))), supplier: Supplier::new(child.stop_handle(), None) };
+    let supplier = tokio::spawn(supply(script, sent, says));
+    let session = claude::over(frames, SESSION.into(), Vec::new(), true, None, ToolPolicy::Standard).await.unwrap();
+    let thread = ThreadId(format!("{}:{SESSION}", Harness::ClaudeCode.prefix()));
+    let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+    let out = TurnOutput::begin(store.clone(), live.clone(), Arc::new(Replies::default()), thread, message).unwrap();
+    let state = session.prompt("STUB[hello] go".into(), Selections::new(), out).await.unwrap();
+    assert_eq!(state, TurnState::Completed);
+    let turn = live.lock().unwrap().turns.pop().unwrap();
+    assert!(turn.items.iter().any(|i| matches!(&i.body, ItemBody::AgentMessage { text } if text == "Hello from the stub.")), "{turn:?}");
+    session.close().await;
+    process.exit(0);
+    let _ = supplier.await;
+    drop((session, store, observed, child, live, turn));
+}
+
+/// Live bytes once they stop changing: a finished task's last few bytes go
+/// when the runtime next looks at it.
+async fn settled() -> isize {
+    let mut last = LIVE.load(SeqCst);
+    let mut steady = 0;
+    for _ in 0..100 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let now = LIVE.load(SeqCst);
+        steady = if now == last { steady + 1 } else { 0 };
+        last = now;
+        if steady == 5 {
+            break;
+        }
     }
-    let peak = (PEAK.load(SeqCst) - before).max(0);
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let retained = (LIVE.load(SeqCst) - before).max(0);
+    last
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_recorded_claude_code_turn_is_counted() {
+    // Once unmeasured, so one-time runtime state is not counted.
+    one_turn().await;
+    let before = settled().await;
+    PEAK.store(before, SeqCst);
+    one_turn().await;
+    let peak = PEAK.load(SeqCst) - before;
+    // The supplier's supervisor thread lets go of what it holds once it has seen the exit.
+    let retained = settled().await - before;
     println!("one recorded Claude Code turn (text_turn): peak {peak} bytes, retained after close {retained} bytes");
     assert!(peak > 0, "the turn's allocations are counted");
+    assert_eq!(retained, 0, "nothing the turn made is kept");
 }

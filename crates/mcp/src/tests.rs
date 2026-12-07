@@ -70,6 +70,24 @@ pub(crate) async fn read_response(stream: TcpStream) -> (u16, Value) {
     (status, if length == 0 { Value::Null } else { serde_json::from_slice(&bytes).unwrap() })
 }
 
+/// Whether a closed endpoint's address and bearer admit nothing: nothing
+/// listens there, or what took the port since refuses its bearer.
+pub(crate) async fn admits_nothing(ep: &Endpoint) -> bool {
+    let Ok(mut stream) = TcpStream::connect(address(ep)).await else { return true };
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let request = format!(
+        "POST {} HTTP/1.1\r\nHost: {}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        path(ep, 0),
+        address(ep),
+        ep.authorization(),
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response).await;
+    !response.starts_with("HTTP/1.1 200")
+}
+
 pub(crate) async fn post_at(ep: &Endpoint, target: &str, body: &str, host: &str, auth: &str, extra: &str) -> (u16, Value) {
     let mut stream = TcpStream::connect(address(ep)).await.unwrap();
     let request = format!(
@@ -169,12 +187,15 @@ async fn discovery_authentication_and_hosted_tool_result() {
     assert_eq!(input.thread, ThreadId("example-thread".into()), "a session-bound endpoint takes no caller from the client");
     assert_eq!(input.turn, TurnId("turn-1".into()));
     assert_eq!(input.namespace.as_deref(), Some("example"));
-    assert_eq!(input.arguments, json!({"n":4}));
+    assert_eq!(input.arguments, r#"{"n":4}"#);
+    assert_eq!(input.arguments_json().unwrap(), json!({"n":4}));
     assert!(input.item.0.starts_with("mcp-"));
-    let unrepresentable = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"check","arguments":{"n":1e400}}}"#;
-    let (_, reply) = post(ep, unrepresentable, address(ep), ep.authorization(), "").await;
-    assert_eq!(reply["result"]["content"][0]["text"], "Tool arguments cannot be represented as JSON.");
-    assert!(seen.try_recv().is_err(), "the handler never saw them");
+    // The hosted path hands over the exact text too: nothing is parsed or re-encoded on the way.
+    let args = r#"{ "n": 1e400, "n": 2, "\u0061":42 }"#;
+    let exact = format!(r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"check","arguments":{args}}}}}"#);
+    let (_, reply) = post(ep, &exact, address(ep), ep.authorization(), "").await;
+    assert!(reply["result"].is_object(), "{reply}");
+    assert_eq!(seen.recv().await.unwrap().arguments, args, "duplicate keys and all");
     drop(turn);
     let _next = activate(&b, "turn-2");
     assert!(
@@ -183,8 +204,8 @@ async fn discovery_authentication_and_hosted_tool_result() {
     );
     assert!(seen.try_recv().is_err());
     b.close().await;
-    assert!(b.begin(ThreadId("t".into()), TurnId("t".into()), ProjectId("p".into())).is_err());
-    assert!(TcpStream::connect(address(ep)).await.is_err());
+    assert!(b.begin(ThreadId("example-thread".into()), TurnId("t".into()), ProjectId("p".into())).is_err(), "closed, even to its own thread");
+    assert!(admits_nothing(ep).await);
     assert!(ep.wait_for_discovery().await.is_err());
 }
 

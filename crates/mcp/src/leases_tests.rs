@@ -21,6 +21,7 @@ fn a_cancellation_reaches_only_its_callers_running_call() {
     leases.cancel(Some("a"), &Id::Number(1));
     assert!(*admitted.cancelled.borrow());
     leases.finish(&admitted.thread, admitted.generation, &Id::Number(1));
+    assert_eq!((leases.running, leases.active[&admitted.thread].pending.len()), (0, 0), "a finished call holds nothing");
     leases.withdraw(&admitted.thread, admitted.generation + 1);
     assert!(leases.active.contains_key(&admitted.thread), "a later generation's withdrawal is not this lease's");
 }

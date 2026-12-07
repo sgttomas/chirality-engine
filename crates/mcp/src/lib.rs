@@ -221,26 +221,19 @@ impl std::fmt::Debug for Bridge {
 }
 
 impl Bridge {
-    /// Exposes a desktop engine's application handler and namespaces.
+    /// Exposes a desktop engine's application handler and namespaces. Each
+    /// call's arguments reach it as the text the supplier sent, never parsed here.
     pub async fn start(tools: Arc<AppTools>, attribution: Attribution) -> Result<Self> {
         let handler = tools.handler.clone();
         let dispatch: RawHandler = Arc::new(move |raw| {
-            let handler = handler.clone();
-            Box::pin(async move {
-                let Ok(arguments) = serde_json::from_str(raw.arguments.get()) else {
-                    return ToolOutput::failure("Tool arguments cannot be represented as JSON.");
-                };
-                handler
-                    .call(ToolCall {
-                        thread: raw.thread,
-                        project: raw.project,
-                        turn: raw.turn,
-                        item: raw.item,
-                        namespace: Some(raw.namespace),
-                        tool: raw.tool,
-                        arguments,
-                    })
-                    .await
+            handler.call(ToolCall {
+                thread: raw.thread,
+                project: raw.project,
+                turn: raw.turn,
+                item: raw.item,
+                namespace: Some(raw.namespace),
+                tool: raw.tool,
+                arguments: String::from(Box::<str>::from(raw.arguments)),
             })
         });
         Self::bind(&tools.namespaces, attribution, Limits::default(), dispatch).await

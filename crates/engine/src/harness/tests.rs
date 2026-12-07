@@ -504,7 +504,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
     let slot = hub.session_slot(&key).unwrap();
     let session = Arc::new(Delayed::default());
     *slot.open().lock().await = Some(Open {
-        tools: Some(bridge),
+        tools: Some(Arc::new(bridge)),
         session: session.clone(),
         live: Arc::new(Mutex::new(Live {
             turns: vec![],

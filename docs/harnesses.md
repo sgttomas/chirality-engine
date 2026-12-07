@@ -80,9 +80,10 @@ Start it `SessionBound` for a supplier session serving one thread, or
 `_meta.threadId`. Give the endpoint only to that supplier. Hold the lease
 returned by `begin(thread, turn, project)` for that thread's active turn,
 revoke it on Stop, and call `close` at shutdown. `Limits::encoding_reservation`
-states the most the endpoint's encoding holds. Use
-`start_raw` when the application needs the original argument text for exact
-numeric or duplicate-key validation. The callback's MCP item ID identifies
+states the most the endpoint's encoding holds. A call's arguments reach the
+handler as the text the supplier sent (`ToolCall::arguments`), duplicate keys
+and all, never parsed on the way; `ToolCall::arguments_json` parses them. Use
+`start_raw` for limits of the host's own. The callback's MCP item ID identifies
 the engine invocation. Claude Code can attach a vendor tool-use ID; the
 bridge assigns the callback ID independently of that metadata. The host
 retains authority over domain effects, including an operation that continues

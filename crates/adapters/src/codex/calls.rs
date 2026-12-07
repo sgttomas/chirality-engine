@@ -283,7 +283,7 @@ mod tests {
     }
 
     fn call(thread: &str, handler: Arc<dyn ToolHandler>) -> Ask {
-        let call = ToolCall { thread: ThreadId(thread.into()), project: ProjectId("p".into()), turn: TurnId("turn".into()), item: ItemId("call_0".into()), namespace: None, tool: "t".into(), arguments: json!({}) };
+        let call = ToolCall { thread: ThreadId(thread.into()), project: ProjectId("p".into()), turn: TurnId("turn".into()), item: ItemId("call_0".into()), namespace: None, tool: "t".into(), arguments: "{}".into() };
         Ask::Call { place: place(thread), call: Box::new(call), handler }
     }
 

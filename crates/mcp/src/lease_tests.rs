@@ -223,7 +223,7 @@ async fn a_replaced_endpoint_admits_nothing_and_its_successor_admits_under_its_o
     let (new, mut seen) = telling(&example(), Attribution::SharedProcess).await;
     let fresh = new.endpoint().clone();
     assert_ne!(stale.authorization(), fresh.authorization());
-    assert!(TcpStream::connect(address(&stale)).await.is_err(), "the old address takes nothing");
+    assert!(super::tests::admits_nothing(&stale).await, "the old address and bearer admit nothing");
     let old_bearer = super::tests::post(&fresh, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, address(&fresh), stale.authorization(), "").await;
     assert_eq!(old_bearer.0, 401, "nor does the old bearer on the new one");
     assert!(refused(&call_by(&fresh, 3, Some("t")).await), "no lease carries over");

@@ -112,7 +112,7 @@ impl Inner {
                 let thread = ThreadId(call.thread_id);
                 match self.project_of(&thread) {
                     Some(project) => {
-                        let call = ToolCall { thread, project, turn: TurnId(call.turn_id), item: ItemId(call.call_id), namespace: call.namespace, tool: call.tool, arguments: call.arguments };
+                        let call = ToolCall { thread, project, turn: TurnId(call.turn_id), item: ItemId(call.call_id), namespace: call.namespace, tool: call.tool, arguments: call.arguments.to_string() };
                         Ask::Call { place, call: Box::new(call), handler: self.hooks.tool_handler(self) }
                     }
                     None => Ask::Refused(UNPLACED),
@@ -129,7 +129,7 @@ impl Inner {
                 let thread = ThreadId(call.thread_id);
                 match self.project_of(&thread) {
                     Some(project) => {
-                        let call = ToolCall { thread, project, turn: TurnId(call.turn_id), item: ItemId(call.call_id), namespace: call.namespace, tool: call.tool, arguments: call.arguments };
+                        let call = ToolCall { thread, project, turn: TurnId(call.turn_id), item: ItemId(call.call_id), namespace: call.namespace, tool: call.tool, arguments: call.arguments.to_string() };
                         Ask::Call { place, call: Box::new(call), handler: tools.handler.clone() }
                     }
                     None => Ask::Refused(UNPLACED),
