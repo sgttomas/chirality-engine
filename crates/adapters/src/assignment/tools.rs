@@ -169,7 +169,7 @@ fn status_word(status: &ThreadStatus) -> &'static str {
 
 type Answer = std::result::Result<Value, String>;
 
-/// The settings the thread's turns run with; the access is a stand-in (Ask) unless known.
+/// The settings the thread's turns run with; the access is unknown, or a recorded one, until the engine starts a turn.
 pub(crate) fn settings_of(inner: &Inner, thread: &ThreadId) -> Option<CodexSettings> {
     inner.store.thread(thread).and_then(|e| e.starting.or(e.settings))
 }

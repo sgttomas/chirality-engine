@@ -26,7 +26,8 @@ pub struct ThreadEntry {
     pub forked_from: Option<ThreadId>,
     pub updated_at: i64,
     /// The settings of the last turn Codex took. A listing gives the model and
-    /// effort only: the access is known once the engine has started a turn.
+    /// effort only, its access `Unknown`: the access is known once the engine
+    /// has started a turn.
     pub settings: Option<CodexSettings>,
     /// Whether `settings.access` is one the engine started a turn with, not a stand-in.
     pub access_known: bool,

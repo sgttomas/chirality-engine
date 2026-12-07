@@ -1,7 +1,7 @@
-//! How a scenario's step reaches the engine's public API on each harness:
-//! Codex threads take turn settings and its own calls, the others their
-//! harness's options. Nothing here is a scenario's: it is the one place the
-//! suite knows harnesses apart.
+//! How a scenario's step reaches the engine's public API, the same operations
+//! on every harness: Codex's settings are chosen from its models, a session
+//! harness's from its options. Nothing here is a scenario's: it is the one
+//! place the suite knows harnesses apart.
 
 use std::collections::BTreeMap;
 
@@ -11,7 +11,6 @@ use crate::testkit::CodexSettings;
 
 use super::scenario::{Configure, Reply};
 
-/// The settings a thread starts and continues with.
 /// The settings a scenario's thread runs with, on any harness: Codex's
 /// chosen with each turn, a session harness's chosen once for its session.
 /// Every harness starts with the same access.

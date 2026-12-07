@@ -289,6 +289,32 @@ async fn codex_offers_the_models_it_lists_and_the_core_keeps_its_projects() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A listing gives a thread's model and effort, not its access; its options start from its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_listed_threads_access_is_unknown_and_its_options_start_from_its_own_settings() {
+    let (engine, _wire, root) = engine("port-thread-options").await;
+    let (project, t) = (engine.snapshot().projects[0].id.clone(), ThreadId("t".into()));
+    let summary = |engine: &Engine| engine.snapshot().threads.into_iter().find(|s| s.id == t).and_then(|s| s.settings);
+    let model_m = [("model".to_string(), "m".to_string())];
+    assert_eq!(summary(&engine), Some(TurnSettings { access: Access::Unknown, values: model_m.clone().into() }), "listed with model and effort only");
+    let model = |id: &str, is_default| Model { id: id.into(), name: id.into(), efforts: vec![Effort("low".into()), Effort("high".into())], default_effort: Some(Effort("low".into())), is_default };
+    engine.inner().store.set_models(vec![model("d", true), model("m", false)]);
+    let current = |offered: Vec<HarnessOption>| offered.into_iter().map(|o| o.current).collect::<Vec<_>>();
+    let options = |thread: Option<ThreadId>, settings: Option<TurnSettings>| {
+        let (engine, project) = (engine.clone(), project.clone());
+        async move { current(engine.harness_options(&project, Harness::Codex, thread.as_ref(), settings).await.unwrap()) }
+    };
+    assert_eq!(options(Some(t.clone()), None).await, ["m", "low"], "the thread's own model");
+    assert_eq!(options(None, None).await, ["d", "low"], "a new thread's: Codex's default");
+    assert_eq!(options(Some(ThreadId("unknown".into())), None).await, ["d", "low"]);
+    let chosen = TurnSettings { access: Access::Unknown, values: [("model".to_string(), "d".to_string())].into() };
+    assert_eq!(options(Some(t.clone()), Some(chosen)).await, ["d", "low"], "a selection over the thread's own");
+    engine.inner().store.update_thread(&t, |e| e.settings = Some(CodexSettings { model: "m".into(), effort: Some(Effort("high".into())), access: Access::FullAccess }));
+    assert_eq!(options(Some(t.clone()), None).await, ["m", "high"]);
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_under_way_is_cancelled_with_codex() {
     let (engine, mut wire, root) = engine("port-sign-in").await;

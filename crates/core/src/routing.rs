@@ -32,8 +32,9 @@ struct Route {
     project: ProjectId,
     /// The supplier's own id of the thread.
     native: String,
-    /// The settings it was made with, or the person last chose for it. Ones
-    /// that cannot be read are not kept: the thread keeps its route.
+    /// The settings it was made with, or the person last chose for it, read
+    /// from either form the index has kept them in. Ones that cannot be read
+    /// are not kept: the thread keeps its route.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
     settings: Option<TurnSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,10 +87,42 @@ impl Route {
     }
 }
 
+/// Settings as the index records them: in one form for every harness, or as
+/// an engine before that recorded them, a Codex turn's or a session harness's
+/// selections.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Recorded {
+    Shared(TurnSettings),
+    Earlier(Earlier),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Earlier {
+    Turn { model: String, effort: Option<String>, access: Access },
+    Harness { values: BTreeMap<String, String> },
+}
+
+impl From<Recorded> for TurnSettings {
+    /// A Codex turn's model and reasoning level are its selections `model` and
+    /// `effort`; a session harness's access was never recorded.
+    fn from(recorded: Recorded) -> TurnSettings {
+        match recorded {
+            Recorded::Shared(settings) => settings,
+            Recorded::Earlier(Earlier::Turn { model, effort, access }) => {
+                let values = [("model".to_string(), Some(model)), ("effort".to_string(), effort)].into_iter().filter_map(|(k, v)| Some((k, v?))).collect();
+                TurnSettings { access, values }
+            }
+            Recorded::Earlier(Earlier::Harness { values }) => TurnSettings { access: Access::Unknown, values },
+        }
+    }
+}
+
 /// Settings as recorded, or none where they cannot be read as settings.
 fn readable<'de, D: serde::Deserializer<'de>>(recorded: D) -> std::result::Result<Option<TurnSettings>, D::Error> {
     let value = serde_json::Value::deserialize(recorded)?;
-    Ok(serde_json::from_value(value).ok())
+    Ok(serde_json::from_value::<Recorded>(value).ok().map(TurnSettings::from))
 }
 
 /// A change of the index, made as the store applies an adapter's changes.

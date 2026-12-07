@@ -62,8 +62,8 @@ impl Drop for Unowned {
     }
 }
 
-/// [`new`], then [`Engine::connect`]: each harness whose supplier runs ahead
-/// of its threads is started, and its account, models and threads read.
+/// [`new`], then [`Engine::connect`]: each harness is started or checked, and
+/// the engine handed over once any can run (`Unavailable` when none can).
 pub async fn start(config: EngineConfig) -> Result<Engine> {
     connected(new(config)?).await
 }

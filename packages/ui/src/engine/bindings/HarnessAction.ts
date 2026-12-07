@@ -2,6 +2,7 @@
 
 /**
  * `Steer`: a message sent while a turn runs joins that turn. Without it, the
- * message waits for the turn to end and starts a turn of its own.
+ * message waits for the turn to end and starts a turn of its own. `SignIn`:
+ * the engine signs the person in and out with the supplier's own account flow.
  */
-export type HarnessAction = "send" | "stop" | "approve" | "question" | "resume" | "steer" | "attach" | "mention" | "fork" | "revert" | "rename" | "archive";
+export type HarnessAction = "send" | "stop" | "approve" | "question" | "resume" | "steer" | "attach" | "mention" | "fork" | "revert" | "rename" | "archive" | "signIn";

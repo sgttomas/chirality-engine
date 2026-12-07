@@ -93,6 +93,22 @@ async fn the_installs_change_harness_state_in_the_cores_one_order() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// `start` hands over an engine with Claude Code ready while Codex is not installed.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_hands_over_an_engine_while_another_harness_can_run() {
+    let (mut config, root) = config("start-claude");
+    let claude = crate::testkit::script_exe::script_exe(&root.join("own/claude"), "echo '2.1.339 (Claude Code)'");
+    config.harnesses.each.entry(Harness::ClaudeCode).or_default().path_override = Some(claude);
+    let started = tokio::time::timeout(std::time::Duration::from_secs(10), crate::start(config)).await.expect("start answers");
+    let engine = started.expect("an engine, though Codex is not installed");
+    let snapshot = engine.snapshot();
+    assert!(matches!(snapshot.harnesses[Harness::ClaudeCode as usize].install, InstallState::Ready { .. }), "{snapshot:?}");
+    assert_eq!(snapshot.harnesses[Harness::Codex as usize].install, InstallState::NotInstalled);
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// `start` gives no engine while Codex cannot start, and shuts down the one it made.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn start_refuses_while_codex_cannot_start() {

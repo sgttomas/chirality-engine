@@ -270,20 +270,25 @@ pub enum SubagentActivity {
     Finished,
 }
 
-/// The agent's own tools for its subagents.
+/// What one of the agent's own tools for its subagents does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum SubagentTool {
-    SpawnAgent,
-    SendInput,
-    ResumeAgent,
+    /// Starts a subagent.
+    Start,
+    /// Gives a subagent a message or a further task.
+    Message,
+    /// Waits for a subagent to finish.
     Wait,
-    CloseAgent,
-    SendMessage,
-    FollowupTask,
-    InterruptAgent,
-    ListAgents,
+    /// Stops a subagent's running turn.
+    Interrupt,
+    /// Ends a subagent.
+    Close,
+    /// Takes up a subagent again.
+    Resume,
+    /// Lists the subagents.
+    List,
 }
 
 /// The thread another thread's message came from.

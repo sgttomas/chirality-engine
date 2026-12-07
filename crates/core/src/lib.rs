@@ -61,13 +61,19 @@ impl Engine {
         }
     }
 
-    /// Starts each harness whose supplier runs ahead of its threads, and
-    /// reads its account, models and threads, once: every caller waits for
-    /// the same start, and has its result.
+    /// Starts each harness, independently: one whose supplier runs ahead of
+    /// its threads is started and its account, models and threads read once
+    /// (every caller waits for the same start); another is checked. `Ok` once
+    /// any harness can run, whichever others cannot; with none, the first
+    /// harness's error.
     pub async fn connect(&self) -> Result<()> {
+        let (mut started, mut refused) = (false, None);
         for harness in Harness::ALL {
-            self.adapter(harness).start().await?;
+            match self.adapter(harness).start().await {
+                Ok(()) => started = true,
+                Err(error) => refused = refused.or(Some(error)),
+            }
         }
-        Ok(())
+        refused.filter(|_| !started).map_or(Ok(()), Err)
     }
 }

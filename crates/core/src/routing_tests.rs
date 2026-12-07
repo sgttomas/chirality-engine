@@ -240,16 +240,26 @@ fn threads_of_the_same_second_come_later_id_first() {
 }
 
 #[test]
-fn settings_that_cannot_be_read_are_not_kept_and_the_route_is() {
-    let dir = scratch("unreadable-settings");
+fn settings_in_either_recorded_form_are_kept_and_those_that_cannot_be_read_are_not() {
+    let dir = scratch("recorded-settings");
     std::fs::create_dir_all(&dir.0).unwrap();
+    // As an engine before the harness-neutral API wrote them (bd5095b), then as one now does, then unreadable.
     let index = r#"{"threads":[
-        {"harness":"codex","project":"p","native":"a","settings":{"turn":{"model":"m","effort":null,"access":"ask"}},"updatedAt":2},
-        {"harness":"codex","project":"p","native":"b","settings":{"access":"readOnly","values":{"model":"m"}},"updatedAt":1}
+        {"harness":"codex","project":"p","native":"a","settings":{"turn":{"model":"m","effort":"high","access":"readOnly"}},"updatedAt":5},
+        {"harness":"codex","project":"p","native":"b","settings":{"turn":{"model":"m","effort":null,"access":"fullAccess"}},"updatedAt":4},
+        {"harness":"claudeCode","project":"p","native":"c","settings":{"harness":{"values":{"permissionMode":"plan"}}},"updatedAt":3},
+        {"harness":"codex","project":"p","native":"d","settings":{"access":"ask","values":{"model":"m"}},"updatedAt":2},
+        {"harness":"codex","project":"p","native":"e","settings":7,"updatedAt":1}
     ]}"#;
     std::fs::write(dir.0.join(FILE), index).unwrap();
     let recorded = Routes::load(&dir.0).unwrap().recorded(&ProjectId("p".into()));
     let read: Vec<(&str, Option<TurnSettings>)> = recorded.iter().map(|(_, t)| (t.id.0.as_str(), t.settings.clone())).collect();
-    let kept = TurnSettings { access: Access::ReadOnly, values: [("model".to_string(), "m".to_string())].into() };
-    assert_eq!(read, [("a", None), ("b", Some(kept))]);
+    let settings = |access, values: &[(&str, &str)]| Some(TurnSettings { access, values: values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() });
+    assert_eq!(read, [
+        ("a", settings(Access::ReadOnly, &[("model", "m"), ("effort", "high")])),
+        ("b", settings(Access::FullAccess, &[("model", "m")])),
+        ("claudeCode:c", settings(Access::Unknown, &[("permissionMode", "plan")])),
+        ("d", settings(Access::Ask, &[("model", "m")])),
+        ("e", None),
+    ]);
 }

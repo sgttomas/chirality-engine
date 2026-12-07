@@ -1,6 +1,7 @@
 //! Every harness through the same operations: a thread starts on the harness
 //! named, with the settings and access given; an account's actions reach the
-//! harness named; and connecting starts each harness in turn.
+//! harness named where it declares sign-in; and connecting starts each harness
+//! independently.
 
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +11,8 @@ use super::tests::{NoInstalls, config, project_p};
 use super::*;
 use crate::sink::Gate;
 
-/// A harness that keeps what it is asked, and whose start fails when told to.
+/// A harness that keeps what it is asked, whose start fails when told to, and
+/// which declares sign-in unless it is Antigravity.
 struct Recording {
     harness: Harness,
     fails_start: bool,
@@ -35,7 +37,8 @@ impl HarnessAdapter for Recording {
     }
 
     fn capabilities(&self) -> HarnessCapabilities {
-        HarnessCapabilities { actions: vec![HarnessAction::Send], settings: Vec::new() }
+        let sign_in = (self.harness != Harness::Antigravity).then_some(HarnessAction::SignIn);
+        HarnessCapabilities { actions: [Some(HarnessAction::Send), sign_in].into_iter().flatten().collect(), settings: Vec::new() }
     }
 
     async fn start(&self) -> Result<()> {
@@ -99,10 +102,10 @@ impl HarnessAdapter for Recording {
     }
 }
 
-/// An engine over a recording adapter for each harness, Antigravity's start failing when `fails` is set.
-fn recording_engine(name: &str, fails: bool) -> (Engine, Vec<Arc<Recording>>, std::path::PathBuf) {
+/// An engine over a recording adapter for each harness, the start of each in `fails` failing.
+fn recording_engine(name: &str, fails: &[Harness]) -> (Engine, Vec<Arc<Recording>>, std::path::PathBuf) {
     let (config, root) = config(name);
-    let recording: Vec<Arc<Recording>> = Harness::ALL.into_iter().map(|h| Recording::new(h, fails && h == Harness::Antigravity)).collect();
+    let recording: Vec<Arc<Recording>> = Harness::ALL.into_iter().map(|h| Recording::new(h, fails.contains(&h))).collect();
     let adapters = recording.iter().map(|r| r.clone() as Arc<dyn HarnessAdapter>).collect();
     let engine = Engine::assemble(config, Gate::empty(), adapters, Arc::new(NoInstalls), &[project_p(&root)]).unwrap();
     (engine, recording, root)
@@ -114,7 +117,7 @@ fn message() -> Message {
 
 #[tokio::test]
 async fn every_harness_starts_a_thread_through_the_one_start_with_the_access_given() {
-    let (engine, recording, root) = recording_engine("one-start", false);
+    let (engine, recording, root) = recording_engine("one-start", &[]);
     let levels = [Access::FullAccess, Access::ReadOnly, Access::Unknown];
     for (harness, access) in Harness::ALL.into_iter().zip(levels) {
         let settings = TurnSettings { access, values: [("model".to_string(), format!("{harness:?}"))].into() };
@@ -126,28 +129,35 @@ async fn every_harness_starts_a_thread_through_the_one_start_with_the_access_giv
 }
 
 #[tokio::test]
-async fn an_accounts_actions_reach_the_harness_named_and_no_other() {
-    let (engine, recording, root) = recording_engine("accounts", false);
+async fn an_accounts_actions_reach_the_harness_named_where_it_declares_sign_in() {
+    let (engine, recording, root) = recording_engine("accounts", &[]);
     engine.sign_in(Harness::ClaudeCode).await.unwrap();
     engine.cancel_sign_in(Harness::ClaudeCode).await.unwrap();
-    engine.sign_out(Harness::Antigravity).await.unwrap();
+    engine.sign_out(Harness::Codex).await.unwrap();
+    let unsupported = EngineError::unsupported(Harness::Antigravity, HarnessAction::SignIn);
+    assert_eq!(engine.sign_in(Harness::Antigravity).await, Err(unsupported.clone()));
+    assert_eq!(engine.cancel_sign_in(Harness::Antigravity).await, Err(unsupported.clone()));
+    assert_eq!(engine.sign_out(Harness::Antigravity).await, Err(unsupported));
     let calls: Vec<Vec<&str>> = recording.iter().map(|r| r.calls()).collect();
-    assert_eq!(calls, [vec![], vec!["sign out"], vec!["sign in", "cancel sign in"]]);
+    assert_eq!(calls, [vec!["sign out"], vec![], vec!["sign in", "cancel sign in"]], "nothing reaches a harness that does not declare sign-in");
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[tokio::test]
-async fn connecting_starts_each_harness_in_turn_and_stops_at_the_first_that_fails() {
-    let (engine, recording, root) = recording_engine("connect", false);
+async fn connecting_starts_each_harness_independently_and_fails_only_when_none_can_run() {
+    let (engine, recording, root) = recording_engine("connect", &[]);
     engine.connect().await.unwrap();
     assert!(recording.iter().all(|r| r.calls() == ["start"]), "each harness is started once");
     let _ = std::fs::remove_dir_all(root);
 
-    let (engine, recording, root) = recording_engine("connect-fails", true);
+    let (engine, recording, root) = recording_engine("connect-one", &[Harness::Codex, Harness::Antigravity]);
+    assert_eq!(engine.connect().await, Ok(()), "Claude Code can run, whichever others cannot");
+    assert!(recording.iter().all(|r| r.calls() == ["start"]), "a harness that fails stops none after it");
+    let _ = std::fs::remove_dir_all(root);
+
+    let (engine, _, root) = recording_engine("connect-none", &Harness::ALL);
     let failed = engine.connect().await;
-    assert_eq!(failed, Err(EngineError::Unavailable { harness: Harness::Antigravity, message: "not installed".into() }));
-    assert_eq!(failed.unwrap_err().to_string(), "Antigravity is not running: not installed");
-    let calls: Vec<Vec<&str>> = recording.iter().map(|r| r.calls()).collect();
-    assert_eq!(calls, [vec!["start"], vec!["start"], vec![]], "the harness after it is not started");
+    assert_eq!(failed, Err(EngineError::Unavailable { harness: Harness::Codex, message: "not installed".into() }), "the first harness's error");
+    assert_eq!(failed.unwrap_err().to_string(), "Codex is not running: not installed");
     let _ = std::fs::remove_dir_all(root);
 }

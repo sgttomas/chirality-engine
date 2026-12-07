@@ -8,6 +8,7 @@ use async_trait::async_trait;
 
 use super::Harnesses;
 use crate::api::*;
+use crate::installed::unusable;
 use crate::ports::{HarnessAdapter, History};
 
 /// What a session harness's threads offer: no mid-turn steer, so a message
@@ -51,6 +52,16 @@ impl HarnessAdapter for NativeAdapter {
 
     fn capabilities(&self) -> HarnessCapabilities {
         capabilities(self.harness)
+    }
+
+    /// Waits for the harness's first check; `Unavailable` when its installation cannot run.
+    async fn start(&self) -> Result<()> {
+        let installs = &self.harnesses.installs;
+        installs.checked(self.harness).await;
+        match unusable(self.harness, &installs.state(self.harness).install) {
+            Some(message) => Err(EngineError::Unavailable { harness: self.harness, message }),
+            None => Ok(()),
+        }
     }
 
     /// The settings' selections apply; the supplier's own selections set the

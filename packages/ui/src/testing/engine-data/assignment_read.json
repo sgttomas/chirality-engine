@@ -18,7 +18,8 @@
             "fork",
             "revert",
             "rename",
-            "archive"
+            "archive",
+            "signIn"
           ],
           "settings": [
             "model",
@@ -361,7 +362,8 @@
             "fork",
             "revert",
             "rename",
-            "archive"
+            "archive",
+            "signIn"
           ],
           "settings": [
             "model",

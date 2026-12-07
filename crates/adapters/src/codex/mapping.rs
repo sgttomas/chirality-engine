@@ -129,7 +129,7 @@ pub(crate) fn item(item: &ThreadItem, done: bool, hooks: &dyn EngineHooks) -> Op
             (id, ItemBody::Subagent { thread: ThreadId(agent_thread_id.clone()), path: agent_path.clone(), activity })
         }
         ThreadItem::CollabAgentToolCall { id, tool, status, receiver_thread_ids, prompt } => {
-            let tool = serde_json::from_value(Value::String(tool.clone())).ok()?;
+            let tool = subagent_tool(tool)?;
             let status = match status.as_str() {
                 "inProgress" => ToolCallStatus::Running,
                 "completed" => ToolCallStatus::Completed,
@@ -239,6 +239,20 @@ pub(crate) fn account(info: Option<p::AccountInfo>) -> Account {
         Some(p::AccountInfo::Chatgpt { email, plan_type }) => Account::SignedIn { email, plan: plan_type },
         Some(p::AccountInfo::Other) => Account::SignedIn { email: None, plan: None },
     }
+}
+
+/// What Codex's subagent tool, by its name, does.
+fn subagent_tool(name: &str) -> Option<SubagentTool> {
+    Some(match name {
+        "spawnAgent" => SubagentTool::Start,
+        "sendInput" | "sendMessage" | "followupTask" => SubagentTool::Message,
+        "wait" => SubagentTool::Wait,
+        "interruptAgent" => SubagentTool::Interrupt,
+        "closeAgent" => SubagentTool::Close,
+        "resumeAgent" => SubagentTool::Resume,
+        "listAgents" => SubagentTool::List,
+        _ => return None,
+    })
 }
 
 // ---------- access ----------
@@ -373,6 +387,13 @@ pub(crate) fn same_folder(a: &str, b: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_of_codexs_subagent_tools_is_what_it_does() {
+        let named = ["spawnAgent", "sendInput", "sendMessage", "followupTask", "wait", "interruptAgent", "closeAgent", "resumeAgent", "listAgents", "other"].map(subagent_tool);
+        use SubagentTool::*;
+        assert_eq!(named, [Some(Start), Some(Message), Some(Message), Some(Message), Some(Wait), Some(Interrupt), Some(Close), Some(Resume), Some(List), None]);
+    }
 
     #[test]
     fn a_message_round_trips_through_codex_input() {

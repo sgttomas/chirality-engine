@@ -213,9 +213,12 @@ every harness at its defaults.
 
 #### Launch configuration
 
-Each harness's adapter carries out the launch settings its supplier has; the
-engine refuses to be made (`Invalid`) when a harness is given one its adapter
-does not carry out.
+`home`, `settings`, `tools` and `agent` are the host's launch configuration,
+meaning the same for every harness. Which of them a harness carries out is its
+adapter's, checked when the engine is made: the engine refuses to be made
+(`Invalid`) when a harness is given one its adapter does not carry out. The
+contained session contract (`IF-14`, `DEL-06-01` and `DEL-06-02`) takes
+`tools` and `agent` up for contained mode on every harness.
 
 | Setting | Codex | Claude Code | Antigravity |
 | --- | --- | --- | --- |
@@ -229,7 +232,10 @@ does not carry out.
 
 Every harness is reached through the same operations: `start_thread` names
 the harness, and `send`, `harness_options`, `sign_in`, `cancel_sign_in` and
-`sign_out` take the thread or harness they act on. A thread's settings are one
+`sign_out` take the thread or harness they act on. `sign_in`, `cancel_sign_in`
+and `sign_out` need the harness to declare `HarnessAction::SignIn` (Codex
+does; Claude Code and Antigravity sign in through their own CLIs), and are
+`Unsupported` otherwise, before anything reaches the adapter. A thread's settings are one
 `TurnSettings` on every harness: its `Access` and the supplier's own
 selections by the ids `harness_options` gives (Codex's `model` and `effort`).
 Each harness's account and models are on its `HarnessState`, and change with

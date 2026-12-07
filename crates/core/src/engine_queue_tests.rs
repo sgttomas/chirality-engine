@@ -217,8 +217,8 @@ async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_r
 #[test]
 fn every_action_has_its_name() {
     use HarnessAction::*;
-    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive].map(HarnessAction::name).into();
-    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive"]);
+    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn].map(HarnessAction::name).into();
+    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive", "sign-in"]);
 }
 
 #[tokio::test]

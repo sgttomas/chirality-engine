@@ -46,7 +46,7 @@ export function workLine(item: Item, name: (id: ThreadId | null) => string = () 
       return `Searched “${b.query}”`;
     case "subagentTool":
       if (b.tool === "wait") return b.status === "running" ? "Waiting for subagents" : "Waited for subagents";
-      if (b.tool === "spawnAgent" && b.status === "failed") return "Could not start a subagent";
+      if (b.tool === "start" && b.status === "failed") return "Could not start a subagent";
       return b.tool;
     case "threadTool":
       if (b.tool === "threads") return b.status === "failed" ? "Could not list the threads" : "Listed the threads";

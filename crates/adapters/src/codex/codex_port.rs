@@ -15,7 +15,7 @@ use crate::session::Inner;
 /// What a Codex thread offers.
 pub(crate) fn capabilities() -> HarnessCapabilities {
     use HarnessAction::*;
-    let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive];
+    let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn];
     HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access] }
 }
 
@@ -98,11 +98,16 @@ impl HarnessAdapter for CodexAdapter {
         self.0.mark_read(thread)
     }
 
-    /// The models Codex lists and the chosen model's reasoning levels; Codex
-    /// takes a turn's settings with each turn, so choosing applies nothing.
-    async fn options(&self, _project: &ProjectId, _thread: Option<&ThreadId>, settings: Option<TurnSettings>) -> Result<Vec<HarnessOption>> {
+    /// The models Codex lists and the chosen model's reasoning levels, from
+    /// the thread's own settings where it has them, with `settings`'
+    /// selections over them. Codex takes a turn's settings with each turn, so
+    /// choosing applies nothing.
+    async fn options(&self, _project: &ProjectId, thread: Option<&ThreadId>, settings: Option<TurnSettings>) -> Result<Vec<HarnessOption>> {
         self.ready().await?;
-        Ok(codex_settings::options(&self.0.store.models(), settings.as_ref()))
+        let own = thread.and_then(|t| self.0.store.thread(t)).and_then(|e| e.starting.or(e.settings));
+        let mut chosen = own.map_or_else(|| TurnSettings { access: Access::Unknown, values: Default::default() }, |s| s.told());
+        chosen.values.extend(settings.map(|s| s.values).unwrap_or_default());
+        Ok(codex_settings::options(&self.0.store.models(), Some(&chosen)))
     }
 
     fn projects_changed(&self, projects: &[Project]) {

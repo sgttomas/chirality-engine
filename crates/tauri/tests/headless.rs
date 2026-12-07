@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
-    AppTool, AppTools, EngineConfig, EngineError, Event, Harness, HarnessConfig, HarnessRuntime, HarnessesConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
+    AppTool, AppTools, EngineConfig, EngineError, Event, Harness, HarnessAction, HarnessConfig, HarnessRuntime, HarnessesConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
     ToolCallStatus, ToolNamespace, ToolOutput, TurnState, Workflow, WorkflowDocument,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
@@ -123,7 +123,7 @@ fn restricted_claude_requires_the_desktops_catalog() {
     assert!(matches!(serde_json::from_value::<EngineError>(error).unwrap(), EngineError::Invalid { message } if message.contains("requires application tools")), "the one start reaches Claude Code");
     for command in ["engine:sign_in", "engine:cancel_sign_in", "engine:sign_out"] {
         let refused = serde_json::from_value::<EngineError>(call(&webview, command, json!({"harness": "claudeCode"})).unwrap_err()).unwrap();
-        assert_eq!(refused, EngineError::Invalid { message: "This action is unavailable for this harness.".into() }, "{command} reaches Claude Code");
+        assert_eq!(refused, EngineError::unsupported(Harness::ClaudeCode, HarnessAction::SignIn), "{command} names Claude Code, which does not declare sign-in");
     }
     tauri::async_runtime::block_on(shutdown(app.handle()));
     std::fs::remove_dir_all(root).unwrap();

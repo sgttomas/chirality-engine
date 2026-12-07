@@ -45,9 +45,10 @@ impl HarnessesConfig {
     }
 }
 
-/// How the engine finds and launches one harness. A harness whose adapter
-/// does not carry out a setting given here is refused when the engine is
-/// made (`docs/harnesses.md`, Launch configuration).
+/// How the host has the engine find and launch one harness. Each field means
+/// the same for every harness; which a harness carries out is its adapter's,
+/// checked when the engine is made, which refuses a harness given one its
+/// adapter does not carry out (`docs/harnesses.md`, Launch configuration).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HarnessConfig {
     /// A host's own executable (Rust only: tests and specialized hosts). Such
@@ -201,7 +202,8 @@ pub enum HarnessSetting {
 }
 
 /// `Steer`: a message sent while a turn runs joins that turn. Without it, the
-/// message waits for the turn to end and starts a turn of its own.
+/// message waits for the turn to end and starts a turn of its own. `SignIn`:
+/// the engine signs the person in and out with the supplier's own account flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -218,6 +220,7 @@ pub enum HarnessAction {
     Revert,
     Rename,
     Archive,
+    SignIn,
 }
 
 impl HarnessAction {
@@ -236,6 +239,7 @@ impl HarnessAction {
             Self::Revert => "revert",
             Self::Rename => "rename",
             Self::Archive => "archive",
+            Self::SignIn => "sign-in",
         }
     }
 }
