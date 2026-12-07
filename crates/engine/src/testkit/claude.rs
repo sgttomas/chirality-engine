@@ -50,7 +50,21 @@ async fn record_claude_code_frames() {
     std::fs::create_dir_all(root.join("profile")).unwrap();
     let url = super::claude_model::start().await;
     super::claude_scratch::run(&binary, &root, &url, "harness::recorded_tests::isolated_claude_code_recording", true).await;
-    super::frames::keep(&root, "claude", &binary);
+    super::frames::keep(&root, "claude", "text_turn", &binary);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Records the application's tools through the installed Claude Code, from a
+/// scratch profile against the loopback model: `fixtures/claude/app_tool.ndjson`.
+#[tokio::test]
+#[ignore = "runs the installed Claude Code to record its frames"]
+async fn record_claude_code_tool_frames() {
+    let binary = PathBuf::from(std::env::var_os("CHIRALITY_TEST_CLAUDE").expect("CHIRALITY_TEST_CLAUDE names the installed claude"));
+    let root = Run::new(&scratch(), "claude-tool-frames").root;
+    std::fs::create_dir_all(root.join("profile")).unwrap();
+    let url = super::claude_model::start().await;
+    super::claude_scratch::run(&binary, &root, &url, "harness::recorded_tools_tests::isolated_claude_code_tool_recording", true).await;
+    super::frames::keep(&root, "claude", "app_tool", &binary);
     std::fs::remove_dir_all(root).unwrap();
 }
 

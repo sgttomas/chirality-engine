@@ -20,6 +20,8 @@ mod claude_scratch;
 #[cfg(unix)]
 mod conformance;
 pub(crate) mod frames;
+mod mcp_replay;
+mod native_plane;
 #[cfg(unix)]
 mod codex_decision;
 #[cfg(unix)]
@@ -73,6 +75,9 @@ pub(crate) mod processes;
 mod unkept;
 mod tool_calls;
 mod tool_plane;
+mod tool_frames;
+mod codex_bearer;
+pub(crate) mod off_disk;
 pub(crate) mod harness;
 mod record;
 mod replay_runs;
@@ -115,7 +120,7 @@ macro_rules! scenarios {
     };
 }
 
-scenarios!(start_and_models, text_turn, workflow_turn, command_approved, command_declined, file_change, question, interrupt, fork, revert, restart, app_tool, app_tool_kept, app_tool_cancelled, unkept_thread, subagent, subagent_stop, subagent_message, subagent_tools, assignment, assignment_waits, assignment_exchange, assignment_projects, assignment_person, assignment_access, assignment_untooled, assignment_read, thread_refs);
+scenarios!(start_and_models, text_turn, workflow_turn, command_approved, command_declined, file_change, question, interrupt, fork, revert, restart, app_tool, app_tool_kept, app_tool_cancelled, app_tool_approval, app_tool_full_access, unkept_thread, subagent, subagent_stop, subagent_message, subagent_tools, assignment, assignment_waits, assignment_exchange, assignment_projects, assignment_person, assignment_access, assignment_untooled, assignment_read, thread_refs);
 
 #[tokio::test]
 async fn protocol_schema_matches_codex_at_its_tested_version() {

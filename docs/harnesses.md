@@ -43,18 +43,44 @@ that construct snapshots or thread summaries by literal give each thread its
 Set `EngineConfig::tools` to the application's `AppTools`: `0..N`
 namespaces, each with its tools, answered by one handler. The engine's own
 namespace (`chirality`) is refused before any supplier starts. The ordinary
-`plugin` and `chirality_engine::new` constructors offer that catalog to Claude Code and
-Antigravity alongside their native tools.
-The official CLIs manage approvals. On opening or resuming a native session,
-the engine supplies a fresh loopback MCP endpoint via stdio, one MCP server
-per namespace under the endpoint's one bearer. Every call on it is the
-session's thread's, made in its running turn. Antigravity
-1.5.22 can retain registration details in its private session database. Close
-revokes the endpoint; the old header grants no authority to a reopened session.
+`plugin` and `chirality_engine::new` constructors offer that catalog to every
+harness alongside its native tools, as one MCP server per namespace under one
+loopback endpoint's bearer.
+
+On opening or resuming a native session, the engine supplies a fresh endpoint
+via stdio. Every call on it is the session's thread's, made in its running
+turn. Antigravity 1.5.22 can retain registration details in its private
+session database. Close revokes the endpoint; the old header grants no
+authority to a reopened session.
+
 Each Codex app-server process has an endpoint of its own, admitting each
 thread's calls under that thread's running turn; a restarted Codex gets a new
-one. Every call reaches the handler with its thread, turn and project; a
-Codex call from a thread in none of the engine's projects is refused.
+one. The engine names it in `config.mcp_servers` (`url` and `http_headers`)
+on each `thread/start`, `thread/resume` and `thread/fork`, in the request
+alone: nothing is written to the Codex home. Codex 0.174.0 names the calling
+thread in `_meta.threadId`, a subagent's own included; a subagent has its
+parent's MCP servers. Every call reaches the handler with its thread, turn and
+project; a call from a thread in none of the engine's projects is refused.
+
+The harness asks for approval, and the person answers. An `AppTool` whose
+`approval` is `ToolApproval::PreApproved` runs with no prompt where the
+harness offers a per-tool setting, which `HarnessCapabilities::tool_pre_approval`
+declares: Codex takes `tools.<name>.approval_mode = "approve"` in the tool's
+server, and Claude Code takes the tool in `--allowedTools`
+(`mcp__<namespace>__<tool>`). Antigravity 1.5.22 takes per-tool rules only
+from its saved `settings.json` (`mcp(server/tool)`), which the engine does not
+write, and `agy acp` takes no session settings, so it declares none. Any other
+tool is the harness's to ask for. Codex, under `approvalPolicy="on-request"`
+(Ask and Read only access), asks with `mcpServer/elicitation/request`. Its
+approval of an MCP tool call reaches the person as a choice of the answers it
+offers: allow, allow for this session or always (as its `_meta.persist`
+offers them), or decline. A web page it asks the person to open reaches them
+as its address, which they open or decline. Any other form (text, choices, yes
+or no, numbers within their bounds) reaches them with the defaults it proposes.
+Each answer goes back unaltered, and Cancel declines and stops the turn. Under Full access
+(`approvalPolicy="never"` with `dangerFullAccess`) Codex 0.174.0 runs the
+tool with no prompt, by its own policy.
+Codex keeps no history item for an MCP call that Stop cut off.
 
 A host can request Claude Code's restricted tool launch by setting `tools` to
 `ToolPolicy::ApplicationCatalog` in Claude Code's `HarnessConfig`

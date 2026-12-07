@@ -159,7 +159,7 @@ pub fn questions(request: &Request) -> Vec<(String, Vec<String>)> {
             .iter()
             .filter_map(|f| match &f.input {
                 FormInput::One { choices } | FormInput::Many { choices, .. } | FormInput::OneOrText { choices } | FormInput::ManyOrText { choices } => Some((f.label.clone(), choices.iter().map(|c| c.label.clone()).collect())),
-                FormInput::Text => None,
+                FormInput::Text | FormInput::Boolean | FormInput::Number { .. } => None,
             })
             .collect(),
         _ => Vec::new(),

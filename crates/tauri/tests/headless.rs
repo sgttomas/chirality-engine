@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
     AppTool, AppTools, EngineConfig, EngineError, Event, Harness, HarnessAction, HarnessConfig, HarnessRuntime, HarnessesConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
-    ToolCallStatus, ToolNamespace, ToolOutput, TurnState, Workflow, WorkflowDocument,
+    ToolApproval, ToolCallStatus, ToolNamespace, ToolOutput, TurnState, Workflow, WorkflowDocument,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
 use serde_json::{Value, json};
@@ -53,7 +53,7 @@ fn own_snapshot() -> &'static str {
 
 fn tools(namespace: &str) -> AppTools {
     AppTools {
-        namespaces: vec![ToolNamespace { name: namespace.into(), description: "The estimate.".into(), tools: vec![AppTool { name: "check_estimate".into(), description: "Checks it.".into(), input_schema: json!({"type": "object"}) }] }],
+        namespaces: vec![ToolNamespace { name: namespace.into(), description: "The estimate.".into(), tools: vec![AppTool { name: "check_estimate".into(), description: "Checks it.".into(), input_schema: json!({"type": "object"}), approval: ToolApproval::Ask }] }],
         handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
     }
 }
@@ -91,10 +91,10 @@ fn codex_children() -> String {
 #[test]
 fn the_applications_tools_are_given_to_the_engine() {
     let root = std::env::temp_dir().join(format!("chirality-tauri-tools-{}", std::process::id()));
-    let app = app(config(root.join("no-codex"), &root, Some(tools("web"))));
+    let app = app(config(root.join("no-codex"), &root, Some(tools("chirality"))));
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
     let refused = call(&webview, "engine:snapshot", json!({})).unwrap_err();
-    assert!(refused.to_string().contains("tool namespace \\\"web\\\""), "{refused}");
+    assert!(refused.to_string().contains("tool namespace \\\"chirality\\\""), "{refused}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -383,7 +383,7 @@ fn an_application_with_its_own_acl_grants_the_engine_commands_with_the_permissio
         *context.runtime_authority_mut() = tauri::runtime_authority!(acl(), resolved);
         let root = std::env::temp_dir().join(format!("chirality-tauri-acl-{}", std::process::id()));
         let app = mock_builder()
-            .plugin(plugin(move |_| Ok(config(root.join("no-codex"), &root, Some(tools("web"))))))
+            .plugin(plugin(move |_| Ok(config(root.join("no-codex"), &root, Some(tools("chirality"))))))
             .invoke_handler(commands(tauri::generate_handler![own_snapshot]))
             .build(context)
             .unwrap();
@@ -393,7 +393,7 @@ fn an_application_with_its_own_acl_grants_the_engine_commands_with_the_permissio
 
     let (_app, granted) = app_with(json!(["allow-engine", "allow-own"]));
     assert_eq!(call(&granted, "snapshot", json!({})).unwrap(), json!("the application's snapshot"));
-    // The engine answers (its start is refused for the `web` namespace, which the interface is told).
+    // The engine answers (its start is refused for the engine's own `chirality` namespace, which the interface is told).
     let answered = call(&granted, "engine:snapshot", json!({})).unwrap_err();
     assert!(answered.to_string().contains("tool namespace"), "{answered}");
     let read = json!({ "project": "p", "workflow": "/work/WORKFLOW.md" });

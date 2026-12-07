@@ -94,7 +94,7 @@ works. Where a requirement is part built, both are stated.
 | REQ-004 | Every harness launch goes through the `Anchor`: nothing runs before its digest is checked, the file hashed is the file run, and where a platform cannot establish that the launch fails with a typed error. | Baseline | `IF-01` | Anchor tests |
 | REQ-005 | Supplier authentication and profiles belong to the supplier runtime; the engine never enters, reads or stores a credential. | Baseline | Supplier terms; `AGENTS.md` boundaries | Review; adapter tests with scratch profiles |
 | REQ-006 | In Rust only, a host may name a harness executable (`path_override`); such a harness is not managed and the standard interface has no such mode. | Baseline | Tests and contained hosts | Engine tests |
-| REQ-007 | An application's tools reach every harness through one stateless Streamable HTTP MCP contract (`POST /mcp`, JSON responses, no SSE, no stdio child processes). | Baseline for Claude Code and Antigravity; Target for Codex, which receives dynamic tools today (`OQ-001`) | Owner direction, Checkpoint A | Bridge tests; adapter tests at the Tested Versions |
+| REQ-007 | An application's tools reach every harness through one stateless Streamable HTTP MCP contract (`POST /mcp`, JSON responses, no SSE, no stdio child processes). | Baseline on all three harnesses for standard sessions; Target for contained sessions (`OQ-001`) | Owner direction, Checkpoint A | Bridge tests; adapter tests at the Tested Versions |
 | REQ-008 | The MCP endpoint is loopback only, admits only a bearer private to the one supplier process or session it serves, compared in constant time. The bearer is registered privately with that supplier only, and is kept out of the endpoint's formatting and serialization, logs and engine persistence. Discovery is allowed before the first prompt, a call is admitted only under its calling thread's own active `TurnLease`, and authority is withdrawn on Stop, completion and shutdown. Payloads, concurrency, time and the encoding's memory are bounded, reuse of an admitted tool-call request ID by the same caller is refused, and a host may read the raw arguments. | Baseline | `IF-10` | Bridge tests |
 | REQ-009 | A session can carry `0..N` tool namespaces over the same contract: application namespaces, application-supplied stateless HTTP MCP servers, and the engine's `chirality` namespace. An application cannot take a reserved namespace. | Baseline for `0..N` application namespaces over one endpoint and the reserved-namespace check; Target for application-supplied servers and the `chirality` namespace on the tool plane | Owner direction, Checkpoint A | Bridge tests; application-supplied servers to be set with `OQ-004` |
 | REQ-010 | A harness-agnostic core owns projects, threads, turns, the event stream, workflows and the person's part; each harness is an adapter beneath it and no harness is privileged in the core. | Baseline: the core is its own crate (`crates/core`), depends on no adapter and reaches Codex, Claude Code and Antigravity only through the harness ports (`IF-13`); the public API names no harness outside `Harness` and capability values, and every harness is reached through the same operations | Owner direction, Checkpoint A | Engine tests run identically per adapter |
@@ -105,7 +105,7 @@ works. Where a requirement is part built, both are stated.
 | REQ-015 | One thread can assign work to another, message it, list and read threads, and close the assignment, whichever harnesses the two threads run. An assigned thread never starts above its assigner's access level; a higher level is reached only through the harness's own permission request. | Baseline on Codex (`docs/assignment.md`, `IF-06`); Target on Claude Code, Antigravity and across harnesses (`OQ-003`) | Owner direction, Checkpoint A | Recorded transcripts per harness |
 | REQ-016 | Where a supplier exposes subagents, each is shown under the thread that started it, read and followed live, and stoppable. | Baseline on Codex; Target on Claude Code and Antigravity (`OQ-002`) | Owner direction, Checkpoint A | Adapter tests on real runtime output |
 | REQ-017 | A contained host can run a session on any harness over its own launch and transport with: digest-verified launch, a strict catalog-only policy that ends the session on anything outside the catalog, memory reserved up front and never grown, typed refusals and item classes, and one terminal cause with fixed precedence, readable after close. | Baseline on Codex (`crates/embedded`, `IF-02`); Claude Code's application-catalog tool policy is Baseline; Target on all three harnesses (`OQ-001`) | Contained-host needs; owner direction | Embedded tests; contained-host qualification |
-| REQ-018 | An application owns its domain tool catalog, authorization and outcomes. Each admitted call reaches its handler with the calling thread and turn and, always, its project, and the application keeps custody of work it admitted if the caller goes away. | Baseline: `ToolCall::project` is always set; a Codex dynamic-tool call from a thread in none of the engine's projects is refused | `IF-10`; domain applications | Bridge and engine tests |
+| REQ-018 | An application owns its domain tool catalog, authorization and outcomes. Each admitted call reaches its handler with the calling thread and turn and, always, its project, and the application keeps custody of work it admitted if the caller goes away. | Baseline: `ToolCall::project` is always set; a call from a thread in none of the engine's projects is refused | `IF-10`; domain applications | Bridge and engine tests |
 | REQ-019 | The Tauri adapter carries one `engine:<method>` command per IPC-callable engine operation (`Engine::subscribe` is served by the event channel instead) and every event with marks. The interface package's parts work inside an application's own layout, and `StandardLayout` composes them; the parts use nothing the engine does not expose. | Baseline | `IF-07`, `IF-08` | Command-set check; consumer check; interface tests |
 | REQ-020 | Engine tests run each harness's real supplier runtime at its Tested Version against a local stub model with scratch profiles; interface tests use data the engine produced; steps that need the owner's sign-in are recorded as such. | Baseline for Codex, and for Claude Code and Antigravity through real-CLI scratch-profile tests against loopback models and interface replay of engine data; Target for the target capabilities above and formal Tested Version qualification of every harness | Goal 5 | The tests themselves; release qualification |
 | REQ-021 | When the engine stops a supplier process, or the process dies, the processes that supplier started are ended with it where the operating system allows: each supplier starts in a process group of its own, and the group is ended while the supplier is still unreaped. | Baseline (a process that has left its supplier's group, by a session or process group of its own, is not ended) | `IF-01` | Supervisor tests; lifecycle tests per adapter |
@@ -185,13 +185,18 @@ Read these before designing a part.
 ## 9. Open questions
 
 **OQ-001 — Codex on stateless HTTP MCP.**
-Unknown: how Codex `0.171.0` treats per-thread Streamable HTTP `mcp_servers`
-across start, resume and fork; whether subagents inherit or are isolated from
-them; how its approval policy applies; and whether a strict catalog-only mode
-holds. Basis: REQ-007 replaces Codex dynamic tools only if these hold.
-Affects: REQ-007, REQ-009, REQ-015, REQ-017. Owner: engine agent investigates
-against Codex at its Tested Version; owner decides. Needed: before Codex dynamic tools
-are retired. Status: open.
+Found at Codex `0.174.0` (`DEL-05-02`): per-thread Streamable HTTP
+`mcp_servers` in the request `config` hold across start, resume in a new
+process and fork; subagents inherit them and name their own thread in
+`_meta.threadId`; under `approvalPolicy="on-request"` a call not pre-approved
+per tool is asked of the person, and under Full access (`"never"`,
+`dangerFullAccess`) Codex runs it with no prompt. Unknown:
+whether a strict catalog-only mode holds. Basis: REQ-017 moves contained
+sessions off dynamic tools only if it holds. Affects: REQ-009, REQ-015,
+REQ-017. Owner: engine agent investigates against Codex at its Tested Version;
+owner decides. Needed: before the contained Codex engine is retired
+(`DEL-06-01`). Status: open for contained sessions; standard-session
+application tools are on MCP.
 
 **OQ-002 — Subagent visibility outside Codex.**
 Unknown: what Claude Code (`claude` stream-JSON) and Antigravity (`agy acp`)

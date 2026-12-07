@@ -13,12 +13,12 @@ use crate::*;
 
 #[tokio::test]
 async fn live_antigravity_workflow() {
-    run_isolated("testkit::antigravity::isolated_workflow").await;
+    run_isolated("testkit::antigravity::isolated_workflow", "").await;
 }
 
 #[tokio::test]
 async fn live_antigravity_app_tools() {
-    run_isolated("testkit::antigravity::app_tools::isolated_app_tools").await;
+    run_isolated("testkit::antigravity::app_tools::isolated_app_tools", "").await;
 }
 
 /// Records one text turn of the installed Antigravity's frames, from a scratch
@@ -27,10 +27,20 @@ async fn live_antigravity_app_tools() {
 #[ignore = "runs the installed Antigravity to record its frames"]
 async fn record_antigravity_frames() {
     assert!(std::env::var_os("CHIRALITY_TEST_AGY").is_some(), "CHIRALITY_TEST_AGY names the installed agy");
-    run_isolated("harness::recorded_tests::isolated_antigravity_recording").await;
+    run_isolated("harness::recorded_tests::isolated_antigravity_recording", "text_turn").await;
 }
 
-async fn run_isolated(case: &str) {
+/// Records the application's tools through the installed Antigravity, from a
+/// scratch profile against the loopback model: `fixtures/antigravity/app_tool.ndjson`.
+#[tokio::test]
+#[ignore = "runs the installed Antigravity to record its frames"]
+async fn record_antigravity_tool_frames() {
+    assert!(std::env::var_os("CHIRALITY_TEST_AGY").is_some(), "CHIRALITY_TEST_AGY names the installed agy");
+    run_isolated("harness::recorded_tools_tests::isolated_antigravity_tool_recording", "app_tool").await;
+}
+
+/// Runs `case` in isolation; a recording it leaves is kept as `scenario`.
+async fn run_isolated(case: &str, scenario: &str) {
     let Some(bin) = std::env::var_os("CHIRALITY_TEST_AGY") else {
         return;
     };
@@ -70,7 +80,7 @@ async fn run_isolated(case: &str) {
     }
     assert!(run_isolated_test(&bin, &run.root, case, &env, Duration::from_secs(120)).await);
     if run.root.join(crate::harness::recorded_tests::RECORDING).is_file() {
-        super::frames::keep(&run.root, "antigravity", &bin);
+        super::frames::keep(&run.root, "antigravity", scenario, &bin);
     }
     std::fs::remove_dir_all(run.root).unwrap();
 }

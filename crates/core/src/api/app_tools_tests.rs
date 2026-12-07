@@ -3,7 +3,7 @@ use serde_json::json;
 use super::*;
 
 fn namespace(name: &str, tools: &[&str]) -> ToolNamespace {
-    let tools = tools.iter().map(|t| AppTool { name: (*t).into(), description: String::new(), input_schema: json!({"type": "object"}) }).collect();
+    let tools = tools.iter().map(|t| AppTool { name: (*t).into(), description: String::new(), input_schema: json!({"type": "object"}), approval: ToolApproval::Ask }).collect();
     ToolNamespace { name: name.into(), description: "Tools.".into(), tools }
 }
 

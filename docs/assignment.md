@@ -152,9 +152,10 @@ thread started without these tools cannot use them: Codex answers the model
 `unsupported call` and never asks the engine, and offers no way to add tools
 to a thread (its own `replace_dynamic_tools` is not in the app-server API); a
 fork keeps them. `features.multi_agent_v2_dynamic_tools=true` gives a new subagent all
-of its parent's tools, the engine's and the application's (Codex gives one all
-or none, and none without the setting); a subagent's call comes to the engine
-on its own thread and turn. Multi-agent v2 has no depth limit (`agent_max_depth` is v1's): a subagent has the tools to start subagents whenever its model declares v2, as every current model does. The engine passes `features.multi_agent_v2.max_concurrent_threads_per_session=8` (eight threads at once to a session, the parent's included; Codex's default is four) and a subagent usage hint, in place of the model's own, telling a subagent to do its task, report to its parent and start no subagents of its own; an application's own settings come after these and win. Codex announces a turn's end before
+of its parent's dynamic tools, the engine's (Codex gives one all or none, and
+none without the setting); a subagent's call comes to the engine on its own
+thread and turn. The application's tools reach Codex over MCP instead, and a
+subagent has its parent's MCP servers ([Application tools](harnesses.md#application-tools)). Multi-agent v2 has no depth limit (`agent_max_depth` is v1's): a subagent has the tools to start subagents whenever its model declares v2, as every current model does. The engine passes `features.multi_agent_v2.max_concurrent_threads_per_session=8` (eight threads at once to a session, the parent's included; Codex's default is four) and a subagent usage hint, in place of the model's own, telling a subagent to do its task, report to its parent and start no subagents of its own; an application's own settings come after these and win. Codex announces a turn's end before
 the next `turn/start` is taken as a new turn: a start sent once the end is
 heard begins a turn, never steers; and a turn's first message and last reply
 are in its history (`itemsView: summary`) once its end is heard.

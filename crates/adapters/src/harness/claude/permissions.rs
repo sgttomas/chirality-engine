@@ -73,9 +73,24 @@ fn fields(input: &Value) -> Result<Vec<FormField>> {
                 label: q.question,
                 required: true,
                 input,
+                default: None,
             })
         })
         .collect()
+}
+
+/// An answer to one of Claude Code's questions, as it takes it: text.
+fn answer_text(value: FormValue) -> String {
+    match value {
+        FormValue::Text { value } | FormValue::Number { value } => value,
+        FormValue::One { id } => id,
+        FormValue::Many { ids } => ids.join(", "),
+        FormValue::ManyWithText { mut ids, text } => {
+            ids.push(text);
+            ids.join(", ")
+        }
+        FormValue::Boolean { value } => value.to_string(),
+    }
 }
 
 fn denied() -> Value {
@@ -101,18 +116,7 @@ pub(super) async fn reply(request: &Value, out: TurnOutput) -> Result<Value> {
         };
         let answers: BTreeMap<_, _> = values
             .into_iter()
-            .map(|(question, value)| {
-                let text = match value {
-                    FormValue::Text { value } => value,
-                    FormValue::One { id } => id,
-                    FormValue::Many { ids } => ids.join(", "),
-                    FormValue::ManyWithText { mut ids, text } => {
-                        ids.push(text);
-                        ids.join(", ")
-                    }
-                };
-                (question, text)
-            })
+            .map(|(question, value)| (question, answer_text(value)))
             .collect();
         tool.input["answers"] = json!(answers);
     } else {
@@ -156,4 +160,23 @@ pub(super) async fn reply(request: &Value, out: TurnOutput) -> Result<Value> {
     }
     // No permission-rule updates: allow applies to this call alone.
     Ok(json!({"behavior":"allow","updatedInput":tool.input}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_answer_reaches_claude_code_as_text() {
+        let texts = [
+            FormValue::Text { value: "Teal".into() },
+            FormValue::One { id: "Red".into() },
+            FormValue::Many { ids: vec!["Red".into(), "Blue".into()] },
+            FormValue::ManyWithText { ids: vec!["Red".into()], text: "Teal".into() },
+            FormValue::Boolean { value: true },
+            FormValue::Number { value: "2.5".into() },
+        ]
+        .map(answer_text);
+        assert_eq!(texts, ["Teal", "Red", "Red, Blue", "Red, Teal", "true", "2.5"]);
+    }
 }

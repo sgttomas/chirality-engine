@@ -269,12 +269,14 @@ fn form_values_preserve_multiple_ids_and_free_text_and_validate_optional_and_req
                 min: 1,
                 max: Some(2),
             },
+            default: None,
         },
         FormField {
             id: "q1_other".into(),
             label: "Other".into(),
             required: false,
             input: FormInput::Text,
+            default: None,
         },
     ];
     let mut values = BTreeMap::new();
@@ -374,6 +376,7 @@ fn a_custom_answer_can_accompany_only_offered_choices_on_a_question_that_allows_
         input: FormInput::ManyOrText {
             choices: vec![choice.clone()],
         },
+        default: None,
     };
     let answer = |id: &str, custom: &str| {
         BTreeMap::from([(
@@ -490,6 +493,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
                 name: "read".into(),
                 description: "Read".into(),
                 input_schema: serde_json::json!({"type":"object"}),
+                approval: ToolApproval::Ask,
             }],
         }],
         handler: Arc::new(move |call: ToolCall| {

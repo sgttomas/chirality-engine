@@ -68,6 +68,11 @@ pub fn valid_form(fields: &[FormField], values: &BTreeMap<String, FormValue>) ->
             (FormInput::ManyOrText { choices }, FormValue::ManyWithText { ids, text }) => {
                 !ids.is_empty() && !text.trim().is_empty() && offered_ids(choices, ids)
             }
+            (FormInput::Boolean, FormValue::Boolean { .. }) => true,
+            (FormInput::Number { integer, min, max }, FormValue::Number { value }) => crate::elicitation::number(value).is_some_and(|n| {
+                let at = n.as_f64().unwrap_or(f64::NAN);
+                (!integer || !n.is_f64()) && min.is_none_or(|min| at >= min) && max.is_none_or(|max| at <= max)
+            }),
             _ => false,
         }
     })

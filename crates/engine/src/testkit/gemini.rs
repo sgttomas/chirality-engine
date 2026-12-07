@@ -59,8 +59,25 @@ async fn serve(mut stream: TcpStream, scratch: &Path) {
         json!({"text":"Local workflow check"})
     } else if last_request.contains("STUB[hello]") {
         json!({"text":"Hello from the stub."})
-    } else if last_request.contains("Measure application") {
-        measure(&body, last_request, last_parts.and_then(|parts| parts.iter().find_map(|p| p.get("functionResponse"))))
+    } else if last_request.contains("Delegate the measurement") {
+        match output {
+            // Antigravity's subagents run on their own: the turn waits for the subagent's measurement.
+            _ if transcript.contains("has gone idle") => json!({"text":"Delegated."}),
+            Some(_) => {
+                for _ in 0..300 {
+                    if DELEGATED.load(std::sync::atomic::Ordering::SeqCst) {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                json!({"text":"Delegated."})
+            }
+            None => json!({"functionCall":{"name":"invoke_subagent","args":{"TypeName":"self","Role":"Measurement Reader","Prompt":"Measure application delegated"}}}),
+        }
+    } else if last_request.contains("Measure application") || transcript.contains("Measure application delegated") {
+        // A subagent's task is its first message, not a person's request.
+        let prompt = if last_request.contains("Measure application") { last_request } else { &transcript };
+        measure(&body, prompt, last_parts.and_then(|parts| parts.iter().find_map(|p| p.get("functionResponse"))))
     } else if last_request.contains("Pause for Stop") {
         std::fs::write(scratch.join("model-waiting"), "").unwrap();
         let _ = tokio::time::timeout(std::time::Duration::from_secs(45), stream.read_u8()).await;
@@ -122,8 +139,11 @@ async fn serve(mut stream: TcpStream, scratch: &Path) {
 }
 
 /// Echo only the measurement supplied by the unmodified CLI's tool result.
+/// A subagent's measurement has been answered.
+static DELEGATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn measure(body: &Value, prompt: &str, output: Option<&Value>) -> Value {
-    let location = ["named", "east", "wait", "west"].into_iter()
+    let location = ["named", "east", "wait", "west", "delegated"].into_iter()
         .find(|s| prompt.contains(&format!("Measure application {s}"))).expect("measurement site");
     let declarations: Vec<_> = body["tools"].as_array().into_iter().flatten()
         .filter_map(|t| t["functionDeclarations"].as_array()).flatten()
@@ -134,6 +154,7 @@ fn measure(body: &Value, prompt: &str, output: Option<&Value>) -> Value {
         return json!({"text":"The expected tool offer is missing."});
     }
     if let Some(result) = output {
+        DELEGATED.fetch_or(location == "delegated", std::sync::atomic::Ordering::SeqCst);
         let reading = result.pointer("/response/output").and_then(Value::as_str).and_then(|s| s.lines().find(|l| l.starts_with("measurement-")));
         return json!({"text":reading.unwrap_or("Measurement declined.")});
     }

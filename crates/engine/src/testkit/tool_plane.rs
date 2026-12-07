@@ -16,7 +16,7 @@ use crate::api::*;
 use crate::mcp::Endpoint;
 
 fn tools() -> AppTools {
-    let tool = AppTool { name: "check".into(), description: "Check.".into(), input_schema: json!({"type": "object"}) };
+    let tool = AppTool { name: "check".into(), description: "Check.".into(), input_schema: json!({"type": "object"}), approval: ToolApproval::Ask };
     AppTools {
         namespaces: vec![ToolNamespace { name: "estimate".into(), description: "Estimate tools.".into(), tools: vec![tool] }],
         handler: Arc::new(|call: ToolCall| async move { ToolOutput::text(format!("{} {} {}", call.thread.0, call.turn.0, call.project.0)) }),

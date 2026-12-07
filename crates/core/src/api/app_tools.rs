@@ -10,20 +10,15 @@ use super::{EngineError, ItemId, ProjectId, Result, ThreadId, TurnId};
 /// Tools the application gives the agent, in `0..N` namespaces, all answered
 /// by its one [`ToolHandler`].
 ///
-/// Codex fixes a thread's tools when the thread starts and keeps them with it:
-/// a resumed or forked thread has the tools it was started with, and a thread
-/// started without them never has them. Claude Code and Antigravity receive
-/// the current catalog through a private MCP endpoint for each native session,
-/// one MCP server per namespace; reopening a thread creates a fresh endpoint.
+/// Every supplier receives the catalog through a private loopback MCP
+/// endpoint, one MCP server per namespace: Codex through its app-server
+/// process's endpoint, named in each thread's start, resume and fork; Claude
+/// Code and Antigravity through an endpoint for each native session, which
+/// reopening a thread makes afresh.
 ///
 /// [`AppTools::check`] refuses a catalog no supplier can take, and the engine's
 /// own namespace ([`RESERVED_NAMESPACE`]), before any supplier is started with
-/// it. `chirality_engine::start` also refuses names Codex refuses and its own
-/// namespaces. A catalog Codex refuses otherwise (an argument schema it
-/// cannot use) makes [`crate::Engine::start_thread`] fail with Codex's own
-/// message. Under some Codex settings Codex has further tools of its own in
-/// namespaces of their own, and it leaves out, without saying, an
-/// application's tool whose namespace and name are the same as one of those.
+/// it.
 ///
 /// Subagents: a subagent has its parent's tools, these and the engine's, and
 /// its calls to these come to the handler as any other, naming the subagent's
@@ -150,6 +145,22 @@ pub struct AppTool {
     pub description: String,
     /// JSON Schema of the arguments.
     pub input_schema: serde_json::Value,
+    pub approval: ToolApproval,
+}
+
+/// Whether a call to the tool needs the person's approval. The harness asks,
+/// under its own approval policy, and the person answers; the engine never
+/// answers for them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolApproval {
+    /// The harness asks as its policy says.
+    #[default]
+    Ask,
+    /// The harness runs the tool with no prompt, through its own per-tool
+    /// setting, where it offers one
+    /// ([`crate::HarnessCapabilities::tool_pre_approval`]); elsewhere the
+    /// harness asks as for [`ToolApproval::Ask`].
+    PreApproved,
 }
 
 /// The agent's call to one of the application's tools.

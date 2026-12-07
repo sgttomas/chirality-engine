@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::apptools::{CHECK, NAMESPACE, WAIT};
+use super::apptools::{CHECK, NAMESPACE, PLOT, SERVED, WAIT};
 use super::harness::{Ctx, library, settings, text};
 use super::stub::{calls, hangs, patch_call, question_call, says, shell_call, tool_call};
 use crate::Reach;
@@ -267,7 +267,7 @@ pub async fn restart(ctx: &mut Ctx) {
 
 /// A turn whose model calls the application's estimate check with `total`.
 pub(super) async fn check_turn(ctx: &mut Ctx, thread: Option<&ThreadId>, project: &Project, key: &str, total: i64) -> (ThreadId, Turn) {
-    ctx.script(key, calls(key, tool_call(&format!("call_{key}"), NAMESPACE, CHECK, json!({ "total": total })), true));
+    ctx.script(key, calls(key, tool_call(&format!("call_{key}"), SERVED, CHECK, json!({ "total": total })), true));
     let message = text(&format!("STUB[{key}] check the estimate"));
     let thread = match thread {
         Some(thread) => {
@@ -290,16 +290,21 @@ pub async fn app_tool(ctx: &mut Ctx) {
     let project = project(ctx).await;
     let tools = ctx.app_tools();
     let (thread, turn) = check_turn(ctx, None, &project, "check", 120).await;
+    let called = tools.called(1).await;
+    // Over MCP, the endpoint names each invocation itself.
+    assert!(called[0].item.0.starts_with("mcp-"), "{:?}", called[0].item);
     let call = ToolCall {
         thread: thread.clone(),
         project: project.id.clone(),
         turn: turn.id.clone(),
-        item: ItemId("call_check".into()),
+        item: called[0].item.clone(),
         namespace: Some(NAMESPACE.into()),
         tool: CHECK.into(),
         arguments: r#"{"total":120}"#.into(),
     };
-    assert_eq!(tools.called(1).await, vec![call]);
+    assert_eq!(called, vec![call]);
+    let endpoint = ctx.engine.inner().plane.endpoint().expect("the running Codex's endpoint");
+    endpoint.wait_for_discovery().await.expect("Codex listed the namespace's tools");
     assert!(ctx.engine.snapshot().pending.is_empty(), "the person is not asked");
     let item = tool_item(&turn);
     let body = ItemBody::ToolCall { server: Some(NAMESPACE.into()), tool: CHECK.into(), arguments: r#"{"total":120}"#.into(),
@@ -315,28 +320,88 @@ pub async fn app_tool(ctx: &mut Ctx) {
     assert!(agent_text(&turn).contains("no total"), "{}", agent_text(&turn));
 }
 
-/// Codex keeps a thread's tools: a fork has them, and so has the thread resumed after a restart.
+/// A thread has the tools after it starts, once forked, and once resumed in
+/// a Codex started again, each call under the calling thread's own turn.
 pub async fn app_tool_kept(ctx: &mut Ctx) {
     let project = project(ctx).await;
     let tools = ctx.app_tools();
     let (thread, first) = check_turn(ctx, None, &project, "first", 1).await;
+    assert_eq!((&tools.called(1).await[0].thread, &tools.called(1).await[0].turn), (&thread, &first.id));
     let fork = ctx.engine.fork(&thread, &first.id).await.unwrap();
-    check_turn(ctx, Some(&fork), &project, "forked", 2).await;
-    assert_eq!(tools.called(2).await[1].thread, fork);
+    let (_, forked) = check_turn(ctx, Some(&fork), &project, "forked", 2).await;
+    assert_eq!((&tools.called(2).await[1].thread, &tools.called(2).await[1].turn), (&fork, &forked.id));
     ctx.kill_codex();
     ctx.wait("Codex to stop", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Starting).then_some(())).await;
     ctx.wait("Codex to be back", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Running).then_some(())).await;
     let (_, resumed) = check_turn(ctx, Some(&thread), &project, "resumed", 3).await;
-    assert_eq!(tools.called(3).await[2].thread, thread);
+    assert_eq!((&tools.called(3).await[2].thread, &tools.called(3).await[2].turn), (&thread, &resumed.id));
     assert!(agent_text(&resumed).contains("checks out"), "{}", agent_text(&resumed));
 }
 
+/// A tool the application has not pre-approved is the person's to approve:
+/// Codex asks with every answer it offers, the person's answer reaches Codex
+/// as it is, and the call reaches the handler only once allowed. Allowed for
+/// the session, Codex does not ask again in that thread; declined, the call
+/// fails; cancelled, the turn stops too.
+pub async fn app_tool_approval(ctx: &mut Ctx) {
+    let project = project(ctx).await;
+    let tools = ctx.app_tools();
+    for key in ["plot", "again", "decline", "cancel"] {
+        ctx.script(key, calls(key, tool_call(&format!("call_{key}"), SERVED, PLOT, json!({})), true));
+    }
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[plot] plot the estimate"), settings(Access::Ask)).await.unwrap();
+    let asked = ctx.pending(&thread).await;
+    let Request::Choice { title, options, .. } = &asked.request else { panic!("{:?}", asked.request) };
+    assert_eq!(title, &format!("Allow the {NAMESPACE} MCP server to run tool \"{PLOT}\"?"));
+    assert_eq!(options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["accept", "session", "always", "decline"]);
+    assert!(tools.calls.lock().unwrap().is_empty(), "nothing runs before the person answers");
+    ctx.engine.answer(&asked.id, Answer::Choice { id: "session".into() }).await.unwrap();
+    assert_eq!(ctx.turn_ended(&thread).await.1, TurnState::Completed);
+    assert_eq!(tools.called(1).await[0].tool, PLOT);
+    ctx.engine.send(&thread, text("STUB[again] plot it again"), settings(Access::Ask)).await.unwrap();
+    let ended = ctx.wait("the turn to end", |e| match e {
+        Event::Pending { .. } => Some(None),
+        Event::TurnEnded { thread: t, state, .. } if t == &thread => Some(Some(state.clone())),
+        _ => None,
+    });
+    assert_eq!(ended.await, Some(TurnState::Completed), "allowed for the session, Codex does not ask again");
+    assert_eq!(tools.called(2).await[1].thread, thread);
+
+    let other = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[decline] plot it"), settings(Access::Ask)).await.unwrap();
+    let asked = ctx.pending(&other).await;
+    ctx.engine.answer(&asked.id, Answer::Decline).await.unwrap();
+    assert_eq!(ctx.turn_ended(&other).await.1, TurnState::Completed);
+    let declined = turns(ctx, &other).await.remove(0);
+    assert!(matches!(&tool_item(&declined).body, ItemBody::ToolCall { status: ToolCallStatus::Failed, .. }), "{:?}", declined.items);
+    ctx.engine.send(&other, text("STUB[cancel] plot it after all"), settings(Access::Ask)).await.unwrap();
+    let asked = ctx.pending(&other).await;
+    ctx.engine.answer(&asked.id, Answer::Cancel).await.unwrap();
+    assert_eq!(ctx.turn_ended(&other).await.1, TurnState::Interrupted, "Cancel stops the turn");
+    assert_eq!(tools.calls.lock().unwrap().len(), 2, "a declined or cancelled call never reaches the handler");
+}
+
+/// On Full access (`approvalPolicy="never"`, `dangerFullAccess`), Codex runs a
+/// tool the application has not pre-approved with no prompt, by its own policy.
+pub async fn app_tool_full_access(ctx: &mut Ctx) {
+    let project = project(ctx).await;
+    let tools = ctx.app_tools();
+    ctx.script("full", calls("full", tool_call("call_full", SERVED, PLOT, json!({})), true));
+    let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[full] plot the estimate"), settings(Access::FullAccess)).await.unwrap();
+    let ended = ctx.wait("the turn to end", |e| match e {
+        Event::Pending { .. } => Some(None),
+        Event::TurnEnded { thread: t, state, .. } if t == &thread => Some(Some(state.clone())),
+        _ => None,
+    });
+    assert_eq!(ended.await, Some(TurnState::Completed), "the person is not asked");
+    assert_eq!(tools.called(1).await[0].tool, PLOT);
+}
+
 /// Interrupting the turn cancels a call still being answered: the handler's
-/// future is dropped, the engine sends no answer, and the item ends without a result.
+/// future is dropped and the engine sends no answer.
 pub async fn app_tool_cancelled(ctx: &mut Ctx) {
     let project = project(ctx).await;
     let tools = ctx.app_tools();
-    ctx.script("wait", calls("wait", tool_call("call_wait", NAMESPACE, WAIT, json!({})), false));
+    ctx.script("wait", calls("wait", tool_call("call_wait", SERVED, WAIT, json!({})), false));
     let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[wait] build the network"), settings(Access::Ask)).await.unwrap();
     tools.called(1).await;
     assert_eq!(status(ctx, &thread).status, ThreadStatus::Working);
@@ -350,9 +415,15 @@ pub async fn app_tool_cancelled(ctx: &mut Ctx) {
     }
     assert_eq!(tools.dropped.load(std::sync::atomic::Ordering::SeqCst), 1, "the call's future is dropped");
     assert_eq!(ctx.engine.inner().tool_calls.running(), 0);
+    // A call after Stop, as Codex would make it, is refused.
+    let endpoint = ctx.engine.inner().plane.endpoint().expect("the running Codex's endpoint");
+    let late = json!({"jsonrpc": "2.0", "id": 9001, "method": "tools/call", "params": {"name": CHECK, "arguments": {"total": 1}, "_meta": {"threadId": thread.0}}});
+    let refused = super::mcp_replay::post(endpoint.servers()[0].url(), endpoint.authorization(), &late.to_string()).await.unwrap();
+    assert!(refused["error"].is_object(), "{refused}");
+    assert_eq!(tools.calls.lock().unwrap().len(), 1, "it reaches no handler");
+    // Codex 0.174.0 keeps no MCP call that Stop cut off.
     let turn = turns(ctx, &thread).await.remove(0);
-    let item = tool_item(&turn);
-    assert!(matches!(&item.body, ItemBody::ToolCall { status: ToolCallStatus::Failed, result: None, .. }) && item.done, "{item:?}");
+    assert!(turn.items.iter().all(|i| !matches!(i.body, ItemBody::ToolCall { .. })), "{:?}", turn.items);
 }
 
 /// Live only: a library workflow picked into a conversation that runs a command.

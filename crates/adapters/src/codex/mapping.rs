@@ -280,6 +280,9 @@ pub(crate) const COMMAND_APPROVAL: &str = "item/commandExecution/requestApproval
 pub(crate) const FILE_APPROVAL: &str = "item/fileChange/requestApproval";
 pub(crate) const PERMISSIONS_APPROVAL: &str = "item/permissions/requestApproval";
 pub(crate) const QUESTION: &str = "item/tool/requestUserInput";
+/// An MCP server's form or URL, or Codex's own approval of an MCP tool call
+/// under an approval policy that asks (`elicit.rs`).
+pub(crate) const MCP_ELICITATION: &str = "mcpServer/elicitation/request";
 
 /// A server request the person answers, as the API shows it; `None` for one
 /// the engine does not show (it is answered as unsupported).
@@ -312,6 +315,7 @@ pub(crate) fn request(method: &str, params: &Value, file_changes: impl Fn(&str) 
                 .collect();
             Some((ThreadId(r.thread_id), Request::Question { questions }))
         }
+        MCP_ELICITATION => Some((ThreadId(params.get("threadId")?.as_str()?.to_owned()), crate::elicit::request(params)?)),
         _ => None,
     }
 }
@@ -356,6 +360,7 @@ pub(crate) fn reply(method: &str, params: &Value, answer: &Answer) -> std::resul
             Answer::Cancel => Ok((json!({ "answers": {} }), true)),
             Answer::Form { .. } | Answer::Choice { .. } | Answer::Allow | Answer::AllowForSession => Err(invalid()),
         },
+        MCP_ELICITATION => crate::elicit::reply(params, answer).ok_or_else(invalid),
         _ => Err(invalid()),
     }
 }
@@ -497,5 +502,16 @@ mod tests {
         let amendment = json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["ls"]}});
         let offered = json!({"availableDecisions": ["accept", amendment, "cancel"]});
         assert_eq!(reply(COMMAND_APPROVAL, &offered, &Answer::AllowForSession).unwrap().0, json!({"decision": amendment}));
+    }
+
+    /// Codex's elicitation is the person's request and their answer Codex's: the mapping is `elicit.rs`'s.
+    #[test]
+    fn an_mcp_elicitation_is_the_persons_request_and_their_answer_codexs() {
+        let asked = json!({"threadId": "t", "turnId": "u", "serverName": "estimate", "mode": "url", "elicitationId": "e", "message": "Sign in", "url": "https://example.com"});
+        let (thread, shown) = request(MCP_ELICITATION, &asked, |_| vec![]).unwrap();
+        assert!(thread == ThreadId("t".into()) && matches!(shown, Request::Url { .. }));
+        assert_eq!(reply(MCP_ELICITATION, &asked, &Answer::Cancel).unwrap(), (json!({"action": "cancel"}), true), "Cancel stops the turn");
+        assert!(reply(MCP_ELICITATION, &asked, &Answer::Answers { answers: vec![] }).is_err(), "an answer to another request");
+        assert!(request(MCP_ELICITATION, &json!({"mode": "form"}), |_| vec![]).is_none(), "a request naming no thread");
     }
 }

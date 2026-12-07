@@ -200,6 +200,8 @@ fn turn_view(body: &Value) -> (String, HashMap<String, String>) {
         .filter_map(|e| {
             let output = match &e["output"] {
                 Value::String(s) => s.clone(),
+                // An MCP tool's output: its text, after Codex's own line of the time it took.
+                Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).filter(|t| !t.starts_with("Wall time: ")).collect::<Vec<_>>().join("\n"),
                 other => other.to_string(),
             };
             Some((e["call_id"].as_str()?.to_string(), output))
@@ -231,7 +233,8 @@ pub fn question_call(call_id: &str, questions: Value) -> Value {
     json!({"type": "function_call", "name": "request_user_input", "call_id": call_id, "id": format!("fc_{call_id}"), "arguments": json!({"questions": questions}).to_string()})
 }
 
-/// A call to one of the application's tools.
+/// A call to a tool in a namespace: one of the engine's own, or an MCP
+/// server's as Codex names it to the model (`mcp__<server>`).
 pub fn tool_call(call_id: &str, namespace: &str, name: &str, arguments: Value) -> Value {
     json!({"type": "function_call", "namespace": namespace, "name": name, "call_id": call_id, "id": format!("fc_{call_id}"), "arguments": arguments.to_string()})
 }

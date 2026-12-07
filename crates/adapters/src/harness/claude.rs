@@ -39,15 +39,22 @@ struct Session {
 #[cfg(feature = "testkit")]
 pub use wire::launch;
 
+/// The application's pre-approved tools, by the names Claude Code calls them.
+pub fn approved(tools: &AppTools) -> Vec<String> {
+    let tools = tools.namespaces.iter().flat_map(|ns| ns.tools.iter().map(move |t| (ns, t)));
+    tools.filter(|(_, t)| t.approval == ToolApproval::PreApproved).map(|(ns, t)| format!("mcp__{}__{}", ns.name, t.name)).collect()
+}
+
 pub async fn open(
     start: Start,
     project: &Project,
     resume: Option<&str>,
     endpoint: Option<&Endpoint>,
+    approved: &[String],
     policy: ToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
     let (id, history) = prepare(project, resume, start.new_session()).await?;
-    let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), policy))?;
+    let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, resume.is_some(), endpoint.is_some(), approved, policy))?;
     over(frames, id, history, resume.is_none(), endpoint, policy).await
 }
 
@@ -247,5 +254,25 @@ impl Session {
             return Ok(TurnState::Failed { message });
         }
         Ok(TurnState::Completed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_pre_approved_tools_are_allowed_by_name() {
+        let tool = |name: &str, approval| AppTool { name: name.into(), description: String::new(), input_schema: json!({"type": "object"}), approval };
+        let namespace = |name: &str, tools| ToolNamespace { name: name.into(), description: String::new(), tools };
+        let tools = AppTools {
+            namespaces: vec![
+                namespace("estimate", vec![tool("check", ToolApproval::PreApproved), tool("plot", ToolApproval::Ask)]),
+                namespace("survey", vec![tool("level", ToolApproval::PreApproved)]),
+            ],
+            handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
+        };
+        assert_eq!(approved(&tools), ["mcp__estimate__check", "mcp__survey__level"]);
+        assert!(approved(&AppTools { namespaces: vec![namespace("estimate", vec![tool("plot", ToolApproval::Ask)])], ..tools }).is_empty());
     }
 }

@@ -113,7 +113,7 @@ fn namespace() -> ToolNamespace {
     ToolNamespace {
         name: "measure".into(),
         description: "Measured.".into(),
-        tools: vec![AppTool { name: "check".into(), description: "Check.".into(), input_schema: json!({"type":"object"}) }],
+        tools: vec![AppTool { name: "check".into(), description: "Check.".into(), input_schema: json!({"type":"object"}), approval: ToolApproval::Ask }],
     }
 }
 

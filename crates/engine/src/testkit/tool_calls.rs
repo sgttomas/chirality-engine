@@ -1,9 +1,11 @@
-//! The application's tool calls on the paths a real Codex cannot be made to
-//! take on demand, against the scripted Codex: the same model call id on two
-//! threads, a request sent again, handlers that panic, calls cancelled by
-//! archiving (also with the call still queued behind the archive), Codex
-//! dying, shutdown, or the call's item ending first, and shutdown overlapping
-//! a restart.
+//! Codex's dynamic tool calls, which the engine's own tools take, on the paths
+//! a real Codex cannot be made to take on demand, against the scripted Codex:
+//! the same model call id on two threads, a request sent again, handlers that
+//! panic, calls cancelled by archiving (also with the call still queued behind
+//! the archive), Codex dying, shutdown, or the call's item ending first, and
+//! shutdown overlapping a restart. The engine's own namespace is the probe's
+//! here ([`ProbeHooks`]); the application's tools, served over MCP, are in
+//! another.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,7 +19,9 @@ use super::fake::{FakeCodex, Wire};
 use crate::Reach;
 use crate::api::*;
 use crate::testkit::CodexSettings;
+use chirality_engine_adapters::codex::Inner;
 use chirality_engine_adapters::codex::codex_store::ThreadEntry;
+use chirality_engine_adapters::hooks::EngineHooks;
 use crate::Engine;
 
 const NS: &str = "estimate";
@@ -68,7 +72,26 @@ impl Drop for Unfinished {
     }
 }
 
-fn tools(probe: &Arc<Probe>) -> AppTools {
+/// The engine's own tools, in [`NS`], answered by the probe.
+struct ProbeHooks(Arc<dyn ToolHandler>);
+
+impl EngineHooks for ProbeHooks {
+    fn namespace(&self) -> Option<&'static str> {
+        Some(NS)
+    }
+
+    fn tool_handler(&self, _: &Arc<Inner>) -> Arc<dyn ToolHandler> {
+        self.0.clone()
+    }
+}
+
+/// The application's tools, which Codex reaches over MCP and never as dynamic tools.
+fn app_tools() -> AppTools {
+    let tool = AppTool { name: "quick".into(), description: "A test tool.".into(), input_schema: json!({"type": "object"}), approval: ToolApproval::Ask };
+    AppTools { namespaces: vec![ToolNamespace { name: "app".into(), description: "Test tools.".into(), tools: vec![tool] }], handler: Arc::new(|_: ToolCall| async { ToolOutput::text("app") }) }
+}
+
+fn handler(probe: &Arc<Probe>) -> Arc<dyn ToolHandler> {
     let probe = probe.clone();
     let handler = move |call: ToolCall| {
         if call.tool == "panic_build" {
@@ -93,11 +116,7 @@ fn tools(probe: &Arc<Probe>) -> AppTools {
             }
         }
     };
-    let tool = |name: &str| AppTool { name: name.into(), description: "A test tool.".into(), input_schema: json!({"type": "object"}) };
-    AppTools {
-        namespaces: vec![ToolNamespace { name: NS.into(), description: "Test tools.".into(), tools: ["hold", "quick", "panic_build", "panic_run", "slow_drop"].into_iter().map(tool).collect() }],
-        handler: Arc::new(handler),
-    }
+    Arc::new(handler)
 }
 
 async fn start(probe: &Arc<Probe>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire) {
@@ -107,7 +126,7 @@ async fn start(probe: &Arc<Probe>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wi
 
 /// Also the scripted Codex itself, and a project folder the engine knows nothing of yet.
 async fn start_with(probe: &Arc<Probe>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
-    let started = start_configured(Some(tools(probe))).await;
+    let started = super::fake::start_engine_hooked("tool-calls", Some(app_tools()), |_| None, Some(Arc::new(ProbeHooks(handler(probe))))).await;
     place(&started.0, &["a", "b", "child"]);
     started
 }
@@ -197,14 +216,15 @@ async fn a_handler_that_panics_answers_its_call_as_failed() {
     engine.shutdown().await;
 }
 
+/// A dynamic call to the application's tools comes from a thread given them so before: they are served over MCP.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_tool_the_application_does_not_have_is_answered_as_failed() {
+async fn a_dynamic_call_to_the_applications_tools_is_answered_as_failed() {
     let probe = Arc::new(Probe::default());
     let (engine, _wires, mut wire) = start(&probe).await;
     let mut other = call(1, "a", "call_1", "quick");
-    other["params"]["namespace"] = json!("another_app");
+    other["params"]["namespace"] = json!("app");
     wire.send(other);
-    assert_eq!(wire.next().await, reply(1, "This application has no tool another_app.quick.", false));
+    assert_eq!(wire.next().await, reply(1, "This application has no tool app.quick.", false));
     assert_eq!(probe.called(), 0);
     engine.shutdown().await;
 }
@@ -285,10 +305,10 @@ async fn a_refused_request_sent_again_is_answered_once() {
     let probe = Arc::new(Probe::default());
     let (engine, _wires, mut wire) = start(&probe).await;
     let mut other = call(7, "a", "call_7", "quick");
-    other["params"]["tool"] = json!("not_ours");
+    other["params"]["namespace"] = json!("not_ours");
     wire.send(other.clone());
     wire.send(other);
-    assert_eq!(wire.next().await, reply(7, "This application has no tool estimate.not_ours.", false));
+    assert_eq!(wire.next().await, reply(7, "This application has no tool not_ours.quick.", false));
     wire.quiet().await;
     engine.shutdown().await;
 }
@@ -457,8 +477,8 @@ async fn an_archived_thread_that_comes_back_is_resumed_before_its_next_turn() {
     engine.shutdown().await;
 }
 
-/// A call reaches a handler with its thread's project, so one from a thread in
-/// none of the engine's projects reaches none, the engine's own tools' included.
+/// A call reaches the handler with its thread's project, so one from a thread
+/// in none of the engine's projects reaches none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_from_a_thread_in_no_project_is_refused() {
     let probe = Arc::new(Probe::default());
@@ -466,9 +486,6 @@ async fn a_call_from_a_thread_in_no_project_is_refused() {
     let unplaced = "The calling thread is in none of this engine's projects.";
     wire.send(call(1, "stranger", "call_1", "quick"));
     assert_eq!(wire.next().await, reply(1, unplaced, false));
-    let engines = json!({"id": 2, "method": "item/tool/call", "params": {"threadId": "stranger", "turnId": "t", "callId": "call_2", "namespace": crate::assignment::NAMESPACE, "tool": "threads", "arguments": {}}});
-    wire.send(engines);
-    assert_eq!(wire.next().await, reply(2, unplaced, false));
     assert_eq!(probe.called(), 0);
     engine.shutdown().await;
 }

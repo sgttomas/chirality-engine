@@ -212,7 +212,7 @@ impl Harnesses {
         let start = self.start(harness).await?;
         match harness {
             Harness::Antigravity => antigravity::open(start, project, native, endpoint, config.agent.as_deref()).await,
-            _ => claude::open(start, project, native, endpoint, config.tools).await,
+            _ => claude::open(start, project, native, endpoint, &self.app_tools.as_deref().map(claude::approved).unwrap_or_default(), config.tools).await,
         }
     }
 

@@ -170,13 +170,16 @@ pub enum ToolPolicy {
 /// What a harness offers, as its adapter declares it: the actions its threads
 /// take and the settings its supplier offers for a thread, only where its
 /// supplier offers them at its Tested Version and the adapter carries them out
-/// end to end.
+/// end to end. `tool_pre_approval`: the supplier offers a per-tool setting by
+/// which an application tool whose approval is `ToolApproval::PreApproved`
+/// runs with no prompt.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HarnessCapabilities {
     pub actions: Vec<HarnessAction>,
     pub settings: Vec<HarnessSetting>,
+    pub tool_pre_approval: bool,
 }
 
 impl HarnessCapabilities {
@@ -261,17 +264,19 @@ pub struct HarnessOption {
     pub choices: Vec<HarnessChoice>,
 }
 
-/// A native question field. Its values use the supplier's identifiers even when labels repeat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// A native question field. Its values use the supplier's identifiers even
+/// when labels repeat; `default` is the value the supplier proposes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct FormField {
     pub id: String,
     pub label: String,
     pub required: bool,
     pub input: FormInput,
+    pub default: Option<FormValue>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FormInput {
@@ -292,6 +297,14 @@ pub enum FormInput {
     ManyOrText {
         choices: Vec<HarnessChoice>,
     },
+    /// Yes or no.
+    Boolean,
+    /// A number; with `integer`, a whole one; within `min` and `max` where given.
+    Number {
+        integer: bool,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
 }
 
 /// An omitted optional field and an explicitly supplied empty value remain distinct.
@@ -303,6 +316,9 @@ pub enum FormValue {
     One { id: String },
     Many { ids: Vec<String> },
     ManyWithText { ids: Vec<String>, text: String },
+    Boolean { value: bool },
+    /// The number as the person wrote it, in JSON's notation.
+    Number { value: String },
 }
 
 #[cfg(test)]

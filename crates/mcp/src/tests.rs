@@ -18,6 +18,7 @@ pub(crate) fn namespace(name: &str, tools: &[&str]) -> ToolNamespace {
                 name: (*t).into(),
                 description: "Inspect the project.".into(),
                 input_schema: json!({"type":"object"}),
+                approval: ToolApproval::Ask,
             })
             .collect(),
     }
@@ -322,6 +323,7 @@ async fn catalog_schema_retains_object_constraints_when_its_input_type_is_implic
         name: "other".into(),
         description: "".into(),
         input_schema: json!({"type":["object","null"],"additionalProperties":false}),
+        approval: ToolApproval::Ask,
     });
     let bridge = Bridge::start_raw(&offered, Attribution::SessionBound, Limits::default(), |_| async { ToolOutput::text("") }).await.unwrap();
     let list = rpc(bridge.endpoint(), 1, "tools/list", json!({})).await;

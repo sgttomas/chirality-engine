@@ -321,11 +321,11 @@ fn handle_request(
                 }
             }
             Some("elicitation/create") => {
-                let result = match (events, serde_json::from_value::<question::Elicitation>(frame.params)) {
-                    (Some(out), Ok(ask)) => tokio::select! {
+                let result = match (events, serde_json::from_value::<crate::elicitation::Elicitation>(frame.params)) {
+                    (Some(out), Ok(asked)) => tokio::select! {
                         biased;
                         _ = cancelled => None,
-                        answer = ask.ask(out) => answer.ok(),
+                        answer = question::ask(asked, out) => answer.ok(),
                     },
                     _ => None,
                 };

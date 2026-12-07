@@ -151,7 +151,7 @@ impl HarnessAdapter for Turns {
 fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, std::path::PathBuf) {
     let (config, root) = config(name);
     let gate = Gate::empty();
-    let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model] };
+    let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval: false };
     let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, calls: Mutex::default(), turns: Mutex::default() });
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(Idle(Harness::Codex)), Arc::new(Idle(Harness::Antigravity)), turns.clone()];
     let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(&root)]).unwrap();

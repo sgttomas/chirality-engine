@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { Answer, PendingRequest } from "../../engine/types";
 import { shortPath } from "../../state/selectors";
 import { useProjectRoot, useStoreHandle } from "../../state/store";
+import { web } from "../conversation/Markdown";
 import { Diff, DiffStat } from "../Diff";
 import { Icon } from "../Icon";
 import { RequestFrom } from "./RequestFrom";
@@ -26,7 +27,7 @@ export function Approval({ pending }: { pending: PendingRequest }) {
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (request.kind === "choice" || request.kind === "form" || !forShortcut(e)) return;
+      if (request.kind === "choice" || request.kind === "form" || request.kind === "url" || !forShortcut(e)) return;
       if (e.key === "Enter" && !e.metaKey) answer({ kind: "allow" });
       else if (e.key === "Escape") answer({ kind: "decline" });
     };
@@ -43,6 +44,31 @@ export function Approval({ pending }: { pending: PendingRequest }) {
         {request.options.map((option) => (
           <button key={option.id} disabled={sent} onClick={() => answer({ kind: "choice", id: option.id })}>{option.label}</button>
         ))}
+      </div>
+    </div>
+  );
+  if (request.kind === "url") return (
+    <div className="ask ask--approval" role="dialog" aria-label={request.title}>
+      <div className="ask-head">
+        {request.title}
+        <RequestFrom pending={pending} />
+      </div>
+      <pre className="ask-command">{request.url}</pre>
+      <div className="ask-actions">
+        {web(request.url) && (
+          <button className="primary" disabled={sent} onClick={() => {
+            void store.attempt(() => store.host.openUrl(request.url));
+            answer({ kind: "allow" });
+          }}>
+            Open
+          </button>
+        )}
+        <button disabled={sent} onClick={() => answer({ kind: "decline" })}>
+          Decline
+        </button>
+        <button className="quiet" disabled={sent} onClick={() => answer({ kind: "cancel" })}>
+          Decline and stop
+        </button>
       </div>
     </div>
   );

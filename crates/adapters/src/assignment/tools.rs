@@ -366,17 +366,22 @@ mod tests {
         assert_eq!(args::<Value>(r#"{"a":1}"#), Ok(json!({"a": 1})));
     }
 
+    /// Namespaces Codex 0.174.0 keeps for the Responses API and for its own
+    /// tools, whose names would win over a dynamic tool's.
+    const CODEX_NAMESPACES: [&str; 17] = [
+        "clock", "collaboration", "multi_agent_v1", "api_tool", "browser", "computer", "container", "file_search", "functions",
+        "image_gen", "multi_tool_use", "python", "python_user_visible", "submodel_delegator", "terminal", "tool_search", "web",
+    ];
+
     #[test]
     fn the_tools_are_ones_codex_takes() {
         let p::DynamicToolSpec::Namespace { name, description, tools } = spec();
-        assert!(!crate::tools::RESERVED_NAMESPACES.contains(&name.as_str()) && description.chars().count() <= 1024);
+        assert!(!CODEX_NAMESPACES.contains(&name.as_str()) && description.chars().count() <= 1024);
         for p::NamespaceTool::Function(f) in tools {
             assert!(object_schema(&f.input_schema), "{}", f.name);
         }
-        let tools = vec![AppTool { name: "x".into(), description: "x".into(), input_schema: json!({"type": "object"}) }];
+        let tools = vec![AppTool { name: "x".into(), description: "x".into(), input_schema: json!({"type": "object"}), approval: ToolApproval::Ask }];
         let clash = AppTools { namespaces: vec![ToolNamespace { name: NAMESPACE.into(), description: "Clash.".into(), tools }], handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }) };
-        assert!(crate::tools::validate(&clash, Some(NAMESPACE)).is_err());
-        let specs = serde_json::to_value(crate::tools::specs(Some(spec()), None)).unwrap();
-        assert_eq!(specs[0]["name"], NAMESPACE);
+        assert!(clash.check().is_err(), "no application takes the engine's own namespace");
     }
 }

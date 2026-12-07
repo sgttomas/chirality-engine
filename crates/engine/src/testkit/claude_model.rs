@@ -34,6 +34,11 @@ async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
         .and_then(|parts| parts.iter().find(|p| p["type"] == "tool_result"));
     let content = if let Some(content) = application_tool(messages, &body["tools"], &text, result) {
         content
+    } else if text.contains("SUBAGENT_TOOL") && result.is_none() {
+        // A native subagent whose task is to call the pre-approved application tool.
+        let agent = ["Agent", "Task"].into_iter().find(|name| body["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == *name)));
+        let input = json!({"description": "Read the total", "prompt": "APPTOOL_STANDARD APPROVED", "subagent_type": "general-purpose"});
+        json!({"type":"tool_use","id":"toolu_subagent","name":agent.unwrap_or("Agent"),"input":input})
     } else if let Some(result) = result {
         if result["is_error"] == true {
             json!({"type":"text","text":"The tool was refused."})
@@ -119,13 +124,15 @@ async fn event(stream: &mut TcpStream, body: Value) -> std::io::Result<()> {
 // It returns the host's text verbatim so a passing run requires actual delivery.
 fn application_tool(messages: &[Value], tools: &Value, text: &str, result: Option<&Value>) -> Option<Value> {
     const NAME: &str = "mcp__estimate__read_label";
+    // Pre-approved by the application: Claude Code runs it with no prompt.
+    const APPROVED: &str = "mcp__estimate__read_total";
     if let Some(result) = result {
         let requested = messages
             .iter()
             .rev()
             .filter(|m| m["role"] == "assistant")
             .find_map(|m| m["content"].as_array()?.iter().rev().find(|b| b["type"] == "tool_use"));
-        if requested.is_some_and(|call| call["name"] == NAME) {
+        if requested.is_some_and(|call| call["name"] == NAME || call["name"] == APPROVED) {
             let returned = if result["is_error"] == true {
                 "Application tool refused"
             } else {
@@ -148,9 +155,10 @@ fn application_tool(messages: &[Value], tools: &Value, text: &str, result: Optio
     let schema = &tool["input_schema"];
     let expected = json!({"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false});
     let restricted = text.contains("APPTOOL_RESTRICTED");
-    if schema != &expected || (restricted && names != [NAME]) || (!restricted && !names.contains(&"Bash")) {
+    if schema != &expected || (restricted && names != [NAME, APPROVED]) || (!restricted && !names.contains(&"Bash")) {
         return Some(json!({"type":"text","text":"Incorrect application tool offer"}));
     }
     let arg = if text.contains("WAIT") { "wait" } else { "ready" };
-    Some(json!({"type":"tool_use","id":format!("toolu_{}",uuid::Uuid::new_v4().simple()),"name":NAME,"input":{"label":arg}}))
+    let name = if text.contains("APPROVED") { APPROVED } else { NAME };
+    Some(json!({"type":"tool_use","id":format!("toolu_{}",uuid::Uuid::new_v4().simple()),"name":name,"input":{"label":arg}}))
 }

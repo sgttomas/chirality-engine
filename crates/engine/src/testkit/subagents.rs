@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::harness::{Ctx, settings, text};
-use super::apptools::{CHECK, NAMESPACE};
+use super::apptools::{CHECK, NAMESPACE, SERVED};
 use super::stub::{Reply, Script, hangs, message, shell_call, tool_call};
 use crate::api::*;
 
@@ -130,7 +130,7 @@ pub async fn subagent_tools(ctx: &mut Ctx) {
     let project = ctx.engine.add_project(ctx.run.project()).await.unwrap();
     let tools = ctx.app_tools();
     ctx.script("lead", steps("lead", vec![spawn("call_spawn", "worker", "STUB[worker] check and hand on"), wait("call_wait")], "Lead done."));
-    let check = tool_call("call_check", NAMESPACE, CHECK, json!({"total": 9}));
+    let check = tool_call("call_check", SERVED, CHECK, json!({"total": 9}));
     let assign = tool_call("call_assign", crate::assignment::NAMESPACE, "assign", json!({"title": "Piles", "brief": "Check the piles."}));
     ctx.script("worker", Arc::new(move |request| match (request.outputs.get("call_check"), request.outputs.get("call_assign")) {
         (None, _) => Reply::Items(vec![check.clone()]),
@@ -142,16 +142,17 @@ pub async fn subagent_tools(ctx: &mut Ctx) {
     assert_eq!(ctx.turn_ended(&lead).await.1, TurnState::Completed);
 
     let worker_view = ctx.read_thread(&worker).await;
+    let called = tools.called(1).await;
     let call = ToolCall {
         thread: worker.clone(),
         project: project.id.clone(),
         turn: worker_view.turns[0].id.clone(),
-        item: ItemId("call_check".into()),
+        item: called[0].item.clone(),
         namespace: Some(NAMESPACE.into()),
         tool: CHECK.into(),
         arguments: r#"{"total":9}"#.into(),
     };
-    assert_eq!(tools.called(1).await, vec![call]);
+    assert_eq!(called, vec![call], "the subagent's own thread and turn, not its parent's");
     let items = bodies(&worker_view);
     let checked = ItemBody::ToolCall { server: Some(NAMESPACE.into()), tool: CHECK.into(), arguments: r#"{"total":9}"#.into(),
         status: ToolCallStatus::Completed, result: Some("The estimate of 9 checks out.".into()), images: vec![] };

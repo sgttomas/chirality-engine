@@ -219,6 +219,50 @@ pub struct ThreadStartParams {
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dynamic_tools: Option<Vec<DynamicToolSpec>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<ThreadConfig>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadResumeParams {
+    pub thread_id: String,
+    pub cwd: String,
+    pub exclude_turns: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<ThreadConfig>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadForkParams {
+    pub thread_id: String,
+    pub last_turn_id: String,
+    pub exclude_turns: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<ThreadConfig>,
+}
+
+/// The settings a thread's request gives over Codex's own: the application's
+/// MCP servers. Not `Debug`: it holds the bearer.
+#[derive(Serialize)]
+pub struct ThreadConfig {
+    pub mcp_servers: BTreeMap<String, McpServer>,
+}
+
+#[derive(Serialize)]
+pub struct McpServer {
+    pub url: String,
+    pub http_headers: BTreeMap<&'static str, String>,
+    /// Each pre-approved tool; Codex 0.174.0 has no server-wide setting that
+    /// stands for one tool's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: BTreeMap<String, McpTool>,
+}
+
+#[derive(Serialize)]
+pub struct McpTool {
+    pub approval_mode: &'static str,
 }
 
 #[derive(Serialize)]

@@ -39,7 +39,7 @@ use managed::Managed;
 #[cfg(test)]
 use assembly::{Assembly, Reach};
 #[cfg(test)]
-use chirality_engine_adapters::codex::{marker, protocol, rpc, session, tools, transport};
+use chirality_engine_adapters::codex::{marker, protocol, rpc, session, transport};
 #[cfg(test)]
 use chirality_engine_adapters::{assignment, frames};
 
@@ -105,7 +105,7 @@ fn assemble(config: EngineConfig, gate: Arc<Gate>, installs: Arc<Installs>, make
     chirality_engine_adapters::launch::check(&config.harnesses)?;
     let hooks: Arc<dyn EngineHooks> = Arc::new(Assignments::default());
     if let Some(tools) = &config.tools {
-        codex::validate(tools, hooks.namespace())?;
+        tools.check()?;
     }
     // No namespace is no tools: no supplier is given an endpoint or tool specs for them.
     let config = EngineConfig { tools: config.tools.filter(|t| !t.namespaces.is_empty()), ..config };

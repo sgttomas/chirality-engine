@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -67,8 +68,13 @@ impl Places {
         Places { pairs }
     }
 
+    /// Paths, and the tool plane's endpoint and bearer, which change from run to run.
     pub fn to_placeholders(&self, text: &str) -> String {
-        self.pairs.iter().fold(text.to_string(), |t, (place, real)| t.replace(real.as_str(), place))
+        static ENDPOINT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"http://127\.0\.0\.1:\d+/mcp/").unwrap());
+        static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Bearer [0-9a-f]{32}$").unwrap());
+        let text = ENDPOINT.replace_all(text, "http://<mcp>/mcp/");
+        let text = BEARER.replace(&text, "Bearer <bearer>");
+        self.pairs.iter().fold(text.into_owned(), |t, (place, real)| t.replace(real.as_str(), place))
     }
 
     pub fn to_real(&self, text: &str) -> String {
@@ -108,14 +114,20 @@ impl Scrubber {
         }
     }
 
+    /// The frame scrubbed; the machine's name, which Codex gives in
+    /// `remoteControl/status/changed`, taken out.
     pub fn scrub(&mut self, value: Value) -> Value {
-        self.walk(None, value)
+        let host = value["method"] == "remoteControl/status/changed";
+        let mut value = self.walk(None, value);
+        if host && value["params"].get("serverName").is_some() {
+            value["params"]["serverName"] = Value::String("replay-host".into());
+        }
+        value
     }
 
     fn walk(&mut self, key: Option<&str>, value: Value) -> Value {
         match value {
             Value::String(s) => match key {
-                Some("serverName") => Value::String("replay-host".into()),
                 Some("userAgent") => Value::String(format!("{} (replay)", s.split_whitespace().next().unwrap_or_default())),
                 _ => Value::String(self.text(&s)),
             },
@@ -164,5 +176,24 @@ mod tests {
         assert_eq!(a, json!({"thread": {"id": "00000000-0000-0000-0000-000000000001", "cwd": "<project>", "createdAt": 0}, "x": "<root>/home/1970-01-01T00:00:00Z"}));
         assert_eq!(b, json!({"threadId": "00000000-0000-0000-0000-000000000001", "states": {"00000000-0000-0000-0000-000000000001": 1}}));
         assert_eq!(places.to_real("<project>/a"), "/tmp/run/project/a");
+    }
+
+    #[test]
+    fn the_machines_name_is_taken_out_and_an_mcp_servers_kept() {
+        let mut scrubber = Scrubber::new(Places::new(vec![]));
+        let remote = scrubber.scrub(json!({"method": "remoteControl/status/changed", "params": {"serverName": "Someones-Mac.local", "status": "disabled"}}));
+        assert_eq!(remote["params"]["serverName"], "replay-host");
+        let asked = scrubber.scrub(json!({"method": "mcpServer/elicitation/request", "params": {"serverName": "estimate"}}));
+        assert_eq!(asked["params"]["serverName"], "estimate");
+        let other = scrubber.scrub(json!({"method": "remoteControl/status/changed", "params": {"status": "disabled"}}));
+        assert!(other["params"].get("serverName").is_none());
+    }
+
+    #[test]
+    fn the_tool_planes_endpoint_and_bearer_are_never_kept() {
+        let places = Places::new(vec![("<stub>".into(), "127.0.0.1:5123".into())]);
+        let config = json!({"url": "http://127.0.0.1:51234/mcp/estimate", "http_headers": {"Authorization": "Bearer 0123456789abcdef0123456789abcdef"}, "model": "http://127.0.0.1:5123/v1"});
+        let scrubbed = Scrubber::new(places).scrub(config);
+        assert_eq!(scrubbed, json!({"url": "http://<mcp>/mcp/estimate", "http_headers": {"Authorization": "Bearer <bearer>"}, "model": "http://<stub>/v1"}));
     }
 }

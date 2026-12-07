@@ -25,7 +25,8 @@
             "model",
             "effort",
             "access"
-          ]
+          ],
+          "toolPreApproval": true
         },
         "harness": "codex",
         "install": {
@@ -59,7 +60,8 @@
             "model",
             "effort",
             "mode"
-          ]
+          ],
+          "toolPreApproval": false
         },
         "harness": "antigravity",
         "install": {
@@ -96,7 +98,8 @@
             "model",
             "effort",
             "permissionMode"
-          ]
+          ],
+          "toolPreApproval": true
         },
         "harness": "claudeCode",
         "install": {
@@ -175,7 +178,8 @@
             "model",
             "effort",
             "access"
-          ]
+          ],
+          "toolPreApproval": true
         },
         "harness": "codex",
         "install": {
@@ -209,7 +213,8 @@
             "model",
             "effort",
             "mode"
-          ]
+          ],
+          "toolPreApproval": false
         },
         "harness": "antigravity",
         "install": {
@@ -246,7 +251,8 @@
             "model",
             "effort",
             "permissionMode"
-          ]
+          ],
+          "toolPreApproval": true
         },
         "harness": "claudeCode",
         "install": {
@@ -724,6 +730,7 @@
         "request": {
           "fields": [
             {
+              "default": null,
               "id": "q1",
               "input": {
                 "choices": [
@@ -742,6 +749,7 @@
               "required": false
             },
             {
+              "default": null,
               "id": "q1_other",
               "input": {
                 "kind": "text"
@@ -1015,6 +1023,7 @@
         "request": {
           "fields": [
             {
+              "default": null,
               "id": "q1",
               "input": {
                 "choices": [
@@ -1035,6 +1044,7 @@
               "required": false
             },
             {
+              "default": null,
               "id": "q1_other",
               "input": {
                 "kind": "text"
@@ -1043,6 +1053,7 @@
               "required": false
             },
             {
+              "default": null,
               "id": "q2",
               "input": {
                 "choices": [
@@ -1061,6 +1072,7 @@
               "required": false
             },
             {
+              "default": null,
               "id": "q2_other",
               "input": {
                 "kind": "text"
