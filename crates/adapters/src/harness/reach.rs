@@ -16,7 +16,7 @@ impl Harnesses {
     }
 
     /// Selects `saved` in the session `open`, as a reopened thread's are.
-    pub async fn restore_saved(&self, slot: &Slot, open: &Open, saved: super::Selections) -> Result<()> {
+    pub async fn restore_saved(&self, slot: &Slot, open: Open, saved: super::Selections) -> Result<Open> {
         super::restore(slot, open, saved).await
     }
 }

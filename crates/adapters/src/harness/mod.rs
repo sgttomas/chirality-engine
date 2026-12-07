@@ -301,13 +301,10 @@ impl Harnesses {
             open.close().await;
             return Err(invalid("The requested session could not be opened."));
         }
-        if let Some(saved) = record.and_then(|r| r.settings)
-            && let Err(error) = restore(slot, &open, saved.values).await
-        {
-            open.close().await;
-            return Err(error);
+        match record.and_then(|r| r.settings) {
+            Some(saved) => restore(slot, open, saved.values).await,
+            None => Ok(open),
         }
-        Ok(open)
     }
 
     pub async fn options(
@@ -559,17 +556,24 @@ pub fn sentence(message: String) -> String {
 
 /// Selects `saved` in a session just opened, in the runtime's menu order:
 /// changing a model can introduce an effort selector or choices its initial
-/// model did not offer. A selection the session does not offer is left.
-pub(crate) async fn restore(slot: &Slot, open: &Open, mut saved: Selections) -> Result<()> {
+/// model did not offer. A selection the session does not offer is left; a
+/// selection it refuses closes the session.
+pub(crate) async fn restore(slot: &Slot, open: Open, mut saved: Selections) -> Result<Open> {
     let mut options = open.session.options();
     loop {
         let choice = options.iter().find_map(|option| {
             let value = saved.get(&option.id)?;
             (option.current != *value && option.choices.iter().any(|c| &c.id == value)).then(|| (option.id.clone(), value.clone()))
         });
-        let Some((id, value)) = choice else { return Ok(()) };
+        let Some((id, value)) = choice else { return Ok(open) };
         saved.remove(&id);
-        options = slot.during(open.session.configure(BTreeMap::from([(id, value)]))).await?;
+        options = match slot.during(open.session.configure(BTreeMap::from([(id, value)]))).await {
+            Ok(options) => options,
+            Err(error) => {
+                open.close().await;
+                return Err(error);
+            }
+        };
     }
 }
 
