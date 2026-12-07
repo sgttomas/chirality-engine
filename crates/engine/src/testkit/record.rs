@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
 
 use super::transcript::{Entry, Places, Scrubber, VERSION, same};
 use crate::rpc::{Direction, Tap};
@@ -173,6 +173,9 @@ pub struct Replay {
     /// At a `runtime_exit`, Codex ends once the engine closes its input, as
     /// it does when the engine shuts down, rather than ending by itself.
     ended_by_engine: bool,
+    /// When set, Codex ends at a `runtime_exit` only once the scenario has
+    /// ended it ([`Replay::kill`]), as it did live; one permit per end.
+    kills: Option<Arc<Semaphore>>,
 }
 
 impl Replay {
@@ -184,7 +187,23 @@ impl Replay {
     /// each `runtime_exit` because the engine shut down.
     pub fn ending(entries: Vec<Entry>, places: Places, ended_by_engine: bool) -> Arc<Replay> {
         let entries = entries.into_iter().filter(|e| !matches!(e, Entry::TranscriptStart { .. })).collect();
-        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places, differed: Arc::default(), moved: Arc::default(), ended_by_engine })
+        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places, differed: Arc::default(), moved: Arc::default(), ended_by_engine, kills: None })
+    }
+
+    /// [`Replay::new`], with Codex ending at each `runtime_exit` only once
+    /// [`Replay::kill`] has been called for it, so the engine has done all it
+    /// did live before the scenario ended Codex.
+    pub fn killed_by_scenario(entries: Vec<Entry>, places: Places) -> Arc<Replay> {
+        let mut replay = Arc::into_inner(Replay::new(entries, places)).expect("a new replay is not shared");
+        replay.kills = Some(Arc::new(Semaphore::new(0)));
+        Arc::new(replay)
+    }
+
+    /// Ends Codex at the recording's next `runtime_exit`, now or once it gets there.
+    pub fn kill(&self) {
+        if let Some(kills) = &self.kills {
+            kills.add_permits(1);
+        }
     }
 
     pub fn failure(&self) -> Option<String> {
@@ -278,14 +297,24 @@ fn matches(expected: &Value, actual: &Value) -> bool {
 
 impl Connector for Replay {
     fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
-        let (cursor, places, differed, moved, ended_by_engine) = (self.cursor.clone(), self.places.clone(), self.differed.clone(), self.moved.clone(), self.ended_by_engine);
+        let (cursor, places, differed, moved) = (self.cursor.clone(), self.places.clone(), self.differed.clone(), self.moved.clone());
+        let ending = Ending { by_engine: self.ended_by_engine, kills: self.kills.clone() };
         Box::pin(async move {
             // The recording stands where Codex's process would: at the frame transport seam.
             let (frames, stand_in) = super::frames::stand_in();
-            tokio::spawn(play(cursor, places, Told { differed, moved }, stand_in, ended_by_engine));
+            tokio::spawn(play(cursor, places, Told { differed, moved }, stand_in, ending));
             Ok(Connection::over(frames))
         })
     }
+}
+
+/// How Codex ends at a `runtime_exit`.
+#[derive(Default)]
+struct Ending {
+    /// Once the engine closes its input.
+    by_engine: bool,
+    /// Once the scenario has ended it.
+    kills: Option<Arc<Semaphore>>,
 }
 
 /// Who is told when the recording differs, and when it moves on.
@@ -294,7 +323,7 @@ struct Told {
     moved: Arc<Notify>,
 }
 
-async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_in: super::frames::StandIn, ended_by_engine: bool) {
+async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_in: super::frames::StandIn, ending: Ending) {
     let fail = |message: String| {
         cursor.lock().unwrap().failure.get_or_insert(message);
         told.differed.notify_waiters();
@@ -338,8 +367,21 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_
                 advance();
             }
             Some(Entry::RuntimeExit) => {
+                if let Some(kills) = &ending.kills {
+                    // A frame already sent is taken first, though the scenario has ended Codex since.
+                    tokio::select! {
+                        biased;
+                        sent = stand_in.sent.recv() => {
+                            if let Some(line) = sent {
+                                fail(format!("a frame before the scenario ended Codex: {}", String::from_utf8_lossy(&line)));
+                            }
+                            return;
+                        }
+                        permit = kills.acquire() => permit.expect("the kills are never closed").forget(),
+                    }
+                }
                 advance();
-                if ended_by_engine && let Some(line) = stand_in.sent.recv().await {
+                if ending.by_engine && let Some(line) = stand_in.sent.recv().await {
                     fail(format!("a frame after Codex was recorded ending: {}", String::from_utf8_lossy(&line)));
                 }
                 return;
@@ -389,6 +431,10 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_
         }
     }
 }
+
+#[cfg(test)]
+#[path = "record_kill.rs"]
+mod kill_tests;
 
 #[cfg(test)]
 mod tests {
@@ -530,7 +576,7 @@ mod tests {
             });
             tokio::time::sleep(Duration::from_millis(20)).await;
             let told = Told { differed: replay.differed.clone(), moved: replay.moved.clone() };
-            tokio::spawn(play(replay.cursor.clone(), replay.places.clone(), told, stand_in, false));
+            tokio::spawn(play(replay.cursor.clone(), replay.places.clone(), told, stand_in, Ending::default()));
             let said = tokio::time::timeout(Duration::from_secs(5), tokio::task::spawn_blocking(move || waiting.join().unwrap())).await.expect("reached").unwrap();
             assert!(said, "what Codex said is not there yet");
         }

@@ -235,11 +235,12 @@ impl Ctx {
     }
 
     /// Ends Codex as if it had died. In a replay the transcript does, where
-    /// Codex was recorded ending, so nothing is asked of the Codex running
-    /// by then, which may already be its replacement.
+    /// Codex was recorded ending, once this is called, so nothing is asked of
+    /// the Codex running by then, which may already be its replacement.
     pub fn kill_codex(&self) {
-        if self.is_live() {
-            self.engine.inner().kill_codex();
+        match &self.mode {
+            Mode::Live { .. } => self.engine.inner().kill_codex(),
+            Mode::Replay(replay) => replay.kill(),
         }
     }
 
@@ -339,7 +340,7 @@ pub async fn replayed<T>(name: &str, scenario: impl AsyncFnOnce(&mut Ctx) -> T) 
 pub(super) async fn replayed_through<T>(name: &str, limit: Duration, connector: impl FnOnce(Arc<Replay>) -> Arc<dyn Connector>, scenario: impl AsyncFnOnce(&mut Ctx) -> T) -> T {
     let run = Run::new(&std::env::temp_dir().join("chirality-engine-replay"), name);
     let root = run.root.clone();
-    let replay = Replay::new(transcript::read(name), run.places(0));
+    let replay = Replay::killed_by_scenario(transcript::read(name), run.places(0));
     let whole = async {
         let mut ctx = Ctx::over(name, run, replay.clone(), connector(replay.clone())).await;
         let done = scenario(&mut ctx).await;
