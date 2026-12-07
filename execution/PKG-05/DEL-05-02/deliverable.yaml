@@ -44,6 +44,8 @@ code_paths:
 - packages/ui/src/engine/bindings/**
 - packages/ui/src/engine/types.ts
 - packages/ui/src/fake/harnesses.ts
+- packages/ui/src/ui/composer/NativeForm.tsx
+- packages/ui/src/ui/nativeForm.test.tsx
 - packages/ui/src/testing/engine-data/**
 - docs/harnesses.md
 - docs/PRD.md
