@@ -401,3 +401,7 @@ mod tests;
 #[cfg(test)]
 #[path = "engine_queue_tests.rs"]
 mod queue_tests;
+
+#[cfg(test)]
+#[path = "engine_neutral_tests.rs"]
+mod neutral_tests;

@@ -362,6 +362,25 @@ mod tests {
     }
 
     #[test]
+    fn an_account_and_models_are_their_harnesses_and_told_with_it() {
+        let store = Store::new();
+        let mut events = store.subscribe();
+        let model = Model { id: "m".into(), name: "M".into(), efforts: vec![], default_effort: None, is_default: true };
+        store.apply(Harness::ClaudeCode, vec![Update::Account(Account::SignedOut), Update::Models(vec![model.clone()])]);
+        let told: Vec<(Harness, Account, usize)> = std::iter::from_fn(|| events.try_recv().ok())
+            .map(|n| match n.event {
+                Event::Harness { state } => (state.harness, state.account, state.models.len()),
+                other => panic!("a harness event, not {other:?}"),
+            })
+            .collect();
+        assert_eq!(told, [(Harness::ClaudeCode, Account::SignedOut, 0), (Harness::ClaudeCode, Account::SignedOut, 1)]);
+        let snapshot = store.snapshot();
+        assert_eq!((&snapshot.harnesses[Harness::ClaudeCode as usize].models, &snapshot.harnesses[Harness::Codex as usize].account), (&vec![model], &Account::Unknown), "another harness's are its own");
+        store.apply(Harness::ClaudeCode, vec![Update::Account(Account::SignedOut)]);
+        assert!(events.try_recv().is_err(), "an unchanged account tells nothing");
+    }
+
+    #[test]
     fn declared_actions_are_told_with_the_harness() {
         let store = Store::new();
         store.declare(Harness::Antigravity, HarnessCapabilities { actions: vec![HarnessAction::Send], settings: vec![HarnessSetting::Model] });

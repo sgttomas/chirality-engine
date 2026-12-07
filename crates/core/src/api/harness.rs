@@ -300,3 +300,17 @@ pub enum FormValue {
     Many { ids: Vec<String> },
     ManyWithText { ids: Vec<String>, text: String },
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_harness_not_configured_takes_the_defaults() {
+        let claude = HarnessConfig { path_override: Some("/bin/claude".into()), tools: ToolPolicy::ApplicationCatalog, ..HarnessConfig::default() };
+        let config = HarnessesConfig { each: [(Harness::ClaudeCode, claude.clone())].into(), ..HarnessesConfig::default() };
+        assert_eq!(config.get(Harness::ClaudeCode), &claude);
+        assert_eq!(config.get(Harness::Codex), &HarnessConfig::default());
+        assert!(config.allow_managed_installs && config.check_updates && config.managed_dir.is_none());
+    }
+}
