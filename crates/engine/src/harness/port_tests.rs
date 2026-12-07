@@ -286,6 +286,13 @@ async fn a_reopened_threads_choices_are_made_again_in_the_runtimes_order() {
     hub.restore_saved(&slot, open(menu.clone()), saved()).await.expect("the session, its choices made");
     let one = |id: &str, value: &str| Selections::from([(id.to_string(), value.to_string())]);
     assert_eq!(*menu.configured.lock().unwrap(), [one("model", "b"), one("effort", "high")], "the level once the model offers it; one not offered is left");
+    let unoffered = Arc::new(Menu::default());
+    let kept = Selections::from([("model".into(), "a".into()), ("effort".into(), "xhigh".into())]);
+    hub.restore_saved(&slot, open(unoffered.clone()), kept).await.expect("the session");
+    assert!(unoffered.configured.lock().unwrap().is_empty(), "nothing is chosen that is already current or not offered");
+    let past = Arc::new(Menu::default());
+    hub.restore_saved(&slot, open(past.clone()), Selections::from([("model".into(), "b".into()), ("effort".into(), "xhigh".into())])).await.expect("the session");
+    assert_eq!(*past.configured.lock().unwrap(), [one("model", "b")], "a level the new model does not offer is left");
     let refusing = Arc::new(Menu { refuses: true, ..Menu::default() });
     let refused = hub.restore_saved(&slot, open(refusing), saved()).await.err();
     assert_eq!(refused, Some(EngineError::Invalid { message: "refused".into() }), "a choice refused closes the session");
