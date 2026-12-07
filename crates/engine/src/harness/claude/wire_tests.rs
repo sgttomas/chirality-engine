@@ -55,7 +55,7 @@ impl Drop for Scratch {
 #[tokio::test]
 async fn the_launch_is_the_streaming_cli_for_the_session_and_ends_with_its_group() {
     let dir = Scratch::new("launch");
-    let frames = launch(dir.cli(false), &dir.0, "session-1", false, false, ClaudeToolPolicy::default()).unwrap();
+    let frames = launch(dir.cli(false), &dir.0, "session-1", false, false, ToolPolicy::default()).unwrap();
     let grandchild = pid_in(&dir.0.join("grandchild")).await;
     assert_eq!(dir.lines("args"), [&STREAMING[..], &["--session-id", "session-1"]].concat());
     assert_eq!(dir.lines("settings"), ["unset", "unset"], "a harness the person named keeps its own updates and tool search");
@@ -71,7 +71,7 @@ async fn the_launch_is_the_streaming_cli_for_the_session_and_ends_with_its_group
 #[tokio::test]
 async fn a_managed_restricted_resumed_launch_says_so() {
     let dir = Scratch::new("restricted");
-    let frames = launch(dir.cli(true), &dir.0, "session-2", true, true, ClaudeToolPolicy::ApplicationCatalog).unwrap();
+    let frames = launch(dir.cli(true), &dir.0, "session-2", true, true, ToolPolicy::ApplicationCatalog).unwrap();
     pid_in(&dir.0.join("grandchild")).await;
     let restricted = ["--await-initialize", "--restricted", "--tools", "", "--strict-mcp-config"];
     assert_eq!(dir.lines("args"), [&restricted[..], &STREAMING[..], &["--resume", "session-2"]].concat());
@@ -79,11 +79,11 @@ async fn a_managed_restricted_resumed_launch_says_so() {
     assert_eq!(dir.lines("lease"), ["held"], "and holds the launch's lease on it for as long as it runs");
     tokio::time::timeout(Duration::from_secs(5), frames.supplier.end(frames.sink.close())).await.expect("ended with its input");
 
-    let refused = launch(dir.cli(false), &dir.0, "session-3", false, false, ClaudeToolPolicy::ApplicationCatalog).err().expect("no catalog to restrict to");
+    let refused = launch(dir.cli(false), &dir.0, "session-3", false, false, ToolPolicy::ApplicationCatalog).err().expect("no catalog to restrict to");
     assert!(refused.to_string().contains("needs an application tool catalog"), "{refused}");
     let missing = Launchable { path: dir.0.join("gone"), ..dir.cli(false) };
     std::fs::remove_file(dir.0.join("claude")).unwrap();
-    let failed = launch(missing, &dir.0, "session-4", false, false, ClaudeToolPolicy::default()).err().expect("the executable changed");
+    let failed = launch(missing, &dir.0, "session-4", false, false, ToolPolicy::default()).err().expect("the executable changed");
     assert!(failed.to_string().starts_with(&format!("Cannot start {}", dir.0.join("gone").display())), "{failed}");
 }
 
@@ -94,7 +94,7 @@ async fn a_cli_that_ends_before_it_answers_fails_the_open() {
     let path = script_exe(&dir.0.join("claude"), "exit 0");
     let launch = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease: None, entry: None };
     let project = crate::projects::project_for(&dir.0).unwrap();
-    let opening = chirality_engine_adapters::harness::claude::open(crate::harness::start::Start::launch(launch), &project, None, None, ClaudeToolPolicy::default());
+    let opening = chirality_engine_adapters::harness::claude::open(crate::harness::start::Start::launch(launch), &project, None, None, ToolPolicy::default());
     let failed = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("no wait for an answer that cannot come");
     assert!(failed.is_err());
 }
@@ -155,7 +155,7 @@ async fn the_end_of_its_frames_is_told_as_what_ended_them() {
 async fn a_cli_saying(dir: &Scratch, says: &str) -> String {
     let path = script_exe(&dir.0.join("claude"), &format!("{says}\ncat > /dev/null"));
     let cli = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease: None, entry: None };
-    let frames = launch(cli, &dir.0, "session", false, false, ClaudeToolPolicy::default()).unwrap();
+    let frames = launch(cli, &dir.0, "session", false, false, ToolPolicy::default()).unwrap();
     // A frame of the limit's length takes a loaded machine a while to read.
     ended_within(&Connection::over(frames, "session"), Duration::from_secs(60)).await
 }
@@ -215,4 +215,31 @@ async fn an_unwritable_refusal_of_a_request_no_turn_takes_ends_the_connection() 
     let request = json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool"}});
     supplier.says.send(serde_json::to_vec(&request).unwrap()).unwrap();
     assert!(ended_with(&conn).await.contains("the pipe is full"));
+}
+
+/// Claude Code's restricted launch takes the application's catalog only: a session in
+/// which it reports another tool server is refused.
+#[tokio::test]
+async fn a_restricted_session_refuses_another_tool_server() {
+    let tool = AppTool { name: "read_label".into(), description: "Reads a label.".into(), input_schema: json!({"type": "object"}) };
+    let handler: Arc<dyn ToolHandler> = Arc::new(|_: ToolCall| async { ToolOutput::text("ok") });
+    let tools = Arc::new(AppTools { namespace: ToolNamespace { name: "estimate".into(), description: "Estimate tools".into() }, tools: vec![tool], handler });
+    let bridge = chirality_engine_adapters::mcp::Bridge::start(tools, ProjectId("p".into())).await.unwrap();
+    let endpoint = bridge.endpoint().clone();
+    let (frames, mut claude) = stand_in();
+    let opening = tokio::spawn({
+        let endpoint = endpoint.clone();
+        async move { chirality_engine_adapters::harness::claude::over(frames, "session-1".into(), Vec::new(), true, Some(&endpoint), ToolPolicy::ApplicationCatalog).await.map(|_| ()) }
+    });
+    let reply = |request: &serde_json::Value, response: serde_json::Value| json!({"type": "control_response", "response": {"subtype": "success", "request_id": request["request_id"], "response": response}});
+    let initialize = claude.next().await.expect("the initialize request");
+    assert_eq!(initialize["request"]["subtype"], "initialize");
+    claude.say(&reply(&initialize, json!({"mcp_servers_applied": true})));
+    let status = claude.next().await.expect("the tool servers' status request");
+    assert_eq!(status["request"]["subtype"], "mcp_status");
+    let ours = json!({"name": endpoint.name(), "status": "connected", "source": "dynamic", "tools": endpoint.tool_names().iter().map(|n| json!({"name": n})).collect::<Vec<_>>()});
+    claude.say(&reply(&status, json!({"mcpServers": [ours, {"name": "elsewhere", "status": "connected"}]})));
+    let refused = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("the open ends").unwrap();
+    assert_eq!(refused.err().map(|e| e.to_string()), Some("Claude Code found an additional tool server in restricted mode.".into()));
+    bridge.close().await;
 }

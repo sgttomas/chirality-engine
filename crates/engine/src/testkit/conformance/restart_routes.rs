@@ -22,6 +22,7 @@ use super::supply::{Kept, Native, Recording};
 use crate::Engine;
 use crate::Reach;
 use crate::api::*;
+use crate::testkit::CodexSettings;
 use crate::testkit::fake::{FakeCodex, Wire};
 use crate::testkit::harness::{Run, run_isolated, scratch, text};
 use crate::testkit::transcript::Entry;
@@ -84,13 +85,13 @@ fn keep_claude_record(root: &Path, session: &str) {
 }
 
 fn config(root: &Path, codex_settings: Vec<String>) -> EngineConfig {
-    let path = |name: &str| HarnessOverride { path_override: Some(root.join(name)) };
+    let path = |name: &str| HarnessConfig { path_override: Some(root.join(name)), ..HarnessConfig::default() };
+    let codex = HarnessConfig { home: Some(root.join("home")), settings: codex_settings, ..HarnessConfig::default() };
+    let each = [(Harness::Codex, codex), (Harness::Antigravity, path("agy")), (Harness::ClaudeCode, path("claude"))].into();
     EngineConfig {
-        harnesses: HarnessesConfig { managed_dir: Some(root.join("managed")), allow_managed_installs: false, check_updates: false, codex: HarnessOverride::default(), antigravity: path("agy"), claude_code: path("claude") },
-        codex_home: Some(root.join("home")),
+        harnesses: HarnessesConfig { managed_dir: Some(root.join("managed")), allow_managed_installs: false, check_updates: false, each },
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings,
         tools: None,
     }
 }
@@ -143,7 +144,7 @@ fn codex_thread(cwd: &Path) -> Value {
 }
 
 fn codex_settings() -> TurnSettings {
-    TurnSettings { model: "gpt-6.2-astra".into(), effort: Some(Effort("high".into())), access: Access::FullAccess }
+    CodexSettings { model: "gpt-6.2-astra".into(), effort: Some(Effort("high".into())), access: Access::FullAccess }.told()
 }
 
 /// A Codex thread with settings other than the default, its first turn saying a sentinel.
@@ -151,7 +152,7 @@ async fn start_codex(engine: &Engine, wire: &mut Wire, project: &Project) -> Thr
     let mut events = engine.subscribe();
     let starting = tokio::spawn({
         let (engine, project) = (engine.clone(), project.id.clone());
-        async move { engine.start_thread(&project, text("Plan the survey."), codex_settings()).await }
+        async move { engine.start_thread(&project, Harness::Codex, text("Plan the survey."), codex_settings()).await }
     });
     wire.answer("thread/start", json!({"thread": codex_thread(&project.path)})).await;
     wire.answer("turn/start", json!({"turn": {"id": "turn-1", "items": [], "status": "inProgress", "error": null}})).await;
@@ -164,7 +165,7 @@ async fn start_codex(engine: &Engine, wire: &mut Wire, project: &Project) -> Thr
 
 /// A thread on a session harness with another model and setting than the
 /// supplier's own, as `model_and_settings` recorded: two turns.
-async fn start_native(engine: &Engine, harness: Harness, project: &ProjectId) -> (ThreadId, HarnessSettings) {
+async fn start_native(engine: &Engine, harness: Harness, project: &ProjectId) -> (ThreadId, TurnSettings) {
     let configured = drive::configure(harness, engine, project, &Configure::Another(vec!["model".into(), "setting".into()])).await;
     let mut events = engine.subscribe();
     let thread = drive::start(harness, engine, project, text("STUB[greet] Say hello."), &configured.settings).await.expect("the thread starts");
@@ -184,7 +185,7 @@ fn index(root: &Path) -> (Vec<String>, String) {
     (natives, text)
 }
 
-fn chose(options: &[HarnessOption], chosen: &HarnessSettings) -> bool {
+fn chose(options: &[HarnessOption], chosen: &TurnSettings) -> bool {
     chosen.values.iter().all(|(id, value)| options.iter().any(|o| &o.id == id && &o.current == value))
 }
 
@@ -229,10 +230,10 @@ async fn isolated_restart_routes() {
     let resumed_sessions = NATIVE.map(|h| resumed(&root, h)).to_vec();
     let (engine, _codex, mut wires, native) = made(&root, vec!["model=\"gpt-6.1-terra\"".into()], resumed_sessions);
     let summary = |engine: &Engine, id: &ThreadId| engine.snapshot().threads.into_iter().find(|t| &t.id == id).expect("listed from the index");
-    assert_eq!((summary(&engine, &codex).harness, summary(&engine, &codex).settings), (None, Some(codex_settings())));
+    assert_eq!((summary(&engine, &codex).harness, summary(&engine, &codex).settings), (Harness::Codex, Some(codex_settings())));
     for (thread, harness, chosen) in [(&agy, Harness::Antigravity, &agy_chosen), (&claude, Harness::ClaudeCode, &claude_chosen)] {
         let listed = summary(&engine, thread);
-        assert_eq!(listed.harness, Some(harness));
+        assert_eq!(listed.harness, harness);
         assert!(drive::kept(&listed, &Settings::Native(chosen.clone())), "{listed:?} lost {chosen:?}");
     }
     let mut wire = started(&engine, &mut wires, &NATIVE, vec![codex_thread(&project.path)]).await;

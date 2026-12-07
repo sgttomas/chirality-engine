@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use ts_rs::TS;
 
+use super::{Account, Model};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -13,7 +15,8 @@ pub enum Harness {
     ClaudeCode,
 }
 
-/// Where the engine finds each harness (`docs/harnesses.md`, Managed harnesses).
+/// Where the engine finds each harness (`docs/harnesses.md`, Managed
+/// harnesses), and how each is launched.
 #[derive(Clone, Debug)]
 pub struct HarnessesConfig {
     /// The shared folder of managed versions; `None` is the user's
@@ -23,39 +26,42 @@ pub struct HarnessesConfig {
     pub allow_managed_installs: bool,
     /// `false`: no update check leaves the machine.
     pub check_updates: bool,
-    pub codex: HarnessOverride,
-    pub antigravity: HarnessOverride,
-    pub claude_code: HarnessOverride,
+    /// Each harness's own configuration; one not named takes the defaults.
+    pub each: BTreeMap<Harness, HarnessConfig>,
 }
 
 impl Default for HarnessesConfig {
     fn default() -> Self {
-        HarnessesConfig {
-            managed_dir: None,
-            allow_managed_installs: true,
-            check_updates: true,
-            codex: HarnessOverride::default(),
-            antigravity: HarnessOverride::default(),
-            claude_code: HarnessOverride::default(),
-        }
+        HarnessesConfig { managed_dir: None, allow_managed_installs: true, check_updates: true, each: BTreeMap::new() }
     }
 }
+
+static DEFAULT: HarnessConfig = HarnessConfig { path_override: None, home: None, settings: Vec::new(), tools: ToolPolicy::Standard, agent: None };
 
 impl HarnessesConfig {
-    pub fn get(&self, harness: Harness) -> &HarnessOverride {
-        match harness {
-            Harness::Codex => &self.codex,
-            Harness::Antigravity => &self.antigravity,
-            Harness::ClaudeCode => &self.claude_code,
-        }
+    /// The harness's configuration, the defaults where it has none.
+    pub fn get(&self, harness: Harness) -> &HarnessConfig {
+        self.each.get(&harness).unwrap_or(&DEFAULT)
     }
 }
 
-/// A host's own executable for a harness (Rust only: tests and specialized
-/// hosts). Such a harness is not managed.
-#[derive(Clone, Debug, Default)]
-pub struct HarnessOverride {
+/// How the host has the engine find and launch one harness. Each field means
+/// the same for every harness; which a harness carries out is its adapter's,
+/// checked when the engine is made, which refuses a harness given one its
+/// adapter does not carry out (`docs/harnesses.md`, Launch configuration).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HarnessConfig {
+    /// A host's own executable (Rust only: tests and specialized hosts). Such
+    /// a harness is not managed.
     pub path_override: Option<PathBuf>,
+    /// The supplier's own home, holding its sign-in, settings and history;
+    /// `None` uses the person's own.
+    pub home: Option<PathBuf>,
+    /// Settings passed to the supplier as it starts, each in the supplier's own form.
+    pub settings: Vec<String>,
+    pub tools: ToolPolicy,
+    /// An agent definition of the supplier's, already in the project, by name.
+    pub agent: Option<String>,
 }
 
 impl Harness {
@@ -72,14 +78,16 @@ impl Harness {
     }
 }
 
-/// One harness: its usable installation, an install or update in flight, and
-/// its runtime. `managed`: the engine installs, updates and rolls it back (no
-/// `path_override`, installs allowed, a supported platform).
-/// `running_version`: Codex's, the version its `app-server` runs.
-/// `pending_restart`: Codex's installed version is `Ready` and differs from the running one.
+/// One harness: its usable installation, an install or update in flight, its
+/// runtime, and the person's account and the models it offers. `managed`: the
+/// engine installs, updates and rolls it back (no `path_override`, installs
+/// allowed, a supported platform).
+/// `running_version`: for a supplier whose one process serves every thread, the version that process runs.
+/// `pending_restart`: that process runs a version other than the installed `Ready` one.
 /// `minimum_version`: the oldest release the engine accepts; one below it is `Incompatible`.
 /// `tested_version`: the release the engine's tests are taken at.
 /// `capabilities`: what its adapter declares its threads offer.
+/// `models`: what its supplier lists before any thread, empty where it lists them per thread.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -94,6 +102,8 @@ pub struct HarnessState {
     pub capabilities: HarnessCapabilities,
     pub minimum_version: String,
     pub tested_version: String,
+    pub account: Account,
+    pub models: Vec<Model>,
 }
 
 /// The usable installation only.
@@ -131,9 +141,9 @@ pub enum HarnessOperation {
     Failed { message: String },
 }
 
-/// Codex: its one `app-server`. Antigravity and Claude Code, one process per
-/// open thread: `Running` while any is open, `Starting` while one opens and
-/// none runs, `Failed` when none is open and the last start failed.
+/// A supplier whose one process serves every thread: that process. One with a
+/// process per open thread: `Running` while any is open, `Starting` while one
+/// opens and none runs, `Failed` when none is open and the last start failed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
@@ -145,22 +155,15 @@ pub enum HarnessRuntime {
     Failed { message: String },
 }
 
-/// Launch settings for the additional native harnesses, supplied by the host.
-#[derive(Clone, Debug, Default)]
-pub struct NativeHarnessOptions {
-    pub claude_code_tool_policy: ClaudeToolPolicy,
-    /// The name of an existing Antigravity agent definition selected by the host.
-    pub antigravity_agent: Option<String>,
-}
-
-/// Tool configuration to request when starting the Claude Code CLI.
+/// Which tools a harness's threads have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ClaudeToolPolicy {
-    /// Include application tools alongside the supplier's ordinary tools.
+pub enum ToolPolicy {
+    /// The application's tools alongside the supplier's own.
     #[default]
     Standard,
-    /// Require the application's catalog and Claude Code's restricted launch
-    /// controls. The CLI can refuse settings incompatible with its managed policy.
+    /// The application's catalog only, under the supplier's restricted launch
+    /// controls; a session needs application tools. The supplier can refuse
+    /// settings incompatible with its managed policy.
     ApplicationCatalog,
 }
 
@@ -199,7 +202,8 @@ pub enum HarnessSetting {
 }
 
 /// `Steer`: a message sent while a turn runs joins that turn. Without it, the
-/// message waits for the turn to end and starts a turn of its own.
+/// message waits for the turn to end and starts a turn of its own. `SignIn`:
+/// the engine signs the person in and out with the supplier's own account flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -216,6 +220,7 @@ pub enum HarnessAction {
     Revert,
     Rename,
     Archive,
+    SignIn,
 }
 
 impl HarnessAction {
@@ -234,6 +239,7 @@ impl HarnessAction {
             Self::Revert => "revert",
             Self::Rename => "rename",
             Self::Archive => "archive",
+            Self::SignIn => "sign-in",
         }
     }
 }
@@ -253,12 +259,6 @@ pub struct HarnessOption {
     pub label: String,
     pub current: String,
     pub choices: Vec<HarnessChoice>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct HarnessSettings {
-    pub values: BTreeMap<String, String>,
 }
 
 /// A native question field. Its values use the supplier's identifiers even when labels repeat.
@@ -303,4 +303,18 @@ pub enum FormValue {
     One { id: String },
     Many { ids: Vec<String> },
     ManyWithText { ids: Vec<String>, text: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_harness_not_configured_takes_the_defaults() {
+        let claude = HarnessConfig { path_override: Some("/bin/claude".into()), tools: ToolPolicy::ApplicationCatalog, ..HarnessConfig::default() };
+        let config = HarnessesConfig { each: [(Harness::ClaudeCode, claude.clone())].into(), ..HarnessesConfig::default() };
+        assert_eq!(config.get(Harness::ClaudeCode), &claude);
+        assert_eq!(config.get(Harness::Codex), &HarnessConfig::default());
+        assert!(config.allow_managed_installs && config.check_updates && config.managed_dir.is_none());
+    }
 }

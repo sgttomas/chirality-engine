@@ -16,7 +16,7 @@ impl Inner {
                 self.store.set_account(Account::SigningIn { url: auth_url });
                 Ok(())
             }
-            p::LoginResponse::Other => Err(EngineError::Codex { message: "Codex did not start a ChatGPT sign-in".into() }),
+            p::LoginResponse::Other => Err(EngineError::Supplier { harness: Harness::Codex, message: "Codex did not start a ChatGPT sign-in".into() }),
         }
     }
 

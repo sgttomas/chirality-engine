@@ -251,7 +251,7 @@ impl TurnOutput {
         rx.await.map_err(|_| invalid("This request has ended."))
     }
 
-    pub fn finish(&self, state: TurnState, settings: HarnessSettings) {
+    pub fn finish(&self, state: TurnState, settings: TurnSettings) {
         let mut view = self.live.lock().unwrap();
         let Some(turn) = self.current(&mut view) else { return };
         turn.state = state.clone();
@@ -274,7 +274,7 @@ impl TurnOutput {
             }
         });
         self.store.change_native(&self.thread, |t| {
-            t.harness_settings = Some(settings);
+            t.settings = Some(settings);
             t.status = match &state {
                 TurnState::Failed { message } => ThreadStatus::Failed { message: message.clone() },
                 _ => ThreadStatus::Idle,

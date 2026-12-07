@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 use crate::api::*;
-use crate::ports::{HarnessAdapter, HarnessInstalls, History, SessionSettings, unavailable};
+use crate::ports::{HarnessAdapter, HarnessInstalls, History};
 use crate::queue::{Delivery, Ending, Queued, Sender};
 use crate::sink::Gate;
 use crate::store::Store;
@@ -130,16 +130,17 @@ impl Engine {
         self.flushed(self.core().installs.rollback(harness).await).await
     }
 
-    /// Codex: restarts it on the active version when no Codex work runs
-    /// (`Invalid`, stopping nothing, while some does). Antigravity and Claude
-    /// Code: nothing (a new session runs the active version).
+    /// A supplier whose one process serves every thread: restarts it on the
+    /// active version when none of its work runs (`Invalid`, stopping
+    /// nothing, while some does). One with a process per thread: nothing (a
+    /// new session runs the active version).
     pub async fn apply_harness_update(&self, harness: Harness) -> Result<()> {
         self.flushed(self.adapter(harness).apply_update().await).await
     }
 
-    /// Ends Codex (one still starting too) and every turn in it, once; every
-    /// caller returns when that is done, and what the routing index could not
-    /// write before is written once more.
+    /// Ends every harness's supplier processes (one still starting too) and
+    /// every turn in them, once; every caller returns when that is done, and
+    /// what the routing index could not write before is written once more.
     pub async fn shutdown(&self) {
         self.core().store.turns().shutdown();
         if let Some(deliverer) = self.core().deliverer.lock().unwrap().take() {
@@ -162,19 +163,24 @@ impl Engine {
         self.core().store.subscribe()
     }
 
-    // Account
+    // Accounts
 
-    /// Starts a ChatGPT sign-in; the account becomes `SigningIn { url }`.
-    pub async fn sign_in(&self) -> Result<()> {
-        self.flushed(self.adapter(Harness::Codex).sign_in().await).await
+    /// Starts a sign-in with the harness's supplier; its account becomes
+    /// `SigningIn { url }`. `Unsupported` unless the harness declares `SignIn`,
+    /// as are the two below.
+    pub async fn sign_in(&self, harness: Harness) -> Result<()> {
+        self.core().declares(harness, HarnessAction::SignIn)?;
+        self.flushed(self.adapter(harness).sign_in().await).await
     }
 
-    pub async fn cancel_sign_in(&self) -> Result<()> {
-        self.flushed(self.adapter(Harness::Codex).cancel_sign_in().await).await
+    pub async fn cancel_sign_in(&self, harness: Harness) -> Result<()> {
+        self.core().declares(harness, HarnessAction::SignIn)?;
+        self.flushed(self.adapter(harness).cancel_sign_in().await).await
     }
 
-    pub async fn sign_out(&self) -> Result<()> {
-        self.flushed(self.adapter(Harness::Codex).sign_out().await).await
+    pub async fn sign_out(&self, harness: Harness) -> Result<()> {
+        self.core().declares(harness, HarnessAction::SignIn)?;
+        self.flushed(self.adapter(harness).sign_out().await).await
     }
 
     // Projects
@@ -261,50 +267,37 @@ impl Engine {
         Ok(ThreadView { summary, turns, seq })
     }
 
-    /// The model and settings the runtime offers for this project draft or existing thread.
-    /// Passing a selection applies it and returns the resulting (possibly different) choices.
-    pub async fn harness_options(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>, settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
+    /// The models and settings the harness's supplier offers for a new
+    /// thread in the project or for an existing thread. Passing settings
+    /// applies their selections and returns the resulting (possibly different)
+    /// choices.
+    pub async fn harness_options(&self, project: &ProjectId, harness: Harness, thread: Option<&ThreadId>, settings: Option<TurnSettings>) -> Result<Vec<HarnessOption>> {
         self.flushed(self.adapter(harness).options(project, thread, settings).await).await
     }
 
-    /// Starts a thread with a session-oriented harness, taking the project's prepared session if present.
-    pub async fn start_harness_thread(&self, project: &ProjectId, harness: Harness, message: Message, settings: HarnessSettings) -> Result<ThreadId> {
+    /// Starts a thread on `harness` in a project and sends its first message;
+    /// the harness takes the project's prepared session where it has one.
+    pub async fn start_thread(&self, project: &ProjectId, harness: Harness, message: Message, settings: TurnSettings) -> Result<ThreadId> {
         self.core().admits(harness, &message)?;
-        self.flushed(self.adapter(harness).open(project, message, SessionSettings::Harness(settings)).await).await
+        self.flushed(self.adapter(harness).open(project, message, settings).await).await
     }
 
-    /// Sends through the harness that owns the thread, as [`Engine::send`].
-    pub async fn send_harness(&self, thread: &ThreadId, message: Message, settings: HarnessSettings) -> Result<()> {
-        let harness = self.adapter_for(thread)?.harness();
-        self.message(thread, harness, Sender::Person, Delivery::Message, message, SessionSettings::Harness(settings)).await
-    }
-
-    /// Starts a thread in a project and sends its first message.
-    pub async fn start_thread(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
-        self.core().admits(Harness::Codex, &message)?;
-        self.flushed(self.adapter(Harness::Codex).open(project, message, SessionSettings::Turn(settings)).await).await
-    }
-
-    /// Sends a message; starts a turn, or steers the running one where the
-    /// thread's harness declares steer. Without it, the message waits in
-    /// memory for the running turn to end and then starts a turn of its own,
-    /// after any that wait before it; one still waiting when the engine stops
-    /// is not delivered. A subagent takes none: Codex takes its messages only
-    /// from its parent's agent.
+    /// Sends a message, through the harness the thread runs on; starts a
+    /// turn, or steers the running one where the harness declares steer.
+    /// Without it, the message waits in memory for the running turn to end and
+    /// then starts a turn of its own, after any that wait before it; one still
+    /// waiting when the engine stops is not delivered. A subagent takes none:
+    /// it takes its messages only from its parent's agent.
     pub async fn send(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         let harness = self.adapter_for(thread)?.harness();
-        self.message(thread, harness, Sender::Person, Delivery::Message, message, SessionSettings::Turn(settings)).await
+        self.message(thread, harness, Sender::Person, Delivery::Message, message, settings).await
     }
 
     /// A message from `from` to the thread, refused before it is steered,
-    /// sent or queued when its harness does not declare what it needs or
-    /// takes other settings.
-    async fn message(&self, thread: &ThreadId, harness: Harness, from: Sender, kind: Delivery, message: Message, settings: SessionSettings) -> Result<()> {
+    /// sent or queued when its harness does not declare what it needs.
+    async fn message(&self, thread: &ThreadId, harness: Harness, from: Sender, kind: Delivery, message: Message, settings: TurnSettings) -> Result<()> {
         self.core().admits(harness, &message)?;
         let adapter = self.adapter(harness);
-        if !adapter.takes(&settings) {
-            return Err(unavailable());
-        }
         if self.core().declares(harness, HarnessAction::Steer).is_ok() {
             return match self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
                 true => self.flushed(adapter.steer(thread, message, settings).await).await,
@@ -322,7 +315,7 @@ impl Engine {
 
     /// A message another thread sends, or its report, as the turn-delivery queue carries it.
     #[cfg(feature = "testkit")]
-    pub async fn send_from(&self, thread: &ThreadId, from: ThreadId, report: Option<TurnEnd>, message: Message, settings: SessionSettings) -> Result<()> {
+    pub async fn send_from(&self, thread: &ThreadId, from: ThreadId, report: Option<TurnEnd>, message: Message, settings: TurnSettings) -> Result<()> {
         let harness = self.adapter_for(thread)?.harness();
         let kind = report.map_or(Delivery::Message, Delivery::Report);
         self.message(thread, harness, Sender::Thread(from), kind, message, settings).await
@@ -364,8 +357,8 @@ impl Engine {
         self.flushed(self.offering(thread, HarnessAction::Fork)?.fork(thread, through).await).await
     }
 
-    /// Removes the turns from `from` onward from the conversation. Codex does
-    /// not undo their file changes.
+    /// Removes the turns from `from` onward from the conversation. Their file
+    /// changes stay where the supplier does not undo them.
     pub async fn revert(&self, thread: &ThreadId, from: &TurnId) -> Result<()> {
         self.flushed(self.offering(thread, HarnessAction::Revert)?.revert(thread, from).await).await
     }
@@ -374,8 +367,8 @@ impl Engine {
         self.flushed(self.offering(thread, HarnessAction::Rename)?.rename(thread, title).await).await
     }
 
-    /// Archives the thread; Codex archives its subagents with it. What waits
-    /// for it, and what it sent that waits, is dropped.
+    /// Archives the thread, and its subagents with it where its supplier
+    /// does. What waits for it, and what it sent that waits, is dropped.
     pub async fn archive(&self, thread: &ThreadId) -> Result<()> {
         self.flushed(self.offering(thread, HarnessAction::Archive)?.close(thread).await).await?;
         self.core().store.turns().archived(thread);
@@ -413,3 +406,7 @@ mod tests;
 #[cfg(test)]
 #[path = "engine_queue_tests.rs"]
 mod queue_tests;
+
+#[cfg(test)]
+#[path = "engine_neutral_tests.rs"]
+mod neutral_tests;

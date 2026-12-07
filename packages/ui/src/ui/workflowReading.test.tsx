@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workflow } from "../engine/types";
 import { EngineProvider, Store } from "../state/store";
 import { mount, settle, testHost } from "../testing/render";
-import { engineData, ReplayTransport, type EngineData } from "../testing/replay";
+import { codexAccount, engineData, type EngineData, ReplayTransport } from "../testing/replay";
 import { Composer } from "./composer/Composer";
 import { PanelContext, usePanelState, type PanelControl, type PanelOptions } from "./panel";
 import { RightPanel, type PanelTabSpec, type PanelView } from "./RightPanel";
@@ -20,7 +20,7 @@ const libraryEstimate: Workflow = { ...own, id: `${library}/estimate/WORKFLOW.md
 const libraryText = "---\nname: estimate\ndescription: 'The Library''s estimate.'\n---\n# Library estimate\nPrice each package.\n";
 
 function recording(patch: Partial<EngineData> = {}) {
-  return new ReplayTransport({ ...engineData("workflow_turn"), ...patch }, (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+  return new ReplayTransport({ ...engineData("workflow_turn"), ...patch }, (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
 }
 
 /** The recording's project, before its thread starts, in the standard layout (or `ui`). */

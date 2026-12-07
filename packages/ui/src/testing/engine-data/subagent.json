@@ -1,10 +1,10 @@
 {
   "after": {
-    "account": {
-      "state": "signedOut"
-    },
     "harnesses": [
       {
+        "account": {
+          "state": "signedOut"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -18,7 +18,8 @@
             "fork",
             "revert",
             "rename",
-            "archive"
+            "archive",
+            "signIn"
           ],
           "settings": [
             "model",
@@ -36,6 +37,158 @@
         },
         "managed": true,
         "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": "0.174.0",
@@ -45,6 +198,9 @@
         "testedVersion": "0.174.0"
       },
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -65,6 +221,7 @@
         },
         "managed": true,
         "minimumVersion": "1.5.22",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -74,6 +231,9 @@
         "testedVersion": "1.5.22"
       },
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -94,6 +254,7 @@
         },
         "managed": true,
         "minimumVersion": "2.1.337",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -101,158 +262,6 @@
           "state": "idle"
         },
         "testedVersion": "2.1.337"
-      }
-    ],
-    "models": [
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6.2-sol",
-        "isDefault": true,
-        "name": "GPT-6.2-Sol"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6.2-astra",
-        "isDefault": false,
-        "name": "GPT-6.2-Astra"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6.1-terra",
-        "isDefault": false,
-        "name": "GPT-6.1 Terra"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6.1-sol",
-        "isDefault": false,
-        "name": "GPT-6.1-Sol"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6-astra",
-        "isDefault": false,
-        "name": "GPT-6-Astra"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6-sol",
-        "isDefault": false,
-        "name": "GPT-6-Sol"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "id": "gpt-6-luna",
-        "isDefault": false,
-        "name": "GPT-6-Luna"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-5.6-sol",
-        "isDefault": false,
-        "name": "GPT-5.6-Sol"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-5.6-terra",
-        "isDefault": false,
-        "name": "GPT-5.6-Terra"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "id": "gpt-5.6-luna",
-        "isDefault": false,
-        "name": "GPT-5.6-Luna"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
-        "id": "gpt-5.5",
-        "isDefault": false,
-        "name": "GPT-5.5"
       }
     ],
     "pending": [],
@@ -268,12 +277,15 @@
       {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000002",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -286,12 +298,15 @@
       {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -308,12 +323,15 @@
       {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000007",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -330,11 +348,11 @@
     ]
   },
   "before": {
-    "account": {
-      "state": "signedOut"
-    },
     "harnesses": [
       {
+        "account": {
+          "state": "signedOut"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -348,7 +366,8 @@
             "fork",
             "revert",
             "rename",
-            "archive"
+            "archive",
+            "signIn"
           ],
           "settings": [
             "model",
@@ -366,6 +385,158 @@
         },
         "managed": true,
         "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": "0.174.0",
@@ -375,6 +546,9 @@
         "testedVersion": "0.174.0"
       },
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -395,6 +569,7 @@
         },
         "managed": true,
         "minimumVersion": "1.5.22",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -404,6 +579,9 @@
         "testedVersion": "1.5.22"
       },
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -424,6 +602,7 @@
         },
         "managed": true,
         "minimumVersion": "2.1.337",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -431,158 +610,6 @@
           "state": "idle"
         },
         "testedVersion": "2.1.337"
-      }
-    ],
-    "models": [
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6.2-sol",
-        "isDefault": true,
-        "name": "GPT-6.2-Sol"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6.2-astra",
-        "isDefault": false,
-        "name": "GPT-6.2-Astra"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6.1-terra",
-        "isDefault": false,
-        "name": "GPT-6.1 Terra"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6.1-sol",
-        "isDefault": false,
-        "name": "GPT-6.1-Sol"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6-astra",
-        "isDefault": false,
-        "name": "GPT-6-Astra"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-6-sol",
-        "isDefault": false,
-        "name": "GPT-6-Sol"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "id": "gpt-6-luna",
-        "isDefault": false,
-        "name": "GPT-6-Luna"
-      },
-      {
-        "defaultEffort": "low",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-5.6-sol",
-        "isDefault": false,
-        "name": "GPT-5.6-Sol"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max",
-          "ultra"
-        ],
-        "id": "gpt-5.6-terra",
-        "isDefault": false,
-        "name": "GPT-5.6-Terra"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "id": "gpt-5.6-luna",
-        "isDefault": false,
-        "name": "GPT-5.6-Luna"
-      },
-      {
-        "defaultEffort": "medium",
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
-        "id": "gpt-5.5",
-        "isDefault": false,
-        "name": "GPT-5.5"
       }
     ],
     "pending": [],
@@ -605,12 +632,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000002",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "working"
@@ -665,12 +695,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -720,12 +753,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "working"
@@ -795,12 +831,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "needsApproval"
@@ -824,12 +863,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "working"
@@ -865,12 +907,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000007",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -920,12 +965,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000007",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "working"
@@ -1015,12 +1063,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000007",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1128,12 +1179,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1226,12 +1280,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000002",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1255,12 +1312,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000002",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1276,12 +1336,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1327,12 +1390,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000007",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1352,12 +1418,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1377,12 +1446,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000002",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1398,12 +1470,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000007",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1423,12 +1498,15 @@
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
+        "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
         "project": "project-1",
         "settings": {
           "access": "ask",
-          "effort": "low",
-          "model": "gpt-6.2-sol"
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
         },
         "status": {
           "state": "idle"
@@ -1454,12 +1532,15 @@
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
+          "harness": "codex",
           "id": "00000000-0000-0000-0000-000000000002",
           "project": "project-1",
           "settings": {
             "access": "ask",
-            "effort": "low",
-            "model": "gpt-6.2-sol"
+            "values": {
+              "effort": "low",
+              "model": "gpt-6.2-sol"
+            }
           },
           "status": {
             "state": "idle"
@@ -1539,12 +1620,15 @@
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
+          "harness": "codex",
           "id": "00000000-0000-0000-0000-000000000005",
           "project": "project-1",
           "settings": {
             "access": "ask",
-            "effort": "low",
-            "model": "gpt-6.2-sol"
+            "values": {
+              "effort": "low",
+              "model": "gpt-6.2-sol"
+            }
           },
           "status": {
             "state": "idle"

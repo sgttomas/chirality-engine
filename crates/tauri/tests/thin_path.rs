@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
-    Access, Effort, EngineConfig, Event, HarnessOverride, HarnessesConfig, ItemBody, Message, Numbered, Snapshot, ThreadId, ThreadView, TurnSettings, TurnState,
+    Access, EngineConfig, Event, Harness, HarnessConfig, HarnessesConfig, ItemBody, Message, Numbered, Snapshot, ThreadId, ThreadView, TurnSettings, TurnState,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
 use serde_json::{Value, json};
@@ -154,13 +154,11 @@ fn config(codex: PathBuf, root: &Path) -> EngineConfig {
     EngineConfig {
         harnesses: HarnessesConfig {
             managed_dir: Some(root.join("managed-harnesses")),
-            codex: HarnessOverride { path_override: Some(codex) },
+            each: [(Harness::Codex, HarnessConfig { path_override: Some(codex), home: Some(root.join("home")), settings: vec!["analytics.enabled=false".into()], ..HarnessConfig::default() })].into(),
             ..HarnessesConfig::default()
         },
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: vec!["analytics.enabled=false".into()],
         tools: None,
     }
 }
@@ -216,8 +214,8 @@ fn the_thin_path() {
     let ipc_before = call(&webview, "engine:snapshot", json!({}));
     let project = tauri::async_runtime::block_on(engine.add_project(project_dir.clone())).expect("mod02-engine: the project is added");
     let message = Message { text: SENT.into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
-    let settings = TurnSettings { model: "gpt-6.2-sol".into(), effort: Some(Effort("low".into())), access: Access::Ask };
-    let thread: ThreadId = tauri::async_runtime::block_on(engine.start_thread(&project.id, message, settings)).expect("mod02-engine: the thread starts");
+    let settings = TurnSettings { access: Access::Ask, values: [("model".to_string(), "gpt-6.2-sol".to_string()), ("effort".to_string(), "low".to_string())].into() };
+    let thread: ThreadId = tauri::async_runtime::block_on(engine.start_thread(&project.id, Harness::Codex, message, settings)).expect("mod02-engine: the thread starts");
     let mut numbered: Vec<Numbered> = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(30);
     let ended = tauri::async_runtime::block_on(async {

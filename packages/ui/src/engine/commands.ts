@@ -12,8 +12,6 @@ export const engineCommands = [
   "read_thread",
   "start_thread",
   "harness_options",
-  "start_harness_thread",
-  "send_harness",
   "send",
   "interrupt",
   "fork",

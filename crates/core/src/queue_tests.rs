@@ -9,7 +9,7 @@ fn id(s: &str) -> ThreadId {
 
 fn queued(to: &str, from: Sender, kind: Delivery, text: &str) -> Queued {
     let message = Message { text: text.into(), attachments: vec![], workflow: None, threads: vec![] };
-    Queued { to: id(to), harness: Harness::ClaudeCode, from, kind, message, settings: SessionSettings::Harness(HarnessSettings::default()) }
+    Queued { to: id(to), harness: Harness::ClaudeCode, from, kind, message, settings: TurnSettings { access: Access::Ask, values: Default::default() } }
 }
 
 /// The delivery the deliverer would claim next: the message's text, its sender and its token.

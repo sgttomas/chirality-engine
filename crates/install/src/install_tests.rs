@@ -214,8 +214,8 @@ mod managed {
         let exe = dir.0.join("own/claude");
         script(&exe, "echo '2.1.339 (Claude Code)'");
         let mut harnesses = config(&dir.0);
-        harnesses.claude_code.path_override = Some(exe.clone());
-        harnesses.antigravity.path_override = Some(dir.0.join("missing-agy"));
+        harnesses.each.entry(Harness::ClaudeCode).or_default().path_override = Some(exe.clone());
+        harnesses.each.entry(Harness::Antigravity).or_default().path_override = Some(dir.0.join("missing-agy"));
         let installs = Installs::alone(&harnesses);
         assert!(!installs.managed(Harness::ClaudeCode));
         assert!(installs.managed(Harness::Codex));
@@ -225,7 +225,7 @@ mod managed {
         assert_eq!(installs.quick(Harness::Antigravity), Some(InstallState::Failed { message }), "known at once, in the same words");
         let silent = dir.0.join("own/silent");
         script(&silent, "exit 0");
-        harnesses.codex.path_override = Some(silent);
+        harnesses.each.entry(Harness::Codex).or_default().path_override = Some(silent);
         let InstallState::Failed { message } = Installs::alone(&harnesses).inspect(Harness::Codex).await else { panic!("not failed") };
         assert!(message.contains("did not report its version"), "{message}");
     }

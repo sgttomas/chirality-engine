@@ -5,8 +5,9 @@
 //! are generated (`cargo test -p chirality-engine-core export_bindings`), so an
 //! interface never builds or parses engine data by hand.
 //!
-//! These types are ours, not Codex's: the engine maps the app-server protocol
-//! into them, so an application never depends on the protocol's shape.
+//! These types are ours, not any supplier's: each adapter maps its supplier's
+//! protocol into them, so an application never depends on a protocol's shape,
+//! and every harness is reached through the same operations.
 
 use std::path::PathBuf;
 
@@ -25,18 +26,13 @@ id!(ProjectId, ThreadId, TurnId, ItemId, RequestId, WorkflowId);
 /// How the engine is set up by the application that embeds it.
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
-    /// Where each harness is found: managed installs, or a host's own executable.
+    /// Where each harness is found, and how each is launched.
     pub harnesses: HarnessesConfig,
-    /// The Codex home; `None` uses the person's own (`$CODEX_HOME` or `~/.codex`).
-    pub codex_home: Option<PathBuf>,
     /// Where the engine keeps its own small state (the projects list).
     pub state_dir: PathBuf,
     /// Folders searched for workflows, besides each project's own.
     pub workflow_roots: Vec<PathBuf>,
-    /// Extra `-c key=value` settings passed to `codex app-server`.
-    pub codex_settings: Vec<String>,
-    /// The application tools offered to Codex, Claude Code and Antigravity.
-    /// Codex also receives the engine's tools for working with other threads.
+    /// The application tools offered to every harness's threads.
     pub tools: Option<AppTools>,
 }
 
@@ -46,15 +42,16 @@ pub use harness::*;
 mod app_tools;
 pub use app_tools::*;
 
+mod settings;
+pub use settings::*;
+
 /// Everything an interface shows, at one moment: every harness, in
-/// [`Harness`] order, and the rest. `seq` is the [`Numbered::seq`] of the
-/// last event it includes (0 before any).
+/// [`Harness`] order, with its account and models, and the rest. `seq` is the
+/// [`Numbered::seq`] of the last event it includes (0 before any).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Snapshot {
     pub harnesses: Vec<HarnessState>,
-    pub account: Account,
-    pub models: Vec<Model>,
     pub projects: Vec<Project>,
     pub threads: Vec<ThreadSummary>,
     pub pending: Vec<PendingRequest>,
@@ -62,20 +59,21 @@ pub struct Snapshot {
     pub seq: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+/// The person's account with a harness's supplier.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Account {
     #[default]
     Unknown,
     SignedOut,
-    /// A ChatGPT sign-in is under way; the person finishes it at `url`.
+    /// A sign-in with the supplier is under way; the person finishes it at `url`.
     SigningIn { url: String },
     SignedIn { email: Option<String>, plan: Option<String> },
 }
 
-/// A model Codex offers, with the reasoning levels it accepts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+/// A model a harness offers, with the reasoning levels it accepts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
@@ -86,34 +84,10 @@ pub struct Model {
     pub is_default: bool,
 }
 
-/// A reasoning level, as Codex names it (`low`, `medium`, `high`, `xhigh`, ...).
+/// A reasoning level, as the supplier names it (`low`, `medium`, `high`, ...).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Effort(pub String);
-
-/// Codex's own access levels, nothing added.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub enum Access {
-    /// Read-only sandbox; asks before anything else.
-    ReadOnly,
-    /// Writes inside the project; asks before going further.
-    #[default]
-    Ask,
-    /// No sandbox, no asking.
-    FullAccess,
-}
-
-/// What a turn runs with. Sent on every turn, so a thread can change them.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct TurnSettings {
-    pub model: String,
-    pub effort: Option<Effort>,
-    pub access: Access,
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -124,48 +98,44 @@ pub struct Project {
     pub path: PathBuf,
 }
 
+/// A thread on its harness, as the snapshot lists it.
+/// `unread`: something happened the person has not looked at yet.
+/// `forked_from`: the thread this one was forked from.
+/// `subagent`: set when the thread is a subagent another thread's agent started.
+/// `assigned_by`: the thread whose agent assigned this one (its first message, the brief, came from there);
+/// the threads a thread assigned are those that name it here.
+/// `updated_at`: seconds since the Unix epoch.
+/// `settings`: what its turns run with, once known.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSummary {
-    /// Absent on existing Codex threads.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub harness: Option<Harness>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub harness_settings: Option<HarnessSettings>,
+    pub harness: Harness,
     pub id: ThreadId,
     pub project: ProjectId,
     pub title: Option<String>,
     pub status: ThreadStatus,
-    /// Something happened the person has not looked at yet.
     pub unread: bool,
-    /// The thread this one was forked from.
     pub forked_from: Option<ThreadId>,
-    /// Set when the thread is a subagent another thread's agent started.
     pub subagent: Option<Subagent>,
-    /// The thread whose agent assigned this one (its first message, the brief, came from there).
-    /// The threads a thread assigned are those that name it here.
     pub assigned_by: Option<ThreadId>,
-    /// Seconds since the Unix epoch.
     #[ts(type = "number")]
     pub updated_at: i64,
     pub settings: Option<TurnSettings>,
 }
 
 /// A subagent: a thread of its own, which its parent's agent started and
-/// directs. Codex takes no message from the person for it; it can be read,
-/// followed and stopped like any thread, and its approvals are its own.
+/// directs. It takes no message from the person; it can be read, followed and
+/// stopped like any thread, and its approvals are its own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct Subagent {
     /// The thread whose agent started it.
     pub parent: ThreadId,
-    /// Its task path as Codex gives it (`/root/worker`), the last part its name.
+    /// Its task path as the supplier gives it (`/root/worker`), the last part its name.
     pub path: String,
-    /// The nickname Codex gave it, once the engine has read or listed it.
+    /// The nickname the supplier gave it, once the engine has read or listed it.
     pub nickname: Option<String>,
 }
 
@@ -220,12 +190,12 @@ pub struct ThreadView {
     pub summary: ThreadSummary,
     pub turns: Vec<Turn>,
     /// The [`Numbered::seq`] of the last event before the read began: the
-    /// view is Codex's history, which holds that and every event before it.
+    /// view is the supplier's history, which holds that and every event before it.
     /// Apply each event after it: an item the view has as done stays done,
     /// with its text whole, and text for an item it lacks begins that item.
     /// History lacks a reply still streaming, and can name the items of a turn
     /// that ended while it was read differently from its events: when a turn
-    /// of the thread in view completes, read it again. Text Codex has not kept
+    /// of the thread in view completes, read it again. Text the supplier has not kept
     /// (of a reply a Stop cut short) is in no read: a stopped turn's view keeps
     /// it until the thread is read again later.
     #[ts(type = "number")]
@@ -279,7 +249,7 @@ pub enum ItemBody {
     /// The agent's work with a subagent: `thread` is the subagent's.
     Subagent { thread: ThreadId, path: String, activity: SubagentActivity },
     /// One of the agent's own tools for its subagents: a wait (on whichever
-    /// finishes; `threads` empty), or a start that failed. Codex gives
+    /// finishes; `threads` empty), or a start that failed. The supplier gives
     /// `prompt` only for some.
     SubagentTool { tool: SubagentTool, status: ToolCallStatus, threads: Vec<ThreadId>, prompt: Option<String> },
     /// The agent's work with another thread (the engine's own tools): `thread` is the other
@@ -300,20 +270,25 @@ pub enum SubagentActivity {
     Finished,
 }
 
-/// The agent's subagent tools, as Codex names them.
+/// What one of the agent's own tools for its subagents does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum SubagentTool {
-    SpawnAgent,
-    SendInput,
-    ResumeAgent,
+    /// Starts a subagent.
+    Start,
+    /// Gives a subagent a message or a further task.
+    Message,
+    /// Waits for a subagent to finish.
     Wait,
-    CloseAgent,
-    SendMessage,
-    FollowupTask,
-    InterruptAgent,
-    ListAgents,
+    /// Stops a subagent's running turn.
+    Interrupt,
+    /// Ends a subagent.
+    Close,
+    /// Takes up a subagent again.
+    Resume,
+    /// Lists the subagents.
+    List,
 }
 
 /// The thread another thread's message came from.
@@ -392,7 +367,7 @@ pub struct FileDiff {
     pub diff: String,
 }
 
-/// Something Codex waits on the person for.
+/// Something a supplier waits on the person for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -468,9 +443,8 @@ pub struct WorkflowDocument {
 #[ts(export)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
+    /// A harness changed: its installation, runtime, account or models.
     Harness { state: HarnessState },
-    Account { account: Account },
-    Models { models: Vec<Model> },
     Projects { projects: Vec<Project> },
     Thread { thread: ThreadSummary },
     ThreadRemoved { thread: ThreadId },
@@ -517,10 +491,12 @@ pub struct Numbered {
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum EngineError {
-    #[error("Codex is not running: {message}")]
-    CodexUnavailable { message: String },
+    /// The harness's supplier is not running, so nothing reached it.
+    #[error("{} is not running: {message}", harness.name())]
+    Unavailable { harness: Harness, message: String },
+    /// The supplier refused or failed the call, in its own words.
     #[error("{message}")]
-    Codex { message: String },
+    Supplier { harness: Harness, message: String },
     #[error("not found: {what}")]
     NotFound { what: String },
     #[error("{message}")]

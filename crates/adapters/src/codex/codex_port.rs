@@ -8,18 +8,15 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::api::*;
-use crate::ports::{HarnessAdapter, History, SessionSettings, unavailable};
+use crate::codex_settings::{self, CodexSettings};
+use crate::ports::{HarnessAdapter, History};
 use crate::session::Inner;
 
 /// What a Codex thread offers.
 pub(crate) fn capabilities() -> HarnessCapabilities {
     use HarnessAction::*;
-    let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive];
+    let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn];
     HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access] }
-}
-
-fn codex_settings() -> EngineError {
-    EngineError::Invalid { message: "Use the Codex thread settings.".into() }
 }
 
 pub struct CodexAdapter(pub Arc<Inner>);
@@ -44,27 +41,21 @@ impl HarnessAdapter for CodexAdapter {
         capabilities()
     }
 
-    fn takes(&self, settings: &SessionSettings) -> bool {
-        matches!(settings, SessionSettings::Turn(_))
-    }
-
     async fn start(&self) -> Result<()> {
         self.ready().await
     }
 
-    async fn open(&self, project: &ProjectId, message: Message, settings: SessionSettings) -> Result<ThreadId> {
-        let SessionSettings::Turn(settings) = settings else { return Err(codex_settings()) };
+    async fn open(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
         self.ready().await?;
-        self.0.start_thread(project, message, settings).await
+        self.0.start_thread(project, message, CodexSettings::of(&settings)).await
     }
 
-    async fn prompt(&self, thread: &ThreadId, message: Message, settings: SessionSettings) -> Result<()> {
-        let SessionSettings::Turn(settings) = settings else { return Err(unavailable()) };
+    async fn prompt(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         self.ready().await?;
-        self.0.send(thread, message, settings).await
+        self.0.send(thread, message, CodexSettings::of(&settings)).await
     }
 
-    async fn steer(&self, thread: &ThreadId, message: Message, settings: SessionSettings) -> Result<()> {
+    async fn steer(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         self.prompt(thread, message, settings).await
     }
 
@@ -107,8 +98,16 @@ impl HarnessAdapter for CodexAdapter {
         self.0.mark_read(thread)
     }
 
-    async fn options(&self, _project: &ProjectId, _thread: Option<&ThreadId>, _settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
-        Err(codex_settings())
+    /// The models Codex lists and the chosen model's reasoning levels, from
+    /// the thread's own settings where it has them, with `settings`'
+    /// selections over them. Codex takes a turn's settings with each turn, so
+    /// choosing applies nothing.
+    async fn options(&self, _project: &ProjectId, thread: Option<&ThreadId>, settings: Option<TurnSettings>) -> Result<Vec<HarnessOption>> {
+        self.ready().await?;
+        let own = thread.and_then(|t| self.0.store.thread(t)).and_then(|e| e.starting.or(e.settings));
+        let mut chosen = own.map_or_else(|| TurnSettings { access: Access::Unknown, values: Default::default() }, |s| s.told());
+        chosen.values.extend(settings.map(|s| s.values).unwrap_or_default());
+        Ok(codex_settings::options(&self.0.store.models(), Some(&chosen)))
     }
 
     fn projects_changed(&self, projects: &[Project]) {

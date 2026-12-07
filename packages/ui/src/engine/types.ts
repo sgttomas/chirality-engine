@@ -18,7 +18,6 @@ export type { HarnessOperation } from "./bindings/HarnessOperation";
 export type { HarnessOption } from "./bindings/HarnessOption";
 export type { HarnessRuntime } from "./bindings/HarnessRuntime";
 export type { HarnessSetting } from "./bindings/HarnessSetting";
-export type { HarnessSettings } from "./bindings/HarnessSettings";
 export type { HarnessState } from "./bindings/HarnessState";
 export type { InstallState } from "./bindings/InstallState";
 export type { Item } from "./bindings/Item";

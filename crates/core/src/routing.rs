@@ -24,14 +24,6 @@ const STAGED: &str = "routing.json.tmp";
 /// The lock every engine sharing the folder takes to write.
 const LOCK: &str = "routing.lock";
 
-/// The settings a thread was made with, or the person last chose for it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum Chosen {
-    Turn(TurnSettings),
-    Harness(HarnessSettings),
-}
-
 /// One thread, as the index keeps it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,8 +32,11 @@ struct Route {
     project: ProjectId,
     /// The supplier's own id of the thread.
     native: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    settings: Option<Chosen>,
+    /// The settings it was made with, or the person last chose for it, read
+    /// from either form the index has kept them in. Ones that cannot be read
+    /// are not kept: the thread keeps its route.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    settings: Option<TurnSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     updated_at: i64,
@@ -62,7 +57,7 @@ impl Route {
             Harness::Codex => thread.id.0.clone(),
             _ => thread.id.0.strip_prefix(harness.prefix())?.strip_prefix(':')?.to_string(),
         };
-        let settings = thread.harness_settings.clone().map(Chosen::Harness).or_else(|| thread.settings.clone().map(Chosen::Turn));
+        let settings = thread.settings.clone();
         let parent = thread.subagent.as_ref().map(|s| s.parent.clone());
         Some(Route { harness, project: thread.project.clone(), native, settings, title: thread.title.clone(), updated_at: thread.updated_at, parent })
     }
@@ -76,14 +71,8 @@ impl Route {
 
     /// The thread as recorded: idle, read, and nothing more known of it until its supplier says.
     fn summary(&self) -> ThreadSummary {
-        let (settings, harness_settings) = match self.settings.clone() {
-            Some(Chosen::Turn(settings)) => (Some(settings), None),
-            Some(Chosen::Harness(settings)) => (None, Some(settings)),
-            None => (None, None),
-        };
         ThreadSummary {
-            harness: (self.harness != Harness::Codex).then_some(self.harness),
-            harness_settings,
+            harness: self.harness,
             id: self.id(),
             project: self.project.clone(),
             title: self.title.clone(),
@@ -93,9 +82,47 @@ impl Route {
             subagent: self.parent.clone().map(|parent| Subagent { parent, path: String::new(), nickname: None }),
             assigned_by: None,
             updated_at: self.updated_at,
-            settings,
+            settings: self.settings.clone(),
         }
     }
+}
+
+/// Settings as the index records them: in one form for every harness, or as
+/// an engine before that recorded them, a Codex turn's or a session harness's
+/// selections.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Recorded {
+    Shared(TurnSettings),
+    Earlier(Earlier),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Earlier {
+    Turn { model: String, effort: Option<String>, access: Access },
+    Harness { values: BTreeMap<String, String> },
+}
+
+impl From<Recorded> for TurnSettings {
+    /// A Codex turn's model and reasoning level are its selections `model` and
+    /// `effort`; a session harness's access was never recorded.
+    fn from(recorded: Recorded) -> TurnSettings {
+        match recorded {
+            Recorded::Shared(settings) => settings,
+            Recorded::Earlier(Earlier::Turn { model, effort, access }) => {
+                let values = [("model".to_string(), Some(model)), ("effort".to_string(), effort)].into_iter().filter_map(|(k, v)| Some((k, v?))).collect();
+                TurnSettings { access, values }
+            }
+            Recorded::Earlier(Earlier::Harness { values }) => TurnSettings { access: Access::Unknown, values },
+        }
+    }
+}
+
+/// Settings as recorded, or none where they cannot be read as settings.
+fn readable<'de, D: serde::Deserializer<'de>>(recorded: D) -> std::result::Result<Option<TurnSettings>, D::Error> {
+    let value = serde_json::Value::deserialize(recorded)?;
+    Ok(serde_json::from_value::<Recorded>(value).ok().map(TurnSettings::from))
 }
 
 /// A change of the index, made as the store applies an adapter's changes.

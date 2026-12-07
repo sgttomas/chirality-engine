@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
-    AppTool, AppTools, EngineConfig, EngineError, Event, Harness, HarnessOverride, HarnessRuntime, HarnessesConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
+    AppTool, AppTools, EngineConfig, EngineError, Event, Harness, HarnessAction, HarnessConfig, HarnessRuntime, HarnessesConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadTool, ThreadView, ToolCall,
     ToolCallStatus, ToolNamespace, ToolOutput, TurnState, Workflow, WorkflowDocument,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
@@ -63,15 +63,18 @@ fn config(codex: PathBuf, root: &std::path::Path, tools: Option<AppTools>) -> En
     EngineConfig {
         harnesses: HarnessesConfig {
             managed_dir: Some(root.join("managed-harnesses")),
-            codex: HarnessOverride { path_override: Some(codex) },
+            each: [(Harness::Codex, HarnessConfig { path_override: Some(codex), home: Some(root.join("home")), settings: vec!["analytics.enabled=false".into()], ..HarnessConfig::default() })].into(),
             ..HarnessesConfig::default()
         },
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: vec!["analytics.enabled=false".into()],
         tools,
     }
+}
+
+/// The settings Codex is launched with.
+fn codex_settings(config: &mut EngineConfig) -> &mut Vec<String> {
+    &mut config.harnesses.each.entry(Harness::Codex).or_default().settings
 }
 
 fn app(config: EngineConfig) -> App<MockRuntime> {
@@ -96,24 +99,32 @@ fn the_applications_tools_are_given_to_the_engine() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The desktop's native launch selection reaches the engine before a supplier is opened.
+/// The desktop's launch settings for a harness reach the engine before a supplier is opened,
+/// through the commands every harness takes.
 #[test]
 fn restricted_claude_requires_the_desktops_catalog() {
-    use chirality_engine_tauri::{chirality_engine::{ClaudeToolPolicy, NativeHarnessOptions}, plugin_with_native_options};
+    use chirality_engine_tauri::chirality_engine::ToolPolicy;
 
     let root = std::env::temp_dir().join(format!("chirality-tauri-native-options-{}", std::process::id()));
     std::fs::create_dir_all(root.join("project")).unwrap();
     let claude = root.join("claude");
     script_exe(&claude, "echo '2.1.338 (Claude Code)'");
     let mut config = config(root.join("no-codex"), &root, None);
-    config.harnesses.claude_code.path_override = Some(claude);
-    let options = NativeHarnessOptions { claude_code_tool_policy: ClaudeToolPolicy::ApplicationCatalog, ..Default::default() };
-    let app = mock_builder().plugin(plugin_with_native_options(move |_| Ok(config), options))
+    config.harnesses.each.insert(Harness::ClaudeCode, HarnessConfig { path_override: Some(claude), tools: ToolPolicy::ApplicationCatalog, ..HarnessConfig::default() });
+    let app = mock_builder().plugin(plugin(move |_| Ok(config)))
         .invoke_handler(commands(|_| false)).build(mock_context(noop_assets())).unwrap();
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
     let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({"path":root.join("project")})).unwrap()).unwrap();
     let error = call(&webview, "engine:harness_options", json!({"project":project.id,"harness":"claudeCode"})).unwrap_err();
     assert!(matches!(serde_json::from_value::<EngineError>(error).unwrap(), EngineError::Invalid { message } if message.contains("requires application tools")));
+    let message = json!({"text": "Go.", "attachments": [], "workflow": null, "threads": []});
+    let start = json!({"project": project.id, "harness": "claudeCode", "message": message, "settings": {"access": "ask", "values": {}}});
+    let error = call(&webview, "engine:start_thread", start).unwrap_err();
+    assert!(matches!(serde_json::from_value::<EngineError>(error).unwrap(), EngineError::Invalid { message } if message.contains("requires application tools")), "the one start reaches Claude Code");
+    for command in ["engine:sign_in", "engine:cancel_sign_in", "engine:sign_out"] {
+        let refused = serde_json::from_value::<EngineError>(call(&webview, command, json!({"harness": "claudeCode"})).unwrap_err()).unwrap();
+        assert_eq!(refused, EngineError::unsupported(Harness::ClaudeCode, HarnessAction::SignIn), "{command} names Claude Code, which does not declare sign-in");
+    }
     tauri::async_runtime::block_on(shutdown(app.handle()));
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -243,14 +254,14 @@ fn an_agent_reads_another_thread_through_the_adapter() {
         }
     }));
     let mut config = config(codex, &root, None);
-    config.codex_settings.extend(["model_provider=\"openai\"".to_string(), format!("openai_base_url=\"{url}\"")]);
+    codex_settings(&mut config).extend(["model_provider=\"openai\"".to_string(), format!("openai_base_url=\"{url}\"")]);
     let app = app(config);
     let events = Arc::new(Mutex::new(Vec::<Value>::new()));
     let seen = events.clone();
     app.listen_any(EVENT, move |e| seen.lock().unwrap().push(serde_json::from_str(e.payload()).unwrap()));
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
     let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({ "path": root.join("project") })).unwrap()).unwrap();
-    let settings = json!({ "model": "gpt-6.2-sol", "effort": "low", "access": "ask" });
+    let settings = json!({ "access": "ask", "values": { "model": "gpt-6.2-sol", "effort": "low" } });
     let ended = |thread: &ThreadId| {
         let deadline = Instant::now() + Duration::from_secs(60);
         while Instant::now() < deadline {
@@ -264,7 +275,7 @@ fn an_agent_reads_another_thread_through_the_adapter() {
     };
     let start = |text: &str| -> ThreadId {
         let message = json!({ "text": text, "attachments": [], "workflow": null, "threads": [] });
-        serde_json::from_value(call(&webview, "engine:start_thread", json!({ "project": project.id, "message": message, "settings": settings })).unwrap()).unwrap()
+        serde_json::from_value(call(&webview, "engine:start_thread", json!({ "project": project.id, "harness": "codex", "message": message, "settings": settings })).unwrap()).unwrap()
     };
     let surveyed = start("Survey the deck.");
     ended(&surveyed);
@@ -302,15 +313,15 @@ fn existing_codex_conversation_continues_with_an_unavailable_harness() {
     }
     let url = support::start(Arc::new(|_| vec![support::message("Deck surveyed.")]));
     let mut config = config(codex, &root, None);
-    config.codex_settings.extend(["model_provider=\"openai\"".into(), format!("openai_base_url=\"{url}\"")]);
+    codex_settings(&mut config).extend(["model_provider=\"openai\"".into(), format!("openai_base_url=\"{url}\"")]);
     let original = app(config.clone());
     let window = |app: &App<MockRuntime>| WebviewWindowBuilder::new(app, "main", Default::default()).build().unwrap();
     let old_window = window(&original);
     let project: Project = serde_json::from_value(call(&old_window, "engine:add_project", json!({"path": root.join("project")})).unwrap()).unwrap();
     let message = |text: &str| json!({"text":text, "attachments":[], "threads":[], "workflow":null});
-    let settings = json!({"model":"gpt-6.2-sol","effort":"low","access":"ask"});
+    let settings = json!({"access":"ask","values":{"model":"gpt-6.2-sol","effort":"low"}});
     let thread: ThreadId = serde_json::from_value(call(&old_window, "engine:start_thread",
-        json!({"project":project.id,"message":message("Survey the deck."),"settings":settings})).unwrap()).unwrap();
+        json!({"project":project.id,"harness":"codex","message":message("Survey the deck."),"settings":settings})).unwrap()).unwrap();
     let completed = |webview: &WebviewWindow<MockRuntime>, count| {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -328,7 +339,7 @@ fn existing_codex_conversation_continues_with_an_unavailable_harness() {
     drop(old_window);
     drop(original);
 
-    config.harnesses.antigravity.path_override = Some(root.join("no-agy"));
+    config.harnesses.each.entry(Harness::Antigravity).or_default().path_override = Some(root.join("no-agy"));
     let reopened = mock_builder().plugin(plugin(move |_| Ok(config)))
         .invoke_handler(commands(|_| false)).build(mock_context(noop_assets())).unwrap();
     let webview = window(&reopened);
@@ -336,7 +347,7 @@ fn existing_codex_conversation_continues_with_an_unavailable_harness() {
     loop {
         let snapshot: Snapshot = serde_json::from_value(call(&webview, "engine:snapshot", json!({})).unwrap()).unwrap();
         if let Some(summary) = snapshot.threads.iter().find(|t| t.id == thread) {
-            assert_eq!(summary.harness.unwrap_or(Harness::Codex), Harness::Codex);
+            assert_eq!(summary.harness, Harness::Codex);
             break;
         }
         assert!(Instant::now() < deadline, "Codex did not list the existing thread");

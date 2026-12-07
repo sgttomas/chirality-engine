@@ -10,6 +10,7 @@ use chirality_engine_adapters::harness::Open;
 use super::*;
 use super::install::Installs;
 use crate::api::*;
+use chirality_engine_adapters::harness::Selections;
 
 struct Scratch(std::path::PathBuf);
 
@@ -37,10 +38,10 @@ impl NativeSession for Ended {
     fn take_history(&self) -> Vec<Turn> {
         Vec::new()
     }
-    async fn configure(&self, _: HarnessSettings) -> Result<Vec<HarnessOption>> {
+    async fn configure(&self, _: Selections) -> Result<Vec<HarnessOption>> {
         Ok(Vec::new())
     }
-    async fn prompt(&self, _: String, _: HarnessSettings, _: TurnOutput) -> Result<TurnState> {
+    async fn prompt(&self, _: String, _: Selections, _: TurnOutput) -> Result<TurnState> {
         Ok(TurnState::Completed)
     }
     async fn interrupt(&self) -> Result<()> {

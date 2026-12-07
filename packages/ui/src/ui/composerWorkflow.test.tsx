@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { Message } from "../engine/types";
 import { mount, settle, testHost } from "../testing/render";
-import { engineData, ReplayTransport } from "../testing/replay";
+import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 
 const estimate = engineData("workflow_turn").workflows[0];
 const composer = () => document.querySelector<HTMLTextAreaElement>(".composer-input")!;
@@ -26,7 +26,7 @@ const pin = () => screen.getByRole("button", { name: "Keep attached" });
 const chip = () => screen.queryByLabelText(`Remove ${estimate.name}`);
 
 function recording() {
-  return new ReplayTransport(engineData("workflow_turn"), (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+  return new ReplayTransport(engineData("workflow_turn"), (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
 }
 
 /** What each message took, in order. */
@@ -112,7 +112,7 @@ describe("a workflow in the composer", () => {
 
   it("is kept with the message, text and attachments when the engine refuses the send", async () => {
     const { engine } = await inThread();
-    engine.refuse.set("send", { kind: "codex", message: "Codex is busy." });
+    engine.refuse.set("send", { kind: "supplier", harness: "codex", message: "Codex is busy." });
     await pick();
     await userEvent.click(screen.getByRole("button", { name: "Attach files" }));
     await type("Estimate the deck.");
@@ -254,7 +254,7 @@ describe("a new thread read before Codex kept it (finding 5)", () => {
 describe("errors in the conversation", () => {
   it("keeps a refused revert's error shown", async () => {
     const { engine } = await inThread();
-    engine.refuse.set("revert", { kind: "codex", message: "Codex can't remove these turns." });
+    engine.refuse.set("revert", { kind: "supplier", harness: "codex", message: "Codex can't remove these turns." });
     await userEvent.click(screen.getByRole("button", { name: /Revert/ }));
     await userEvent.click(screen.getByRole("button", { name: "Remove" }));
     await settle();
@@ -268,7 +268,7 @@ describe("errors in the conversation", () => {
     if (started?.type !== "thread") throw new Error("no thread");
     await act(() => store.selectThread(started.thread.id));
     await settle();
-    engine.refuse.set("read_thread", { kind: "codex", message: "read failed" });
+    engine.refuse.set("read_thread", { kind: "supplier", harness: "codex", message: "read failed" });
     await act(async () => void engine.play((e) => e.type === "turnEnded"));
     await settle();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

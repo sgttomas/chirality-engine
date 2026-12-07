@@ -5,14 +5,14 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { fakeEngine, mount, settle } from "../testing/render";
 import { applyTheme } from "./theme";
-import { engineData, ReplayTransport } from "../testing/replay";
+import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 import { Composer } from "./composer/Composer";
 import { Conversation, Turns } from "./Conversation";
 import { ThreadList } from "./Navigator";
 import { standardTabs } from "./RightPanel";
 import { StandardLayout } from "./StandardLayout";
 
-const signedIn = (name: string) => new ReplayTransport(engineData(name), (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+const signedIn = (name: string) => new ReplayTransport(engineData(name), (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
 
 beforeEach(() => localStorage.clear());
 

@@ -42,8 +42,9 @@ pub mod frames;
 pub mod harness;
 pub mod hooks;
 pub mod installed;
+pub mod launch;
 pub mod mcp;
 
 use chirality_engine_core::api::*;
 use chirality_engine_core::{api, ports, sink, workflows};
-use codex::{calls, codex_store, codex_work, mapping, marker, once, protocol, restart, rpc, session, threads, tools, transport, turns};
+use codex::{calls, codex_settings, codex_store, codex_work, mapping, marker, once, protocol, restart, rpc, session, threads, tools, transport, turns};

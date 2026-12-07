@@ -124,10 +124,6 @@ pub enum Step {
     ArrivesFrom(Vec<Arrival>),
     /// No turn starts on the thread.
     NothingArrives,
-    /// A message with the settings of the other kind of harness (a session
-    /// harness's selection on Codex, Codex's turn settings elsewhere) is
-    /// refused, and nothing reaches the supplier.
-    OtherSettingsRefused,
 }
 
 /// A message that arrives, and the sender it came from, if not the person.

@@ -94,18 +94,25 @@ pub struct FakeCodex {
     held: Arc<Mutex<HashSet<String>>>,
     /// How long a stopped connection's process takes to be reaped.
     reaping: Arc<Mutex<Duration>>,
+    /// The next connection panics, as an engine fault would, in place of connecting.
+    faults: std::sync::atomic::AtomicBool,
 }
 
 impl FakeCodex {
     /// The connector, and each connection it makes, in order.
     pub fn new() -> (Arc<FakeCodex>, mpsc::UnboundedReceiver<Wire>) {
         let (wires, rx) = mpsc::unbounded_channel();
-        (Arc::new(FakeCodex { wires, held: Arc::default(), reaping: Arc::default() }), rx)
+        (Arc::new(FakeCodex { wires, held: Arc::default(), reaping: Arc::default(), faults: Default::default() }), rx)
     }
 
     /// From now on the test answers `method`, on every connection.
     pub fn hold(&self, method: &str) {
         self.held.lock().unwrap().insert(method.to_string());
+    }
+
+    /// The next connection panics in place of connecting.
+    pub fn fault_next(&self) {
+        self.faults.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// From now on a stopped process takes `delay` to be reaped, on every connection.
@@ -130,6 +137,7 @@ impl Stopper for Stop {
 
 impl Connector for FakeCodex {
     fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
+        assert!(!self.faults.swap(false, std::sync::atomic::Ordering::SeqCst), "a fault in the engine's connection");
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
         let (in_tx, in_rx) = mpsc::unbounded_channel::<String>();
         let (test_tx, test_rx) = mpsc::unbounded_channel::<Value>();
@@ -186,10 +194,8 @@ pub async fn start_engine_on(name: &str, tools: Option<AppTools>, codex: impl Fn
     std::fs::create_dir_all(&root).unwrap();
     let config = EngineConfig {
         harnesses: super::harness::harnesses(&root, codex(&root), None, None),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools,
     };
     let (connector, mut wires) = FakeCodex::new();
@@ -206,8 +212,7 @@ pub fn routed(engine: &Engine, folder: &std::path::Path, threads: &[serde_json::
     let project = crate::projects::project_for(folder).expect("the project's folder").id;
     for thread in threads.iter().filter(|t| t["parentThreadId"].is_null()) {
         engine.record_route(Harness::Codex, ThreadSummary {
-            harness: None,
-            harness_settings: None,
+            harness: Harness::Codex,
             id: ThreadId(thread["id"].as_str().expect("an id").into()),
             project: project.clone(),
             title: thread["name"].as_str().map(str::to_string),

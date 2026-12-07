@@ -24,5 +24,9 @@ code_paths:
 - crates/core/src/**
 - crates/adapters/src/**
 - crates/engine/src/**
+- crates/engine/fixtures/conformance/scenarios/**
+- crates/install/src/**
 - crates/tauri/src/**
+- crates/tauri/tests/**
+- crates/tauri/permissions/engine.toml
 - packages/ui/src/**

@@ -57,10 +57,8 @@ async fn record_claude_code_frames() {
 fn engine(root: &Path, binary: &Path) -> Engine {
     let config = EngineConfig {
         harnesses: super::harness::harnesses(root, Some(root.join("missing-codex")), Some(root.join("missing-agy")), Some(binary.into())),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: vec![root.join("library")],
-        codex_settings: vec![],
         tools: None,
     };
     Engine::new(config).unwrap()
@@ -137,7 +135,7 @@ async fn isolated_workflow() {
     let harness = Harness::ClaudeCode;
     assert!(first.harness_options(&project.id, Harness::Antigravity, None, None).await.is_err());
     let options = first.harness_options(&project.id, harness, None, None).await.unwrap();
-    let mut settings = HarnessSettings::default();
+    let mut settings = unset();
     let models = options.iter().find(|opt| opt.id == "model").expect("Claude Code advertised models");
     let model = models.choices.iter().find(|m| m.id == "sonnet").expect("the CLI offered Sonnet");
     settings.values.insert(models.id.clone(), model.id.clone());
@@ -156,7 +154,7 @@ async fn isolated_workflow() {
         receiver: first.subscribe(),
     };
     let thread = first
-        .start_harness_thread(&project.id, harness, message("APPROVAL", Some(workflow.id.clone())), settings.clone())
+        .start_thread(&project.id, harness, message("APPROVAL", Some(workflow.id.clone())), settings.clone())
         .await
         .unwrap();
     let request = tape.expect_pending().await;
@@ -176,7 +174,7 @@ async fn isolated_workflow() {
     assert!(has_text(&view, "The approved command finished."));
     tape.read(&view);
     first
-        .send_harness(&thread, message("QUESTION", None), HarnessSettings::default())
+        .send(&thread, message("QUESTION", None), unset())
         .await
         .unwrap();
     let request = tape.expect_pending().await;
@@ -202,7 +200,7 @@ async fn isolated_workflow() {
     assert!(has_text(&view, "The person chose Blue."));
     tape.read(&view);
     first
-        .send_harness(&thread, message("MULTIPLE QUESTION", None), HarnessSettings::default())
+        .send(&thread, message("MULTIPLE QUESTION", None), unset())
         .await
         .unwrap();
     let request = tape.expect_pending().await;
@@ -235,7 +233,7 @@ async fn isolated_workflow() {
     assert!(has_text(&view, "Both the selection and the custom answer arrived."));
     tape.read(&view);
     first
-        .send_harness(&thread, message("HOLD", None), HarnessSettings::default())
+        .send(&thread, message("HOLD", None), unset())
         .await
         .unwrap();
     loop {
@@ -257,7 +255,7 @@ async fn isolated_workflow() {
     let reopened = engine(root, binary);
     let _ = reopened.connect().await;
     let known = reopened.snapshot().threads.into_iter().find(|t| t.id == thread).unwrap();
-    assert_eq!(known.harness, Some(harness));
+    assert_eq!(known.harness, harness);
     let restored = reopened.harness_options(&project.id, harness, Some(&thread), None).await.unwrap();
     for (id, expected) in [("model", "sonnet"), ("effort", "low")] {
         assert_eq!(restored.iter().find(|opt| opt.id == id).unwrap().current, expected);
@@ -277,7 +275,7 @@ async fn isolated_workflow() {
         receiver: reopened.subscribe(),
     };
     reopened
-        .send_harness(&thread, message("CONTINUE", None), HarnessSettings::default())
+        .send(&thread, message("CONTINUE", None), unset())
         .await
         .unwrap();
     after.expect_end(TurnState::Completed).await;
@@ -287,20 +285,20 @@ async fn isolated_workflow() {
     ));
     // Stop immediately after send is admitted, before waiting for any supplier event.
     reopened
-        .send_harness(&thread, message("HOLD", None), HarnessSettings::default())
+        .send(&thread, message("HOLD", None), unset())
         .await
         .unwrap();
     reopened.interrupt(&thread).await.unwrap();
     after.expect_end(TurnState::Interrupted).await;
     reopened
-        .send_harness(&thread, message("CONTINUE", None), HarnessSettings::default())
+        .send(&thread, message("CONTINUE", None), unset())
         .await
         .unwrap();
     after.expect_end(TurnState::Completed).await;
     // A first message stopped before its native session is created cannot be resumed.
     // Stop as soon as the engine admits it, then reopen from a fresh engine.
     let fresh = reopened
-        .start_harness_thread(&project.id, harness, message("HOLD", None), HarnessSettings::default())
+        .start_thread(&project.id, harness, message("HOLD", None), unset())
         .await
         .unwrap();
     reopened.interrupt(&fresh).await.unwrap();
@@ -318,7 +316,7 @@ async fn isolated_workflow() {
         receiver: again.subscribe(),
     };
     again
-        .send_harness(&fresh, message("Start again", None), HarnessSettings::default())
+        .send(&fresh, message("Start again", None), unset())
         .await
         .unwrap();
     final_tape.expect_end(TurnState::Completed).await;
@@ -340,11 +338,11 @@ async fn isolated_signed_out() {
         receiver: app.subscribe(),
     };
     let id = app
-        .start_harness_thread(
+        .start_thread(
             &project.id,
             Harness::ClaudeCode,
             message("Signed-out probe", None),
-            HarnessSettings::default(),
+            unset(),
         )
         .await
         .unwrap();

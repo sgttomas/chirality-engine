@@ -2,10 +2,12 @@
 // scripted turns so the interface can be built and tested in a browser.
 import type { EngineClient } from "../engine/client";
 import type {
+  Account,
   Answer,
   EngineError,
   Event,
   Harness,
+  HarnessOption,
   Item,
   ItemBody,
   ItemId,
@@ -85,9 +87,7 @@ export class FakeEngine implements EngineClient {
 
   constructor(public options: FakeOptions = {}) {
     this.snap = {
-      harnesses: harnessStates(options.harnesses ?? ["codex"], { codex: { runtime: { state: "running" }, runningVersion: "0.174.0" } }),
-      account: { state: "signedOut" },
-      models,
+      harnesses: harnessStates(options.harnesses ?? ["codex"], { codex: { runtime: { state: "running" }, runningVersion: "0.174.0", account: { state: "signedOut" }, models } }),
       projects: [],
       threads: [],
       pending: [],
@@ -97,8 +97,8 @@ export class FakeEngine implements EngineClient {
 
   // Seeding, for scenes and tests.
 
-  seedAccount(account: Snapshot["account"]) {
-    this.snap.account = account;
+  seedAccount(account: Account) {
+    this.codex().account = account;
   }
   seedProject(project: Project) {
     this.snap.projects.push(project);
@@ -133,17 +133,40 @@ export class FakeEngine implements EngineClient {
     return () => void this.listeners.delete(onEvent);
   }
 
-  async signIn() {
-    this.emit({ type: "account", account: (this.snap.account = { state: "signingIn", url: "https://auth.example.invalid/sign-in" }) });
+  /** The fake's Codex, which alone has an account and models. */
+  private codex() {
+    return this.snap.harnesses.find((h) => h.harness === "codex")!;
+  }
+  private account(harness: Harness, account: Account) {
+    if (harness !== "codex") return fail({ kind: "invalid", message: "This action is unavailable for this harness." });
+    const codex = this.codex();
+    codex.account = account;
+    this.emit({ type: "harness", state: structuredClone(codex) });
+    return Promise.resolve();
+  }
+
+  async signIn(harness: Harness) {
+    await this.account(harness, { state: "signingIn", url: "https://auth.example.invalid/sign-in" });
     await this.wait(1200);
-    if (this.snap.account.state !== "signingIn") return;
-    this.emit({ type: "account", account: (this.snap.account = { state: "signedIn", email: "person@example.com", plan: "Pro" }) });
+    if (this.codex().account.state !== "signingIn") return;
+    await this.account(harness, { state: "signedIn", email: "person@example.com", plan: "Pro" });
   }
-  async cancelSignIn() {
-    this.emit({ type: "account", account: (this.snap.account = { state: "signedOut" }) });
+  async cancelSignIn(harness: Harness) {
+    return this.account(harness, { state: "signedOut" });
   }
-  async signOut() {
-    this.emit({ type: "account", account: (this.snap.account = { state: "signedOut" }) });
+  async signOut(harness: Harness) {
+    return this.account(harness, { state: "signedOut" });
+  }
+  /** Codex's models and the chosen model's reasoning levels, as the engine offers them. */
+  async harnessOptions(_project: ProjectId, harness: Harness, _thread: ThreadId | null, settings?: TurnSettings): Promise<HarnessOption[]> {
+    if (harness !== "codex") return fail({ kind: "invalid", message: "This action is unavailable for this harness." });
+    const listed = this.codex().models;
+    const model = listed.find((m) => m.id === settings?.values.model) ?? listed.find((m) => m.isDefault) ?? listed[0];
+    const effort = model.efforts.find((e) => e === settings?.values.effort) ?? model.defaultEffort ?? model.efforts[0];
+    return [
+      { id: "model", label: "Model", current: model.id, choices: listed.map((m) => ({ id: m.id, label: m.name })) },
+      { id: "effort", label: "Reasoning", current: effort, choices: model.efforts.map((e) => ({ id: e, label: e })) },
+    ];
   }
 
   async addProject(path: string) {
@@ -173,9 +196,10 @@ export class FakeEngine implements EngineClient {
     if (!view) return fail({ kind: "notFound", what: `thread ${thread}` });
     return structuredClone({ ...view, seq: this.seq });
   }
-  async startThread(project: ProjectId, message: Message, settings: TurnSettings) {
+  async startThread(project: ProjectId, harness: Harness, message: Message, settings: TurnSettings) {
     if (!this.snap.projects.some((p) => p.id === project)) return fail({ kind: "notFound", what: `project ${project}` });
     const summary: ThreadSummary = {
+      harness,
       id: this.id("t"),
       project,
       title: null,

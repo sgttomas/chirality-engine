@@ -4,7 +4,7 @@ import { harnessNames } from "../state/harness";
 
 const capabilities: Record<Harness, HarnessCapabilities> = {
   codex: {
-    actions: ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive"],
+    actions: ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive", "signIn"],
     settings: ["model", "effort", "access"],
   },
   antigravity: { actions: ["send", "stop", "approve", "question", "resume"], settings: ["model", "effort", "mode"] },
@@ -38,6 +38,8 @@ export function harnessStates(ready: Harness[] = ["codex"], patch: Partial<Recor
     capabilities: capabilities[harness],
     minimumVersion: records[harness],
     testedVersion: records[harness],
+    account: { state: "unknown" },
+    models: [],
     ...patch[harness],
   }));
 }

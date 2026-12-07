@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::api::*;
+use crate::codex_settings::CodexSettings;
 use crate::ports::HarnessInstalls;
 use crate::sink::{EventSink, RuntimePatch, StreamEvent, Update};
 use chirality_engine_core::pending_restart;
@@ -25,12 +26,13 @@ pub struct ThreadEntry {
     pub forked_from: Option<ThreadId>,
     pub updated_at: i64,
     /// The settings of the last turn Codex took. A listing gives the model and
-    /// effort only: the access is known once the engine has started a turn.
-    pub settings: Option<TurnSettings>,
+    /// effort only, its access `Unknown`: the access is known once the engine
+    /// has started a turn.
+    pub settings: Option<CodexSettings>,
     /// Whether `settings.access` is one the engine started a turn with, not a stand-in.
     pub access_known: bool,
     /// The settings of a turn being started, until Codex takes or refuses it.
-    pub starting: Option<TurnSettings>,
+    pub starting: Option<CodexSettings>,
     pub active_turn: Option<TurnId>,
     /// The last turn Codex ended, so a late `turn/start` answer does not revive it.
     pub last_ended: Option<TurnId>,
@@ -66,6 +68,8 @@ impl Pending {
 struct State {
     projects: Vec<Project>,
     account: Option<Account>,
+    /// The models Codex last listed.
+    models: Vec<Model>,
     /// Codex's runtime and running version, as the adapter last set them.
     runtime: RuntimePatch,
     threads: HashMap<ThreadId, ThreadEntry>,
@@ -169,7 +173,13 @@ impl CodexStore {
 
     pub fn set_models(&self, models: Vec<Model>) {
         let mut state = self.state.lock().unwrap();
+        state.models = models.clone();
         self.commit(&mut state, vec![Update::Models(models)]);
+    }
+
+    /// The models Codex last listed.
+    pub fn models(&self) -> Vec<Model> {
+        self.state.lock().unwrap().models.clone()
     }
 
     pub fn projects(&self) -> Vec<Project> {
@@ -374,7 +384,7 @@ fn summary(state: &State, id: &ThreadId) -> ThreadSummary {
         ThreadStatus::Idle
     };
     ThreadSummary {
-        harness: None, harness_settings: None,
+        harness: Harness::Codex,
         id: id.clone(),
         project: entry.project.clone(),
         title: entry.title.clone(),
@@ -384,7 +394,7 @@ fn summary(state: &State, id: &ThreadId) -> ThreadSummary {
         subagent: entry.subagent.clone(),
         assigned_by: entry.assigned_by.clone(),
         updated_at: entry.updated_at,
-        settings: entry.starting.clone().or_else(|| entry.settings.clone()),
+        settings: entry.starting.as_ref().or(entry.settings.as_ref()).map(CodexSettings::told),
     }
 }
 

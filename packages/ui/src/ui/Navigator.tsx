@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 
 import type { Project, ProjectId, ThreadSummary } from "../engine/types";
+import { accountOf } from "../state/harness";
 import { ago, markLabel, nameOf, rowMark, searchTree, strongestMark } from "../state/selectors";
 import { useStore, useStoreHandle } from "../state/store";
 import { HarnessesButton } from "./Harnesses";
@@ -144,7 +145,7 @@ function ThreadRow({ thread, depth, selected }: { thread: ThreadSummary; depth: 
 /** The signed-in account: appearance and sign out. */
 export function AccountMenu() {
   const store = useStoreHandle();
-  const account = useStore((s) => s.model!.snapshot.account);
+  const account = useStore((s) => accountOf(s.model!.snapshot, "codex"));
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(storedTheme);
   if (account.state !== "signedIn") return null;
@@ -171,7 +172,7 @@ export function AccountMenu() {
               </button>
             ))}
           </div>
-          <button role="menuitem" className="menu-item" onClick={() => store.attempt(() => store.engine.signOut())}>
+          <button role="menuitem" className="menu-item" onClick={() => store.attempt(() => store.engine.signOut("codex"))}>
             Sign out
           </button>
         </div>

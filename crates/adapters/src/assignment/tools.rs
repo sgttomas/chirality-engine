@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::delivery::{Delivery, Posted};
 use super::{Assignments, NAMESPACE};
 use crate::api::*;
+use crate::codex_settings::CodexSettings;
 use crate::marker::Marker;
 use crate::protocol as p;
 use crate::session::Inner;
@@ -158,19 +159,6 @@ fn args<T: serde::de::DeserializeOwned>(value: Value) -> std::result::Result<T, 
     serde_json::from_value(value).map_err(|e| format!("Invalid arguments: {e}"))
 }
 
-fn rank(access: Access) -> u8 {
-    match access {
-        Access::ReadOnly => 0,
-        Access::Ask => 1,
-        Access::FullAccess => 2,
-    }
-}
-
-/// The lower of two access levels: a call never raises one.
-pub(crate) fn lower(a: Access, b: Access) -> Access {
-    if rank(a) <= rank(b) { a } else { b }
-}
-
 fn status_word(status: &ThreadStatus) -> &'static str {
     match status {
         ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer => "waiting on the person",
@@ -181,17 +169,17 @@ fn status_word(status: &ThreadStatus) -> &'static str {
 
 type Answer = std::result::Result<Value, String>;
 
-/// The settings the thread's turns run with; the access is a stand-in (Ask) unless known.
-pub(crate) fn settings_of(inner: &Inner, thread: &ThreadId) -> Option<TurnSettings> {
+/// The settings the thread's turns run with; the access is unknown, or a recorded one, until the engine starts a turn.
+pub(crate) fn settings_of(inner: &Inner, thread: &ThreadId) -> Option<CodexSettings> {
     inner.store.thread(thread).and_then(|e| e.starting.or(e.settings))
 }
 
 /// The thread's own settings, with its access read only unless the engine knows it.
-fn sender_settings(inner: &Inner, thread: &ThreadId) -> Option<TurnSettings> {
+fn sender_settings(inner: &Inner, thread: &ThreadId) -> Option<CodexSettings> {
     let entry = inner.store.thread(thread)?;
     let known = entry.access_known || entry.starting.is_some();
     let settings = entry.starting.or(entry.settings)?;
-    Some(if known { settings } else { TurnSettings { access: Access::ReadOnly, ..settings } })
+    Some(if known { settings } else { CodexSettings { access: Access::ReadOnly, ..settings } })
 }
 
 fn find_project(inner: &Inner, named: &str) -> std::result::Result<Project, String> {
@@ -241,8 +229,8 @@ impl Assignments {
             }
             None => None,
         };
-        let access = args.access.map_or(base.access, |asked| lower(asked, base.access));
-        let settings = TurnSettings { model: args.model.unwrap_or(base.model), effort: args.effort.map(Effort).or(base.effort), access };
+        let access = args.access.map_or(base.access, |asked| asked.at_most(base.access));
+        let settings = CodexSettings { model: args.model.unwrap_or(base.model), effort: args.effort.map(Effort).or(base.effort), access };
         let from = Marker { from: caller.clone(), title: entry.title.clone(), report: None };
         let brief = Message { text: args.brief, attachments: Vec::new(), workflow, threads: Vec::new() };
         let thread = inner.start_assigned(&project.id, brief, settings.clone(), from, args.title).await.map_err(|e| e.to_string())?;
@@ -320,7 +308,7 @@ fn threads(inner: &Inner, caller: &ThreadId) -> Value {
     let snapshot = inner.store.snapshot();
     let assigner = snapshot.threads.iter().find(|t| &t.id == caller).and_then(|t| t.assigned_by.clone());
     let project_name = |id: &ProjectId| snapshot.projects.iter().find(|p| &p.id == id).map(|p| p.name.clone());
-    let mut listed: Vec<&ThreadSummary> = snapshot.threads.iter().filter(|t| t.harness.is_none() && t.subagent.is_none() && &t.id != caller).collect();
+    let mut listed: Vec<&ThreadSummary> = snapshot.threads.iter().filter(|t| t.harness == Harness::Codex && t.subagent.is_none() && &t.id != caller).collect();
     listed.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
     let threads: Vec<Value> = listed
         .into_iter()
@@ -365,10 +353,9 @@ mod tests {
     }
 
     #[test]
-    fn access_is_never_raised() {
-        assert_eq!(lower(Access::FullAccess, Access::Ask), Access::Ask);
-        assert_eq!(lower(Access::ReadOnly, Access::Ask), Access::ReadOnly);
-        assert_eq!(lower(Access::Ask, Access::FullAccess), Access::Ask);
+    fn access_is_never_raised_and_an_unknown_level_runs_read_only() {
+        assert_eq!(Access::FullAccess.at_most(Access::Ask), Access::Ask);
+        assert_eq!(crate::mapping::access_policy(Access::Unknown), crate::mapping::access_policy(Access::ReadOnly));
     }
 
     #[test]

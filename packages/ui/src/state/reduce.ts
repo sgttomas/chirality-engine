@@ -132,10 +132,6 @@ function applyToSnapshot(s: Snapshot, event: Event): Snapshot {
       const known = s.harnesses.some((h) => h.harness === event.state.harness);
       return { ...s, harnesses: known ? s.harnesses.map((h) => (h.harness === event.state.harness ? event.state : h)) : [...s.harnesses, event.state] };
     }
-    case "account":
-      return { ...s, account: event.account };
-    case "models":
-      return { ...s, models: event.models };
     case "projects":
       return { ...s, projects: event.projects };
     case "thread": {

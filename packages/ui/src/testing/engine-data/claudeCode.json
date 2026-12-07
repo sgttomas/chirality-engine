@@ -1,10 +1,10 @@
 {
   "after": {
-    "account": {
-      "state": "unknown"
-    },
     "harnesses": [
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -18,7 +18,8 @@
             "fork",
             "revert",
             "rename",
-            "archive"
+            "archive",
+            "signIn"
           ],
           "settings": [
             "model",
@@ -33,6 +34,7 @@
         },
         "managed": false,
         "minimumVersion": "0.174.0",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -42,6 +44,9 @@
         "testedVersion": "0.174.0"
       },
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -63,6 +68,7 @@
         },
         "managed": false,
         "minimumVersion": "1.5.22",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -72,6 +78,9 @@
         "testedVersion": "1.5.22"
       },
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -96,6 +105,7 @@
         },
         "managed": false,
         "minimumVersion": "2.1.337",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -105,7 +115,6 @@
         "testedVersion": "2.1.337"
       }
     ],
-    "models": [],
     "pending": [],
     "projects": [
       {
@@ -120,16 +129,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "idle"
         },
@@ -141,11 +150,11 @@
     ]
   },
   "before": {
-    "account": {
-      "state": "unknown"
-    },
     "harnesses": [
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -159,7 +168,8 @@
             "fork",
             "revert",
             "rename",
-            "archive"
+            "archive",
+            "signIn"
           ],
           "settings": [
             "model",
@@ -174,6 +184,7 @@
         },
         "managed": false,
         "minimumVersion": "0.174.0",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -183,6 +194,9 @@
         "testedVersion": "0.174.0"
       },
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -204,6 +218,7 @@
         },
         "managed": false,
         "minimumVersion": "1.5.22",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -213,6 +228,9 @@
         "testedVersion": "1.5.22"
       },
       {
+        "account": {
+          "state": "unknown"
+        },
         "capabilities": {
           "actions": [
             "send",
@@ -237,6 +255,7 @@
         },
         "managed": false,
         "minimumVersion": "2.1.337",
+        "models": [],
         "operation": null,
         "pendingRestart": false,
         "runningVersion": null,
@@ -246,7 +265,6 @@
         "testedVersion": "2.1.337"
       }
     ],
-    "models": [],
     "pending": [],
     "projects": [
       {
@@ -351,16 +369,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "idle"
         },
@@ -376,16 +394,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "working"
         },
@@ -463,16 +481,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "needsApproval"
         },
@@ -492,16 +510,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "working"
         },
@@ -556,16 +574,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "idle"
         },
@@ -589,16 +607,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "idle"
         },
@@ -614,16 +632,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "working"
         },
@@ -710,16 +728,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "needsAnswer"
         },
@@ -739,16 +757,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "working"
         },
@@ -803,16 +821,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "idle"
         },
@@ -836,16 +854,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "idle"
         },
@@ -861,16 +879,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "working"
         },
@@ -957,16 +975,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "needsAnswer"
         },
@@ -986,16 +1004,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "working"
         },
@@ -1050,16 +1068,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "idle"
         },
@@ -1083,16 +1101,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "idle"
         },
@@ -1108,16 +1126,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "working"
         },
@@ -1176,16 +1194,16 @@
         "assignedBy": null,
         "forkedFrom": null,
         "harness": "claudeCode",
-        "harnessSettings": {
+        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
           "values": {
             "effort": "low",
             "model": "sonnet",
             "permissionMode": "default"
           }
         },
-        "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-        "project": "project-1",
-        "settings": null,
         "status": {
           "state": "idle"
         },
@@ -1304,16 +1322,16 @@
           "assignedBy": null,
           "forkedFrom": null,
           "harness": "claudeCode",
-          "harnessSettings": {
+          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
             "values": {
               "effort": "low",
               "model": "sonnet",
               "permissionMode": "default"
             }
           },
-          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-          "project": "project-1",
-          "settings": null,
           "status": {
             "state": "idle"
           },
@@ -1375,16 +1393,16 @@
           "assignedBy": null,
           "forkedFrom": null,
           "harness": "claudeCode",
-          "harnessSettings": {
+          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
             "values": {
               "effort": "low",
               "model": "sonnet",
               "permissionMode": "default"
             }
           },
-          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-          "project": "project-1",
-          "settings": null,
           "status": {
             "state": "idle"
           },
@@ -1487,16 +1505,16 @@
           "assignedBy": null,
           "forkedFrom": null,
           "harness": "claudeCode",
-          "harnessSettings": {
+          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
             "values": {
               "effort": "low",
               "model": "sonnet",
               "permissionMode": "default"
             }
           },
-          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-          "project": "project-1",
-          "settings": null,
           "status": {
             "state": "idle"
           },
@@ -1640,16 +1658,16 @@
           "assignedBy": null,
           "forkedFrom": null,
           "harness": "claudeCode",
-          "harnessSettings": {
+          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
             "values": {
               "effort": "low",
               "model": "sonnet",
               "permissionMode": "default"
             }
           },
-          "id": "claudeCode:00000000-0000-0000-0000-000000000004",
-          "project": "project-1",
-          "settings": null,
           "status": {
             "state": "idle"
           },

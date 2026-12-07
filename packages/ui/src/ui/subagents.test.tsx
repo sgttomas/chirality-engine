@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { TurnSettings } from "../engine/types";
 import { bridge } from "../fake/fixtures";
 import { fakeEngine, mount, settle } from "../testing/render";
-import { engineData, ReplayTransport } from "../testing/replay";
+import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 
 const nav = () => screen.getByRole("navigation", { name: "Projects" });
 
@@ -15,7 +15,7 @@ beforeEach(() => localStorage.clear());
 
 describe("subagents", () => {
   it("are under their parent, ask from both threads, and open from where they were started", async () => {
-    const engine = new ReplayTransport(engineData("subagent"), (s) => ({ ...s, account: { state: "signedIn", email: "person@example.com", plan: null } }));
+    const engine = new ReplayTransport(engineData("subagent"), (s) => codexAccount(s, { state: "signedIn", email: "person@example.com", plan: null }));
     const { store } = await mount(engine.client);
     const first = await act(async () => engine.play((e) => e.type === "thread"));
     if (first?.type !== "thread") throw new Error("no thread");
@@ -83,8 +83,8 @@ describe("subagents", () => {
     const engine = fakeEngine({ autoAnswer: (r) => (r.kind === "question" ? null : { kind: "allow" }) });
     const held = engine.stopAtMark("checking");
     const { store } = await mount(engine);
-    const settings: TurnSettings = { model: "gpt-5.5", effort: "high", access: "ask" };
-    const lead = await act(() => engine.startThread(bridge.id, { text: "Check the piles and the deck with a subagent each.", attachments: [], workflow: null, threads: [] }, settings));
+    const settings: TurnSettings = { access: "ask", values: { model: "gpt-5.5", effort: "high" } };
+    const lead = await act(() => engine.startThread(bridge.id, "codex", { text: "Check the piles and the deck with a subagent each.", attachments: [], workflow: null, threads: [] }, settings));
     await act(() => held);
     await settle();
     await act(() => store.selectThread(lead));

@@ -53,7 +53,7 @@ mod tests {
     #[tokio::test]
     async fn the_managed_installs_answer_through_the_seam_as_they_are() {
         let dir = Scratch::new();
-        let config = HarnessesConfig { managed_dir: Some(dir.0.join("managed-harnesses")), codex: HarnessOverride { path_override: Some(dir.0.join("codex")) }, ..HarnessesConfig::default() };
+        let config = HarnessesConfig { managed_dir: Some(dir.0.join("managed-harnesses")), each: [(Harness::Codex, HarnessConfig { path_override: Some(dir.0.join("codex")), ..HarnessConfig::default() })].into(), ..HarnessesConfig::default() };
         let managed = InstallsPort(Arc::new(Installs::new(&config, Gate::empty())));
         assert!(!managed.shared(Harness::Codex), "an override is not the shared folder");
         assert!(managed.shared(Harness::Antigravity));

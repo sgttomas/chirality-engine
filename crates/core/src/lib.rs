@@ -31,7 +31,7 @@ pub use api::*;
 pub use board::HarnessBoard;
 #[cfg(feature = "testkit")]
 pub use observe::Observed;
-pub use ports::{HarnessAdapter, HarnessInstalls, History, SessionSettings, owner, unavailable};
+pub use ports::{HarnessAdapter, HarnessInstalls, History, owner, unavailable};
 pub use sink::{CAPACITY, EventSink, Exhausted, Fence, Gate, InstallChange, RuntimePatch, SinkMode, StreamEvent, Update};
 pub use store::{now, pending_restart};
 
@@ -61,9 +61,19 @@ impl Engine {
         }
     }
 
-    /// Starts Codex and reads the account, models and threads, once: every
-    /// caller waits for the same start, and has its result.
+    /// Starts each harness, independently: one whose supplier runs ahead of
+    /// its threads is started and its account, models and threads read once
+    /// (every caller waits for the same start); another is checked. `Ok` once
+    /// any harness can run, whichever others cannot; with none, the first
+    /// harness's error.
     pub async fn connect(&self) -> Result<()> {
-        self.adapter(Harness::Codex).start().await
+        let (mut started, mut refused) = (false, None);
+        for harness in Harness::ALL {
+            match self.adapter(harness).start().await {
+                Ok(()) => started = true,
+                Err(error) => refused = refused.or(Some(error)),
+            }
+        }
+        refused.filter(|_| !started).map_or(Ok(()), Err)
     }
 }

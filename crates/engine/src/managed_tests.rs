@@ -126,7 +126,7 @@ async fn a_path_override_launch_takes_no_lease() {
     let exe = dir.0.join("own/claude");
     script(&exe, "echo '2.1.339 (Claude Code)'");
     let mut harnesses = config(&dir.0);
-    harnesses.claude_code.path_override = Some(exe.clone());
+    harnesses.each.entry(Harness::ClaudeCode).or_default().path_override = Some(exe.clone());
     let launch = Managed::over(&Installs::alone(&harnesses)).launch(Harness::ClaudeCode).await.unwrap();
     assert!(!launch.managed() && launch.lease.is_none() && launch.entry.is_none(), "an override is not leased");
     assert_eq!(launch.path, exe);
@@ -154,8 +154,8 @@ async fn a_managed_launch_below_the_minimum_is_refused_and_the_minimum_runs_on_e
     std::fs::create_dir_all(dir.0.join("state")).unwrap();
     crate::projects::save(&dir.0.join("state"), std::slice::from_ref(&project)).unwrap();
     let engine = crate::Engine::new(EngineConfig {
-        harnesses: config(&dir.0), codex_home: Some(dir.0.join("home")), state_dir: dir.0.join("state"),
-        workflow_roots: vec![], codex_settings: vec![], tools: None,
+        harnesses: crate::testkit::harness::codex_home(config(&dir.0), dir.0.join("home")), state_dir: dir.0.join("state"),
+        workflow_roots: vec![], tools: None,
     }).unwrap();
     engine.checked().await;
     let installs = &engine.inner().installs;
@@ -165,7 +165,7 @@ async fn a_managed_launch_below_the_minimum_is_refused_and_the_minimum_runs_on_e
         assert_eq!(installs.store().harness(harness).install, incompatible);
         assert_eq!(installs.inspect(harness).await, incompatible);
         let error = match harness {
-            Harness::Codex => engine.sign_out().await.unwrap_err(),
+            Harness::Codex => engine.sign_out(Harness::Codex).await.unwrap_err(),
             _ => engine.harness_options(&project.id, harness, None, None).await.unwrap_err(),
         };
         assert!(error.to_string().contains(&refusal), "{harness:?}: {error}");
@@ -210,7 +210,7 @@ fn shutdown_and_the_runtime_end_promptly_while_another_holds_the_lock() {
     runtime.block_on(async {
         let root = dir.0.join("engine");
         std::fs::create_dir_all(root.join("state")).unwrap();
-        let config = EngineConfig { harnesses: config(&dir.0), codex_home: Some(root.join("home")), state_dir: root.join("state"), workflow_roots: Vec::new(), codex_settings: Vec::new(), tools: None };
+        let config = EngineConfig { harnesses: crate::testkit::harness::codex_home(config(&dir.0), root.join("home")), state_dir: root.join("state"), workflow_roots: Vec::new(), tools: None };
         let engine = crate::Engine::new(config).unwrap();
         assert_eq!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::Checking);
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;

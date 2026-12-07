@@ -22,8 +22,6 @@ struct State {
     born: HashMap<ThreadId, u64>,
     requests: Vec<(Harness, PendingRequest)>,
     harnesses: Vec<HarnessState>,
-    account: Account,
-    models: Vec<Model>,
     projects: Vec<Project>,
     /// The number of the last event before each fence, until it is read.
     fences: HashMap<u64, u64>,
@@ -55,9 +53,22 @@ fn mark<'a>(items: impl IntoIterator<Item = &'a mut Item>, from: &MessageFrom) {
     }
 }
 
-/// A harness before the engine has looked: not installed, idle, with no actions until its adapter declares them, and no version record until the installs give it.
+/// A harness before the engine has looked: not installed, idle, with no actions until its adapter declares them, no version record until the installs give it, and no account or models until its supplier tells them.
 fn initial(harness: Harness) -> HarnessState {
-    HarnessState { harness, managed: false, install: InstallState::NotInstalled, operation: None, runtime: HarnessRuntime::Idle, running_version: None, pending_restart: false, capabilities: HarnessCapabilities::default(), minimum_version: String::new(), tested_version: String::new() }
+    HarnessState {
+        harness,
+        managed: false,
+        install: InstallState::NotInstalled,
+        operation: None,
+        runtime: HarnessRuntime::Idle,
+        running_version: None,
+        pending_restart: false,
+        capabilities: HarnessCapabilities::default(),
+        minimum_version: String::new(),
+        tested_version: String::new(),
+        account: Account::Unknown,
+        models: Vec::new(),
+    }
 }
 
 /// A restart is pending while the version installed is `Ready` and differs from the one running.
@@ -141,8 +152,6 @@ impl Store {
         threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
         Snapshot {
             harnesses: state.harnesses.clone(),
-            account: state.account.clone(),
-            models: state.models.clone(),
             projects: state.projects.clone(),
             threads,
             pending: state.requests.iter().map(|(_, r)| r.clone()).collect(),
@@ -280,14 +289,8 @@ impl Store {
                     self.turned(&mut state, &mut event);
                     self.send(&mut state, event.into());
                 }
-                Update::Account(account) => {
-                    state.account = account.clone();
-                    self.send(&mut state, Event::Account { account });
-                }
-                Update::Models(models) => {
-                    state.models = models.clone();
-                    self.send(&mut state, Event::Models { models });
-                }
+                Update::Account(account) => self.change_harness_in(&mut state, owner, |s| s.account = account),
+                Update::Models(models) => self.change_harness_in(&mut state, owner, |s| s.models = models),
                 Update::Runtime(RuntimePatch { runtime, running_version }) => self.change_harness_in(&mut state, owner, |s| {
                     s.runtime = runtime.unwrap_or_else(|| s.runtime.clone());
                     s.running_version = running_version.unwrap_or_else(|| s.running_version.clone());
@@ -337,8 +340,7 @@ mod tests {
         store.apply(Harness::Codex, vec![Update::Stream(StreamEvent::TurnStarted { thread: ThreadId("other".into()), turn: TurnId("t".into()) })]);
         let thread = ThreadSummary {
             id: ThreadId("a".into()),
-            harness: Some(Harness::ClaudeCode),
-            harness_settings: None,
+            harness: Harness::ClaudeCode,
             project: ProjectId("p".into()),
             title: None,
             status: ThreadStatus::Idle,
@@ -357,6 +359,25 @@ mod tests {
         store.apply(Harness::ClaudeCode, vec![Update::Resolved(RequestId("r".into())), Update::ThreadRemoved(ThreadId("a".into()))]);
         assert_eq!((store.request_owner(&RequestId("r".into())), store.born(&ThreadId("a".into()))), (None, None));
         assert!(store.snapshot().threads.is_empty());
+    }
+
+    #[test]
+    fn an_account_and_models_are_their_harnesses_and_told_with_it() {
+        let store = Store::new();
+        let mut events = store.subscribe();
+        let model = Model { id: "m".into(), name: "M".into(), efforts: vec![], default_effort: None, is_default: true };
+        store.apply(Harness::ClaudeCode, vec![Update::Account(Account::SignedOut), Update::Models(vec![model.clone()])]);
+        let told: Vec<(Harness, Account, usize)> = std::iter::from_fn(|| events.try_recv().ok())
+            .map(|n| match n.event {
+                Event::Harness { state } => (state.harness, state.account, state.models.len()),
+                other => panic!("a harness event, not {other:?}"),
+            })
+            .collect();
+        assert_eq!(told, [(Harness::ClaudeCode, Account::SignedOut, 0), (Harness::ClaudeCode, Account::SignedOut, 1)]);
+        let snapshot = store.snapshot();
+        assert_eq!((&snapshot.harnesses[Harness::ClaudeCode as usize].models, &snapshot.harnesses[Harness::Codex as usize].account), (&vec![model], &Account::Unknown), "another harness's are its own");
+        store.apply(Harness::ClaudeCode, vec![Update::Account(Account::SignedOut)]);
+        assert!(events.try_recv().is_err(), "an unchanged account tells nothing");
     }
 
     #[test]

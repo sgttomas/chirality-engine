@@ -57,10 +57,9 @@ impl Assembly {
 
 /// How the engine's tests make an engine and reach what it was made of.
 pub(crate) trait Reach: Sized {
-    /// [`crate::new`] with the default native options.
+    /// [`crate::new`].
     fn new(config: EngineConfig) -> Result<Self>;
-    fn new_with_native_options(config: EngineConfig, options: NativeHarnessOptions) -> Result<Self>;
-    /// [`crate::start`] with the default native options.
+    /// [`crate::start`].
     async fn start(config: EngineConfig) -> Result<Self>;
     async fn start_with(config: EngineConfig, connector: Arc<dyn Connector>, tap: Option<Tap>) -> Result<Self>;
     /// An engine over the given Codex connection, its Codex installation taken as ready at its Tested Version.
@@ -72,15 +71,11 @@ pub(crate) trait Reach: Sized {
 
 impl Reach for Engine {
     fn new(config: EngineConfig) -> Result<Engine> {
-        crate::new(config, NativeHarnessOptions::default())
-    }
-
-    fn new_with_native_options(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine> {
-        crate::new(config, options)
+        crate::new(config)
     }
 
     async fn start(config: EngineConfig) -> Result<Engine> {
-        crate::start(config, NativeHarnessOptions::default()).await
+        crate::start(config).await
     }
 
     async fn start_with(config: EngineConfig, connector: Arc<dyn Connector>, tap: Option<Tap>) -> Result<Engine> {
@@ -93,7 +88,7 @@ impl Reach for Engine {
         let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
         let codex = InstallState::Ready { version: versions(Harness::Codex).tested.into(), path: "codex".into(), update_available: None, rollback_version: None };
         let make_codex = move |config, harnesses, installed, store, hooks| Inner::tapped(config, harnesses, installed, store, connector, tap, hooks);
-        let (engine, inner) = assemble(config, NativeHarnessOptions::default(), gate, installs.clone(), make_codex)?;
+        let (engine, inner) = assemble(config, gate, installs.clone(), make_codex)?;
         checks::check_harnesses_given(&installs, &inner, codex);
         Ok(engine)
     }

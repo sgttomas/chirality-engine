@@ -61,7 +61,7 @@ pub(crate) const SUBAGENT_LIMITS: [&str; 3] = [
 /// application can set its own), then [`SUBAGENT_TOOLS`].
 pub fn settings(config: &crate::api::EngineConfig) -> Vec<String> {
     let mut settings: Vec<String> = SUBAGENT_LIMITS.iter().map(|s| s.to_string()).collect();
-    settings.extend(config.codex_settings.iter().cloned());
+    settings.extend(config.harnesses.get(Harness::Codex).settings.iter().cloned());
     settings.push(SUBAGENT_TOOLS.into());
     settings
 }

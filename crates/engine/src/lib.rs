@@ -43,6 +43,12 @@ use chirality_engine_adapters::codex::{marker, protocol, rpc, session, tools, tr
 #[cfg(test)]
 use chirality_engine_adapters::{assignment, frames};
 
+/// Settings that choose nothing: the supplier's own selections, at an access the engine does not know.
+#[cfg(test)]
+fn unset() -> TurnSettings {
+    TurnSettings { access: Access::Unknown, values: Default::default() }
+}
+
 /// An engine still starting that no caller has yet: shut down if dropped so.
 struct Unowned(Option<Engine>);
 
@@ -56,10 +62,10 @@ impl Drop for Unowned {
     }
 }
 
-/// Starts Codex and reads the account, models, projects and threads:
-/// [`new`], then [`Engine::connect`].
-pub async fn start(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine> {
-    connected(new(config, options)?).await
+/// [`new`], then [`Engine::connect`]: each harness is started or checked, and
+/// the engine handed over once any can run (`Unavailable` when none can).
+pub async fn start(config: EngineConfig) -> Result<Engine> {
+    connected(new(config)?).await
 }
 
 /// Connects, and hands the engine over once it has; an engine never handed
@@ -71,29 +77,32 @@ async fn connected(engine: Engine) -> Result<Engine> {
     Ok(engine)
 }
 
-/// The engine with its projects, its native harnesses launched with
-/// `options`. It must be made within a Tokio runtime (`Invalid` otherwise),
-/// where it checks each harness's installation in the background: the
-/// snapshot shows `Checking` until each check ends, and a call for a harness
-/// waits for that harness's check only. Codex is never waited for: when it is
+/// The engine with its projects, each harness found and launched as
+/// `config.harnesses` says (`Invalid` for a launch setting a harness's
+/// adapter does not carry out). It must be made within a Tokio runtime
+/// (`Invalid` otherwise), where it checks each harness's installation in the
+/// background: the snapshot shows `Checking` until each check ends, and a call
+/// for a harness waits for that harness's check only. A supplier whose one
+/// process serves every thread (Codex) is never waited for: when it is
 /// installed and projects exist, it starts in the background; with no project
-/// yet, it starts when one is added, the person signs in, or a Codex thread is
-/// started.
-pub fn new(config: EngineConfig, options: NativeHarnessOptions) -> Result<Engine> {
+/// yet, it starts when one is added, the person signs in, or one of its
+/// threads is started.
+pub fn new(config: EngineConfig) -> Result<Engine> {
     in_runtime()?;
     let gate = Gate::empty();
     let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
-    let launch = Launch { home: config.codex_home.clone(), settings: codex::settings(&config), env: None, cwd: None };
+    let launch = Launch { home: config.harnesses.get(Harness::Codex).home.clone(), settings: codex::settings(&config), env: None, cwd: None };
     let connector = ProcessConnector { launch, installs: Managed::over(&installs) };
     let make_codex = move |config, harnesses, installed, store, hooks| Inner::new(config, harnesses, installed, store, Arc::new(connector), hooks);
-    let (engine, codex) = assemble(config, options, gate, installs.clone(), make_codex)?;
+    let (engine, codex) = assemble(config, gate, installs.clone(), make_codex)?;
     checks::check_harnesses(&installs, &codex);
     Ok(engine)
 }
 
 /// The core, each harness's adapter beneath it, and the one wiring of thread
 /// assignment into the Codex adapter.
-fn assemble(config: EngineConfig, options: NativeHarnessOptions, gate: Arc<Gate>, installs: Arc<Installs>, make_codex: impl FnOnce(EngineConfig, Arc<Harnesses>, Arc<dyn Installed>, Arc<CodexStore>, Arc<dyn EngineHooks>) -> Arc<Inner>) -> Result<(Engine, Arc<Inner>)> {
+fn assemble(config: EngineConfig, gate: Arc<Gate>, installs: Arc<Installs>, make_codex: impl FnOnce(EngineConfig, Arc<Harnesses>, Arc<dyn Installed>, Arc<CodexStore>, Arc<dyn EngineHooks>) -> Arc<Inner>) -> Result<(Engine, Arc<Inner>)> {
+    chirality_engine_adapters::launch::check(&config.harnesses)?;
     let hooks: Arc<dyn EngineHooks> = Arc::new(Assignments::default());
     if let Some(tools) = &config.tools {
         codex::validate(tools, hooks.namespace())?;
@@ -102,7 +111,7 @@ fn assemble(config: EngineConfig, options: NativeHarnessOptions, gate: Arc<Gate>
     let managed = Managed::over(&installs);
     let installed: Arc<dyn Installed> = managed.clone();
     let native = Arc::new(NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec()));
-    let harnesses = Arc::new(Harnesses::new(installed.clone(), managed, options, config.tools.clone().map(Arc::new), native));
+    let harnesses = Arc::new(Harnesses::new(installed.clone(), managed, config.harnesses.clone(), config.tools.clone().map(Arc::new), native));
     let store = Arc::new(CodexStore::new(gate.sink(Harness::Codex, SinkMode::Standard), Arc::new(InstallsPort(installs.clone()))));
     let inner = make_codex(config.clone(), harnesses.clone(), installed, store, hooks);
     checks::follow_promotions(&installs, &inner);

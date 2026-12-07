@@ -5,7 +5,7 @@ import { bridge } from "../fake/fixtures";
 import type { Answer, Event, Request, TurnSettings } from "../engine/types";
 import { applyEvent, type Model } from "./reduce";
 
-const settings: TurnSettings = { model: "gpt-5.5", effort: "high", access: "ask" };
+const settings: TurnSettings = { access: "ask", values: { model: "gpt-5.5", effort: "high" } };
 const yes = (r: Request): Answer => (r.kind === "question" ? { kind: "answers", answers: [[r.questions[0].id, r.questions[0].options[0]]] } : { kind: "allow" });
 
 /** Follows an engine by events only, as the interface does. */
@@ -33,7 +33,7 @@ describe("following the engine's events", () => {
     engine.seedProject(bridge);
     const follower = await follow(engine);
 
-    const thread = await engine.startThread(bridge.id, { text: "Draft the scope of work.", attachments: [], workflow: "wf-scope", threads: [] }, settings);
+    const thread = await engine.startThread(bridge.id, "codex", { text: "Draft the scope of work.", attachments: [], workflow: "wf-scope", threads: [] }, settings);
     await follower.read(thread);
     await engine.send(thread, { text: "Keep it short.", attachments: [], workflow: null, threads: [] }, settings);
     await engine.settled(thread);
@@ -51,7 +51,7 @@ describe("following the engine's events", () => {
     const engine = new FakeEngine({ instant: true, autoAnswer: (r) => (r.kind === "question" ? null : { kind: "allow" }) });
     engine.seedProject(bridge);
     const follower = await follow(engine);
-    const thread = await engine.startThread(bridge.id, { text: "Rerun the estimate.", attachments: [], workflow: null, threads: [] }, settings);
+    const thread = await engine.startThread(bridge.id, "codex", { text: "Rerun the estimate.", attachments: [], workflow: null, threads: [] }, settings);
     await new Promise((r) => setTimeout(r, 0));
 
     const waiting = follower.model();

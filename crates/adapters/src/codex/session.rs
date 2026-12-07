@@ -99,8 +99,8 @@ impl Session {
 
 pub(crate) fn engine_error(error: RpcError) -> EngineError {
     match error {
-        RpcError::Closed => EngineError::CodexUnavailable { message: "Codex stopped".into() },
-        other => EngineError::Codex { message: other.to_string() },
+        RpcError::Closed => EngineError::Unavailable { harness: Harness::Codex, message: "Codex stopped".into() },
+        other => EngineError::Supplier { harness: Harness::Codex, message: other.to_string() },
     }
 }
 
@@ -201,14 +201,14 @@ impl Inner {
     pub async fn connect(self: &Arc<Self>) -> Result<()> {
         self.installs.checked(Harness::Codex).await;
         if self.is_shut_down() {
-            return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
+            return Err(EngineError::Unavailable { harness: Harness::Codex, message: SHUT_DOWN.into() });
         }
         self.before_connect().await;
         // A live Codex is used as it is, whatever a later start would find.
         if self.live_session().is_none()
             && let Some(message) = self.codex_unusable()
         {
-            return Err(EngineError::CodexUnavailable { message });
+            return Err(EngineError::Unavailable { harness: Harness::Codex, message });
         }
         let inner = self.clone();
         let started = self.connected.run(|| async move {
@@ -220,18 +220,18 @@ impl Inner {
             }
             if inner.shutting_down.load(Ordering::SeqCst) {
                 // Shut down while it read: not started.
-                return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
+                return Err(EngineError::Unavailable { harness: Harness::Codex, message: SHUT_DOWN.into() });
             }
             tokio::spawn(inner.clone().run(session, incoming));
             Ok(())
         });
-        started.await.unwrap_or_else(|| Err(EngineError::CodexUnavailable { message: "the engine's start ended".into() }))?;
+        started.await.unwrap_or_else(|| Err(EngineError::Unavailable { harness: Harness::Codex, message: "the engine's start ended".into() }))?;
         // A start that held once is no answer while no Codex runs (it stopped, and was not started
         // again), nor while the one running has ended: a replacement under way is waited for.
         self.join_recovery().await;
         match self.live_session() {
             Some(_) => Ok(()),
-            None => Err(self.session().err().unwrap_or_else(|| EngineError::CodexUnavailable { message: "Codex stopped".into() })),
+            None => Err(self.session().err().unwrap_or_else(|| EngineError::Unavailable { harness: Harness::Codex, message: "Codex stopped".into() })),
         }
     }
 
@@ -241,7 +241,8 @@ impl Inner {
     }
 
     pub fn session(&self) -> Result<Arc<Session>> {
-        self.current.lock().unwrap().clone().ok_or_else(|| EngineError::CodexUnavailable {
+        self.current.lock().unwrap().clone().ok_or_else(|| EngineError::Unavailable {
+            harness: Harness::Codex,
             message: match (self.codex_unusable(), self.store.harness(Harness::Codex).runtime) {
                 (Some(message), _) | (None, HarnessRuntime::Failed { message }) => message,
                 _ => "Codex is starting".into(),
@@ -317,7 +318,7 @@ impl Inner {
     fn begin_attempt(&self) -> Result<Attempt<'_>> {
         let _current = self.current.lock().unwrap();
         if self.shutting_down.load(Ordering::SeqCst) {
-            return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
+            return Err(EngineError::Unavailable { harness: Harness::Codex, message: SHUT_DOWN.into() });
         }
         self.attempts.send_modify(|n| *n += 1);
         Ok(Attempt(&self.attempts))
@@ -346,7 +347,7 @@ impl Inner {
         self.set_status(HarnessRuntime::Starting);
         let failed = |message: String| {
             self.set_status(HarnessRuntime::Failed { message: message.clone() });
-            EngineError::CodexUnavailable { message }
+            EngineError::Unavailable { harness: Harness::Codex, message }
         };
         let connection = self.connector.connect(prepared).await.map_err(failed)?;
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -368,7 +369,7 @@ impl Inner {
             client.close();
             stopper.kill();
             let _ = tokio::time::timeout(REAP_TIMEOUT, stopper.reaped()).await;
-            return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
+            return Err(EngineError::Unavailable { harness: Harness::Codex, message: SHUT_DOWN.into() });
         }
         let _opening = Opening(&self.opening);
         let params = p::InitializeParams {
@@ -411,7 +412,7 @@ impl Inner {
             Err(reaped) => {
                 // Shutdown waits for this attempt, so for this Codex to be reaped too.
                 let _ = tokio::time::timeout(REAP_TIMEOUT, reaped).await;
-                return Err(EngineError::CodexUnavailable { message: SHUT_DOWN.into() });
+                return Err(EngineError::Unavailable { harness: Harness::Codex, message: SHUT_DOWN.into() });
             }
         };
         if self.store.harness(Harness::Codex).pending_restart {

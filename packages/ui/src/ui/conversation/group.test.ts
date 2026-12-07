@@ -29,3 +29,14 @@ describe("a thread tool's work line", () => {
     expect(workLine(refused)).toBe("Could not list the threads");
   });
 });
+
+describe("a subagent tool's work line", () => {
+  const tool = (tool: "start" | "wait" | "message", status: "running" | "completed" | "failed"): Item => ({ id: "i", done: status !== "running", body: { kind: "subagentTool", tool, status, threads: [], prompt: null } });
+
+  it("says a subagent could not start, and names any other tool by what it does", () => {
+    expect(workLine(tool("start", "failed"))).toBe("Could not start a subagent");
+    expect(workLine(tool("start", "completed"))).toBe("start");
+    expect(workLine(tool("message", "completed"))).toBe("message");
+    expect([workLine(tool("wait", "running")), workLine(tool("wait", "completed"))]).toEqual(["Waiting for subagents", "Waited for subagents"]);
+  });
+});

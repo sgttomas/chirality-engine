@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use super::tests::{Idle, NoInstalls, config, project_p};
+use super::tests::{Idle, NoInstalls, any_settings, config, project_p};
 use super::*;
 use crate::queue::{Delivery, Queued, Sender};
 use crate::sink::{EventSink, SinkMode, StreamEvent, Update};
@@ -24,8 +24,7 @@ struct Turns {
 fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
     ThreadSummary {
         id: thread.clone(),
-        harness: Some(Harness::ClaudeCode),
-        harness_settings: None,
+        harness: Harness::ClaudeCode,
         project: ProjectId("p".into()),
         title: None,
         status,
@@ -74,18 +73,14 @@ impl HarnessAdapter for Turns {
         self.declared.clone()
     }
 
-    fn takes(&self, settings: &SessionSettings) -> bool {
-        matches!(settings, SessionSettings::Harness(_))
-    }
-
-    async fn open(&self, _project: &ProjectId, message: Message, _settings: SessionSettings) -> Result<ThreadId> {
+    async fn open(&self, _project: &ProjectId, message: Message, _settings: TurnSettings) -> Result<ThreadId> {
         let thread = ThreadId(format!("claudeCode:{}", message.text));
         self.call(format!("open {}", message.text));
         self.begin(&thread, &message.text);
         Ok(thread)
     }
 
-    async fn prompt(&self, thread: &ThreadId, message: Message, _settings: SessionSettings) -> Result<()> {
+    async fn prompt(&self, thread: &ThreadId, message: Message, _settings: TurnSettings) -> Result<()> {
         self.call(format!("prompt {}", message.text));
         if message.text == "refused" {
             return Err(EngineError::Invalid { message: "refused".into() });
@@ -97,7 +92,7 @@ impl HarnessAdapter for Turns {
         Ok(())
     }
 
-    async fn steer(&self, _thread: &ThreadId, message: Message, _settings: SessionSettings) -> Result<()> {
+    async fn steer(&self, _thread: &ThreadId, message: Message, _settings: TurnSettings) -> Result<()> {
         self.call(format!("steer {}", message.text));
         Ok(())
     }
@@ -138,7 +133,7 @@ impl HarnessAdapter for Turns {
 
     fn mark_read(&self, _thread: &ThreadId) {}
 
-    async fn options(&self, _project: &ProjectId, _thread: Option<&ThreadId>, _settings: Option<HarnessSettings>) -> Result<Vec<HarnessOption>> {
+    async fn options(&self, _project: &ProjectId, _thread: Option<&ThreadId>, _settings: Option<TurnSettings>) -> Result<Vec<HarnessOption>> {
         Ok(Vec::new())
     }
 
@@ -168,7 +163,7 @@ fn message(text: &str) -> Message {
 }
 
 async fn send(engine: &Engine, thread: &ThreadId, text: &str) {
-    engine.send_harness(thread, message(text), HarnessSettings::default()).await.unwrap();
+    engine.send(thread, message(text), any_settings()).await.unwrap();
 }
 
 /// Waits until the adapter has been given `calls`, in order.
@@ -187,7 +182,7 @@ const WITHOUT_STEER: [HarnessAction; 3] = [HarnessAction::Send, HarnessAction::S
 async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_reaches_it() {
     use HarnessAction::*;
     let (engine, turns, root) = engine_over("declared", vec![Send]);
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("go"), HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("go"), any_settings()).await.unwrap();
     let turn = TurnId("go".into());
     let refused = [
         (Stop, engine.interrupt(&thread).await.map(|_| ())),
@@ -200,16 +195,16 @@ async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_r
         assert_eq!(result, Err(EngineError::unsupported(Harness::ClaudeCode, action)));
     }
     assert_eq!(turns.calls(), ["open go"], "nothing undeclared reached the adapter");
-    let other = engine.start_harness_thread(&ProjectId("p".into()), Harness::Antigravity, message("go"), HarnessSettings::default()).await;
+    let other = engine.start_thread(&ProjectId("p".into()), Harness::Antigravity, message("go"), any_settings()).await;
     assert_eq!(other, Err(EngineError::unsupported(Harness::Antigravity, Send)));
-    let codex = engine.start_thread(&ProjectId("p".into()), message("go"), TurnSettings { model: "m".into(), effort: None, access: Access::Ask }).await;
+    let codex = engine.start_thread(&ProjectId("p".into()), Harness::Codex, message("go"), any_settings()).await;
     assert_eq!(codex, Err(EngineError::unsupported(Harness::Codex, Send)));
     let shown = EngineError::unsupported(Harness::ClaudeCode, Fork).to_string();
     assert_eq!(shown, "Claude Code does not offer fork.");
     let _ = std::fs::remove_dir_all(root);
 
     let (engine, turns, root) = engine_over("declared-all", vec![Send, Stop, Fork, Revert, Rename, Archive]);
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("go"), HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("go"), any_settings()).await.unwrap();
     engine.interrupt(&thread).await.unwrap();
     engine.fork(&thread, &turn).await.unwrap();
     engine.revert(&thread, &turn).await.unwrap();
@@ -222,14 +217,14 @@ async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_r
 #[test]
 fn every_action_has_its_name() {
     use HarnessAction::*;
-    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive].map(HarnessAction::name).into();
-    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive"]);
+    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn].map(HarnessAction::name).into();
+    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive", "sign-in"]);
 }
 
 #[tokio::test]
 async fn without_steer_a_message_sent_while_a_turn_runs_starts_its_own_turn_once_it_ends() {
     let (engine, turns, root) = engine_over("queued", WITHOUT_STEER.to_vec());
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), any_settings()).await.unwrap();
     send(&engine, &thread, "second").await;
     send(&engine, &thread, "third").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -242,7 +237,7 @@ async fn without_steer_a_message_sent_while_a_turn_runs_starts_its_own_turn_once
     send(&engine, &thread, "fourth").await;
     assert_eq!(turns.calls().last().map(String::as_str), Some("prompt fourth"), "an idle thread takes it at once");
     turns.end(&thread, "fourth");
-    let refused = engine.send_harness(&thread, message("refused"), HarnessSettings::default()).await;
+    let refused = engine.send(&thread, message("refused"), any_settings()).await;
     assert!(matches!(refused, Err(EngineError::Invalid { .. })), "the adapter's refusal of a message sent at once is the caller's: {refused:?}");
     send(&engine, &thread, "after").await;
     assert_eq!(turns.calls().last().map(String::as_str), Some("prompt after"), "and leaves the thread idle");
@@ -260,12 +255,12 @@ async fn without_steer_a_message_sent_while_a_turn_runs_starts_its_own_turn_once
 #[tokio::test]
 async fn with_steer_a_message_sent_while_a_turn_runs_steers_it() {
     let (engine, turns, root) = engine_over("steered", vec![HarnessAction::Send, HarnessAction::Steer]);
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), any_settings()).await.unwrap();
     send(&engine, &thread, "second").await;
     turns.end(&thread, "first");
     send(&engine, &thread, "third").await;
     assert_eq!(turns.calls(), ["open first", "steer second", "prompt third"]);
-    let unsent = engine.send(&ThreadId("claudeCode:unknown".into()), message("x"), TurnSettings { model: "m".into(), effort: None, access: Access::Ask }).await;
+    let unsent = engine.send(&ThreadId("claudeCode:unknown".into()), message("x"), any_settings()).await;
     assert!(matches!(unsent, Err(EngineError::NotFound { .. })));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -273,10 +268,10 @@ async fn with_steer_a_message_sent_while_a_turn_runs_steers_it() {
 #[tokio::test]
 async fn archiving_drops_what_waits_for_the_thread_and_what_it_sent() {
     let (engine, turns, root) = engine_over("archived", vec![HarnessAction::Send, HarnessAction::Archive]);
-    let receiver = engine.start_harness_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("receiver"), HarnessSettings::default()).await.unwrap();
-    let sender = engine.start_harness_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("sender"), HarnessSettings::default()).await.unwrap();
+    let receiver = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap();
+    let sender = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("sender"), any_settings()).await.unwrap();
     send(&engine, &receiver, "from the person").await;
-    let settings = || SessionSettings::Harness(HarnessSettings::default());
+    let settings = any_settings;
     let from_sender = Queued { to: receiver.clone(), harness: Harness::ClaudeCode, from: Sender::Thread(sender.clone()), kind: Delivery::Message, message: message("from the sender"), settings: settings() };
     engine.core().store.turns().offer(from_sender);
     send(&engine, &sender, "for the sender").await;
@@ -302,28 +297,22 @@ fn with(text: &str, attach: bool, mention: bool) -> Message {
     message
 }
 
-fn turn_settings() -> TurnSettings {
-    TurnSettings { model: "m".into(), effort: None, access: Access::Ask }
-}
-
 #[tokio::test]
 async fn a_message_needing_what_its_harness_does_not_declare_is_refused_before_it_is_sent_or_queued() {
     use HarnessAction::*;
     let (engine, turns, root) = engine_over("admits", WITHOUT_STEER.to_vec());
-    let (p, none) = (ProjectId("p".into()), HarnessSettings::default);
-    let opened = engine.start_harness_thread(&p, Harness::ClaudeCode, with("attached", true, false), none()).await;
+    let (p, none) = (ProjectId("p".into()), any_settings);
+    let opened = engine.start_thread(&p, Harness::ClaudeCode, with("attached", true, false), none()).await;
     assert_eq!(opened, Err(EngineError::unsupported(Harness::ClaudeCode, Attach)));
-    let codex = engine.start_thread(&p, with("mentions", false, true), turn_settings()).await;
+    let codex = engine.start_thread(&p, Harness::Codex, with("mentions", false, true), none()).await;
     assert_eq!(codex, Err(EngineError::unsupported(Harness::Codex, Send)));
-    let thread = engine.start_harness_thread(&p, Harness::ClaudeCode, message("first"), none()).await.unwrap();
+    let thread = engine.start_thread(&p, Harness::ClaudeCode, message("first"), none()).await.unwrap();
     // While its turn runs, then once it has ended.
     for running in [true, false] {
-        let attached = engine.send_harness(&thread, with("attached", true, false), none()).await;
+        let attached = engine.send(&thread, with("attached", true, false), none()).await;
         assert_eq!(attached, Err(EngineError::unsupported(Harness::ClaudeCode, Attach)));
-        let mentioned = engine.send_harness(&thread, with("mentioned", false, true), none()).await;
+        let mentioned = engine.send(&thread, with("mentioned", false, true), none()).await;
         assert_eq!(mentioned, Err(EngineError::unsupported(Harness::ClaudeCode, Mention)));
-        let other_settings = engine.send(&thread, message("turn settings"), turn_settings()).await;
-        assert_eq!(other_settings, Err(crate::ports::unavailable()), "a harness that takes no turn settings refuses them");
         if running {
             turns.end(&thread, "first");
         }
@@ -333,9 +322,9 @@ async fn a_message_needing_what_its_harness_does_not_declare_is_refused_before_i
     let _ = std::fs::remove_dir_all(root);
 
     let (engine, turns, root) = engine_over("admits-declared", vec![Send, Attach, Mention]);
-    let thread = engine.start_harness_thread(&p, Harness::ClaudeCode, with("both", true, true), none()).await.unwrap();
+    let thread = engine.start_thread(&p, Harness::ClaudeCode, with("both", true, true), none()).await.unwrap();
     turns.end(&thread, "both");
-    engine.send_harness(&thread, with("again", true, true), none()).await.unwrap();
+    engine.send(&thread, with("again", true, true), none()).await.unwrap();
     assert_eq!(turns.calls(), ["open both", "prompt again"]);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -343,9 +332,9 @@ async fn a_message_needing_what_its_harness_does_not_declare_is_refused_before_i
 #[tokio::test]
 async fn a_send_abandoned_before_its_supplier_answers_frees_the_thread_for_the_next() {
     let (engine, turns, root) = engine_over("abandoned", WITHOUT_STEER.to_vec());
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), any_settings()).await.unwrap();
     turns.end(&thread, "first");
-    let abandoned = tokio::time::timeout(Duration::from_millis(20), engine.send_harness(&thread, message("pends"), HarnessSettings::default())).await;
+    let abandoned = tokio::time::timeout(Duration::from_millis(20), engine.send(&thread, message("pends"), any_settings())).await;
     assert!(abandoned.is_err(), "the send was dropped before its supplier answered");
     send(&engine, &thread, "next").await;
     assert_eq!(turns.calls(), ["open first", "prompt pends", "prompt next"], "the next starts its turn at once");
@@ -359,14 +348,14 @@ async fn a_send_abandoned_before_its_supplier_answers_frees_the_thread_for_the_n
 async fn a_message_dropped_after_its_turn_ended_is_never_delivered() {
     let (engine, turns, root) = engine_over("dropped-due", vec![HarnessAction::Send, HarnessAction::Archive]);
     let project = ProjectId("p".into());
-    let open = |text: &'static str| engine.start_harness_thread(&project, Harness::ClaudeCode, message(text), HarnessSettings::default());
+    let open = |text: &'static str| engine.start_thread(&project, Harness::ClaudeCode, message(text), any_settings());
     let (receiver, sender) = (open("receiver").await.unwrap(), open("sender").await.unwrap());
     send(&engine, &receiver, "for the archived receiver").await;
     turns.end(&receiver, "receiver");
     engine.archive(&receiver).await.unwrap();
     tokio::task::yield_now().await;
     let second = open("second").await.unwrap();
-    let from_sender = Queued { to: second.clone(), harness: Harness::ClaudeCode, from: Sender::Thread(sender.clone()), kind: Delivery::Message, message: message("from the archived sender"), settings: SessionSettings::Harness(HarnessSettings::default()) };
+    let from_sender = Queued { to: second.clone(), harness: Harness::ClaudeCode, from: Sender::Thread(sender.clone()), kind: Delivery::Message, message: message("from the archived sender"), settings: any_settings() };
     assert!(engine.core().store.turns().offer(from_sender).is_none());
     turns.end(&second, "second");
     engine.archive(&sender).await.unwrap();
@@ -379,9 +368,9 @@ async fn a_message_dropped_after_its_turn_ended_is_never_delivered() {
 async fn a_message_from_a_thread_is_marked_with_it_and_a_report_owes_no_report() {
     let (engine, turns, root) = engine_over("marked", WITHOUT_STEER.to_vec());
     let project = ProjectId("p".into());
-    let open = |text: &'static str| engine.start_harness_thread(&project, Harness::ClaudeCode, message(text), HarnessSettings::default());
+    let open = |text: &'static str| engine.start_thread(&project, Harness::ClaudeCode, message(text), any_settings());
     let (lead, receiver) = (open("lead").await.unwrap(), open("receiver").await.unwrap());
-    let from_lead = |kind, text| engine.message(&receiver, Harness::ClaudeCode, Sender::Thread(lead.clone()), kind, message(text), SessionSettings::Harness(HarnessSettings::default()));
+    let from_lead = |kind, text| engine.message(&receiver, Harness::ClaudeCode, Sender::Thread(lead.clone()), kind, message(text), any_settings());
     from_lead(Delivery::Message, "from the lead").await.unwrap();
     from_lead(Delivery::Report(TurnEnd::Completed), "the lead reports").await.unwrap();
     let mut events = engine.subscribe();
@@ -421,7 +410,7 @@ async fn a_message_from_a_thread_is_marked_with_it_and_a_report_owes_no_report()
 async fn a_message_waiting_when_the_engine_stops_leaves_nothing_on_disk() {
     const SENTINEL: &str = "queued-sentinel-5f1c9a";
     let (engine, turns, root) = engine_over("sentinel", WITHOUT_STEER.to_vec());
-    let thread = engine.start_harness_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), HarnessSettings::default()).await.unwrap();
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), any_settings()).await.unwrap();
     send(&engine, &thread, SENTINEL).await;
     engine.shutdown().await;
     turns.end(&thread, "first");

@@ -16,6 +16,7 @@ use tokio::sync::{Notify, mpsc};
 use super::fake::{FakeCodex, Wire};
 use crate::Reach;
 use crate::api::*;
+use crate::testkit::CodexSettings;
 use crate::Engine;
 
 const NS: &str = "estimate";
@@ -397,7 +398,7 @@ async fn an_archived_thread_that_comes_back_is_resumed_before_its_next_turn() {
     let probe = Arc::new(Probe::default());
     let (engine, _wires, mut wire, _, folder) = start_with(&probe).await;
     known_thread(&engine, &mut wire, &folder, "t1").await;
-    let settings = TurnSettings { model: "m".into(), effort: None, access: Access::Ask };
+    let settings = CodexSettings { model: "m".into(), effort: None, access: Access::Ask }.told();
     let message = || Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
     let sending = tokio::spawn({
         let (engine, settings) = (engine.clone(), settings.clone());

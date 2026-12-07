@@ -13,6 +13,7 @@ use super::fake::{Wire, start_engine};
 use crate::Reach;
 use crate::Engine;
 use crate::api::*;
+use crate::testkit::CodexSettings;
 
 fn thread(cwd: &Path, name: &str) -> Value {
     json!({"id": "t", "forkedFromId": null, "parentThreadId": null, "preview": "", "model": "m", "reasoningEffort": null,
@@ -28,7 +29,7 @@ fn message(text: &str) -> Message {
 }
 
 fn settings(model: &str) -> TurnSettings {
-    TurnSettings { model: model.into(), effort: None, access: Access::Ask }
+    CodexSettings { model: model.into(), effort: None, access: Access::Ask }.told()
 }
 
 /// An engine with one idle thread `t` (titled "Old") in its project.
@@ -144,7 +145,7 @@ async fn a_stop_codex_answers_but_never_ends_is_reported_and_lets_the_thread_go(
     let mut events = engine.subscribe();
     let stopping = stop(&engine);
     wire.answer("turn/interrupt", json!({})).await;
-    assert!(matches!(stopping.await.unwrap(), Err(EngineError::Codex { .. })), "the Stop is reported as not taken");
+    assert!(matches!(stopping.await.unwrap(), Err(EngineError::Supplier { .. })), "the Stop is reported as not taken");
     assert_eq!(summary(&engine).status, ThreadStatus::Working, "the turn may still run");
     let again = stop(&engine);
     let interrupt = wire.next().await;
@@ -240,7 +241,7 @@ async fn a_send_its_caller_gave_up_on_holds_the_thread_until_codex_answers() {
     assert_eq!((steer["method"].as_str(), steer["params"]["expectedTurnId"].as_str()), (Some("turn/steer"), Some("turn-1")));
     wire.send(json!({"id": steer["id"], "result": {}}));
     next.await.unwrap().unwrap();
-    assert_eq!(summary(&engine).settings.unwrap().model, "model-a");
+    assert_eq!(summary(&engine).settings.unwrap().value("model"), Some("model-a"));
     engine.shutdown().await;
 }
 
@@ -260,7 +261,7 @@ async fn a_stop_while_idle_and_codex_dying_during_a_start() {
     let within = std::time::Duration::from_secs(2);
     assert!(tokio::time::timeout(within, first).await.unwrap().unwrap().is_err());
     let _ = tokio::time::timeout(within, stopping).await.unwrap().unwrap();
-    assert_eq!(summary(&engine).settings.unwrap().model, "m");
+    assert_eq!(summary(&engine).settings.unwrap().value("model"), Some("m"));
     engine.shutdown().await;
 }
 
@@ -271,13 +272,13 @@ async fn a_refused_start_keeps_the_settings_last_taken_and_a_later_start_has_its
     let refused = send(&engine, "one", "a");
     wire.answer("thread/resume", json!({"thread": thread(&project, "Old")})).await;
     let start = wire.next().await;
-    assert_eq!(summary(&engine).settings.unwrap().model, "a", "the summary shows the turn being started");
+    assert_eq!(summary(&engine).settings.unwrap().value("model"), Some("a"), "the summary shows the turn being started");
     let later = send(&engine, "two", "b");
     wire.quiet().await;
     wire.send(json!({"id": start["id"], "error": {"code": -32000, "message": "refused"}}));
     let start = wire.next().await;
     assert_eq!((start["method"].as_str(), start["params"]["model"].as_str()), (Some("turn/start"), Some("b")));
-    assert_eq!(summary(&engine).settings.unwrap().model, "b");
+    assert_eq!(summary(&engine).settings.unwrap().value("model"), Some("b"));
     assert!(refused.await.unwrap().is_err());
     wire.send(json!({"id": start["id"], "error": {"code": -32000, "message": "refused too"}}));
     assert!(later.await.unwrap().is_err());
@@ -301,7 +302,7 @@ async fn a_fork_while_a_turn_starts_takes_the_settings_last_taken() {
     wire.answer("thread/fork", json!({"thread": forked})).await;
     let fork = forking.await.unwrap().unwrap();
     let fork = engine.snapshot().threads.into_iter().find(|t| t.id == fork).unwrap();
-    assert_eq!(fork.settings.unwrap().model, "m");
+    assert_eq!(fork.settings.unwrap().value("model"), Some("m"));
     wire.send(json!({"id": start["id"], "error": {"code": -32000, "message": "refused"}}));
     assert!(sending.await.unwrap().is_err());
     engine.shutdown().await;
@@ -338,10 +339,8 @@ async fn shutdown_returns_once_codex_is_reaped() {
     let root = std::env::temp_dir().join(format!("chirality-reaping-{}", std::process::id()));
     let config = EngineConfig {
         harnesses: super::harness::harnesses(&root, None, None, None),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     };
     let engine = Engine::start_with(config, connector, None).await.unwrap();
@@ -377,10 +376,8 @@ async fn every_shutdown_returns_once_codex_is_reaped() {
 fn config(root: &Path) -> EngineConfig {
     EngineConfig {
         harnesses: super::harness::harnesses(root, None, None, None),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     }
 }

@@ -65,7 +65,7 @@ async fn a_new_threads_first_turn_is_whole_from_its_first_read_and_events() {
     // The interface's own way: start the thread, then read it at once.
     for key in ["a", "b", "c", "d", "e"] {
         ctx.script(key, super::stub::says(key, &format!("reply {key}")));
-        let thread = ctx.engine.start_thread(&project.id, text(&format!("STUB[{key}] go")), settings(Access::Ask)).await.unwrap();
+        let thread = ctx.engine.start_thread(&project.id, Harness::Codex, text(&format!("STUB[{key}] go")), settings(Access::Ask)).await.unwrap();
         let first = ctx.engine.read_thread(&thread).await.expect("the new thread reads");
         ctx.turn_ended(&thread).await;
         drain(&mut events, &mut seen);

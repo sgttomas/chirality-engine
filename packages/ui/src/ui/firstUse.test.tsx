@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { Harness, HarnessState, Snapshot } from "../engine/types";
+import type { Account, Harness, HarnessState, Snapshot } from "../engine/types";
 import { harnessStates } from "../fake/harnesses";
 import { bridge } from "../fake/fixtures";
 import { applyEvent } from "../state/reduce";
@@ -10,11 +10,12 @@ import { fakeEngine, mount, settle } from "../testing/render";
 
 beforeEach(() => localStorage.clear());
 
-/** A fake engine whose snapshot has these harnesses. */
-function engineWith(harnesses: HarnessState[], options: { project?: boolean; account?: Snapshot["account"] } = {}) {
+/** A fake engine whose snapshot has these harnesses, Codex's with the account given (signed out unless named). */
+function engineWith(given: HarnessState[], options: { project?: boolean; account?: Account } = {}) {
   const engine = fakeEngine({ bare: true });
   if (options.project) engine.seedProject(bridge);
-  if (options.account) engine.seedAccount(options.account);
+  const account = options.account ?? { state: "signedOut" };
+  const harnesses = given.map((h) => (h.harness === "codex" ? { ...h, account } : h));
   // The fake's own harnesses too, so what its update check publishes matches.
   (engine as unknown as { snap: { harnesses: HarnessState[] } }).snap.harnesses = harnesses;
   const snapshot = engine.snapshot.bind(engine);
@@ -25,6 +26,13 @@ function engineWith(harnesses: HarnessState[], options: { project?: boolean; acc
 const harnessList = () => within(screen.getByRole("list", { name: "Harnesses" }));
 
 describe("first use", () => {
+  it("cancels a Codex sign-in under way and offers it again", async () => {
+    await mount(engineWith(harnessStates(["codex"]), { account: { state: "signingIn", url: "https://auth.example.invalid/sign-in" } }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  });
+
   it("shows each harness's state and nothing to press when none is installed or managed", async () => {
     const unmanaged = { managed: false };
     await mount(engineWith(harnessStates([], { codex: unmanaged, antigravity: unmanaged, claudeCode: unmanaged })));
@@ -76,6 +84,15 @@ describe("first use", () => {
 });
 
 describe("a returning person", () => {
+  it("signs out of Codex from the account menu", async () => {
+    const engine = engineWith(harnessStates(["codex"]), { project: true, account: { state: "signedIn", email: "person@example.com", plan: null } });
+    const { store } = await mount(engine);
+    await userEvent.click(screen.getByRole("button", { name: /person@example\.com/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    await settle();
+    expect(store.get().model!.snapshot.harnesses[0].account.state).toBe("signedOut");
+  });
+
   it("opens straight into the workspace while Codex starts", async () => {
     const starting = harnessStates(["codex"], { codex: { runtime: { state: "starting" } } });
     await mount(engineWith(starting, { project: true, account: { state: "unknown" } }));
@@ -98,7 +115,7 @@ describe("a returning person", () => {
 });
 
 it("replaces one harness's state with the engine's event", () => {
-  const before = { snapshot: { harnesses: harnessStates(["codex"]), account: { state: "unknown" }, models: [], projects: [], threads: [], pending: [], seq: 0 } as Snapshot, views: {} };
+  const before = { snapshot: { harnesses: harnessStates(["codex"]), projects: [], threads: [], pending: [], seq: 0 } as Snapshot, views: {} };
   const running: HarnessState = { ...before.snapshot.harnesses[0], runtime: { state: "running" }, runningVersion: "0.174.0" };
   const after = applyEvent(before, { type: "harness", state: running }, 1);
   expect(after.snapshot.harnesses.map((h: HarnessState) => h.runtime.state)).toEqual(["running", "idle", "idle"]);

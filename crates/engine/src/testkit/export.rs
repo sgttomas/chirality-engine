@@ -205,13 +205,13 @@ async fn interface_data() {
 
 #[test]
 fn clock_tick_during_message_delivery_keeps_the_item_and_read_position() {
-    use crate::api::{Item, ItemBody, ItemId, ProjectId, ThreadStatus, ThreadTool, ToolCallStatus, TurnId};
+    use crate::api::{Harness, Item, ItemBody, ItemId, ProjectId, ThreadStatus, ThreadTool, ToolCallStatus, TurnId};
 
     let worker = ThreadSummary {
         id: ThreadId("worker".into()), project: ProjectId("site".into()), title: Some("Piles".into()),
         status: ThreadStatus::Working, unread: true, updated_at: 100,
         assigned_by: Some(ThreadId("lead".into())), forked_from: None, subagent: None,
-        settings: None, harness: None, harness_settings: None,
+        settings: None, harness: Harness::Codex,
     };
     let working = Event::Thread { thread: worker.clone() };
     let message = ItemBody::ThreadTool { tool: ThreadTool::Message, thread: Some(worker.id.clone()), text: Some("One more look.".into()), status: ToolCallStatus::Completed };

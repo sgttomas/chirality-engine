@@ -95,20 +95,15 @@ pub fn places(root: &Path) -> Places {
 }
 
 fn config(harness: Harness, root: &Path, binary: Option<&Path>) -> EngineConfig {
-    let own = |h: Harness| HarnessOverride { path_override: if h == harness { binary.map(Path::to_path_buf) } else { Some(root.join(format!("absent-{}", h.name().replace(' ', "-")))) } };
+    let own = |h: Harness| {
+        let path_override = if h == harness { binary.map(Path::to_path_buf) } else { Some(root.join(format!("absent-{}", h.name().replace(' ', "-")))) };
+        let home = (h == Harness::Codex).then(|| root.join("home"));
+        (h, HarnessConfig { path_override, home, ..HarnessConfig::default() })
+    };
     EngineConfig {
-        harnesses: HarnessesConfig {
-            managed_dir: Some(root.join("managed")),
-            allow_managed_installs: false,
-            check_updates: false,
-            codex: own(Harness::Codex),
-            antigravity: own(Harness::Antigravity),
-            claude_code: own(Harness::ClaudeCode),
-        },
-        codex_home: Some(root.join("home")),
+        harnesses: HarnessesConfig { managed_dir: Some(root.join("managed")), allow_managed_installs: false, check_updates: false, each: Harness::ALL.map(own).into() },
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     }
 }
@@ -141,7 +136,7 @@ impl Runner {
                 let config = config(harness, root, Some(&live.binary));
                 let mut settings = vec!["analytics.enabled=false".to_string(), "model_provider=\"openai\"".to_string(), format!("openai_base_url=\"{}\"", live.model)];
                 settings.extend(crate::transport::settings(&config));
-                let launch = Launch { home: config.codex_home.clone(), settings, env: Some(codex_environment(root)), cwd: Some(root.join("project")) };
+                let launch = Launch { home: config.harnesses.get(Harness::Codex).home.clone(), settings, env: Some(codex_environment(root)), cwd: Some(root.join("project")) };
                 Supply::CodexLive { recorder: Recorder::new(), launch }
             }
             (None, Harness::Codex) => Supply::CodexReplay(Replay::ending(recording(root).sessions.concat(), places.clone(), true)),
@@ -427,7 +422,6 @@ impl Runner {
             Step::ReceiverClosed => self.receiver_closed(),
             Step::ArrivesFrom(arrivals) => self.arrives_from(arrivals).await,
             Step::NothingArrives => self.nothing_arrives().await,
-            Step::OtherSettingsRefused => self.other_settings_refused().await,
         }
         let snapshot = self.engine().snapshot();
         self.out.keep("snapshot", snapshot);

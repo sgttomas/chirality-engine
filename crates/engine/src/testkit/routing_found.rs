@@ -16,6 +16,7 @@ use super::fake::{FakeCodex, Wire};
 use crate::Engine;
 use crate::Reach;
 use crate::api::*;
+use crate::testkit::CodexSettings;
 
 /// The thread another client of the same Codex profile made.
 const FOREIGN: &str = "foreign-root";
@@ -23,10 +24,8 @@ const FOREIGN: &str = "foreign-root";
 fn config(root: &Path) -> EngineConfig {
     EngineConfig {
         harnesses: super::harness::harnesses(root, None, None, None),
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     }
 }
@@ -77,11 +76,11 @@ async fn answer_listings(wire: &mut Wire, roots: Vec<Value>, descendants: Vec<Va
 
 /// The engine's own thread `lead`, started through its API, its first turn ended.
 async fn start_lead(engine: &Engine, wire: &mut Wire, project: &ProjectId, cwd: &Path) -> ThreadId {
-    let settings = TurnSettings { model: "m".into(), effort: None, access: Access::Ask };
+    let settings = CodexSettings { model: "m".into(), effort: None, access: Access::Ask }.told();
     let message = Message { text: "Lead the survey.".into(), attachments: vec![], workflow: None, threads: vec![] };
     let starting = tokio::spawn({
         let (engine, project) = (engine.clone(), project.clone());
-        async move { engine.start_thread(&project, message, settings).await }
+        async move { engine.start_thread(&project, Harness::Codex, message, settings).await }
     });
     wire.answer("thread/start", json!({"thread": root_thread("lead", cwd, "Lead the survey.")})).await;
     wire.answer("turn/start", json!({"turn": {"id": "turn-1", "items": [], "status": "inProgress", "error": null}})).await;
@@ -171,8 +170,8 @@ async fn a_project_added_back_has_its_recorded_threads_at_once_as_recorded() {
     engine.connect().await.expect("Codex starts");
     let mut wire = wires.recv().await.expect("a connection");
     let project = crate::projects::project_for(&folder).unwrap().id;
-    let settings = TurnSettings { model: "gpt-6.2-astra".into(), effort: Some(Effort("high".into())), access: Access::FullAccess };
-    let kept = ThreadSummary { harness: None, harness_settings: None, id: ThreadId("kept".into()), project, title: Some("Reviewed title".into()), status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 50, settings: Some(settings.clone()) };
+    let settings = CodexSettings { model: "gpt-6.2-astra".into(), effort: Some(Effort("high".into())), access: Access::FullAccess }.told();
+    let kept = ThreadSummary { harness: Harness::Codex, id: ThreadId("kept".into()), project, title: Some("Reviewed title".into()), status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 50, settings: Some(settings.clone()) };
     engine.record_route(Harness::Codex, kept.clone());
     let adding = tokio::spawn({
         let (engine, folder) = (engine.clone(), folder.clone());

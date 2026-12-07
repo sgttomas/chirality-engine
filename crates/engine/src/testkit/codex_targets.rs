@@ -212,10 +212,8 @@ pub(super) async fn preparing_with(name: &str, installs: bool) -> (Engine, Wires
     std::fs::create_dir_all(&root).unwrap();
     let config = EngineConfig {
         harnesses: HarnessesConfig { allow_managed_installs: installs, ..super::harness::harnesses(&root, None, None, None) },
-        codex_home: Some(root.join("home")),
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        codex_settings: Vec::new(),
         tools: None,
     };
     let (fake, mut wires) = FakeCodex::new();

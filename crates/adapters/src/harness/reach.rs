@@ -14,6 +14,11 @@ impl Harnesses {
     pub fn session_slot(&self, key: &Key) -> Result<Arc<Slot>> {
         self.slot(key)
     }
+
+    /// Selects `saved` in the session `open`, as a reopened thread's are.
+    pub async fn restore_saved(&self, slot: &Slot, open: Open, saved: super::Selections) -> Result<Open> {
+        super::restore(slot, open, saved).await
+    }
 }
 
 impl Slot {

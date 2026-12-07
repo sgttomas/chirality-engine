@@ -15,6 +15,7 @@ use super::stub::{Script, Stub};
 use super::transcript::{self, Places};
 use crate::Reach;
 use crate::api::*;
+use crate::testkit::CodexSettings;
 use crate::transport::{Connector, Launch, ProcessConnector};
 use crate::Engine;
 
@@ -29,17 +30,19 @@ pub fn codex_present() -> bool {
 }
 
 /// Where runs against Codex at its Tested Version keep their folders:
-/// A test's harnesses: the executables named, and a scratch managed folder
-/// under `root` (never the person's own).
+/// A test's harnesses: the executables named, a scratch managed folder
+/// under `root` and Codex's scratch home `root/home` (never the person's own).
 pub fn harnesses(root: &Path, codex: Option<PathBuf>, antigravity: Option<PathBuf>, claude_code: Option<PathBuf>) -> HarnessesConfig {
-    let path = |path_override| HarnessOverride { path_override };
-    HarnessesConfig {
-        managed_dir: Some(root.join("managed-harnesses")),
-        codex: path(codex),
-        antigravity: path(antigravity),
-        claude_code: path(claude_code),
-        ..HarnessesConfig::default()
-    }
+    let path = |path_override| HarnessConfig { path_override, ..HarnessConfig::default() };
+    let codex = HarnessConfig { home: Some(root.join("home")), ..path(codex) };
+    let each = [(Harness::Codex, codex), (Harness::Antigravity, path(antigravity)), (Harness::ClaudeCode, path(claude_code))].into();
+    HarnessesConfig { managed_dir: Some(root.join("managed-harnesses")), each, ..HarnessesConfig::default() }
+}
+
+/// `harnesses` with Codex's home at `home`, a scratch one.
+pub fn codex_home(mut harnesses: HarnessesConfig, home: PathBuf) -> HarnessesConfig {
+    harnesses.each.entry(Harness::Codex).or_default().home = Some(home);
+    harnesses
 }
 
 /// Codex's state in a snapshot.
@@ -86,10 +89,8 @@ impl Run {
     pub(super) fn config(&self, tools: Option<&Arc<TestTools>>, codex: Option<PathBuf>) -> EngineConfig {
         EngineConfig {
             harnesses: harnesses(&self.root, codex, None, None),
-            codex_home: Some(self.root.join("home")),
             state_dir: self.root.join("state"),
             workflow_roots: library().into_iter().collect(),
-            codex_settings: Vec::new(),
             tools: tools.map(|t| t.app_tools()),
         }
     }
@@ -183,7 +184,7 @@ impl Ctx {
         }
         let mut settings = vec!["analytics.enabled=false".to_string(), "model_provider=\"openai\"".to_string(), format!("openai_base_url=\"{}\"", stub.base_url())];
         settings.extend(crate::transport::settings(&config));
-        let launch = Launch { home: config.codex_home.clone(), settings, env: Some(run.environment()), cwd: Some(run.project()) };
+        let launch = Launch { home: config.harnesses.get(Harness::Codex).home.clone(), settings, env: Some(run.environment()), cwd: Some(run.project()) };
         let recorder = record.then(Recorder::new);
         let installs = crate::harness::install::Installs::alone(&config.harnesses);
         let mut connector: Arc<dyn crate::transport::Connector> = Arc::new(ProcessConnector { launch, installs: crate::managed::Managed::over(&installs) });
@@ -361,7 +362,7 @@ pub(super) async fn replayed_through<T>(name: &str, limit: Duration, connector: 
 
 /// The settings scenarios run with; the stub accepts any model.
 pub fn settings(access: Access) -> TurnSettings {
-    TurnSettings { model: "gpt-6.2-sol".into(), effort: Some(Effort("low".into())), access }
+    CodexSettings { model: "gpt-6.2-sol".into(), effort: Some(Effort("low".into())), access }.told()
 }
 
 pub fn text(text: &str) -> Message {

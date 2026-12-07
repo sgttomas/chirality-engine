@@ -143,8 +143,7 @@ mod tests {
         let id = ThreadId("claudeCode:s".into());
         let summary = ThreadSummary {
             id: id.clone(),
-            harness: Some(Harness::ClaudeCode),
-            harness_settings: None,
+            harness: Harness::ClaudeCode,
             project: ProjectId("p".into()),
             title: None,
             status: ThreadStatus::Idle,

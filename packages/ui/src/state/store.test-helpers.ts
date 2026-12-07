@@ -3,9 +3,10 @@
 import type { Transport } from "../engine/client";
 import { harnessStates } from "../fake/harnesses";
 import type { EngineCommand } from "../engine/commands";
-import type { Event, Item, Numbered, Snapshot, ThreadSummary } from "../engine/types";
+import type { Account, Event, Item, Numbered, Snapshot, ThreadSummary } from "../engine/types";
 
 export const summary: ThreadSummary = {
+  harness: "codex",
   id: "t",
   project: "p",
   title: "Scope",
@@ -18,10 +19,11 @@ export const summary: ThreadSummary = {
   settings: null,
 };
 
+/** Codex's harness state, with the person's account. */
+export const harnesses = (account: Account) => harnessStates(["codex"], { codex: { account } });
+
 export const snapshot = (seq: number, patch: Partial<Snapshot> = {}): Snapshot => ({
-  harnesses: harnessStates(),
-  account: { state: "signedOut" },
-  models: [],
+  harnesses: harnesses({ state: "signedOut" }),
   projects: [{ id: "p", name: "project", path: "/work/project" }],
   threads: [summary],
   pending: [],
@@ -30,8 +32,8 @@ export const snapshot = (seq: number, patch: Partial<Snapshot> = {}): Snapshot =
 });
 
 export const message = (id: string, text: string): Item => ({ id, body: { kind: "agentMessage", text }, done: false });
-export const account: Snapshot["account"] = { state: "signedIn", email: null, plan: null };
-export const signedIn: Event = { type: "account", account };
+export const account: Account = { state: "signedIn", email: null, plan: null };
+export const signedIn: Event = { type: "harness", state: harnesses(account)[0] };
 
 export const tick = () => new Promise((r) => setTimeout(r, 0));
 
