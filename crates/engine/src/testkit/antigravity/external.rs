@@ -25,10 +25,8 @@ fn holding(root: &Path, token: &str) -> Vec<(PathBuf, u32)> {
             let path = entry.path();
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => stack.push(path),
-                Ok(kind) if kind.is_file() => {
-                    if std::fs::read(&path).is_ok_and(|bytes| bytes.windows(token.len()).any(|w| w == token.as_bytes())) {
-                        found.push((path.strip_prefix(root).unwrap().to_path_buf(), entry.metadata().unwrap().permissions().mode() & 0o777));
-                    }
+                Ok(kind) if kind.is_file() && std::fs::read(&path).is_ok_and(|bytes| bytes.windows(token.len()).any(|w| w == token.as_bytes())) => {
+                    found.push((path.strip_prefix(root).unwrap().to_path_buf(), entry.metadata().unwrap().permissions().mode() & 0o777));
                 }
                 _ => {}
             }
