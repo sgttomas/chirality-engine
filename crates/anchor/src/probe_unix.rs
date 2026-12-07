@@ -90,7 +90,7 @@ pub(super) fn canonical_path(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
     use std::os::unix::io::AsRawFd;
     let mut buf = [0u8; libc::PATH_MAX as usize];
     // SAFETY: `F_GETPATH` writes at most `PATH_MAX` bytes, a terminating NUL included, into `buf`.
-    let read = unsafe { libc::fcntl(anchor.file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } != -1;
+    let read = unsafe { libc::fcntl(anchor.file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } == 0;
     let path = PathBuf::from(OsStr::from_bytes(buf.split(|b| *b == 0).next().unwrap_or_default()));
     if read && anchor.identity.is_at(&path) { Ok(path) } else { Err(AnchorError::Changed) }
 }
