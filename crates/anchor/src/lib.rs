@@ -8,6 +8,11 @@
 //! way to wait on, kill or reap the process. The supervisor starts each
 //! supplier in a process group of its own, ends that group while the supplier
 //! is still unreaped, and only then reaps it.
+//!
+//! A launch may name a host launch [`Wrapper`] (a sandbox, say), which runs
+//! the held file by a name for the file itself, and [`Anchor::canonical_path`]
+//! tells the host, before the launch, the one path its profile must allow. The
+//! wrapper binary is trusted by the host and lies outside the digest claim.
 
 #[cfg(feature = "test-double")]
 mod double;
@@ -29,5 +34,5 @@ compile_error!("the `test-double` feature builds a `SupervisedChild` without a l
 
 #[cfg(feature = "test-double")]
 pub use double::Double;
-pub use probe::{Anchor, AnchorError, Pipe, Probe, SpawnSpec, hex, parse_sha256, probe};
+pub use probe::{Anchor, AnchorError, Pipe, Probe, SpawnSpec, Wrapper, hex, parse_sha256, probe};
 pub use supervisor::{Exit, Stop, SupervisedChild};

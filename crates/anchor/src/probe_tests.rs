@@ -398,3 +398,6 @@ fn macos_launches_the_held_inode_only_where_it_resolves() {
     std::fs::remove_file(&one).unwrap();
     assert_eq!(platform::program(&anchor), Err(AnchorError::Unsupported), "an inode no path reaches cannot be launched");
 }
+
+#[path = "wrapper_tests.rs"]
+mod wrapper;

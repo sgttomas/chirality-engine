@@ -186,6 +186,7 @@ pub fn spawn(launch: &Launch, exe: Launchable) -> Result<Connection, String> {
         stdout: Pipe::Piped,
         stderr: Pipe::Piped,
         lease: exe.lease.as_ref(),
+        wrapper: None,
     };
     let child = exe.anchor.spawn(&spec).map_err(|e| format!("cannot start {}: {e}", exe.path.display()))?;
     Ok(Connection::over(frames::piped(child, exe.lease, usize::MAX)))

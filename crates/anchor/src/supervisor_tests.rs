@@ -295,6 +295,6 @@ async fn a_supplier_s_end_is_told_only_once_its_supervisor_has_let_go_of_it() {
 
 #[tokio::test]
 async fn what_cannot_be_started_is_a_typed_error() {
-    let missing = launch(Command::new("/nonexistent/supplier"), None).unwrap_err();
+    let missing = launch(Command::new("/nonexistent/supplier"), None, Arc::new(File::open("/bin/sh").unwrap())).unwrap_err();
     assert_eq!(missing, AnchorError::Spawn(std::io::ErrorKind::NotFound));
 }

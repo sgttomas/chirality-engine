@@ -157,11 +157,37 @@ impl Pipes {
     }
 }
 
-/// Starts `command` in a process group of its own, holding `lease`, and supervises it.
-pub(crate) fn launch(command: Command, lease: Option<&File>) -> Result<SupervisedChild, AnchorError> {
+/// Starts `command` in a process group of its own, holding `lease`, and
+/// supervises it, keeping `held` (the anchored file) open until it is reaped.
+pub(crate) fn launch(command: Command, lease: Option<&File>, held: Arc<File>) -> Result<SupervisedChild, AnchorError> {
     let mut leader = group::spawn(command, lease)?;
     let pipes = Pipes::of(&mut leader).map_err(|e| AnchorError::Spawn(e.kind()))?;
-    supervise(leader, pipes)
+    supervise(Holding { leader, _held: held }, pipes)
+}
+
+/// A launched supplier and the anchored file, held open as long as the
+/// supervisor holds the supplier, and let go with it before its end is told.
+struct Holding {
+    leader: group::Leader,
+    _held: Arc<File>,
+}
+
+impl Leader for Holding {
+    fn group(&self) -> Box<dyn Group> {
+        self.leader.group()
+    }
+
+    fn wait_unreaped(&mut self) -> bool {
+        self.leader.wait_unreaped()
+    }
+
+    fn end_group(&mut self) -> bool {
+        self.leader.end_group()
+    }
+
+    fn reap(&mut self) -> Exit {
+        self.leader.reap()
+    }
 }
 
 /// Hands `leader` to a supervisor thread. A leader that could not be handed

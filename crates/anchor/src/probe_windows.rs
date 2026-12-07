@@ -63,3 +63,12 @@ pub(super) fn program(anchor: &Anchor) -> Result<PathBuf, AnchorError> {
     }
     Ok(anchor.final_path.clone())
 }
+
+/// No held-file name: a wrapper given the final path would open it again.
+pub(super) fn wrappable() -> Result<(), AnchorError> {
+    Err(AnchorError::NoHeldFileName)
+}
+
+pub(super) fn canonical_path(_: &Anchor) -> Result<PathBuf, AnchorError> {
+    Err(AnchorError::NoHeldFileName)
+}

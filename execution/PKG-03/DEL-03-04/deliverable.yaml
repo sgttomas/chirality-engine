@@ -15,4 +15,5 @@ needs:
 code_paths:
 - crates/anchor/src/**
 - crates/anchor/tests/**
+- docs/embedding.md
 - execution/PRODUCT_STRUCTURE.md
