@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn declared_actions_are_told_with_the_harness() {
         let store = Store::new();
-        store.declare(Harness::Antigravity, HarnessCapabilities { actions: vec![HarnessAction::Send], settings: vec![HarnessSetting::Model] });
+        store.declare(Harness::Antigravity, HarnessCapabilities { actions: vec![HarnessAction::Send], settings: vec![HarnessSetting::Model], tool_pre_approval: false });
         let mut events = store.subscribe();
         store.apply(Harness::Antigravity, vec![Update::Install(InstallChange::new(|s| s.managed = true))]);
         let Ok(Numbered { event: Event::Harness { state }, .. }) = events.try_recv() else { panic!("a harness event") };

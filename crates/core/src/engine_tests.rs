@@ -133,7 +133,7 @@ impl HarnessAdapter for Synthetic {
     }
 
     fn capabilities(&self) -> HarnessCapabilities {
-        HarnessCapabilities { actions: vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question, HarnessAction::Steer], settings: vec![HarnessSetting::Model] }
+        HarnessCapabilities { actions: vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question, HarnessAction::Steer], settings: vec![HarnessSetting::Model], tool_pre_approval: false }
     }
 
     async fn open(&self, project: &ProjectId, _message: Message, _settings: TurnSettings) -> Result<ThreadId> {

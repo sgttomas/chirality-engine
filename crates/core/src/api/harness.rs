@@ -170,13 +170,16 @@ pub enum ToolPolicy {
 /// What a harness offers, as its adapter declares it: the actions its threads
 /// take and the settings its supplier offers for a thread, only where its
 /// supplier offers them at its Tested Version and the adapter carries them out
-/// end to end.
+/// end to end. `tool_pre_approval`: the supplier offers a per-tool setting by
+/// which an application tool whose approval is `ToolApproval::PreApproved`
+/// runs with no prompt.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HarnessCapabilities {
     pub actions: Vec<HarnessAction>,
     pub settings: Vec<HarnessSetting>,
+    pub tool_pre_approval: bool,
 }
 
 impl HarnessCapabilities {

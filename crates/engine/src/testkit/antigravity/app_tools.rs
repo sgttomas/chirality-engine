@@ -19,6 +19,7 @@ fn measurement_tools(reading: String) -> (AppTools, mpsc::UnboundedReceiver<Invo
                 name: "measure".into(),
                 description: "Read a test measurement.".into(),
                 input_schema: json!({"type":"object","properties":{"location":{"type":"string"}},"required":["location"]}),
+                approval: ToolApproval::Ask,
             }],
         }],
         handler: Arc::new(move |call: ToolCall| {
@@ -174,6 +175,17 @@ async fn isolated_app_tools() {
             ..
         }
     ));
+    // A native subagent's call is admitted under the session's thread and its running turn.
+    reopened
+        .send(&thread, message("Delegate the measurement", None), unset())
+        .await
+        .unwrap();
+    // The subagent's call asks the person on its session's thread, as the parent's do.
+    let turn = permission(&reopened, &mut events, &thread, "allow").await;
+    entered(&mut calls, &project.id, &thread, &turn, "delegated").await;
+    // Antigravity tells the parent, in the same turn, once its subagent is idle.
+    let end = until(&mut events, |event| matches!(event, Event::TurnEnded { .. })).await;
+    assert!(matches!(end, Event::TurnEnded { state: TurnState::Completed, .. }), "{end:?}");
     reopened.shutdown().await;
 
     named_agent(&root, &project.id).await;

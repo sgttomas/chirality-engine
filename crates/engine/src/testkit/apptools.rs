@@ -1,6 +1,7 @@
 //! The application's tools a scenario gives the engine: an invented estimate
 //! check that answers from its arguments, and one that never answers, so a
-//! cancelled call can be seen to be dropped.
+//! cancelled call can be seen to be dropped, both pre-approved; and a plot that
+//! is not, so the person is asked for it.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,12 +12,15 @@ use serde_json::json;
 use crate::api::*;
 
 pub const NAMESPACE: &str = "estimate";
+/// The namespace as Codex gives the model the namespace's MCP server.
+pub const SERVED: &str = "mcp__estimate";
 pub const CHECK: &str = "check_estimate";
 pub const WAIT: &str = "wait_for_network";
+pub const PLOT: &str = "plot_estimate";
 
 /// The scenarios run with the application's tools; every other runs without, as before.
 pub fn for_scenario(name: &str) -> Option<Arc<TestTools>> {
-    matches!(name, "app_tool" | "app_tool_kept" | "app_tool_cancelled" | "subagent_message" | "subagent_tools").then(|| Arc::new(TestTools::default()))
+    matches!(name, "app_tool" | "app_tool_kept" | "app_tool_cancelled" | "app_tool_approval" | "subagent_message" | "subagent_tools").then(|| Arc::new(TestTools::default()))
 }
 
 #[derive(Default)]
@@ -51,6 +55,7 @@ impl TestTools {
                         let _unfinished = Unfinished(tools.clone());
                         std::future::pending::<ToolOutput>().await
                     }
+                    PLOT => ToolOutput::text("The estimate is plotted."),
                     other => ToolOutput::failure(format!("No tool {other}.")),
                 }
             }
@@ -64,8 +69,10 @@ impl TestTools {
                         name: CHECK.into(),
                         description: "Check the estimate's total.".into(),
                         input_schema: json!({"type": "object", "properties": {"total": {"type": "number"}}, "required": ["total"], "additionalProperties": false}),
+                        approval: ToolApproval::PreApproved,
                     },
-                    AppTool { name: WAIT.into(), description: "Wait for the network to be built.".into(), input_schema: json!({"type": "object", "properties": {}}) },
+                    AppTool { name: WAIT.into(), description: "Wait for the network to be built.".into(), input_schema: json!({"type": "object", "properties": {}}), approval: ToolApproval::PreApproved },
+                    AppTool { name: PLOT.into(), description: "Plot the estimate.".into(), input_schema: json!({"type": "object", "properties": {}}), approval: ToolApproval::Ask },
                 ],
             }],
             handler: Arc::new(handler),

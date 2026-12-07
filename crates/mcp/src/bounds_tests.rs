@@ -65,7 +65,7 @@ async fn limits_out_of_range_are_refused_before_anything_listens() {
         assert!(Bridge::start_raw(&example(), Attribution::SessionBound, limits, |_| async { ToolOutput::text("") }).await.is_err(), "{limits:?}");
     }
     let mut huge = example();
-    huge[0].tools = (0..1025).map(|n| AppTool { name: format!("t{n}"), description: String::new(), input_schema: json!({}) }).collect();
+    huge[0].tools = (0..1025).map(|n| AppTool { name: format!("t{n}"), description: String::new(), input_schema: json!({}), approval: ToolApproval::Ask }).collect();
     assert!(Bridge::start_raw(&huge, Attribution::SessionBound, base, |_| async { ToolOutput::text("") }).await.is_err(), "too many tools");
     huge[0].tools.truncate(2);
     huge[0].tools[0].description = "d".repeat(catalog::CATALOG_BYTES);

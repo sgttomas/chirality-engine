@@ -25,7 +25,8 @@
             "model",
             "effort",
             "access"
-          ]
+          ],
+          "toolPreApproval": true
         },
         "harness": "codex",
         "install": {
@@ -213,7 +214,8 @@
             "model",
             "effort",
             "mode"
-          ]
+          ],
+          "toolPreApproval": false
         },
         "harness": "antigravity",
         "install": {
@@ -246,7 +248,8 @@
             "model",
             "effort",
             "permissionMode"
-          ]
+          ],
+          "toolPreApproval": true
         },
         "harness": "claudeCode",
         "install": {
@@ -438,7 +441,8 @@
             "model",
             "effort",
             "access"
-          ]
+          ],
+          "toolPreApproval": true
         },
         "harness": "codex",
         "install": {
@@ -626,7 +630,8 @@
             "model",
             "effort",
             "mode"
-          ]
+          ],
+          "toolPreApproval": false
         },
         "harness": "antigravity",
         "install": {
@@ -659,7 +664,8 @@
             "model",
             "effort",
             "permissionMode"
-          ]
+          ],
+          "toolPreApproval": true
         },
         "harness": "claudeCode",
         "install": {

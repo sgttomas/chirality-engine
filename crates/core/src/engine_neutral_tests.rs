@@ -38,7 +38,7 @@ impl HarnessAdapter for Recording {
 
     fn capabilities(&self) -> HarnessCapabilities {
         let sign_in = (self.harness != Harness::Antigravity).then_some(HarnessAction::SignIn);
-        HarnessCapabilities { actions: [Some(HarnessAction::Send), sign_in].into_iter().flatten().collect(), settings: Vec::new() }
+        HarnessCapabilities { actions: [Some(HarnessAction::Send), sign_in].into_iter().flatten().collect(), settings: Vec::new(), tool_pre_approval: false }
     }
 
     async fn start(&self) -> Result<()> {

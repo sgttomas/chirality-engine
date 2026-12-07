@@ -13,7 +13,7 @@ use crate::api::*;
 use crate::testkit::frames::{StandIn, stand_in};
 
 async fn two_namespaces() -> Bridge {
-    let tool = |name: &str| AppTool { name: name.into(), description: "Does it.".into(), input_schema: json!({"type": "object"}) };
+    let tool = |name: &str| AppTool { name: name.into(), description: "Does it.".into(), input_schema: json!({"type": "object"}), approval: ToolApproval::Ask };
     let namespaces = vec![
         ToolNamespace { name: "estimate".into(), description: "Estimate tools".into(), tools: vec![tool("read_label")] },
         ToolNamespace { name: "survey".into(), description: "Survey tools".into(), tools: vec![tool("plot"), tool("level")] },
@@ -119,7 +119,7 @@ async fn a_native_session_has_a_session_bound_endpoint_for_every_namespace_until
     let installs = super::install::Installs::alone(&crate::testkit::harness::harnesses(&dir, None, None, None));
     installs.publish(Harness::ClaudeCode, InstallState::Ready { version: "2.1.337".into(), path: "/work/claude-code".into(), update_available: None, rollback_version: None });
     installs.mark_checked(Harness::ClaudeCode);
-    let tool = |name: &str| AppTool { name: name.into(), description: "Does it.".into(), input_schema: json!({"type": "object"}) };
+    let tool = |name: &str| AppTool { name: name.into(), description: "Does it.".into(), input_schema: json!({"type": "object"}), approval: ToolApproval::Ask };
     let app = AppTools {
         namespaces: vec![
             ToolNamespace { name: "estimate".into(), description: "Estimate tools".into(), tools: vec![tool("read_label")] },

@@ -12,14 +12,16 @@ use crate::installed::unusable;
 use crate::ports::{HarnessAdapter, History};
 
 /// What a session harness's threads offer: no mid-turn steer, so a message
-/// sent while a turn runs waits for it in the core.
+/// sent while a turn runs waits for it in the core. Claude Code pre-approves
+/// a tool named in `--allowedTools`; Antigravity 1.5.22 takes a per-tool rule
+/// only from its saved settings, not for one session, so it has none.
 pub(crate) fn capabilities(harness: Harness) -> HarnessCapabilities {
     use HarnessAction::*;
-    let own = match harness {
-        Harness::ClaudeCode => HarnessSetting::PermissionMode,
-        _ => HarnessSetting::Mode,
+    let (own, tool_pre_approval) = match harness {
+        Harness::ClaudeCode => (HarnessSetting::PermissionMode, true),
+        _ => (HarnessSetting::Mode, false),
     };
-    HarnessCapabilities { actions: vec![Send, Stop, Approve, Question, Resume], settings: vec![HarnessSetting::Model, HarnessSetting::Effort, own] }
+    HarnessCapabilities { actions: vec![Send, Stop, Approve, Question, Resume], settings: vec![HarnessSetting::Model, HarnessSetting::Effort, own], tool_pre_approval }
 }
 
 pub struct NativeAdapter {

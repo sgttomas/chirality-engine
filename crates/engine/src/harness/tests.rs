@@ -490,6 +490,7 @@ async fn stop_withdraws_native_tool_authority_while_the_supplier_is_still_starti
                 name: "read".into(),
                 description: "Read".into(),
                 input_schema: serde_json::json!({"type":"object"}),
+                approval: ToolApproval::Ask,
             }],
         }],
         handler: Arc::new(move |call: ToolCall| {

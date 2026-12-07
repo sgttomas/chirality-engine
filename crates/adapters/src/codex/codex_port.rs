@@ -12,11 +12,12 @@ use crate::codex_settings::{self, CodexSettings};
 use crate::ports::{HarnessAdapter, History};
 use crate::session::Inner;
 
-/// What a Codex thread offers.
+/// What a Codex thread offers. A tool is pre-approved by its own
+/// `approval_mode` in the thread's `mcp_servers` (`plane.rs`).
 pub(crate) fn capabilities() -> HarnessCapabilities {
     use HarnessAction::*;
     let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn];
-    HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access] }
+    HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access], tool_pre_approval: true }
 }
 
 pub struct CodexAdapter(pub Arc<Inner>);

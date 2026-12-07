@@ -110,12 +110,18 @@ pub struct Connection {
 }
 
 /// Launches Claude Code for the session `id`, and gives its frames.
-pub fn launch(launch: Launchable, cwd: &Path, id: &str, resume: bool, app_tools: bool, policy: ToolPolicy) -> Result<Frames> {
+/// `approved`: the application's tools Claude Code runs with no prompt, by
+/// the names it calls them (`mcp__<namespace>__<tool>`).
+pub fn launch(launch: Launchable, cwd: &Path, id: &str, resume: bool, app_tools: bool, approved: &[String], policy: ToolPolicy) -> Result<Frames> {
     let mut args: Vec<&OsStr> = Vec::new();
     let mut env: Vec<(&OsStr, Option<&OsStr>)> = Vec::new();
     if app_tools {
         // The MCP endpoint and its authorization header arrive in initialize on stdin.
         args.push(OsStr::new("--await-initialize"));
+    }
+    let approved = approved.join(",");
+    if !approved.is_empty() {
+        args.extend([OsStr::new("--allowedTools"), OsStr::new(&approved)]);
     }
     if policy == ToolPolicy::ApplicationCatalog {
         if !app_tools {

@@ -280,6 +280,9 @@ pub(crate) const COMMAND_APPROVAL: &str = "item/commandExecution/requestApproval
 pub(crate) const FILE_APPROVAL: &str = "item/fileChange/requestApproval";
 pub(crate) const PERMISSIONS_APPROVAL: &str = "item/permissions/requestApproval";
 pub(crate) const QUESTION: &str = "item/tool/requestUserInput";
+/// An MCP server's form, or Codex's own approval of an MCP tool call (a form
+/// with no fields), under an approval policy that asks.
+pub(crate) const MCP_ELICITATION: &str = "mcpServer/elicitation/request";
 
 /// A server request the person answers, as the API shows it; `None` for one
 /// the engine does not show (it is answered as unsupported).
@@ -311,6 +314,10 @@ pub(crate) fn request(method: &str, params: &Value, file_changes: impl Fn(&str) 
                 })
                 .collect();
             Some((ThreadId(r.thread_id), Request::Question { questions }))
+        }
+        MCP_ELICITATION => {
+            let thread = ThreadId(params.get("threadId")?.as_str()?.to_owned());
+            Some((thread, decode::<crate::elicitation::Elicitation>(params)?.request().ok()?))
         }
         _ => None,
     }
@@ -356,6 +363,7 @@ pub(crate) fn reply(method: &str, params: &Value, answer: &Answer) -> std::resul
             Answer::Cancel => Ok((json!({ "answers": {} }), true)),
             Answer::Form { .. } | Answer::Choice { .. } | Answer::Allow | Answer::AllowForSession => Err(invalid()),
         },
+        MCP_ELICITATION => crate::elicitation::reply(answer).map(|reply| (reply, false)).ok_or_else(invalid),
         _ => Err(invalid()),
     }
 }
@@ -497,5 +505,20 @@ mod tests {
         let amendment = json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["ls"]}});
         let offered = json!({"availableDecisions": ["accept", amendment, "cancel"]});
         assert_eq!(reply(COMMAND_APPROVAL, &offered, &Answer::AllowForSession).unwrap().0, json!({"decision": amendment}));
+    }
+
+    /// Codex 0.174.0's approval of an MCP tool call, as it sends it, reaches the person as its own form.
+    #[test]
+    fn an_mcp_elicitation_is_the_persons_form_and_their_answer_codexs() {
+        let asked = json!({"threadId": "t", "turnId": "u", "serverName": "estimate", "mode": "form", "_meta": {"codex_approval_kind": "mcp_tool_call"},
+            "message": "Allow the estimate MCP server to run tool \"check\"?", "requestedSchema": {"type": "object", "properties": {}}});
+        let shown = request(MCP_ELICITATION, &asked, |_| vec![]).unwrap();
+        assert_eq!(shown, (ThreadId("t".into()), Request::Form { title: "Allow the estimate MCP server to run tool \"check\"?".into(), fields: vec![] }));
+        assert_eq!(reply(MCP_ELICITATION, &asked, &Answer::Form { values: Default::default() }).unwrap(), (json!({"action": "accept", "content": {}}), false));
+        assert_eq!(reply(MCP_ELICITATION, &asked, &Answer::Decline).unwrap(), (json!({"action": "decline"}), false));
+        assert!(reply(MCP_ELICITATION, &asked, &Answer::Allow).is_err(), "an answer to another request");
+        let url = json!({"threadId": "t", "serverName": "s", "mode": "url", "elicitationId": "e", "message": "m", "url": "https://example.com"});
+        assert!(request(MCP_ELICITATION, &url, |_| vec![]).is_none(), "a form the person cannot be shown is not taken");
+        assert!(request(MCP_ELICITATION, &json!({"mode": "form"}), |_| vec![]).is_none());
     }
 }

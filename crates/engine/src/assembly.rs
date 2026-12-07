@@ -8,6 +8,7 @@ use chirality_engine_adapters::assignment::delivery::{Delivery, Posted};
 use chirality_engine_adapters::codex::rpc::Incoming;
 use chirality_engine_adapters::codex::session::Session;
 use chirality_engine_adapters::codex::{Connector, Inner, Tap};
+use chirality_engine_adapters::hooks::EngineHooks;
 use chirality_engine_adapters::installed::Launchable;
 use tokio::sync::mpsc;
 
@@ -102,4 +103,17 @@ impl Reach for Engine {
     fn inner(&self) -> &Arc<Assembly> {
         self.reach().and_then(|reach| reach.downcast_ref::<Arc<Assembly>>()).expect("an engine the assembly made")
     }
+}
+
+/// [`Reach::start_with`], the engine's own hooks replaced by `hooks`: tests of
+/// the dynamic tool calls give the engine a namespace and handler of theirs.
+pub(crate) async fn start_hooked(config: EngineConfig, connector: Arc<dyn Connector>, hooks: Arc<dyn EngineHooks>) -> Result<Engine> {
+    in_runtime()?;
+    let gate = Gate::empty();
+    let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
+    let codex = InstallState::Ready { version: versions(Harness::Codex).tested.into(), path: "codex".into(), update_available: None, rollback_version: None };
+    let make_codex = move |config, harnesses, installed, store, _| Inner::tapped(config, harnesses, installed, store, connector, None, hooks);
+    let (engine, inner) = assemble(config, gate, installs.clone(), make_codex)?;
+    checks::check_harnesses_given(&installs, &inner, codex);
+    connected(engine).await
 }

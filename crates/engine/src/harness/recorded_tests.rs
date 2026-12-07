@@ -138,7 +138,7 @@ async fn isolated_claude_code_recording() {
     let binary = std::path::PathBuf::from(std::env::var_os("CHIRALITY_TEST_CLAUDE").unwrap());
     let (project, policy) = (project(&root), ToolPolicy::default());
     let id = uuid::Uuid::new_v4().to_string();
-    let (tape, version, frames) = taped_launch(&root, Harness::ClaudeCode, binary, |launch| claude::launch(launch, &project.path, &id, false, false, policy)).await;
+    let (tape, version, frames) = taped_launch(&root, Harness::ClaudeCode, binary, |launch| claude::launch(launch, &project.path, &id, false, false, &[], policy)).await;
     let session = claude::over(frames, id, Vec::new(), true, None, policy).await.unwrap();
     assert_eq!(turn(&root, Harness::ClaudeCode, session).await, (ANSWER.to_string(), TurnState::Completed));
     transcript::write_at(&root.join(RECORDING), &tape.finish("claude-code.stream-json", &version, "text_turn", places(&root)));

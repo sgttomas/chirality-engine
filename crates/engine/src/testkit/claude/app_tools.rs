@@ -42,11 +42,14 @@ impl Host {
             namespaces: vec![ToolNamespace {
                 name: "estimate".into(),
                 description: "Estimate tools".into(),
-                tools: vec![AppTool {
-                    name: "read_label".into(),
-                    description: "Read an estimate label.".into(),
-                    input_schema: json!({"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}),
-                }],
+                tools: ["read_label", "read_total"]
+                    .map(|name| AppTool {
+                        name: name.into(),
+                        description: "Read an estimate label.".into(),
+                        input_schema: json!({"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}),
+                        approval: if name == "read_total" { ToolApproval::PreApproved } else { ToolApproval::Ask },
+                    })
+                    .into(),
             }],
             handler: Arc::new(move |call: ToolCall| {
                 let host = host.clone();
@@ -120,6 +123,7 @@ async fn isolated_catalog() {
             .await
             .unwrap();
         decide(&engine, &mut events, &thread, true).await;
+        let mut bearers = vec![endpoint_of(&engine, &project.id, &thread).await];
         events.expect_end(TurnState::Completed).await;
         assert!(
             events
@@ -148,6 +152,7 @@ async fn isolated_catalog() {
             .unwrap();
         assert_ne!(thread, other);
         decide(&engine, &mut events, &other, false).await;
+        bearers.push(endpoint_of(&engine, &second.id, &other).await);
         events.expect_end(TurnState::Completed).await;
         assert_eq!(host.calls.lock().unwrap().len(), 1, "denied call must not reach the app");
         assert!(has_text(&engine.read_thread(&other).await.unwrap(), "Application tool refused"));
@@ -185,6 +190,58 @@ async fn isolated_catalog() {
             assert_eq!(calls[2].0.thread, thread);
             assert!(has_text(&view, &calls[2].1));
         }
+        // A pre-approved tool runs with no prompt; read_label, above, still asks.
+        let mut events = tape(&reopened);
+        reopened.send(&thread, message(&format!("{request} APPROVED"), None), unset()).await.unwrap();
+        events.expect_end(TurnState::Completed).await;
+        assert!(!events.events.iter().any(|e| matches!(e, Event::Pending { .. })), "a pre-approved tool asks nothing");
+        let (call, value) = {
+            let calls = host.calls.lock().unwrap();
+            assert_eq!(calls.len(), 4);
+            calls[3].clone()
+        };
+        assert_eq!((call.tool.as_str(), &call.thread), ("read_total", &thread));
+        assert!(has_text(&reopened.read_thread(&thread).await.unwrap(), &value));
+        if policy == ToolPolicy::Standard {
+            subagent_calls(&reopened, &host, &thread).await;
+        }
+        bearers.push(endpoint_of(&reopened, &project.id, &thread).await);
         reopened.shutdown().await;
+        crate::testkit::off_disk::assert_off_disk(&root, &bearers);
     }
+}
+
+/// The authorization the session of `thread` was given.
+async fn endpoint_of(engine: &Engine, project: &ProjectId, thread: &ThreadId) -> String {
+    let harnesses = &engine.inner().harnesses;
+    let slot = harnesses.session_slot(&harnesses.session_key(project, Harness::ClaudeCode, Some(thread)).unwrap()).unwrap();
+    let open = slot.open().lock().await;
+    open.as_ref().and_then(|open| open.tools.as_ref()).expect("the session's endpoint").endpoint().authorization().to_owned()
+}
+
+/// A native subagent's call to the application's tool reaches the handler
+/// under its session's thread and running turn: Claude Code does not name the
+/// subagent to the endpoint.
+async fn subagent_calls(engine: &Engine, host: &Host, thread: &ThreadId) {
+    let mut events = tape(engine);
+    engine.send(thread, message("SUBAGENT_TOOL", None), unset()).await.unwrap();
+    let turn = loop {
+        match events.next().await {
+            Event::TurnStarted { thread: started, turn } if &started == thread => break turn,
+            _ => {}
+        }
+    };
+    loop {
+        match events.next().await {
+            Event::Pending { request } => engine.answer(&request.id, Answer::Choice { id: "allow".into() }).await.unwrap(),
+            Event::TurnEnded { state, .. } => {
+                assert_eq!(state, TurnState::Completed);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let calls = host.calls.lock().unwrap();
+    let (call, _) = calls.last().unwrap();
+    assert_eq!((call.tool.as_str(), &call.thread, &call.turn), ("read_total", thread, &turn), "the subagent's call, under its parent's turn");
 }

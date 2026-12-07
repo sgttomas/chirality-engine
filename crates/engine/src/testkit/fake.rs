@@ -189,6 +189,16 @@ pub async fn start_engine(name: &str, tools: Option<AppTools>) -> (Engine, mpsc:
 /// [`start_engine`], with Codex's `path_override` the path `codex` gives for
 /// the run's folder (the project's parent), if any.
 pub async fn start_engine_on(name: &str, tools: Option<AppTools>, codex: impl FnOnce(&std::path::Path) -> Option<std::path::PathBuf>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
+    start_engine_hooked(name, tools, codex, None).await
+}
+
+/// [`start_engine_on`], with `hooks` in place of the engine's own when given.
+pub async fn start_engine_hooked(
+    name: &str,
+    tools: Option<AppTools>,
+    codex: impl FnOnce(&std::path::Path) -> Option<std::path::PathBuf>,
+    hooks: Option<Arc<dyn chirality_engine_adapters::hooks::EngineHooks>>,
+) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
     let n = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let root = std::env::temp_dir().join(format!("chirality-{name}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
@@ -199,7 +209,11 @@ pub async fn start_engine_on(name: &str, tools: Option<AppTools>, codex: impl Fn
         tools,
     };
     let (connector, mut wires) = FakeCodex::new();
-    let engine = Engine::start_with(config, connector.clone(), None).await.expect("the engine starts");
+    let engine = match hooks {
+        Some(hooks) => crate::assembly::start_hooked(config, connector.clone(), hooks).await,
+        None => Engine::start_with(config, connector.clone(), None).await,
+    };
+    let engine = engine.expect("the engine starts");
     let wire = wires.recv().await.expect("a connection");
     std::fs::create_dir_all(root.join("project")).unwrap();
     (engine, wires, wire, connector, root.join("project").canonicalize().unwrap())

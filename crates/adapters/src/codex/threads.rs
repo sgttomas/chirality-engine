@@ -134,7 +134,8 @@ impl Inner {
             return Ok(access);
         }
         let entry = self.known_thread(thread)?;
-        let resumed: p::LoadResponse = session.call("thread/resume", json!({ "threadId": thread.0, "cwd": entry.cwd, "excludeTurns": true })).await?;
+        let params = p::ThreadResumeParams { thread_id: thread.0.clone(), cwd: entry.cwd, exclude_turns: true, config: self.plane.config(session.generation) };
+        let resumed: p::LoadResponse = session.call("thread/resume", params).await?;
         self.tool_calls.reopen_thread(&thread.0);
         let access = resumed.access();
         session.mark_loaded(thread, Some(access));
@@ -201,7 +202,8 @@ impl Inner {
         let params = p::ThreadStartParams {
             cwd: project.path.display().to_string(),
             model: settings.model.clone(),
-            dynamic_tools: Some(crate::tools::specs(self.hooks.tool_spec(), self.config.tools.as_ref())),
+            dynamic_tools: Some(self.hooks.tool_spec().into_iter().collect()),
+            config: self.plane.config(session.generation),
         };
         let started: p::ThreadResponse = session.call("thread/start", params).await?;
         // Unkept before anyone hears of it: a read made on the news of it is the empty one.
@@ -230,7 +232,7 @@ impl Inner {
             return Err(EngineError::Invalid { message: "A turn can be forked once it has ended.".into() });
         }
         self.ensure_loaded(&session, thread).await?;
-        let params = json!({ "threadId": thread.0, "lastTurnId": through.0, "excludeTurns": true });
+        let params = p::ThreadForkParams { thread_id: thread.0.clone(), last_turn_id: through.0.clone(), exclude_turns: true, config: self.plane.config(session.generation) };
         let forked: p::LoadResponse = session.call("thread/fork", params).await?;
         let id = self.adopt_thread(&forked.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex forked the thread into another folder".into() })?;
         let parent = self.store.thread(thread);

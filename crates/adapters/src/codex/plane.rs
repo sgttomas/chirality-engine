@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::api::*;
-use crate::mcp::{Attribution, Bridge, Endpoint, TurnLease};
+use crate::mcp::{Attribution, Bridge, Endpoint, Server, TurnLease};
+use crate::protocol as p;
 
 /// The running process's endpoint and leases. Dropping it withdraws the
 /// leases and ends the endpoint (`Bridge`'s drop): it admits nothing more.
@@ -71,6 +72,27 @@ impl Plane {
         self.current.lock().unwrap().bridge.as_ref().map(|b| b.endpoint().clone())
     }
 
+    /// What a thread's start, resume or fork on the Codex process
+    /// `generation` gives Codex: each namespace as an MCP server at that
+    /// process's endpoint, with its bearer, and each pre-approved tool's
+    /// `approval_mode`. It goes in the request alone; nothing is written to a
+    /// file. None without application tools, or for a process that has ended.
+    pub fn config(&self, generation: u64) -> Option<p::ThreadConfig> {
+        let current = self.current.lock().unwrap();
+        let (Some(bridge), Some(tools)) = (current.bridge.as_ref(), self.tools.as_ref()) else { return None };
+        if current.generation != generation {
+            return None;
+        }
+        let endpoint = bridge.endpoint();
+        let server = |(server, namespace): (&Server, &ToolNamespace)| {
+            let approved = namespace.tools.iter().filter(|t| t.approval == ToolApproval::PreApproved);
+            let tools = approved.map(|t| (t.name.clone(), p::McpTool { approval_mode: "approve" })).collect();
+            let http_headers = [("Authorization", endpoint.authorization().to_owned())].into();
+            (server.name().to_owned(), p::McpServer { url: server.url().to_owned(), http_headers, tools })
+        };
+        Some(p::ThreadConfig { mcp_servers: endpoint.servers().iter().zip(&tools.namespaces).map(server).collect() })
+    }
+
     /// `thread`'s `turn` runs, in `project`: its calls are admitted until it ends.
     pub fn begin(&self, thread: &ThreadId, turn: &TurnId, project: ProjectId) {
         let mut current = self.current.lock().unwrap();
@@ -83,5 +105,41 @@ impl Plane {
     pub fn end(&self, thread: &ThreadId) {
         let lease = self.current.lock().unwrap().leases.remove(thread);
         drop(lease);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tools() -> AppTools {
+        let tool = |name: &str, approval| AppTool { name: name.into(), description: String::new(), input_schema: serde_json::json!({"type": "object"}), approval };
+        let tools = vec![tool("check", ToolApproval::PreApproved), tool("plot", ToolApproval::Ask)];
+        AppTools { namespaces: vec![ToolNamespace { name: "estimate".into(), description: String::new(), tools }], handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }) }
+    }
+
+    /// The running process's endpoint and bearer, with each pre-approved tool's own setting.
+    #[tokio::test]
+    async fn each_thread_request_names_the_running_processs_endpoint() {
+        let plane = Plane::new(Some(tools()));
+        assert!(plane.config(1).is_none(), "no process yet");
+        plane.open(1).await.unwrap();
+        let endpoint = plane.endpoint().unwrap();
+        let config = serde_json::to_value(plane.config(1).unwrap()).unwrap();
+        let expected = serde_json::json!({"mcp_servers": {"estimate": {
+            "url": endpoint.servers()[0].url(),
+            "http_headers": {"Authorization": endpoint.authorization()},
+            "tools": {"check": {"approval_mode": "approve"}},
+        }}});
+        assert_eq!(config, expected);
+        assert!(plane.config(2).is_none(), "nor for a process that is not the running one");
+        plane.close(1);
+        assert!(plane.config(1).is_none(), "nor once it has ended");
+        let mut asked = tools();
+        asked.namespaces[0].tools[0].approval = ToolApproval::Ask;
+        let plane = Plane::new(Some(asked));
+        plane.open(3).await.unwrap();
+        assert!(serde_json::to_value(plane.config(3).unwrap()).unwrap()["mcp_servers"]["estimate"].get("tools").is_none(), "no tool pre-approved");
+        assert!(Plane::new(None).config(1).is_none(), "no application tools");
     }
 }

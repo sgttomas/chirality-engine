@@ -232,3 +232,25 @@ async fn a_replaced_endpoint_admits_nothing_and_its_successor_admits_under_its_o
     assert_eq!(seen.recv().await.unwrap().turn, TurnId("2".into()));
     new.close().await;
 }
+
+/// A call as Codex 0.174.0 sends it for a native subagent: `_meta.threadId`
+/// names the subagent, while `sessionId` and the turn metadata name its root.
+#[tokio::test]
+async fn a_codex_subagents_call_is_its_own_threads_whatever_else_its_meta_names() {
+    let (b, mut seen) = telling(&example(), Attribution::SharedProcess).await;
+    let _root = begin(&b, "root", "r1", "project");
+    let _subagent = begin(&b, "worker", "w1", "project");
+    let meta = json!({
+        "callId": "call_subcheck",
+        "x-codex-turn-metadata": {"session_id": "root", "thread_id": "worker", "turn_id": "w1", "codex_version": "0.174.0"},
+        "threadId": "worker",
+        "sessionId": "root",
+        "windowId": "worker:0",
+        "itemId": "fc_sc",
+        "progressToken": 1,
+    });
+    let reply = super::tests::rpc(b.endpoint(), 1, "tools/call", json!({"name": "check", "arguments": {"total": 9}, "_meta": meta})).await;
+    assert_eq!(answered_as(&reply), "worker");
+    let call = seen.recv().await.unwrap();
+    assert_eq!((call.thread.0.as_str(), call.turn.0.as_str()), ("worker", "w1"));
+}
