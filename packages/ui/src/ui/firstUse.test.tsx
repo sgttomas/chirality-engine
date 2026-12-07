@@ -26,6 +26,13 @@ function engineWith(given: HarnessState[], options: { project?: boolean; account
 const harnessList = () => within(screen.getByRole("list", { name: "Harnesses" }));
 
 describe("first use", () => {
+  it("cancels a Codex sign-in under way and offers it again", async () => {
+    await mount(engineWith(harnessStates(["codex"]), { account: { state: "signingIn", url: "https://auth.example.invalid/sign-in" } }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  });
+
   it("shows each harness's state and nothing to press when none is installed or managed", async () => {
     const unmanaged = { managed: false };
     await mount(engineWith(harnessStates([], { codex: unmanaged, antigravity: unmanaged, claudeCode: unmanaged })));
@@ -77,6 +84,15 @@ describe("first use", () => {
 });
 
 describe("a returning person", () => {
+  it("signs out of Codex from the account menu", async () => {
+    const engine = engineWith(harnessStates(["codex"]), { project: true, account: { state: "signedIn", email: "person@example.com", plan: null } });
+    const { store } = await mount(engine);
+    await userEvent.click(screen.getByRole("button", { name: /person@example\.com/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    await settle();
+    expect(store.get().model!.snapshot.harnesses[0].account.state).toBe("signedOut");
+  });
+
   it("opens straight into the workspace while Codex starts", async () => {
     const starting = harnessStates(["codex"], { codex: { runtime: { state: "starting" } } });
     await mount(engineWith(starting, { project: true, account: { state: "unknown" } }));
