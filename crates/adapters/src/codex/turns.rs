@@ -227,6 +227,8 @@ impl Inner {
         let _work = self.work.request().await;
         let session = self.session()?;
         let Some(turn) = self.known_thread(thread)?.active_turn else { return Ok(()) };
+        // Its tool calls are refused from the Stop on, not from Codex's end of the turn.
+        self.plane.end(thread);
         let mut events = self.store.subscribe();
         let running = || self.store.thread(thread).is_some_and(|e| e.active_turn.as_ref() == Some(&turn));
         let stopped = tokio::time::timeout(STOP_SETTLE, async {
@@ -264,6 +266,7 @@ impl Inner {
         // The turn of the thread that asked, whichever thread the request is shown on; for one the
         // engine has not taken in, the turn Codex named.
         if stop {
+            self.plane.end(&pending.asked_by);
             match (self.store.thread(&pending.asked_by), pending.params["turnId"].as_str()) {
                 (None, Some(turn)) => {
                     let _work = self.work.request().await;

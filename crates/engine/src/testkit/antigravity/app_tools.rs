@@ -12,20 +12,20 @@ struct Invocation {
 fn measurement_tools(reading: String) -> (AppTools, mpsc::UnboundedReceiver<Invocation>) {
     let (seen, calls) = mpsc::unbounded_channel();
     let tools = AppTools {
-        namespace: ToolNamespace {
+        namespaces: vec![ToolNamespace {
             name: "domain".into(),
             description: "Project measurements.".into(),
-        },
-        tools: vec![AppTool {
-            name: "measure".into(),
-            description: "Read a test measurement.".into(),
-            input_schema: json!({"type":"object","properties":{"location":{"type":"string"}},"required":["location"]}),
+            tools: vec![AppTool {
+                name: "measure".into(),
+                description: "Read a test measurement.".into(),
+                input_schema: json!({"type":"object","properties":{"location":{"type":"string"}},"required":["location"]}),
+            }],
         }],
         handler: Arc::new(move |call: ToolCall| {
             let seen = seen.clone();
             let reading = reading.clone();
             async move {
-                let wait = call.arguments["location"] == "wait";
+                let wait = call.arguments_json().unwrap()["location"] == "wait";
                 let (active, pending) = oneshot::channel();
                 seen.send(Invocation { call, pending }).unwrap();
                 if wait {
@@ -64,13 +64,13 @@ async fn entered(
     location: &str,
 ) -> Invocation {
     let invoked = timeout(Duration::from_secs(10), calls.recv()).await.unwrap().unwrap();
-    assert_eq!(invoked.call.project.as_ref(), Some(project));
+    assert_eq!(&invoked.call.project, project);
     assert_eq!(&invoked.call.thread, thread);
     assert_eq!(&invoked.call.turn, turn);
     assert_eq!(invoked.call.namespace.as_deref(), Some("domain"));
     assert_eq!(invoked.call.tool, "measure");
     assert_eq!(
-        invoked.call.arguments,
+        invoked.call.arguments_json().unwrap(),
         json!({"location":location}),
         "agy strips its own toolSummary"
     );

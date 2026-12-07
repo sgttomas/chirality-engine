@@ -291,6 +291,7 @@ impl Inner {
             let _ = tokio::time::timeout(REAP, session.stopper.reaped()).await;
             self.store.resolve(|p| p.generation == session.generation);
             self.tool_calls.close_session(session.generation);
+            self.plane.close(session.generation);
             self.work.reset();
             // No Codex runs if this fails: the next connection starts one, on whatever is active then.
             let (next, incoming) = self.open(prepared).await.map_err(Refused::Abandoned)?;

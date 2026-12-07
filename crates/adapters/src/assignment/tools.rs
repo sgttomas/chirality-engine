@@ -155,7 +155,8 @@ struct CloseArgs {
     thread: String,
 }
 
-fn args<T: serde::de::DeserializeOwned>(value: Value) -> std::result::Result<T, String> {
+fn args<T: serde::de::DeserializeOwned>(text: &str) -> std::result::Result<T, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| format!("Invalid arguments: {e}"))?;
     serde_json::from_value(value).map_err(|e| format!("Invalid arguments: {e}"))
 }
 
@@ -205,11 +206,11 @@ impl Assignments {
             return Err(SUBAGENT_REFUSED.into());
         }
         match call.tool.as_str() {
-            ASSIGN => self.assign(&inner, &caller, args(call.arguments)?).await,
-            MESSAGE => self.message(&inner, &caller, args(call.arguments)?).await,
+            ASSIGN => self.assign(&inner, &caller, args(&call.arguments)?).await,
+            MESSAGE => self.message(&inner, &caller, args(&call.arguments)?).await,
             THREADS => Ok(threads(&inner, &caller)),
-            CLOSE => self.close_tool(&inner, &caller, args(call.arguments)?),
-            READ => self.read_for(&inner, &caller, args(call.arguments)?).await,
+            CLOSE => self.close_tool(&inner, &caller, args(&call.arguments)?),
+            READ => self.read_for(&inner, &caller, args(&call.arguments)?).await,
             other => Err(format!("There is no tool {NAMESPACE}.{other}.")),
         }
     }
@@ -359,17 +360,21 @@ mod tests {
     }
 
     #[test]
+    fn arguments_that_are_not_json_are_refused_as_invalid() {
+        assert!(args::<Value>("{").unwrap_err().starts_with("Invalid arguments: "));
+        assert!(args::<Vec<u8>>("{}").unwrap_err().starts_with("Invalid arguments: "));
+        assert_eq!(args::<Value>(r#"{"a":1}"#), Ok(json!({"a": 1})));
+    }
+
+    #[test]
     fn the_tools_are_ones_codex_takes() {
         let p::DynamicToolSpec::Namespace { name, description, tools } = spec();
         assert!(!crate::tools::RESERVED_NAMESPACES.contains(&name.as_str()) && description.chars().count() <= 1024);
         for p::NamespaceTool::Function(f) in tools {
-            assert!(crate::tools::schema_supported(&f.input_schema), "{}", f.name);
+            assert!(object_schema(&f.input_schema), "{}", f.name);
         }
-        let clash = AppTools {
-            namespace: ToolNamespace { name: NAMESPACE.into(), description: "Clash.".into() },
-            tools: vec![AppTool { name: "x".into(), description: "x".into(), input_schema: json!({"type": "object"}) }],
-            handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
-        };
+        let tools = vec![AppTool { name: "x".into(), description: "x".into(), input_schema: json!({"type": "object"}) }];
+        let clash = AppTools { namespaces: vec![ToolNamespace { name: NAMESPACE.into(), description: "Clash.".into(), tools }], handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }) };
         assert!(crate::tools::validate(&clash, Some(NAMESPACE)).is_err());
         let specs = serde_json::to_value(crate::tools::specs(Some(spec()), None)).unwrap();
         assert_eq!(specs[0]["name"], NAMESPACE);

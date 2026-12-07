@@ -39,19 +39,19 @@ impl Host {
     fn engine(self: &Arc<Self>, root: &Path, policy: ToolPolicy) -> Engine {
         let host = self.clone();
         let tools = AppTools {
-            namespace: ToolNamespace {
+            namespaces: vec![ToolNamespace {
                 name: "estimate".into(),
                 description: "Estimate tools".into(),
-            },
-            tools: vec![AppTool {
-                name: "read_label".into(),
-                description: "Read an estimate label.".into(),
-                input_schema: json!({"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}),
+                tools: vec![AppTool {
+                    name: "read_label".into(),
+                    description: "Read an estimate label.".into(),
+                    input_schema: json!({"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}),
+                }],
             }],
             handler: Arc::new(move |call: ToolCall| {
                 let host = host.clone();
                 async move {
-                    let wait = call.arguments["label"] == "wait";
+                    let wait = call.arguments_json().unwrap()["label"] == "wait";
                     let answer = format!("estimate-{}", uuid::Uuid::new_v4());
                     host.calls.lock().unwrap().push((call, answer.clone()));
                     if wait {
@@ -133,11 +133,11 @@ async fn isolated_catalog() {
             assert_eq!(calls.len(), 1);
             let (call, value) = &calls[0];
             assert_eq!(call.thread, thread);
-            assert_eq!(call.project.as_ref(), Some(&project.id));
+            assert_eq!(call.project, project.id);
             assert_eq!(&call.turn, &view.turns[0].id);
             assert_eq!(call.namespace.as_deref(), Some("estimate"));
             assert_eq!(call.tool, "read_label");
-            assert_eq!(call.arguments, json!({"label":"ready"}));
+            assert_eq!(call.arguments_json().unwrap(), json!({"label":"ready"}));
             assert!(has_text(&view, value), "The model received the actual app answer");
         }
         std::fs::create_dir_all(root.join("second-project")).unwrap();
@@ -164,7 +164,7 @@ async fn isolated_catalog() {
         {
             let calls = host.calls.lock().unwrap();
             assert_eq!(calls[1].0.thread, other);
-            assert_eq!(calls[1].0.project.as_ref(), Some(&second.id));
+            assert_eq!(calls[1].0.project, second.id);
         }
 
         let reopened = host.engine(&root, policy);

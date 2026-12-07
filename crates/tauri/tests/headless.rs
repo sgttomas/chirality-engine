@@ -53,8 +53,7 @@ fn own_snapshot() -> &'static str {
 
 fn tools(namespace: &str) -> AppTools {
     AppTools {
-        namespace: ToolNamespace { name: namespace.into(), description: "The estimate.".into() },
-        tools: vec![AppTool { name: "check_estimate".into(), description: "Checks it.".into(), input_schema: json!({"type": "object"}) }],
+        namespaces: vec![ToolNamespace { name: namespace.into(), description: "The estimate.".into(), tools: vec![AppTool { name: "check_estimate".into(), description: "Checks it.".into(), input_schema: json!({"type": "object"}) }] }],
         handler: Arc::new(|_: ToolCall| async { ToolOutput::text("ok") }),
     }
 }

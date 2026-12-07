@@ -138,6 +138,8 @@ pub struct Inner {
     pub admission: crate::turns::Admission,
     /// Built-in engine hooks wired from the crate root.
     pub hooks: Arc<dyn EngineHooks>,
+    /// The application's tools, served to the running Codex's threads.
+    pub plane: Arc<crate::plane::Plane>,
 }
 
 impl Inner {
@@ -157,6 +159,7 @@ impl Inner {
     fn made(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
         Arc::new(Inner {
             store, harnesses, installs,
+            plane: Arc::new(crate::plane::Plane::new(config.tools.clone())),
             config,
             connector,
             tap,
@@ -274,6 +277,8 @@ impl Inner {
     }
 
     async fn shut_down(&self) {
+        // The running Codex's tool calls are refused, and their handlers dropped, before it is stopped.
+        self.plane.shut_down().await;
         let reaped = {
             let mut current = self.current.lock().unwrap();
             self.shutting_down.store(true, Ordering::SeqCst);
@@ -351,9 +356,13 @@ impl Inner {
         };
         let connection = self.connector.connect(prepared).await.map_err(failed)?;
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        // Requests the connection delivered before ending are taken from no more.
-        let calls = self.tool_calls.clone();
-        let on_end: Box<dyn FnOnce() + Send> = Box::new(move || calls.close_session(generation));
+        self.plane.open(generation).await.map_err(|e| failed(e.to_string()))?;
+        // Requests the connection delivered before ending are taken from no more, nor tool calls admitted.
+        let (calls, plane) = (self.tool_calls.clone(), self.plane.clone());
+        let on_end: Box<dyn FnOnce() + Send> = Box::new(move || {
+            calls.close_session(generation);
+            plane.close(generation);
+        });
         let (client, incoming, stopper) = RpcClient::start(connection, self.tap.clone(), Some(on_end));
         let stopper: Arc<dyn Stopper> = Arc::from(stopper);
         let refused = {

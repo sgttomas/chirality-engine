@@ -292,12 +292,12 @@ pub async fn app_tool(ctx: &mut Ctx) {
     let (thread, turn) = check_turn(ctx, None, &project, "check", 120).await;
     let call = ToolCall {
         thread: thread.clone(),
-        project: Some(project.id.clone()),
+        project: project.id.clone(),
         turn: turn.id.clone(),
         item: ItemId("call_check".into()),
         namespace: Some(NAMESPACE.into()),
         tool: CHECK.into(),
-        arguments: json!({ "total": 120 }),
+        arguments: r#"{"total":120}"#.into(),
     };
     assert_eq!(tools.called(1).await, vec![call]);
     assert!(ctx.engine.snapshot().pending.is_empty(), "the person is not asked");

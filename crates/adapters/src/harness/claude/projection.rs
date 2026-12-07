@@ -10,28 +10,26 @@ use std::collections::{HashMap, HashSet};
 /// the active application catalog gets the app's short name and namespace.
 /// Removed tools retain their native names when an older transcript is read.
 pub(super) struct CatalogNames {
-    namespace: String,
-    tools: HashSet<String>,
+    namespaces: Vec<(String, HashSet<String>)>,
 }
 
 impl CatalogNames {
     pub fn from_endpoint(endpoint: &Endpoint) -> Self {
-        Self {
-            namespace: endpoint.name().into(),
-            tools: endpoint.tool_names().iter().cloned().collect(),
-        }
+        let namespaces = endpoint.servers().iter().map(|s| (s.name().to_owned(), s.tool_names().iter().cloned().collect())).collect();
+        Self { namespaces }
     }
 
     pub fn apply(&self, item: &mut Item) {
         let ItemBody::ToolCall { server, tool, .. } = &mut item.body else {
             return;
         };
-        let name = tool
-            .strip_prefix("mcp__")
-            .and_then(|n| n.strip_prefix(&self.namespace))
-            .and_then(|n| n.strip_prefix("__"));
-        if let Some(name) = name.and_then(|n| self.tools.get(n)) {
-            *server = Some(self.namespace.clone());
+        let Some(named) = tool.strip_prefix("mcp__") else { return };
+        let found = self.namespaces.iter().find_map(|(namespace, tools)| {
+            let name = named.strip_prefix(namespace.as_str())?.strip_prefix("__")?;
+            tools.get(name).map(|name| (namespace, name))
+        });
+        if let Some((namespace, name)) = found {
+            *server = Some(namespace.clone());
             tool.clone_from(name);
         }
     }
@@ -178,13 +176,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_current_catalog_names_get_the_app_namespace() {
-        let names = CatalogNames {
-            namespace: "my__app".into(),
-            tools: ["read__label".into()].into_iter().collect(),
-        };
+    fn only_current_catalog_names_get_the_app_namespace_whatever_their_order() {
+        let mut namespaces = vec![
+            ("my__app".to_owned(), ["read__label".to_owned()].into_iter().collect::<HashSet<_>>()),
+            ("my".to_owned(), ["app".to_owned()].into_iter().collect()),
+            ("survey".to_owned(), ["plot".to_owned()].into_iter().collect()),
+        ];
+        for _ in 0..2 {
+            namespaces.reverse();
+            projects_each(&CatalogNames { namespaces: namespaces.clone() });
+        }
+    }
+
+    fn projects_each(names: &CatalogNames) {
         for (native, expected) in [
-            ("mcp__my__app__read__label", Some("read__label")),
+            ("mcp__my__app", Some(("my", "app"))),
+            ("mcp__my__app__read__label", Some(("my__app", "read__label"))),
+            ("mcp__survey__plot", Some(("survey", "plot"))),
             ("mcp__my__app__removed", None),
             ("mcp__my__app2__read__label", None),
             ("Bash", None),
@@ -194,8 +202,8 @@ mod tests {
             let ItemBody::ToolCall { server, tool, .. } = item.body else {
                 panic!("expected tool item")
             };
-            assert_eq!(server.as_deref(), expected.map(|_| "my__app"));
-            assert_eq!(tool, expected.unwrap_or(native));
+            assert_eq!(server.as_deref(), expected.map(|(namespace, _)| namespace));
+            assert_eq!(tool, expected.map_or(native, |(_, name)| name));
         }
     }
 }

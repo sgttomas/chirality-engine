@@ -7,44 +7,35 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 pub(super) struct Catalog {
-    namespace: String,
-    names: Vec<String>,
+    namespaces: Vec<(String, Vec<String>)>,
 }
 
 impl Catalog {
     pub fn from_endpoint(endpoint: &Endpoint) -> Self {
-        Self {
-            namespace: endpoint.name().into(),
-            names: endpoint.tool_names().to_owned(),
-        }
+        let namespaces = endpoint.servers().iter().map(|s| (s.name().to_owned(), s.tool_names().to_owned())).collect();
+        Self { namespaces }
     }
 
     // The eager and lazy forms are supplier-reported function names, not the
     // display title. agy adds toolSummary to an eager call and strips it at MCP.
-    fn call(&self, tool: &Value) -> Option<(String, Value)> {
+    fn call(&self, tool: &Value) -> Option<(String, String, Value)> {
         let function = tool["name"].as_str()?;
         let input = &tool["rawInput"];
-        let (name, arguments) = if function == "call_mcp_tool" {
-            if input["ServerName"].as_str()? != self.namespace {
-                return None;
-            }
-            (input["ToolName"].as_str()?, &input["Arguments"])
-        } else {
-            (
-                function.strip_prefix("mcp_")?.strip_prefix(&self.namespace)?.strip_prefix('_')?,
-                input,
-            )
-        };
-        if !self.names.iter().any(|n| n == name) {
-            return None;
-        }
+        let (namespace, name, arguments) = self.namespaces.iter().find_map(|(namespace, names)| {
+            let (name, arguments) = if function == "call_mcp_tool" {
+                (input["ServerName"].as_str()? == namespace).then_some((input["ToolName"].as_str()?, &input["Arguments"]))?
+            } else {
+                (function.strip_prefix("mcp_")?.strip_prefix(namespace.as_str())?.strip_prefix('_')?, input)
+            };
+            names.iter().any(|n| n == name).then_some((namespace, name, arguments))
+        })?;
         let mut arguments = arguments.clone();
         if function != "call_mcp_tool"
             && let Some(object) = arguments.as_object_mut()
         {
             object.remove("toolSummary");
         }
-        Some((name.into(), arguments))
+        Some((namespace.clone(), name.into(), arguments))
     }
 }
 
@@ -240,7 +231,7 @@ fn tool_item(key: &str, tool: &Value, catalog: Option<&Catalog>) -> Item {
         .flatten()
         .filter(|e| e["type"] == "diff")
         .collect();
-    let application = catalog.and_then(|c| c.call(tool).map(|(name, args)| (c.namespace.clone(), name, args)));
+    let application = catalog.and_then(|c| c.call(tool));
     let body = if let Some((server, name, args)) = application {
         let images = tool["content"]
             .as_array()
@@ -293,3 +284,7 @@ fn tool_item(key: &str, tool: &Value, catalog: Option<&Catalog>) -> Item {
         done: status != ToolCallStatus::Running,
     }
 }
+
+#[cfg(test)]
+#[path = "projection_tests.rs"]
+mod tests;

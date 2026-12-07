@@ -1,0 +1,141 @@
+//! One endpoint's catalog, leases and running calls.
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use chirality_engine_core::api::{ItemId, ProjectId, Result, ThreadId, ToolOutput, TurnId};
+use futures_util::FutureExt;
+use serde_json::value::RawValue;
+use tokio::sync::watch;
+
+use super::catalog::Catalog;
+use super::leases::Leases;
+use super::protocol::{Id, RpcError};
+use super::{Attribution, Limits, RawToolCall, Registration};
+
+/// A `tools/call` as its request said it, once its body has been dropped.
+pub(super) struct Call {
+    pub id: Id,
+    /// The thread named in `_meta.threadId`.
+    pub named: Option<String>,
+    pub tool: String,
+    pub arguments: Box<RawValue>,
+}
+
+pub(super) struct Session {
+    pub registration: watch::Sender<Registration>,
+    listed: Vec<AtomicBool>,
+    pub catalog: Catalog,
+    pub limits: Limits,
+    leases: Mutex<Leases>,
+}
+
+impl Session {
+    pub fn new(catalog: Catalog, limits: Limits, attribution: Attribution) -> Self {
+        let listed = catalog.offers.iter().map(|_| AtomicBool::new(false)).collect();
+        let first = if catalog.offers.is_empty() { Registration::Discovered } else { Registration::Waiting };
+        Self {
+            registration: watch::channel(first).0,
+            listed,
+            catalog,
+            limits,
+            leases: Mutex::new(Leases::new(attribution)),
+        }
+    }
+
+    pub fn attribution(&self) -> Attribution {
+        self.leases.lock().unwrap().attribution()
+    }
+
+    pub fn begin(&self, thread: ThreadId, turn: TurnId, project: ProjectId) -> Result<u64> {
+        self.leases.lock().unwrap().begin(thread, turn, project)
+    }
+
+    pub fn withdraw(&self, thread: &ThreadId, generation: u64) {
+        self.leases.lock().unwrap().withdraw(thread, generation);
+    }
+
+    pub fn deactivate(&self) {
+        self.leases.lock().unwrap().deactivate();
+    }
+
+    pub fn shutdown(&self) {
+        let mut leases = self.leases.lock().unwrap();
+        leases.shutdown();
+        self.registration.send_replace(Registration::Closed);
+    }
+
+    /// The newest lease issued, read when a request's headers arrive.
+    pub fn issued(&self) -> u64 {
+        self.leases.lock().unwrap().issued()
+    }
+
+    pub fn cancel(&self, named: Option<&str>, id: &Id) {
+        self.leases.lock().unwrap().cancel(named, id);
+    }
+
+    /// Namespace `index` has been listed; once every one has, discovery is done.
+    pub fn listed(&self, index: usize) {
+        self.listed[index].store(true, Ordering::SeqCst);
+        if self.listed.iter().all(|listed| listed.load(Ordering::SeqCst)) {
+            self.registration.send_if_modified(|r| {
+                let first = *r == Registration::Waiting;
+                if first {
+                    *r = Registration::Discovered;
+                }
+                first
+            });
+        }
+    }
+
+    pub async fn call(&self, index: usize, issued_then: u64, call: Call) -> std::result::Result<ToolOutput, RpcError> {
+        let offer = &self.catalog.offers[index];
+        if !offer.offers(&call.tool) {
+            return Err(RpcError::invalid("Unknown application tool."));
+        }
+        if call.arguments.get().len() > self.limits.argument_bytes || !call.arguments.get().starts_with('{') {
+            return Err(RpcError::invalid("Expected an argument object within the byte limit."));
+        }
+        let admitted = self.leases.lock().unwrap().admit(call.named.as_deref(), &call.id, issued_then, &self.limits)?;
+        let _running = Running {
+            session: self,
+            thread: &admitted.thread,
+            generation: admitted.generation,
+            id: &call.id,
+        };
+        let mut stop = admitted.cancelled;
+        let raw = RawToolCall {
+            project: admitted.project,
+            thread: admitted.thread.clone(),
+            turn: admitted.turn,
+            item: ItemId(format!("mcp-{}", uuid::Uuid::new_v4())),
+            namespace: offer.name.clone(),
+            tool: call.tool,
+            arguments: call.arguments,
+        };
+        // The handler is called inside the guarded future: one that panics before returning its future is caught too.
+        let work = std::panic::AssertUnwindSafe(async { (self.catalog.handler)(raw).await }).catch_unwind();
+        tokio::select! {
+            biased;
+            _ = stop.wait_for(|cancelled| *cancelled) => Err(RpcError::refused("The tool call has been cancelled.")),
+            output = tokio::time::timeout(self.limits.call_timeout, work) => Ok(match output {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) => ToolOutput::failure("The application tool handler panicked."),
+                Err(_) => ToolOutput::failure("The application tool did not answer in time."),
+            }),
+        }
+    }
+}
+
+/// Counts a call as running until it ends, however it ends.
+struct Running<'a> {
+    session: &'a Session,
+    thread: &'a ThreadId,
+    generation: u64,
+    id: &'a Id,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.session.leases.lock().unwrap().finish(self.thread, self.generation, self.id);
+    }
+}

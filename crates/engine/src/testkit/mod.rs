@@ -72,6 +72,7 @@ mod peers;
 pub(crate) mod processes;
 mod unkept;
 mod tool_calls;
+mod tool_plane;
 pub(crate) mod harness;
 mod record;
 mod replay_runs;

@@ -17,6 +17,7 @@ use super::fake::{FakeCodex, Wire};
 use crate::Reach;
 use crate::api::*;
 use crate::testkit::CodexSettings;
+use chirality_engine_adapters::codex::codex_store::ThreadEntry;
 use crate::Engine;
 
 const NS: &str = "estimate";
@@ -94,8 +95,7 @@ fn tools(probe: &Arc<Probe>) -> AppTools {
     };
     let tool = |name: &str| AppTool { name: name.into(), description: "A test tool.".into(), input_schema: json!({"type": "object"}) };
     AppTools {
-        namespace: ToolNamespace { name: NS.into(), description: "Test tools.".into() },
-        tools: ["hold", "quick", "panic_build", "panic_run", "slow_drop"].into_iter().map(tool).collect(),
+        namespaces: vec![ToolNamespace { name: NS.into(), description: "Test tools.".into(), tools: ["hold", "quick", "panic_build", "panic_run", "slow_drop"].into_iter().map(tool).collect() }],
         handler: Arc::new(handler),
     }
 }
@@ -107,7 +107,32 @@ async fn start(probe: &Arc<Probe>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wi
 
 /// Also the scripted Codex itself, and a project folder the engine knows nothing of yet.
 async fn start_with(probe: &Arc<Probe>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
-    start_configured(Some(tools(probe))).await
+    let started = start_configured(Some(tools(probe))).await;
+    place(&started.0, &["a", "b", "child"]);
+    started
+}
+
+/// The scripted threads, each in a project of the engine's: only such a thread's call reaches the handler.
+pub(super) fn place(engine: &Engine, threads: &[&str]) {
+    for thread in threads {
+        engine.inner().store.upsert_thread(ThreadId((*thread).into()), None, false, |_| ThreadEntry {
+            project: ProjectId("scripted".into()),
+            cwd: "/scripted".into(),
+            title: None,
+            forked_from: None,
+            updated_at: 0,
+            settings: None,
+            access_known: false,
+            starting: None,
+            active_turn: None,
+            last_ended: None,
+            unsettled: None,
+            failed: None,
+            unread: false,
+            subagent: None,
+            assigned_by: None,
+        });
+    }
 }
 
 async fn start_configured(tools: Option<AppTools>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
@@ -429,6 +454,22 @@ async fn an_archived_thread_that_comes_back_is_resumed_before_its_next_turn() {
     // The thread is live again: its calls reach the handler.
     wire.send(call(9, "t1", "call_9", "quick"));
     assert_eq!(wire.next().await, reply(9, "quick", true));
+    engine.shutdown().await;
+}
+
+/// A call reaches a handler with its thread's project, so one from a thread in
+/// none of the engine's projects reaches none, the engine's own tools' included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_from_a_thread_in_no_project_is_refused() {
+    let probe = Arc::new(Probe::default());
+    let (engine, _wires, mut wire) = start(&probe).await;
+    let unplaced = "The calling thread is in none of this engine's projects.";
+    wire.send(call(1, "stranger", "call_1", "quick"));
+    assert_eq!(wire.next().await, reply(1, unplaced, false));
+    let engines = json!({"id": 2, "method": "item/tool/call", "params": {"threadId": "stranger", "turnId": "t", "callId": "call_2", "namespace": crate::assignment::NAMESPACE, "tool": "threads", "arguments": {}}});
+    wire.send(engines);
+    assert_eq!(wire.next().await, reply(2, unplaced, false));
+    assert_eq!(probe.called(), 0);
     engine.shutdown().await;
 }
 

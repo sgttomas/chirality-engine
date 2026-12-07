@@ -144,12 +144,12 @@ pub async fn subagent_tools(ctx: &mut Ctx) {
     let worker_view = ctx.read_thread(&worker).await;
     let call = ToolCall {
         thread: worker.clone(),
-        project: Some(project.id.clone()),
+        project: project.id.clone(),
         turn: worker_view.turns[0].id.clone(),
         item: ItemId("call_check".into()),
         namespace: Some(NAMESPACE.into()),
         tool: CHECK.into(),
-        arguments: json!({"total": 9}),
+        arguments: r#"{"total":9}"#.into(),
     };
     assert_eq!(tools.called(1).await, vec![call]);
     let items = bodies(&worker_view);

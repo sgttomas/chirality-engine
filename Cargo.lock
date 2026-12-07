@@ -366,6 +366,7 @@ dependencies = [
  "chirality-engine-core",
  "chirality-engine-embedded",
  "chirality-engine-install",
+ "chirality-engine-mcp",
  "flate2",
  "regex",
  "serde",
@@ -384,14 +385,10 @@ dependencies = [
  "chirality-engine-adapters",
  "chirality-engine-anchor",
  "chirality-engine-core",
- "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
+ "chirality-engine-mcp",
  "rustix",
  "serde",
  "serde_json",
- "subtle",
  "tokio",
  "unicode-normalization",
  "uuid",
@@ -451,6 +448,22 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tar",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "chirality-engine-mcp"
+version = "0.1.0"
+dependencies = [
+ "chirality-engine-core",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "subtle",
  "tokio",
  "uuid",
 ]

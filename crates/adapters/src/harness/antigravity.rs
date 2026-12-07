@@ -73,9 +73,10 @@ pub async fn over(frames: Frames, project: &Project, resume: Option<&str>, endpo
     // endpoint. Never save an MCP URL or its authorization with the thread.
     let servers: Vec<_> = endpoint
         .into_iter()
-        .map(|e| {
+        .flat_map(|e| e.servers().iter().map(move |s| (e, s)))
+        .map(|(e, s)| {
             json!({
-                "type":"http", "name":e.name(), "url":e.url(),
+                "type":"http", "name":s.name(), "url":s.url(),
                 "headers":[{"name":"Authorization","value":e.authorization()}]
             })
         })

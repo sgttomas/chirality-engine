@@ -12,6 +12,7 @@ chirality-engine-anchor = { path = "../anchor" }
 chirality-engine-core = { path = "../core" }
 chirality-engine-embedded = { path = "../embedded" }
 chirality-engine-install = { path = "../install" }
+chirality-engine-mcp = { path = "../mcp" }
 tokio.workspace = true
 
 [dev-dependencies]

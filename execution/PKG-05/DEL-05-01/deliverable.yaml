@@ -23,7 +23,15 @@ code_paths:
 - Cargo.lock
 - crates/mcp/**
 - crates/core/src/**
+- crates/adapters/Cargo.toml
 - crates/adapters/src/**
+- crates/adapters/tests/**
+- crates/engine/Cargo.toml
+- crates/engine/src/lib.rs
+- crates/engine/src/testkit/tool_plane.rs
+- crates/engine/src/testkit/tool_calls.rs
 - packages/ui/src/engine/bindings/**
 - packages/ui/src/engine/types.ts
 - execution/PRODUCT_STRUCTURE.md
+- docs/harnesses.md
+- docs/PRD.md

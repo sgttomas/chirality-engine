@@ -13,6 +13,7 @@ reached! {
     mod mapping;
     mod marker;
     mod once;
+    mod plane;
     mod projects;
     mod protocol;
     mod restart;
