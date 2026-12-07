@@ -168,6 +168,52 @@ async fn each_codex_session_names_the_external_servers_with_a_header_issued_for_
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Two forks of a thread this Codex has not loaded: the first loads it, asking
+/// for its header once and resuming it once; the second waits and finds it loaded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_loads_of_a_thread_resume_it_once_with_one_header() {
+    let root = super::harness::Run::new(&super::harness::scratch(), "external-codex-concurrent").root;
+    let issued = Arc::new(Issued::default());
+    let (engine, _wires, mut wire) = engine(&root, servers(&issued)).await;
+    let folder = root.join("project");
+    add_listing(&engine, &mut wire, &folder, vec![thread("lead", "", "Lead.")]).await;
+    let cwd = folder.display().to_string();
+    let fork = || {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.fork(&ThreadId("lead".into()), &TurnId("lead-0".into())).await })
+    };
+    let (first, second) = (fork(), fork());
+    let resume = wire.next().await;
+    assert_eq!(resume["method"], "thread/resume", "{resume}");
+    wire.quiet().await;
+    assert_eq!(issued.count(), 1, "the second load waits for the first");
+    let (session, header) = issued.last();
+    assert_eq!(session.thread, Some(ThreadId("lead".into())));
+    named(&resume, &header, &issued.headers.lock().unwrap());
+    wire.send(json!({"id": resume["id"], "result": {"thread": thread("lead", &cwd, "Lead."), "sandbox": {"type": "workspaceWrite"}}}));
+    let mut used = Vec::new();
+    for n in 0..2 {
+        let forked = wire.next().await;
+        assert_eq!(forked["method"], "thread/fork", "one resume, then each fork: {forked}");
+        let header = forked["params"]["config"]["mcp_servers"]["ledger"]["http_headers"]["Authorization"].as_str().unwrap().to_owned();
+        named(&forked, &header, &issued.headers.lock().unwrap());
+        used.push(header);
+        wire.send(json!({"id": forked["id"], "result": {"thread": thread(&format!("fork-{n}"), &cwd, "Lead."), "sandbox": {"type": "workspaceWrite"}}}));
+    }
+    let forks = [first.await.unwrap().expect("a fork"), second.await.unwrap().expect("a fork")];
+    assert_ne!(forks[0], forks[1]);
+    let all = issued.headers.lock().unwrap().clone();
+    assert_eq!((all.len(), all.iter().collect::<std::collections::HashSet<_>>().len()), (3, 3), "one header for the resume, one for each fork");
+    used.sort();
+    let mut issued_for_forks = all[1..].to_vec();
+    issued_for_forks.sort();
+    assert_eq!(used, issued_for_forks, "each fork carries a header issued for a fork");
+    let sessions = issued.sessions.lock().unwrap().clone();
+    assert!(sessions[1..].iter().all(|s| s.thread.is_none() && s.forked_from == Some(ThreadId("lead".into()))), "{sessions:?}");
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_callback_that_refuses_sends_nothing_to_codex() {
     let root = super::harness::Run::new(&super::harness::scratch(), "external-codex-refused").root;

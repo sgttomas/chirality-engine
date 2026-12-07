@@ -52,6 +52,7 @@ pub async fn open(
     if let Some(name) = agent {
         check_agent_definition(&project.path, name)?;
     }
+    crate::external::refuse(servers.external, Harness::Antigravity, super::port::capabilities(Harness::Antigravity).external_mcp_auth)?;
     let external = crate::external::issue(servers.external, Harness::Antigravity, &project.id, None, None).await?;
     over(start.frames(|launch| wire::launch(launch, &project.path, agent))?, project, resume, servers.endpoint, &external).await
 }

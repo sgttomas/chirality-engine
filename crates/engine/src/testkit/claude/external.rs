@@ -1,8 +1,9 @@
 //! The installed Claude Code given an application's own authenticated MCP
 //! server in its `initialize`: the server hears from each session the header
 //! the callback issued for that session's thread and project, and after each
-//! step (start, a second session, reopening and close) no file in the scratch
-//! profile, project, temporary folder or engine state holds any of them.
+//! step (start, a second session, reopening, a fork of the supplier's own and
+//! close) no file in the scratch profile, project, temporary folder or engine
+//! state holds any of them.
 use super::{Tape, has_text, message};
 use crate::testkit::external_codex::Issued;
 use crate::testkit::external_server::{ECHOED, ExternalServer as Stub};
@@ -29,8 +30,13 @@ fn engine(root: &Path, server: ExternalServer) -> Engine {
     Engine::new(config).unwrap()
 }
 
+/// The `Authorization` of each call the server heard from the `before`th request on.
+fn calls_since(server: &Stub, before: usize) -> Vec<Option<String>> {
+    server.heard()[before..].iter().filter(|h| h.method.as_deref() == Some("tools/call")).map(|h| h.authorization.clone()).collect()
+}
+
 /// A turn on `thread` (or a thread it starts in `project`) whose model calls the server's
-/// `echo`, the person allowing it; gives the thread and the headers the server heard.
+/// `echo`, the person allowing it; gives the thread and the header of each call the server heard.
 async fn echoed(engine: &Engine, server: &Stub, project: &ProjectId, thread: Option<&ThreadId>) -> (ThreadId, Vec<Option<String>>) {
     let before = server.heard().len();
     let mut tape = Tape { events: vec![], reads: vec![], receiver: engine.subscribe() };
@@ -45,9 +51,75 @@ async fn echoed(engine: &Engine, server: &Stub, project: &ProjectId, thread: Opt
     assert_eq!(request.thread, thread);
     engine.answer(&request.id, Answer::Choice { id: "allow".into() }).await.unwrap();
     tape.expect_end(TurnState::Completed).await;
-    assert_eq!(server.heard()[before..].iter().filter(|h| h.method.as_deref() == Some("tools/call")).count(), 1, "the model's call reached the server");
     assert!(has_text(&engine.read_thread(&thread).await.unwrap(), ECHOED), "the server's answer reached the model");
-    (thread, server.headers_since(before).into_iter().filter(Option::is_some).collect())
+    (thread, calls_since(server, before))
+}
+
+/// Claude Code's frames over a process the test launched itself.
+fn pumped(mut child: tokio::process::Child) -> chirality_engine_adapters::frames::Frames {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let (frames, mut supplier) = crate::testkit::frames::stand_in();
+    let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let says = supplier.says.clone();
+    tokio::spawn(async move {
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if says.send(line.into_bytes()).is_err() {
+                break;
+            }
+        }
+    });
+    tokio::spawn(async move {
+        while let Some(frame) = supplier.sent.recv().await {
+            if stdin.write_all(&frame).await.is_err() || stdin.write_all(b"\n").await.is_err() {
+                break;
+            }
+        }
+        drop(stdin);
+        let _ = child.wait().await;
+        drop(supplier);
+    });
+    frames
+}
+
+/// Claude Code's own fork, which the engine does not offer (it declares no
+/// `Fork`): `--resume SOURCE --fork-session --session-id CHILD`, given the
+/// server with a header issued for the child's thread, and a turn on it whose
+/// model calls `echo`. Gives the session manager holding it (to close it), the
+/// child's header, and the header of each call the server heard.
+async fn forked(root: &Path, server: &Stub, external: &ExternalServer, project: &Project, source: &ThreadId) -> (chirality_engine_adapters::harness::Harnesses, String, Vec<Option<String>>) {
+    use chirality_engine_adapters::harness::{Open, claude, output::Live};
+    let child = uuid::Uuid::new_v4().to_string();
+    let thread = ThreadId(format!("{}:{child}", Harness::ClaudeCode.prefix()));
+    let wired = chirality_engine_adapters::external::issue(std::slice::from_ref(external), Harness::ClaudeCode, &project.id, Some(&thread), None).await.unwrap();
+    let header = wired[0].header.as_ref().unwrap().value().to_owned();
+    let source = source.0.strip_prefix("claudeCode:").unwrap();
+    let mut args = vec!["--await-initialize", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--replay-user-messages"];
+    args.extend(["--permission-prompt-tool", "stdio", "--permission-mode", "manual", "--resume", source, "--fork-session", "--session-id", &child]);
+    let mut command = tokio::process::Command::new(std::env::var_os("CHIRALITY_TEST_CLAUDE").unwrap());
+    command.args(args).current_dir(&project.path).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+    let session = claude::over(pumped(command.spawn().unwrap()), child, Vec::new(), true, None, &wired, ToolPolicy::Standard).await.unwrap();
+    let (observed, native) = crate::harness::native_store::detached();
+    native.set_projects(vec![project.clone()]);
+    let installs = crate::harness::install::Installs::alone(&crate::testkit::harness::harnesses(&root.join("fork-installs"), None, None, None));
+    let hub = crate::harness::over_installs(installs, Default::default(), None, native);
+    let slot = hub.session_slot(&hub.session_key(&project.id, Harness::ClaudeCode, None).unwrap()).unwrap();
+    let live = Live { turns: session.take_history(), ready: tokio::sync::watch::channel(false).0 };
+    *slot.open().lock().await = Some(Open { tools: None, session, live: Arc::new(std::sync::Mutex::new(live)), worker: None, running: None });
+    let mut events = observed.subscribe();
+    let before = server.heard().len();
+    let id = hub.send(project.id.clone(), Harness::ClaudeCode, None, message("EXTERNAL_LEDGER", None), Default::default(), "EXTERNAL_LEDGER".into()).await.unwrap();
+    assert_eq!(id, thread, "the fork is the child session");
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(30), events.recv()).await.unwrap().unwrap().event {
+            Event::Pending { request } => hub.answer(&request.id, Answer::Choice { id: "allow".into() }).unwrap(),
+            Event::TurnEnded { state, .. } => break assert_eq!(state, TurnState::Completed),
+            _ => {}
+        }
+    }
+    let (turns, _) = hub.history(&id).await.unwrap();
+    assert!(turns.iter().flat_map(|t| &t.items).any(|i| matches!(&i.body, ItemBody::AgentMessage { text } if text.contains(ECHOED))), "the server's answer reached the forked session's model");
+    (hub, header, calls_since(server, before))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -85,4 +157,12 @@ async fn isolated_external_server() {
     assert_off_disk(&root, &headers(), "reopen");
     reopened.shutdown().await;
     assert_off_disk(&root, &headers(), "close");
+
+    let external = issued.server("ledger", &server.url);
+    let (hub, fork_header, heard) = forked(&root, &server, &external, &first, &thread).await;
+    assert_eq!((heard, issued.count()), (vec![Some(fork_header.clone())], 4), "the forked session's calls carry its own header");
+    assert_eq!(headers().iter().filter(|h| **h == fork_header).count(), 1, "issued for the fork alone");
+    assert_off_disk(&root, &headers(), "fork");
+    hub.close(None).await;
+    assert_off_disk(&root, &headers(), "close of the fork");
 }

@@ -58,6 +58,7 @@ pub async fn open(
 ) -> Result<Arc<dyn NativeSession>> {
     let (id, history) = prepare(project, resume, start.new_session()).await?;
     let thread = ThreadId(format!("{}:{id}", Harness::ClaudeCode.prefix()));
+    crate::external::refuse(servers.external, Harness::ClaudeCode, super::port::capabilities(Harness::ClaudeCode).external_mcp_auth)?;
     let external = crate::external::issue(servers.external, Harness::ClaudeCode, &project.id, Some(&thread), None).await?;
     let initialized = servers.endpoint.is_some() || !external.is_empty();
     let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, resume.is_some(), initialized, approved, policy))?;

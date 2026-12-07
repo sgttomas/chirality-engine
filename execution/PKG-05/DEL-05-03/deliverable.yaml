@@ -23,8 +23,13 @@ needs:
     only as far as observed.
   gating: false
 code_paths:
+- crates/core/Cargo.toml
 - crates/core/src/**
 - crates/adapters/src/**
+- crates/engine/src/**
 - packages/ui/src/engine/bindings/**
 - packages/ui/src/engine/types.ts
+- packages/ui/src/fake/harnesses.ts
+- packages/ui/src/testing/engine-data/**
 - docs/harnesses.md
+- docs/PRD.md

@@ -129,7 +129,10 @@ impl Inner {
     /// Loads a thread as [`Inner::ensure_loaded`] does, and gives the access
     /// Codex resumed or forked it with, if it did (see
     /// [`p::LoadResponse::access`]), which bounds an access the engine does not know.
+    /// Concurrent loads of one thread wait for the first, which alone resumes it.
     pub(crate) async fn load(&self, session: &Session, thread: &ThreadId) -> Result<Option<Access>> {
+        let loading = session.loading(thread);
+        let _loading = loading.lock().await;
         if let Some(access) = session.loaded_access(thread) {
             return Ok(access);
         }
@@ -289,6 +292,7 @@ impl Inner {
     /// request alone. Codex names a thread it starts or forks only in its
     /// answer, so those are asked for with none.
     async fn thread_config(&self, generation: u64, project: &ProjectId, thread: Option<&ThreadId>, forked_from: Option<&ThreadId>) -> Result<Option<p::ThreadConfig>> {
+        crate::external::refuse(&self.config.external, Harness::Codex, crate::codex::codex_port::capabilities().external_mcp_auth)?;
         let mut config = self.plane.config(generation);
         for server in crate::external::issue(&self.config.external, Harness::Codex, project, thread, forked_from).await? {
             let http_headers = server.header.into_iter().map(|h| (h.name().to_owned(), h.value().to_owned())).collect();
