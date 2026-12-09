@@ -3,8 +3,9 @@
 //! thread's supplier reported in this run.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 
+use super::adapter::NativeSession;
 use super::{Harnesses, Open, Slot, antigravity, claude};
 use crate::api::*;
 use crate::ceiling::{self, Level};
@@ -57,10 +58,19 @@ fn levels(harness: Harness) -> Levels {
     }
 }
 
-/// The access a session's options amount to, as its supplier reported them.
-pub fn reported(harness: Harness, options: &[HarnessOption]) -> Access {
+/// The access a session's options amount to.
+fn reported(harness: Harness, options: &[HarnessOption]) -> Access {
     let levels = levels(harness);
     options.iter().find(|o| o.id == levels.option).map_or(Access::Unknown, |o| (levels.access)(&o.current))
+}
+
+/// The access `session` runs at, as its supplier last reported it; unknown
+/// where its supplier has reported none.
+pub fn level(harness: Harness, session: &dyn NativeSession) -> Access {
+    if !session.confirmed() {
+        return Access::Unknown;
+    }
+    reported(harness, &session.options())
 }
 
 /// `settings`' selections with the level a thread starts at under
@@ -75,21 +85,23 @@ pub fn bounded(harness: Harness, settings: &TurnSettings, ceiling: Access) -> Op
     Some(values)
 }
 
-/// The access each thread's supplier reported in this run.
+/// The session each thread was last sent through in this run.
 #[derive(Default)]
-pub struct Seen(Mutex<HashMap<ThreadId, Access>>);
+pub struct Seen(Mutex<HashMap<ThreadId, Weak<dyn NativeSession>>>);
 
 impl Seen {
-    pub fn record(&self, thread: &ThreadId, access: Access) {
-        self.0.lock().unwrap().insert(thread.clone(), access);
+    pub fn record(&self, thread: &ThreadId, session: &Arc<dyn NativeSession>) {
+        self.0.lock().unwrap().insert(thread.clone(), Arc::downgrade(session));
     }
 }
 
 impl Harnesses {
-    /// The access the thread's supplier last reported in this run: unknown
-    /// until it has; `None` for a thread this manager does not keep.
+    /// The access the thread's session runs at now, as its supplier last
+    /// reported it: unknown before it has in this run, or once that session
+    /// has gone; `None` for a thread this manager does not keep.
     pub fn access_of(&self, thread: &ThreadId) -> Option<Access> {
         self.store.native_summary(thread)?;
-        Some(self.seen.0.lock().unwrap().get(thread).copied().unwrap_or(Access::Unknown))
+        let session = self.seen.0.lock().unwrap().get(thread).and_then(Weak::upgrade);
+        Some(session.map_or(Access::Unknown, |s| level(crate::ports::owner(thread), s.as_ref())))
     }
 }

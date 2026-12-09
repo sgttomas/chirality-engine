@@ -12,6 +12,10 @@ pub trait NativeSession: Send + Sync {
     }
     fn id(&self) -> &str;
     fn options(&self) -> Vec<HarnessOption>;
+    /// Whether the supplier itself reported the level its options show.
+    fn confirmed(&self) -> bool {
+        true
+    }
     fn take_history(&self) -> Vec<Turn>;
     async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>>;
     async fn prompt(&self, input: String, settings: Selections, events: TurnOutput) -> Result<TurnState>;

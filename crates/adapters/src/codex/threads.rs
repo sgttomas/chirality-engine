@@ -13,6 +13,7 @@ use crate::ports::History;
 use crate::protocol as p;
 use crate::rpc::RpcError;
 use crate::session::{Inner, Session, engine_error};
+use crate::turns::Sending;
 
 const PAGE: u32 = 100;
 
@@ -228,21 +229,23 @@ impl Inner {
             bound: ceiling.map(|_| crate::codex::access::Bound::at(settings.access)),
         };
         let started: crate::codex::access::Started = session.call("thread/start", params).await?;
+        // Above the ceiling: never taken in, and Codex keeps it loaded no longer.
+        if let Some(ceiling) = ceiling.filter(|c| !started.access().within(*c)) {
+            let _ = session.call_value("thread/unsubscribe", json!({ "threadId": started.thread.id })).await;
+            return Err(EngineError::access_ceiling(Harness::Codex, ceiling));
+        }
         // Unkept before anyone hears of it: a read made on the news of it is the empty one.
         session.mark_unborn(&ThreadId(started.thread.id.clone()));
         let id = self.adopt_thread(&started.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex started the thread in another folder".into() })?;
         session.mark_loaded(&id, None);
-        if let Some(ceiling) = ceiling.filter(|c| !started.access().within(*c)) {
-            self.unlist(&session, &id);
-            return Err(EngineError::access_ceiling(Harness::Codex, ceiling));
-        }
         if let Some((from, title)) = &assigned {
             self.store.update_thread(&id, |e| {
                 e.assigned_by = Some(from.from.clone());
                 e.title = Some(title.clone());
             });
         }
-        if let Err(e) = self.send_from(&id, message, settings, assigned.map(|(from, _)| from)).await {
+        let sending = ceiling.map_or(Sending::MaySteer, |_| Sending::Bounded);
+        if let Err(e) = self.send_from(&id, message, settings, assigned.map(|(from, _)| from), sending).await {
             self.unlist(&session, &id);
             return Err(e);
         }

@@ -140,6 +140,9 @@ impl NativeSession for Session {
     fn options(&self) -> Vec<HarnessOption> {
         self.options.lock().unwrap().view()
     }
+    fn confirmed(&self) -> bool {
+        self.options.lock().unwrap().confirmed()
+    }
     async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>> {
         let mut values: Vec<_> = settings.into_iter().collect();
         values.sort_by_key(|(key, _)| key != "model");

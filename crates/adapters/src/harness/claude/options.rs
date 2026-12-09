@@ -22,6 +22,8 @@ pub(super) struct Options {
     model: String,
     effort: Option<String>,
     mode: String,
+    /// Whether Claude Code reported `mode`, rather than leaving it to be assumed.
+    confirmed: bool,
 }
 
 fn choice(id: &str, label: &str) -> HarnessChoice {
@@ -50,12 +52,17 @@ impl Options {
             models: init.models,
             model,
             effort: None,
+            confirmed: init.current_permission_mode.is_some(),
             mode: init.current_permission_mode.unwrap_or_else(|| "default".into()),
         })
+    }
+    pub fn confirmed(&self) -> bool {
+        self.confirmed
     }
     pub fn observe(&mut self, frame: &super::wire::Frame) {
         if let Some(mode) = &frame.permission_mode {
             self.mode.clone_from(mode);
+            self.confirmed = true;
         }
         if let Some(model) = frame.model.as_deref() {
             let matches = |m: &ListedModel| m.value == model || m.resolved_model.as_deref() == Some(model);
@@ -162,6 +169,7 @@ impl Options {
                     .as_str()
                     .ok_or_else(|| invalid("Claude Code did not confirm its permission mode."))?
                     .to_owned();
+                self.confirmed = true;
             }
             _ => return Err(invalid("Unknown Claude Code option.")),
         }

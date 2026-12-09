@@ -105,13 +105,19 @@ impl Natives {
         (opened, played)
     }
 
-    /// [`Natives::start`], its turn ended where it opened, and the replay's outcome.
-    pub async fn run(&self, harness: Harness, entries: Vec<Entry>, text: &str, settings: TurnSettings, ceiling: Option<Access>) -> (Result<ThreadId>, std::result::Result<(), String>) {
+    /// [`Natives::start`], once its turn has ended where it opened; its session stays open.
+    pub async fn turned(&self, harness: Harness, entries: Vec<Entry>, text: &str, settings: TurnSettings, ceiling: Option<Access>) -> (Result<ThreadId>, JoinHandle<std::result::Result<(), String>>) {
         let mut events = self.events.subscribe();
         let (opened, played) = self.start(harness, entries, text, settings, ceiling).await;
         if opened.is_ok() {
             turn_ended(&mut events).await;
         }
+        (opened, played)
+    }
+
+    /// [`Natives::turned`], then closed, with the replay's outcome.
+    pub async fn run(&self, harness: Harness, entries: Vec<Entry>, text: &str, settings: TurnSettings, ceiling: Option<Access>) -> (Result<ThreadId>, std::result::Result<(), String>) {
+        let (opened, played) = self.turned(harness, entries, text, settings, ceiling).await;
         (opened, self.closed(played).await)
     }
 
@@ -132,6 +138,28 @@ pub async fn turn_ended(events: &mut Receiver<Numbered>) -> TurnState {
         }
     };
     tokio::time::timeout(Duration::from_secs(30), ended).await.expect("the turn ended in time")
+}
+
+/// The next request put to the person.
+pub async fn pending(events: &mut Receiver<Numbered>) -> PendingRequest {
+    let asked = async {
+        loop {
+            if let Event::Pending { request } = events.recv().await.unwrap().event {
+                return request;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), asked).await.expect("a request reached the person")
+}
+
+/// What the work in `turns` gave back: each command's output and each tool's result.
+pub fn outputs(turns: &[Turn]) -> Vec<String> {
+    let given = |item: &Item| match &item.body {
+        ItemBody::Command { output, .. } if !output.is_empty() => Some(output.clone()),
+        ItemBody::ToolCall { result, .. } => result.clone(),
+        _ => None,
+    };
+    turns.iter().flat_map(|turn| &turn.items).filter_map(given).collect()
 }
 
 /// Settings with one selection of the supplier's own.
@@ -200,28 +228,37 @@ pub fn text_turn(harness: Harness) -> Vec<Entry> {
     transcript::read_at(&transcript::fixture_of(supplier, "text_turn"))
 }
 
-/// The sandbox policy Codex 0.174.0 reports for a thread started in
-/// `SandboxMode` `mode`, with network access where its configuration gives it.
-pub fn codex_policy(mode: &str, network: bool) -> Value {
-    match mode {
-        "read-only" => json!({"type": "readOnly", "networkAccess": network}),
-        "workspace-write" => json!({"type": "workspaceWrite", "writableRoots": [], "networkAccess": network, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false}),
-        "danger-full-access" => json!({"type": "dangerFullAccess"}),
-        other => panic!("Codex 0.174.0 has no sandbox mode {other}"),
+/// A sandbox policy as Codex 0.174.0 reports one, by its kind, with network
+/// access where `network`.
+pub fn codex_policy(kind: &str, network: bool) -> Value {
+    match kind {
+        "readOnly" => json!({"type": "readOnly", "networkAccess": network}),
+        "workspaceWrite" => json!({"type": "workspaceWrite", "writableRoots": [], "networkAccess": network, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false}),
+        "dangerFullAccess" => json!({"type": "dangerFullAccess"}),
+        other => panic!("Codex 0.174.0 reports no sandbox {other}"),
     }
 }
 
+/// What the scripted Codex answers `thread/start` with, whatever it was asked:
+/// the sandbox policy and approval policy it reports, the person reviewing.
+pub struct Reports {
+    pub sandbox: Value,
+    pub approval: &'static str,
+}
+
 /// What a bounded Codex open sent and how it ended: `thread/start`'s
-/// params, `turn/start`'s if one was sent, and the outcome.
+/// params, `turn/start`'s if one was sent, whether the thread was
+/// unsubscribed, and the outcome.
 pub struct CodexOpen {
     pub start: Value,
     pub turn: Option<Value>,
+    pub unsubscribed: Option<Value>,
     pub opened: Result<ThreadId>,
 }
 
 /// Opens thread `child` bounded by `ceiling` on the scripted Codex, which
-/// reports the sandbox it was asked for, with network access where `network`.
-pub async fn codex_open(engine: &Engine, wire: &mut Wire, project: &Path, child: &str, settings: TurnSettings, ceiling: Access, network: bool) -> CodexOpen {
+/// answers `thread/start` with `reports`.
+pub async fn codex_open(engine: &Engine, wire: &mut Wire, project: &Path, child: &str, settings: TurnSettings, ceiling: Access, reports: Reports) -> CodexOpen {
     let codex = engine.harness_adapter(Harness::Codex).clone();
     let id = engine.snapshot().projects[0].id.clone();
     let message = Message { text: "Check the piles.".into(), attachments: vec![], workflow: None, threads: vec![] };
@@ -231,22 +268,29 @@ pub async fn codex_open(engine: &Engine, wire: &mut Wire, project: &Path, child:
     let start = frame["params"].clone();
     let mut thread = listed(project);
     thread["id"] = json!(child);
-    let sandbox = codex_policy(start["sandbox"].as_str().expect("a sandbox mode"), network);
-    let result = json!({"thread": thread, "sandbox": sandbox, "approvalPolicy": start["approvalPolicy"], "approvalsReviewer": start["approvalsReviewer"], "activePermissionProfile": null});
+    let result = json!({"thread": thread, "sandbox": reports.sandbox, "approvalPolicy": reports.approval, "approvalsReviewer": "user", "activePermissionProfile": null});
     wire.send(json!({"id": frame["id"], "result": result}));
-    let mut turn = None;
+    let (mut turn, mut unsubscribed) = (None, None);
     let opened = loop {
         tokio::select! {
             opened = &mut opening => break opened.unwrap(),
             frame = next(wire) => {
-                assert_eq!(frame["method"], "turn/start", "{frame}");
-                turn = Some(frame["params"].clone());
-                let started = json!({"turn": {"id": format!("{child}-turn"), "items": [], "status": "inProgress", "error": null}});
-                wire.send(json!({"id": frame["id"], "result": started}));
+                let result = match frame["method"].as_str() {
+                    Some("turn/start") => {
+                        turn = Some(frame["params"].clone());
+                        json!({"turn": {"id": format!("{child}-turn"), "items": [], "status": "inProgress", "error": null}})
+                    }
+                    Some("thread/unsubscribe") => {
+                        unsubscribed = Some(frame["params"].clone());
+                        json!({"status": "unsubscribed"})
+                    }
+                    _ => panic!("{frame}"),
+                };
+                wire.send(json!({"id": frame["id"], "result": result}));
             }
         }
     };
-    CodexOpen { start, turn, opened }
+    CodexOpen { start, turn, unsubscribed, opened }
 }
 
 /// The next frame the engine sends the scripted Codex.

@@ -26,6 +26,8 @@ mod access_levels_tests;
 #[cfg(test)]
 mod ceiling_requests_tests;
 #[cfg(test)]
+mod ceiling_reports_tests;
+#[cfg(test)]
 mod testkit;
 #[cfg(test)]
 mod tools_tests;

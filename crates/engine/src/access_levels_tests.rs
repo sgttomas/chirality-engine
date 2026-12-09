@@ -35,16 +35,26 @@ fn every_codex_level_maps_to_the_neutral_access_and_back() {
     let reviewers = strings(&v2["ApprovalsReviewer"]["enum"]);
     let modes: BTreeSet<String> = strings(&v2["SandboxMode"]["enum"]).into_iter().collect();
 
-    // What each sandbox kind grants with no network and no other root, when the person reviews what it asks.
-    let grants = [("dangerFullAccess", FullAccess), ("readOnly", ReadOnly), ("workspaceWrite", Ask), ("externalSandbox", Unknown)];
-    assert_eq!(kinds, grants.iter().map(|(k, _)| k.to_string()).collect(), "every sandbox kind Codex 0.174.0 names, and no other");
-    for (kind, grant) in grants {
+    // What each sandbox kind grants with no network and no other root: read
+    // only and a workspace only while the person is asked for more (under
+    // `never` Codex runs a tool call no one approved ahead), full access only
+    // under `never`; anything else is unknown.
+    let kinds_named = ["dangerFullAccess", "readOnly", "workspaceWrite", "externalSandbox"];
+    assert_eq!(kinds, kinds_named.iter().map(|k| k.to_string()).collect(), "every sandbox kind Codex 0.174.0 names, and no other");
+    let grant = |kind: &str, approval: &Value, reviewer: &str| {
+        let person_asked = (approval == "on-request" || approval == "untrusted") && reviewer == "user";
+        match kind {
+            "dangerFullAccess" if approval == "never" && reviewer == "user" => FullAccess,
+            "readOnly" if person_asked => ReadOnly,
+            "workspaceWrite" if person_asked => Ask,
+            _ => Unknown,
+        }
+    };
+    for kind in kinds_named {
         let sandbox = json!({ "type": kind, "networkAccess": false, "writableRoots": [] });
         for approval in &approvals {
-            let asks = approval != "never";
             for reviewer in &reviewers {
-                let expected = if asks && reviewer != "user" && grant != FullAccess { Unknown } else { grant };
-                assert_eq!(codex::reported(&sandbox, approval, &json!(reviewer)), Some(expected), "{kind} {approval} {reviewer}");
+                assert_eq!(codex::reported(&sandbox, approval, &json!(reviewer)), Some(grant(kind, approval, reviewer)), "{kind} {approval} {reviewer}");
             }
         }
         // Network access, or a root to write besides the project (only a workspace takes one), grants more.
@@ -54,6 +64,9 @@ fn every_codex_level_maps_to_the_neutral_access_and_back() {
         for sandbox in wider.iter().flatten().filter(|_| kind != "dangerFullAccess") {
             assert_eq!(codex::reported(sandbox, &json!("on-request"), &json!("user")), Some(Unknown), "{sandbox}");
         }
+    }
+    for (kind, approval, expected) in [("readOnly", "never", Unknown), ("workspaceWrite", "never", Unknown), ("dangerFullAccess", "untrusted", Unknown), ("dangerFullAccess", "on-request", Unknown)] {
+        assert_eq!(codex::reported(&json!({ "type": kind }), &json!(approval), &json!("user")), Some(expected), "{kind} {approval}");
     }
     assert_eq!(codex::reported(&json!({ "type": "elsewhere" }), &json!("never"), &json!("user")), None, "a kind Codex does not name is not mapped");
     assert_eq!(codex::reported(&json!({ "type": "readOnly" }), &json!("sometimes"), &json!("user")), None);
@@ -72,6 +85,13 @@ fn every_codex_level_maps_to_the_neutral_access_and_back() {
         assert!(modes.contains(bound["sandbox"].as_str().unwrap()) && reviewers.contains(&bound["approvalsReviewer"].as_str().unwrap().to_string()), "{bound}");
     }
     assert_eq!(codex::sandbox_mode(Unknown), "read-only", "an unknown level runs read only");
+    // A bounded thread's workspace writes no temporary folder besides the project; read only and full access are as asked.
+    let (_, ask) = codex::bounded_policy(Ask);
+    assert_eq!((ask["type"].as_str(), ask["excludeSlashTmp"].as_bool(), ask["excludeTmpdirEnvVar"].as_bool()), (Some("workspaceWrite"), Some(true), Some(true)));
+    assert_eq!(codex::reported(&ask, &json!("on-request"), &json!("user")), Some(Ask));
+    for level in [ReadOnly, FullAccess] {
+        assert_eq!(codex::bounded_policy(level), mapping::access_policy(level), "{level:?}");
+    }
 }
 
 /// Every value of `key` the frames recorded under `dir` at `version` hold.

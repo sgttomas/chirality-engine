@@ -4,7 +4,7 @@
 //! its own supplier reports within that ceiling, or is refused with no
 //! supplier started.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::api::*;
 use crate::ports::HarnessAdapter;
@@ -17,7 +17,7 @@ use Access::*;
 /// The grant of each level a supplier reports, by the supplier's own names,
 /// as each supplier describes it at its Tested Version: Codex's sandbox
 /// kinds, Claude Code's permission modes.
-fn granted(level: &str) -> Access {
+pub(crate) fn granted(level: &str) -> Access {
     match level {
         "readOnly" | "default" | "plan" | "dontAsk" => ReadOnly,
         "workspaceWrite" | "acceptEdits" => Ask,
@@ -26,7 +26,7 @@ fn granted(level: &str) -> Access {
     }
 }
 
-const SENT: &str = "STUB[hello] go";
+pub(crate) const SENT: &str = "STUB[hello] go";
 
 /// An engine whose Codex thread `t` has had a turn started at `access` by
 /// the engine; with none, `t` is only listed, as after a restart.
@@ -38,29 +38,32 @@ async fn codex_assigner(name: &str, access: Option<Access>) -> (Engine, std::pat
         let settings = TurnSettings { access, values: [("model".to_string(), "m".to_string())].into() };
         let sending = tokio::spawn(async move { codex.prompt(&ThreadId("t".into()), message, settings).await });
         let project = root.join("project").canonicalize().unwrap();
-        wire.answer("thread/resume", json!({"thread": listed(&project), "sandbox": codex_policy("read-only", false)})).await;
+        wire.answer("thread/resume", json!({"thread": listed(&project), "sandbox": codex_policy("readOnly", false)})).await;
         wire.answer("turn/start", json!({"turn": {"id": "turn-1", "items": [], "status": "inProgress", "error": null}})).await;
         sending.await.unwrap().unwrap();
     }
     (engine, root)
 }
 
-/// A Claude Code or Antigravity thread whose supplier reported `mode` in
-/// this run; with none, one only recorded, as after a restart.
-async fn native_assigner(harness: Harness, mode: Option<&str>) -> (Natives, ThreadId) {
+/// The ceiling a Claude Code or Antigravity thread gives while its session
+/// is open, its supplier having reported `mode` in this run; with none, a
+/// thread only recorded, as after a restart.
+async fn native_assigner(harness: Harness, mode: Option<&str>) -> Option<Access> {
     let natives = Natives::new();
     let option = if harness == Harness::ClaudeCode { "permissionMode" } else { "mode" };
     let Some(mode) = mode else {
         let id = ThreadId(format!("{}:00000000-0000-0000-0000-000000000077", harness.prefix()));
         let summary = ThreadSummary { harness, id: id.clone(), project: natives.project.id.clone(), title: None, status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 1, settings: Some(selecting(option, "default")) };
         natives.adapter(harness).recorded(vec![summary]);
-        return (natives, id);
+        return natives.adapter(harness).access_ceiling(&id);
     };
     let set = (mode != "default").then_some((mode, mode));
-    let (opened, played) = natives.run(harness, set_to(harness, text_turn(harness), set), SENT, selecting(option, mode), None).await;
-    played.expect("the recording replayed");
+    let (opened, played) = natives.turned(harness, set_to(harness, text_turn(harness), set), SENT, selecting(option, mode), None).await;
     let id = opened.expect("the assigner's thread opened");
-    (natives, id)
+    let ceiling = natives.adapter(harness).access_ceiling(&id);
+    natives.closed(played).await.expect("the recording replayed");
+    assert_eq!(natives.adapter(harness).access_ceiling(&id), Some(Unknown), "{mode}: not known once its session has gone");
+    ceiling
 }
 
 /// Every level each harness's supplier reports for an assigner, and the ceiling its adapter gives.
@@ -74,48 +77,66 @@ async fn ceilings() -> Vec<(String, Access)> {
         engine.shutdown().await;
         let _ = std::fs::remove_dir_all(root);
     }
-    for (harness, modes) in [(Harness::ClaudeCode, ["default", "plan", "dontAsk", "acceptEdits"].as_slice()), (Harness::Antigravity, &["default", "accept-edits", "plan"])] {
+    for (harness, modes) in [(Harness::ClaudeCode, ["default", "plan", "dontAsk", "acceptEdits", "auto"].as_slice()), (Harness::Antigravity, &["default", "accept-edits", "plan"])] {
         for mode in modes.iter().copied().map(Some).chain([None]) {
-            let (natives, id) = native_assigner(harness, mode).await;
             let expected = if harness == Harness::ClaudeCode { mode.map_or(Unknown, granted) } else { Unknown };
-            assert_eq!(natives.adapter(harness).access_ceiling(&id), Some(expected), "{harness:?} assigner {mode:?}");
+            assert_eq!(native_assigner(harness, mode).await, Some(expected), "{harness:?} assigner {mode:?}");
             ceilings.push((format!("{} {}", harness.name(), mode.unwrap_or("not yet reported")), expected));
         }
     }
     ceilings
 }
 
-/// The Codex sandbox kinds known to stay within `ceiling`.
-fn within(kind: &Value, ceiling: Access) -> bool {
-    kind.as_str().is_some_and(|kind| granted(kind).within(ceiling))
+/// What a Codex 0.174.0 thread started in `SandboxMode` `mode` reports: its
+/// sandbox kind, and the approval policy the adapter asks it for with it.
+fn codex_reports(mode: &str) -> Reports {
+    match mode {
+        "read-only" => Reports { sandbox: codex_policy("readOnly", false), approval: "on-request" },
+        "workspace-write" => Reports { sandbox: codex_policy("workspaceWrite", false), approval: "on-request" },
+        "danger-full-access" => Reports { sandbox: codex_policy("dangerFullAccess", false), approval: "never" },
+        other => panic!("no sandbox mode {other}"),
+    }
+}
+
+/// The `SandboxMode` a Codex thread is to start in under `ceiling`.
+fn codex_mode(ceiling: Access) -> &'static str {
+    match ceiling {
+        FullAccess => "danger-full-access",
+        Ask => "workspace-write",
+        _ => "read-only",
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_pair_of_harnesses_starts_an_assigned_thread_within_its_assigners_access_or_refuses_it() {
     let ceilings = ceilings().await;
-    assert_eq!(ceilings.len(), 4 + 5 + 4, "every level of every assigner");
+    assert_eq!(ceilings.len(), 4 + 6 + 4, "every level of every assigner");
     let (engine, mut wire, root) = engine("ceiling-targets").await;
     let project = root.join("project").canonicalize().unwrap();
     for (n, (assigner, ceiling)) in ceilings.into_iter().enumerate() {
-        // Codex: started at a sandbox Codex reports within the ceiling, its turn at the same.
-        let codex = codex_open(&engine, &mut wire, &project, &format!("child-{n}"), selecting("model", "m"), ceiling, false).await;
+        // Codex: asked for the sandbox within the ceiling, which it reports; its turn at the same, no temporary folder written.
+        let mode = codex_mode(ceiling);
+        let reports = codex_reports(mode);
+        let reported = reports.sandbox["type"].as_str().unwrap().to_string();
+        let codex = codex_open(&engine, &mut wire, &project, &format!("child-{n}"), selecting("model", "m"), ceiling, reports).await;
         codex.opened.unwrap_or_else(|e| panic!("{assigner} → Codex: {e}"));
+        assert_eq!((codex.start["sandbox"].as_str(), codex.start["approvalsReviewer"].as_str()), (Some(mode), Some("user")), "{assigner}");
+        assert!(granted(&reported).within(ceiling), "{assigner} → Codex reported {reported}");
         let turn = codex.turn.expect("a turn once Codex reports the level");
-        let reported = codex_policy(codex.start["sandbox"].as_str().unwrap(), false);
-        assert!(within(&reported["type"], ceiling), "{assigner} → Codex reported {reported}");
-        assert_eq!((&turn["sandboxPolicy"]["type"], &turn["approvalPolicy"]), (&reported["type"], &codex.start["approvalPolicy"]), "{assigner}");
-        assert_eq!((codex.start["approvalsReviewer"].as_str(), turn["approvalsReviewer"].as_str()), (Some("user"), Some("user")), "the person reviews what it asks");
+        assert_eq!((turn["sandboxPolicy"]["type"].as_str(), &turn["approvalPolicy"], turn["approvalsReviewer"].as_str()), (Some(reported.as_str()), &codex.start["approvalPolicy"], Some("user")), "{assigner}");
+        let writes_tmp = turn["sandboxPolicy"]["excludeSlashTmp"] == false || turn["sandboxPolicy"]["excludeTmpdirEnvVar"] == false;
+        assert_eq!(writes_tmp, false, "{assigner}: {}", turn["sandboxPolicy"]);
 
         // Claude Code: started at the mode it reports, within the ceiling.
         let natives = Natives::new();
         let mode = if Ask.within(ceiling) { "acceptEdits" } else { "default" };
         let set = (mode != "default").then_some((mode, mode));
-        let (opened, played) = natives.run(Harness::ClaudeCode, set_to(Harness::ClaudeCode, text_turn(Harness::ClaudeCode), set), SENT, selecting("model", "default"), Some(ceiling)).await;
-        played.unwrap_or_else(|e| panic!("{assigner} → Claude Code: {e}"));
-        let id = opened.unwrap();
+        let (opened, played) = natives.turned(Harness::ClaudeCode, set_to(Harness::ClaudeCode, text_turn(Harness::ClaudeCode), set), SENT, selecting("model", "default"), Some(ceiling)).await;
+        let id = opened.unwrap_or_else(|e| panic!("{assigner} → Claude Code: {e}"));
         let reported = natives.hub.store.native_summary(&id).and_then(|t| t.settings).unwrap().values["permissionMode"].clone();
         assert!(granted(&reported).within(ceiling), "{assigner} → Claude Code reported {reported}");
         assert_eq!(natives.adapter(Harness::ClaudeCode).access_ceiling(&id), Some(granted(&reported)));
+        natives.closed(played).await.unwrap_or_else(|e| panic!("{assigner} → Claude Code: {e}"));
 
         // Antigravity: no mode is known to stay within a ceiling below full access.
         let natives = Natives::new();
@@ -135,12 +156,12 @@ async fn every_pair_of_harnesses_starts_an_assigned_thread_within_its_assigners_
     let _ = std::fs::remove_dir_all(root);
 }
 
-fn message(text: &str) -> Message {
+pub(crate) fn message(text: &str) -> Message {
     Message { text: text.into(), attachments: vec![], workflow: None, threads: vec![] }
 }
 
 /// A typed refusal with no supplier started and no thread made.
-fn refused(natives: &Natives, harness: Harness, opened: Result<ThreadId>, ceiling: Access) {
+pub(crate) fn refused(natives: &Natives, harness: Harness, opened: Result<ThreadId>, ceiling: Access) {
     assert_eq!(opened, Err(EngineError::access_ceiling(harness, ceiling)), "{harness:?} under {ceiling:?}");
     assert_eq!(natives.given.started.load(std::sync::atomic::Ordering::SeqCst), 0, "no supplier was started");
     assert!(natives.hub.store.native_ids(&natives.project.id).is_empty(), "no thread was made");
@@ -180,33 +201,10 @@ async fn a_level_selected_above_the_ceiling_is_not_how_a_thread_starts() {
     let project = root.join("project").canonicalize().unwrap();
     for (n, (asked, ceiling, mode)) in [(FullAccess, ReadOnly, "read-only"), (FullAccess, Ask, "workspace-write"), (ReadOnly, FullAccess, "read-only"), (Unknown, Ask, "workspace-write"), (FullAccess, Unknown, "read-only")].into_iter().enumerate() {
         let settings = TurnSettings { access: asked, values: [("model".to_string(), "m".to_string())].into() };
-        let codex = codex_open(&engine, &mut wire, &project, &format!("asked-{n}"), settings, ceiling, false).await;
+        let codex = codex_open(&engine, &mut wire, &project, &format!("asked-{n}"), settings, ceiling, codex_reports(mode)).await;
         codex.opened.unwrap();
         assert_eq!(codex.start["sandbox"], mode, "{asked:?} under {ceiling:?}");
     }
-    engine.shutdown().await;
-    let _ = std::fs::remove_dir_all(root);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_thread_its_supplier_reports_above_the_ceiling_runs_no_turn() {
-    // Claude Code answers its mode with a higher one: the session ends before any message is sent.
-    let natives = Natives::new();
-    let mut events = natives.events.subscribe();
-    let entries = set_to(Harness::ClaudeCode, text_turn(Harness::ClaudeCode), Some(("acceptEdits", "bypassPermissions")));
-    let (opened, played) = natives.start(Harness::ClaudeCode, entries, SENT, selecting("permissionMode", "acceptEdits"), Some(Ask)).await;
-    assert_eq!(opened, Err(EngineError::access_ceiling(Harness::ClaudeCode, Ask)));
-    let played = natives.closed(played).await;
-    assert!(played.is_err_and(|e| e.contains("before sending user")), "no message reached Claude Code");
-    assert!(natives.hub.store.native_ids(&natives.project.id).is_empty(), "no thread was made");
-    assert!(std::iter::from_fn(|| events.try_recv().ok()).all(|e| !matches!(e.event, Event::TurnStarted { .. })), "no turn started");
-    // Codex reports a sandbox with network access: no turn starts and the thread is not listed.
-    let (engine, mut wire, root) = engine("ceiling-reported").await;
-    let project = root.join("project").canonicalize().unwrap();
-    let codex = codex_open(&engine, &mut wire, &project, "networked", selecting("model", "m"), Ask, true).await;
-    assert_eq!(codex.opened, Err(EngineError::access_ceiling(Harness::Codex, Ask)));
-    assert_eq!(codex.turn, None, "no turn/start reached Codex");
-    assert!(engine.snapshot().threads.iter().all(|t| t.id.0 != "networked"), "the thread is not listed");
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }

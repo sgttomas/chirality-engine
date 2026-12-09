@@ -332,7 +332,7 @@ impl Harnesses {
                 let options = slot.during(open.session.configure(settings)).await?;
                 if let Some(id) = thread {
                     self.store.change_native(id, |t| t.settings = Some(current_settings(&options)));
-                    self.seen.record(id, selections::reported(harness, &options));
+                    self.seen.record(id, &open.session);
                 }
                 Ok(options)
             }
@@ -395,8 +395,7 @@ impl Harnesses {
         };
         let applied = current_settings(&options);
         // A thread its assigner bounds starts only once its supplier reports a level within.
-        let reported = selections::reported(harness, &options);
-        if let Some(ceiling) = ceiling.filter(|c| !reported.within(*c)) {
+        if let Some(ceiling) = ceiling.filter(|c| !selections::level(harness, open.session.as_ref()).within(*c)) {
             entry.take().unwrap().close().await;
             return Err(EngineError::access_ceiling(harness, ceiling));
         }
@@ -438,7 +437,7 @@ impl Harnesses {
                 self.store.change_native(&id, |t| t.settings = Some(applied));
             }
         }
-        self.seen.record(&id, reported);
+        self.seen.record(&id, &open.session);
         let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
         let session = open.session.clone();
         let mut completion = completion::Completion::new(out.clone(), session.clone(), id.clone());

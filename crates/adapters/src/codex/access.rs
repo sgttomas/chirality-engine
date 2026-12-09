@@ -61,26 +61,47 @@ impl Started {
     }
 }
 
+/// The policies a bounded thread's turns run at: `mapping::access_policy`'s,
+/// with a workspace that writes no temporary folder besides the project.
+pub fn bounded_policy(access: Access) -> (Value, Value) {
+    let (approval, mut sandbox) = crate::mapping::access_policy(access);
+    if sandbox["type"] == "workspaceWrite" {
+        sandbox["excludeSlashTmp"] = Value::Bool(true);
+        sandbox["excludeTmpdirEnvVar"] = Value::Bool(true);
+    }
+    (approval, sandbox)
+}
+
+/// Who answers what Codex's sandbox does not grant.
+enum Asked {
+    /// The person, asked by `untrusted` or `on-request`.
+    Person,
+    /// No one: `never` runs what it would ask about, a tool call not approved ahead included.
+    Never,
+    /// Anyone else: a granular policy, or a reviewer other than the person.
+    Other,
+}
+
 /// What a sandbox policy Codex reports amounts to, with its approval policy
-/// and reviewer: `None` for a policy Codex 0.174.0 does not name. Network
-/// access, another writable root, or a sandbox Codex does not hold itself
-/// makes it unknown; so does a request for more that someone other than the
-/// person may grant.
+/// and reviewer: `None` for a policy Codex 0.174.0 does not name. Read only
+/// and workspace write are known only while the person is asked for more,
+/// with no network access and no other writable root; full access only
+/// under `never`. Anything else, an external sandbox included, is unknown.
 pub fn reported(sandbox: &Value, approval: &Value, reviewer: &Value) -> Option<Access> {
     let network = sandbox["networkAccess"].as_bool().unwrap_or(false);
     let extra_roots = sandbox["writableRoots"].as_array().is_some_and(|roots| !roots.is_empty());
-    let level = match sandbox["type"].as_str()? {
-        "dangerFullAccess" => return Some(Access::FullAccess),
-        "readOnly" if !network => Access::ReadOnly,
-        "workspaceWrite" if !network && !extra_roots => Access::Ask,
-        "readOnly" | "workspaceWrite" | "externalSandbox" => Access::Unknown,
-        _ => return None,
-    };
-    let asks = match approval {
-        Value::String(policy) => matches!(policy.as_str(), "untrusted" | "on-request" | "never").then_some(policy != "never")?,
-        Value::Object(granular) => granular.contains_key("granular").then_some(true)?,
-        _ => return None,
-    };
     let person = matches!(reviewer, Value::Null) || reviewer == "user";
-    Some(if asks && !person { Access::Unknown } else { level })
+    let asked = match approval {
+        Value::String(policy) if matches!(policy.as_str(), "untrusted" | "on-request") => if person { Asked::Person } else { Asked::Other },
+        Value::String(policy) if policy == "never" => Asked::Never,
+        Value::Object(granular) if granular.contains_key("granular") => Asked::Other,
+        _ => return None,
+    };
+    Some(match (sandbox["type"].as_str()?, asked) {
+        ("dangerFullAccess", Asked::Never) if person => Access::FullAccess,
+        ("readOnly", Asked::Person) if !network => Access::ReadOnly,
+        ("workspaceWrite", Asked::Person) if !network && !extra_roots => Access::Ask,
+        ("dangerFullAccess" | "readOnly" | "workspaceWrite" | "externalSandbox", _) => Access::Unknown,
+        _ => return None,
+    })
 }
