@@ -125,7 +125,7 @@ async fn every_pair_of_harnesses_starts_an_assigned_thread_within_its_assigners_
         let turn = codex.turn.expect("a turn once Codex reports the level");
         assert_eq!((turn["sandboxPolicy"]["type"].as_str(), &turn["approvalPolicy"], turn["approvalsReviewer"].as_str()), (Some(reported.as_str()), &codex.start["approvalPolicy"], Some("user")), "{assigner}");
         let writes_tmp = turn["sandboxPolicy"]["excludeSlashTmp"] == false || turn["sandboxPolicy"]["excludeTmpdirEnvVar"] == false;
-        assert_eq!(writes_tmp, false, "{assigner}: {}", turn["sandboxPolicy"]);
+        assert!(!writes_tmp, "{assigner}: {}", turn["sandboxPolicy"]);
 
         // Claude Code: started at the mode it reports, within the ceiling.
         let natives = Natives::new();
