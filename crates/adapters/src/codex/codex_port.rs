@@ -54,10 +54,11 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     /// At the access `settings` ask for where it is within `ceiling`, else
-    /// at the most within it; Codex's read only is within every ceiling.
+    /// at the most within it: never refused, as Codex's read only is within
+    /// every ceiling.
     async fn open_bounded(&self, project: &ProjectId, message: Message, settings: TurnSettings, ceiling: Access) -> Result<ThreadId> {
         let requested = Some(settings.access).filter(|a| *a != Access::Unknown);
-        let access = crate::ceiling::start(&crate::codex::access::OFFERED, requested, ceiling).ok_or_else(|| EngineError::access_ceiling(Harness::Codex, ceiling))?;
+        let access = crate::ceiling::start(&crate::codex::access::OFFERED, requested, ceiling).unwrap_or(Access::ReadOnly);
         self.ready().await?;
         self.0.start_bounded(project, message, CodexSettings { access, ..CodexSettings::of(&settings) }, ceiling).await
     }

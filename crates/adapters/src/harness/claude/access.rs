@@ -10,22 +10,18 @@ use crate::ceiling::Level;
 /// The selection that holds a session's mode.
 pub const OPTION: &str = "permissionMode";
 
-const fn mode(native: &'static str, access: Access) -> Level<&'static str> {
-    Level { native, access }
-}
-
 /// Every mode Claude Code 2.1.337 offers: those that ask before edits and
 /// commands, or refuse them (`dontAsk`); `acceptEdits`, which makes changes
 /// in the project unasked; `bypassPermissions`, which asks nothing; and
 /// `auto`, whose requests a classifier, not the person, may grant.
 pub const MODES: [Level<&str>; 7] = [
-    mode("default", Access::ReadOnly),
-    mode("manual", Access::ReadOnly),
-    mode("plan", Access::ReadOnly),
-    mode("dontAsk", Access::ReadOnly),
-    mode("acceptEdits", Access::Ask),
-    mode("bypassPermissions", Access::FullAccess),
-    mode("auto", Access::Unknown),
+    Level { native: "default", access: Access::ReadOnly },
+    Level { native: "manual", access: Access::ReadOnly },
+    Level { native: "plan", access: Access::ReadOnly },
+    Level { native: "dontAsk", access: Access::ReadOnly },
+    Level { native: "acceptEdits", access: Access::Ask },
+    Level { native: "bypassPermissions", access: Access::FullAccess },
+    Level { native: "auto", access: Access::Unknown },
 ];
 
 /// The modes a session is started at: those the adapter offers whatever the model.

@@ -10,12 +10,12 @@ use crate::ceiling::Level;
 /// The selection that holds a session's mode.
 pub const OPTION: &str = "mode";
 
-const fn mode(native: &'static str) -> Level<&'static str> {
-    Level { native, access: Access::Unknown }
-}
-
 /// Every mode Antigravity 1.5.22 offers in `session/new`.
-pub const MODES: [Level<&str>; 3] = [mode("default"), mode("accept-edits"), mode("plan")];
+pub const MODES: [Level<&str>; 3] = [
+    Level { native: "default", access: Access::Unknown },
+    Level { native: "accept-edits", access: Access::Unknown },
+    Level { native: "plan", access: Access::Unknown },
+];
 
 pub fn access(_mode: &str) -> Access {
     Access::Unknown

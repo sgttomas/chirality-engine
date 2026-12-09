@@ -397,9 +397,7 @@ impl Harnesses {
         // A thread its assigner bounds starts only once its supplier reports a level within.
         let reported = selections::reported(harness, &options);
         if let Some(ceiling) = ceiling.filter(|c| !reported.within(*c)) {
-            if let Some(open) = entry.take() {
-                open.close().await;
-            }
+            entry.take().unwrap().close().await;
             return Err(EngineError::access_ceiling(harness, ceiling));
         }
         let id = thread

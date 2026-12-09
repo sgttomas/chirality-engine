@@ -10,11 +10,11 @@ use crate::api::Access;
 use crate::ceiling::Level;
 
 /// The levels a thread is started at, by the access each amounts to.
-pub const OFFERED: [Level<Access>; 3] = [level(Access::ReadOnly), level(Access::Ask), level(Access::FullAccess)];
-
-const fn level(access: Access) -> Level<Access> {
-    Level { native: access, access }
-}
+pub const OFFERED: [Level<Access>; 3] = [
+    Level { native: Access::ReadOnly, access: Access::ReadOnly },
+    Level { native: Access::Ask, access: Access::Ask },
+    Level { native: Access::FullAccess, access: Access::FullAccess },
+];
 
 /// What `thread/start` takes to start a thread at `access`, and Codex
 /// reports back in its answer.
