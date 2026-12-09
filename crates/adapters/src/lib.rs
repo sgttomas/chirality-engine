@@ -39,6 +39,7 @@ macro_rules! reached {
 pub mod assignment;
 pub mod codex;
 mod elicitation;
+pub mod external;
 pub mod frames;
 pub mod harness;
 pub mod hooks;

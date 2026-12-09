@@ -122,19 +122,33 @@ impl Inner {
     }
 
     /// Loads a thread into this Codex process if it is not yet, so turns can run on it.
-    pub(crate) async fn ensure_loaded(&self, session: &Session, thread: &ThreadId) -> Result<()> {
+    pub(crate) async fn ensure_loaded(self: &Arc<Self>, session: &Arc<Session>, thread: &ThreadId) -> Result<()> {
         self.load(session, thread).await.map(|_| ())
     }
 
     /// Loads a thread as [`Inner::ensure_loaded`] does, and gives the access
     /// Codex resumed or forked it with, if it did (see
     /// [`p::LoadResponse::access`]), which bounds an access the engine does not know.
-    pub(crate) async fn load(&self, session: &Session, thread: &ThreadId) -> Result<Option<Access>> {
+    /// Concurrent loads of one thread wait for the first, which alone resumes
+    /// it; each runs as a task of its own, so a caller that stops waiting
+    /// leaves its load to finish, and the next caller finds the thread loaded.
+    pub(crate) async fn load(self: &Arc<Self>, session: &Arc<Session>, thread: &ThreadId) -> Result<Option<Access>> {
+        let (inner, session, thread, loading) = (self.clone(), session.clone(), thread.clone(), session.loading(thread));
+        let load = tokio::spawn(async move {
+            let _loading = loading.lock_owned().await;
+            inner.resume(&session, &thread).await
+        });
+        load.await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
+    }
+
+    /// Resumes a thread this Codex has not loaded, under its load's lock.
+    async fn resume(&self, session: &Session, thread: &ThreadId) -> Result<Option<Access>> {
         if let Some(access) = session.loaded_access(thread) {
             return Ok(access);
         }
         let entry = self.known_thread(thread)?;
-        let params = p::ThreadResumeParams { thread_id: thread.0.clone(), cwd: entry.cwd, exclude_turns: true, config: self.plane.config(session.generation) };
+        let config = self.thread_config(session.generation, &entry.project, Some(thread), None).await?;
+        let params = p::ThreadResumeParams { thread_id: thread.0.clone(), cwd: entry.cwd, exclude_turns: true, config };
         let resumed: p::LoadResponse = session.call("thread/resume", params).await?;
         self.tool_calls.reopen_thread(&thread.0);
         let access = resumed.access();
@@ -203,7 +217,7 @@ impl Inner {
             cwd: project.path.display().to_string(),
             model: settings.model.clone(),
             dynamic_tools: Some(self.hooks.tool_spec().into_iter().collect()),
-            config: self.plane.config(session.generation),
+            config: self.thread_config(session.generation, &project.id, None, None).await?,
         };
         let started: p::ThreadResponse = session.call("thread/start", params).await?;
         // Unkept before anyone hears of it: a read made on the news of it is the empty one.
@@ -226,13 +240,14 @@ impl Inner {
         Ok(id)
     }
 
-    pub(crate) async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
+    pub(crate) async fn fork(self: &Arc<Self>, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
         let session = self.session()?;
         if self.known_thread(thread)?.active_turn.as_ref() == Some(through) {
             return Err(EngineError::Invalid { message: "A turn can be forked once it has ended.".into() });
         }
         self.ensure_loaded(&session, thread).await?;
-        let params = p::ThreadForkParams { thread_id: thread.0.clone(), last_turn_id: through.0.clone(), exclude_turns: true, config: self.plane.config(session.generation) };
+        let config = self.thread_config(session.generation, &self.known_thread(thread)?.project, None, Some(thread)).await?;
+        let params = p::ThreadForkParams { thread_id: thread.0.clone(), last_turn_id: through.0.clone(), exclude_turns: true, config };
         let forked: p::LoadResponse = session.call("thread/fork", params).await?;
         let id = self.adopt_thread(&forked.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex forked the thread into another folder".into() })?;
         let parent = self.store.thread(thread);
@@ -252,7 +267,7 @@ impl Inner {
         Ok(id)
     }
 
-    pub(crate) async fn revert(&self, thread: &ThreadId, from: &TurnId) -> Result<()> {
+    pub(crate) async fn revert(self: &Arc<Self>, thread: &ThreadId, from: &TurnId) -> Result<()> {
         let session = self.session()?;
         self.ensure_loaded(&session, thread).await?;
         let _: p::ThreadResponse = session.call("thread/revert", json!({ "threadId": thread.0, "beforeTurnId": from.0 })).await?;
@@ -279,6 +294,22 @@ impl Inner {
         self.plane.end(thread);
         session.forget_loaded(thread);
         Ok(())
+    }
+
+    /// What a thread's start, resume or fork on the Codex process
+    /// `generation` carries: the engine's endpoint, and each external server,
+    /// an authenticated one with the header its callback issues for this
+    /// request alone. Codex names a thread it starts or forks only in its
+    /// answer, so those are asked for with none.
+    async fn thread_config(&self, generation: u64, project: &ProjectId, thread: Option<&ThreadId>, forked_from: Option<&ThreadId>) -> Result<Option<p::ThreadConfig>> {
+        crate::external::refuse(&self.config.external, Harness::Codex, crate::codex::codex_port::capabilities().external_mcp_auth)?;
+        let mut config = self.plane.config(generation);
+        for server in crate::external::issue(&self.config.external, Harness::Codex, project, thread, forked_from).await? {
+            let http_headers = server.header.into_iter().map(|h| (h.name().to_owned(), h.value().to_owned())).collect();
+            let wired = p::McpServer { url: server.url, http_headers, tools: Default::default() };
+            config.get_or_insert_with(Default::default).mcp_servers.insert(server.namespace, wired);
+        }
+        Ok(config)
     }
 
     pub(crate) fn mark_read(&self, thread: &ThreadId) {

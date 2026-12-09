@@ -17,7 +17,8 @@ use tokio::task::JoinSet;
 use super::{NativeSession, Selections, TurnOutput};
 use crate::api::*;
 use crate::frames::Frames;
-use super::start::Start;
+use super::start::{Servers, Start};
+use crate::external::Wired;
 use crate::mcp::Endpoint;
 use options::OptionSpec;
 use projection::{Catalog, Projection};
@@ -39,21 +40,25 @@ struct Session {
 #[cfg(feature = "testkit")]
 pub use wire::launch;
 
+/// Its servers take no header of the application's: one that would is
+/// refused before the session opens (`external_mcp_auth`).
 pub async fn open(
     start: Start,
     project: &Project,
     resume: Option<&str>,
-    endpoint: Option<&Endpoint>,
+    servers: Servers<'_>,
     agent: Option<&str>,
 ) -> Result<Arc<dyn NativeSession>> {
     if let Some(name) = agent {
         check_agent_definition(&project.path, name)?;
     }
-    over(start.frames(|launch| wire::launch(launch, &project.path, agent))?, project, resume, endpoint).await
+    crate::external::refuse(servers.external, Harness::Antigravity, super::port::capabilities(Harness::Antigravity).external_mcp_auth)?;
+    let external = crate::external::issue(servers.external, Harness::Antigravity, &project.id, None, None).await?;
+    over(start.frames(|launch| wire::launch(launch, &project.path, agent))?, project, resume, servers.endpoint, &external).await
 }
 
 /// A session in `project` over Antigravity's frames: a new one, or `resume` loaded.
-pub async fn over(frames: Frames, project: &Project, resume: Option<&str>, endpoint: Option<&Endpoint>) -> Result<Arc<dyn NativeSession>> {
+pub async fn over(frames: Frames, project: &Project, resume: Option<&str>, endpoint: Option<&Endpoint>, external: &[Wired]) -> Result<Arc<dyn NativeSession>> {
     let conn = Connection::over(frames);
     let initialized = conn
         .setup(
@@ -71,7 +76,7 @@ pub async fn over(frames: Frames, project: &Project, resume: Option<&str>, endpo
     }
     // Both new and loaded native sessions receive this connection's current
     // endpoint. Never save an MCP URL or its authorization with the thread.
-    let servers: Vec<_> = endpoint
+    let mut servers: Vec<_> = endpoint
         .into_iter()
         .flat_map(|e| e.servers().iter().map(move |s| (e, s)))
         .map(|(e, s)| {
@@ -81,6 +86,7 @@ pub async fn over(frames: Frames, project: &Project, resume: Option<&str>, endpo
             })
         })
         .collect();
+    servers.extend(external.iter().map(|s| json!({"type":"http", "name":s.namespace, "url":s.url, "headers":[]})));
     let mut params = json!({"cwd":project.path,"mcpServers":servers});
     let method = if let Some(id) = resume {
         if initialized.pointer("/agentCapabilities/loadSession") != Some(&Value::Bool(true)) {

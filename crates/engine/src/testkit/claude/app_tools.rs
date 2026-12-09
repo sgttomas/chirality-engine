@@ -69,7 +69,7 @@ impl Host {
         };
         let mut harnesses = crate::testkit::harness::harnesses(root, Some(root.join("no-codex")), None, std::env::var_os("CHIRALITY_TEST_CLAUDE").map(Into::into));
         harnesses.each.entry(Harness::ClaudeCode).or_default().tools = policy;
-        Engine::new(EngineConfig { harnesses: crate::testkit::harness::codex_home(harnesses, root.join("codex")), state_dir: root.join("state"), workflow_roots: vec![], tools: Some(tools) }).unwrap()
+        Engine::new(EngineConfig { harnesses: crate::testkit::harness::codex_home(harnesses, root.join("codex")), state_dir: root.join("state"), workflow_roots: vec![], tools: Some(tools), external: Vec::new() }).unwrap()
     }
 }
 

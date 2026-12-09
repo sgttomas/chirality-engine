@@ -78,3 +78,22 @@ async fn suppliers_without_recorded_frames_watch_a_launched_supplier() {
     assert_eq!(*watching.0.lock().unwrap(), [Harness::Antigravity]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Codex's threads are never opened as a session here: its own adapter starts, resumes and forks them.
+#[tokio::test]
+async fn no_codex_session_is_opened_by_the_session_manager() {
+    let dir = std::env::temp_dir().join(format!("chirality-start-codex-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    let project = crate::projects::project_for(&dir.join("project")).unwrap();
+    let (_observed, native) = super::native_store::detached();
+    native.set_projects(vec![project.clone()]);
+    let installs = super::install::Installs::alone(&crate::testkit::harness::harnesses(&dir, None, None, None));
+    installs.mark_checked(Harness::Codex);
+    let hub = super::over_installs(installs, Default::default(), None, native);
+    let watching = Arc::new(Watching::default());
+    let _ = hub.suppliers.set(watching.clone());
+    assert_eq!(hub.options(&project.id, Harness::Codex, None, None).await, Err(invalid("Use the Codex thread settings.")));
+    assert!(watching.0.lock().unwrap().is_empty(), "nothing is launched");
+    hub.close(None).await;
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -2,6 +2,7 @@
 //! Only the isolated child process runs the engine. No environment change affects other tests.
 
 mod app_tools;
+mod external;
 
 use super::harness::{Run, library, scratch};
 use crate::*;
@@ -74,6 +75,7 @@ fn engine(root: &Path, binary: &Path) -> Engine {
         state_dir: root.join("state"),
         workflow_roots: vec![root.join("library")],
         tools: None,
+        external: Vec::new(),
     };
     Engine::new(config).unwrap()
 }

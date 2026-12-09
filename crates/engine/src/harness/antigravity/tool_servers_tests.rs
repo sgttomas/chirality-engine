@@ -47,7 +47,7 @@ async fn every_namespace_is_given_to_the_session_and_listed_before_it_opens() {
     let (frames, mut agy) = stand_in();
     let opening = tokio::spawn({
         let (ep, project) = (ep.clone(), project.clone());
-        async move { antigravity::over(frames, &project, None, Some(&ep)).await.map(|_| ()) }
+        async move { antigravity::over(frames, &project, None, Some(&ep), &[]).await.map(|_| ()) }
     });
     let initialize = agy.next().await.expect("initialize");
     agy.say(&json!({"jsonrpc": "2.0", "id": initialize["id"], "result": recorded(2)}));

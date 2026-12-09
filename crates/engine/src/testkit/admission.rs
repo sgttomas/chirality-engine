@@ -342,6 +342,7 @@ async fn shutdown_returns_once_codex_is_reaped() {
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     };
     let engine = Engine::start_with(config, connector, None).await.unwrap();
     let wire = wires.recv().await.unwrap();
@@ -379,6 +380,7 @@ fn config(root: &Path) -> EngineConfig {
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     }
 }
 

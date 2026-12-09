@@ -68,6 +68,7 @@ fn config(codex: PathBuf, root: &std::path::Path, tools: Option<AppTools>) -> En
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools,
+        external: Vec::new(),
     }
 }
 

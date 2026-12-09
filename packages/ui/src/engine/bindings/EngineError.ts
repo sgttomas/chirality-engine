@@ -5,4 +5,4 @@ import type { HarnessAction } from "./HarnessAction";
 /**
  * Why an engine call failed, in words an interface can show.
  */
-export type EngineError = { "kind": "unavailable", harness: Harness, message: string, } | { "kind": "supplier", harness: Harness, message: string, } | { "kind": "notFound", what: string, } | { "kind": "invalid", message: string, } | { "kind": "unsupported", harness: Harness, action: HarnessAction, message: string, };
+export type EngineError = { "kind": "unavailable", harness: Harness, message: string, } | { "kind": "supplier", harness: Harness, message: string, } | { "kind": "notFound", what: string, } | { "kind": "invalid", message: string, } | { "kind": "unsupported", harness: Harness, action: HarnessAction, message: string, } | { "kind": "externalAuthUnsupported", harness: Harness, namespace: string, message: string, };

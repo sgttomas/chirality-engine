@@ -92,6 +92,7 @@ impl Run {
             state_dir: self.root.join("state"),
             workflow_roots: library().into_iter().collect(),
             tools: tools.map(|t| t.app_tools()),
+            external: Vec::new(),
         }
     }
 
@@ -175,13 +176,21 @@ impl Ctx {
     /// Live, with `app_tools` in place of the scenario's own; the engine's
     /// start-up check of them is skipped, so Codex's own can be seen.
     pub async fn live_with(name: &str, record: bool, app_tools: Option<AppTools>) -> Ctx {
+        Ctx::live_configured(name, record, |config| {
+            if app_tools.is_some() {
+                config.tools = app_tools;
+            }
+        })
+        .await
+    }
+
+    /// Live, with the engine's configuration as `configure` leaves it.
+    pub async fn live_configured(name: &str, record: bool, configure: impl FnOnce(&mut EngineConfig)) -> Ctx {
         let run = Run::new(&scratch(), name);
         let stub = Stub::start().await;
         let tools = apptools::for_scenario(name);
         let mut config = run.config(tools.as_ref(), codex());
-        if app_tools.is_some() {
-            config.tools = app_tools;
-        }
+        configure(&mut config);
         let mut settings = vec!["analytics.enabled=false".to_string(), "model_provider=\"openai\"".to_string(), format!("openai_base_url=\"{}\"", stub.base_url())];
         settings.extend(crate::transport::settings(&config));
         let launch = Launch { home: config.harnesses.get(Harness::Codex).home.clone(), settings, env: Some(run.environment()), cwd: Some(run.project()) };

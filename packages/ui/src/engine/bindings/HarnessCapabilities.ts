@@ -8,6 +8,8 @@ import type { HarnessSetting } from "./HarnessSetting";
  * supplier offers them at its Tested Version and the adapter carries them out
  * end to end. `tool_pre_approval`: the supplier offers a per-tool setting by
  * which an application tool whose approval is `ToolApproval::PreApproved`
- * runs with no prompt.
+ * runs with no prompt. `external_mcp_auth`: the supplier, at its Tested
+ * Version, keeps an external server's header no longer than the session it
+ * was given for, so a session can take an authenticated `ExternalServer`.
  */
-export type HarnessCapabilities = { actions: Array<HarnessAction>, settings: Array<HarnessSetting>, toolPreApproval: boolean, };
+export type HarnessCapabilities = { actions: Array<HarnessAction>, settings: Array<HarnessSetting>, toolPreApproval: boolean, externalMcpAuth: boolean, };

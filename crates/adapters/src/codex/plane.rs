@@ -87,7 +87,7 @@ impl Plane {
         let server = |(server, namespace): (&Server, &ToolNamespace)| {
             let approved = namespace.tools.iter().filter(|t| t.approval == ToolApproval::PreApproved);
             let tools = approved.map(|t| (t.name.clone(), p::McpTool { approval_mode: "approve" })).collect();
-            let http_headers = [("Authorization", endpoint.authorization().to_owned())].into();
+            let http_headers = [("Authorization".to_owned(), endpoint.authorization().to_owned())].into();
             (server.name().to_owned(), p::McpServer { url: server.url().to_owned(), http_headers, tools })
         };
         Some(p::ThreadConfig { mcp_servers: endpoint.servers().iter().zip(&tools.namespaces).map(server).collect() })

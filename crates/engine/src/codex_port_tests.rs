@@ -110,6 +110,7 @@ async fn engine_over(name: &str, connector: impl FnOnce(Arc<Scripted>) -> Arc<dy
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     };
     let (to_test, from_engine) = mpsc::unbounded_channel();
     let to_engine = Arc::new(Mutex::new(None));
@@ -480,6 +481,7 @@ fn made(name: &str, connector: Arc<dyn Connector>) -> (Engine, std::path::PathBu
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     };
     (Engine::made_with(config, connector, None).expect("the engine is made"), root)
 }

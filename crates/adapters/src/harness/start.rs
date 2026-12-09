@@ -3,10 +3,22 @@
 //! process's frames can be watched as they pass, or recorded frames stand
 //! where its process would be.
 
+use std::sync::Arc;
+
 use crate::installed::Launchable;
-use super::{Harnesses, invalid, sentence};
+use super::adapter::NativeSession;
+use super::{Harnesses, antigravity, claude, invalid, sentence};
 use crate::api::*;
 use crate::frames::Frames;
+use crate::mcp::Endpoint;
+
+/// The MCP servers a new session's supplier is given: the session's own
+/// endpoint where the application has tools, and the application's servers.
+#[derive(Clone, Copy)]
+pub struct Servers<'a> {
+    pub endpoint: Option<&'a Endpoint>,
+    pub external: &'a [ExternalServer],
+}
 
 /// The supplier of a session: its executable to launch, and in tests what
 /// the adapter reads in place of the launched process's frames.
@@ -58,6 +70,21 @@ impl Harnesses {
             return super::supplied::start(suppliers.clone(), harness, self.launch(harness)).await;
         }
         Ok(Start::launch(self.launch(harness).await?))
+    }
+
+    /// A session of `harness` in `project`, a new one or `native` resumed,
+    /// given `endpoint` and the application's own servers.
+    pub(super) async fn connect(&self, harness: Harness, project: &Project, native: Option<&str>, endpoint: Option<&Endpoint>) -> Result<Arc<dyn NativeSession>> {
+        let config = self.config.get(harness);
+        if config.tools == ToolPolicy::ApplicationCatalog && endpoint.is_none() {
+            return Err(invalid(format!("The restricted {} launch requires application tools.", harness.name())));
+        }
+        let start = self.start(harness).await?;
+        let servers = Servers { endpoint, external: &self.external };
+        match harness {
+            Harness::Antigravity => antigravity::open(start, project, native, servers, config.agent.as_deref()).await,
+            _ => claude::open(start, project, native, servers, &self.app_tools.as_deref().map(claude::approved).unwrap_or_default(), config.tools).await,
+        }
     }
 
     async fn launch(&self, harness: Harness) -> Result<Launchable> {

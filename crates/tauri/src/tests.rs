@@ -76,6 +76,7 @@ fn quitting_holds_the_exit_until_the_engine_has_shut_down() {
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     };
     let exits = Arc::new(Mutex::new(Vec::<i32>::new()));
     let seen = exits.clone();
@@ -126,6 +127,7 @@ fn quitting_ends_a_codex_that_never_finishes_starting() {
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     };
     let (exit_tx, exit_rx) = std::sync::mpsc::channel();
     let plugin = super::plugin_exiting_with(move |_| Ok(config), move |_| Arc::new(move |code| exit_tx.send(code).unwrap()));

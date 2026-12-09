@@ -133,7 +133,7 @@ impl HarnessAdapter for Synthetic {
     }
 
     fn capabilities(&self) -> HarnessCapabilities {
-        HarnessCapabilities { actions: vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question, HarnessAction::Steer], settings: vec![HarnessSetting::Model], tool_pre_approval: false }
+        HarnessCapabilities { actions: vec![HarnessAction::Send, HarnessAction::Approve, HarnessAction::Question, HarnessAction::Steer], settings: vec![HarnessSetting::Model], tool_pre_approval: false, external_mcp_auth: false }
     }
 
     async fn open(&self, project: &ProjectId, _message: Message, _settings: TurnSettings) -> Result<ThreadId> {
@@ -219,6 +219,7 @@ pub(super) fn config(name: &str) -> (EngineConfig, std::path::PathBuf) {
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools: None,
+        external: Vec::new(),
     };
     (config, root)
 }

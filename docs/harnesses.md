@@ -115,6 +115,62 @@ bridge assigns the callback ID independently of that metadata. The host
 retains authority over domain effects, including an operation that continues
 after the supplier stops waiting for its result.
 
+### The application's own MCP servers
+
+Set `EngineConfig::external` to the application's own stateless Streamable
+HTTP MCP servers. Each `ExternalServer` names a `namespace` (one of the
+session's namespaces beside `AppTools`', never `chirality` and never given
+twice), its `url`, and `auth`: the callback that issues its header for a
+session, or `None` for a server that takes no header. The engine refuses
+(`Invalid`) a configuration no session can take, and any external server
+beside a harness launched with `ToolPolicy::ApplicationCatalog`. Contained
+sessions take none.
+
+The supplier connects to the server directly. The engine runs no proxy,
+listener or forwarder for it, and its calls are not admitted under the
+engine's `TurnLease`: the application enforces turn admission, attribution
+and revocation itself, with the header its callback issued for the session.
+
+`auth` is asked once for each session an authenticated server is wired to,
+with an `ExternalSession` naming the server, harness, project and thread. Its
+header goes to that session's supplier alone, as the engine's own bearer does,
+and never to a file, log or engine state.
+
+| Harness | Where the header goes | The session's `thread` |
+| --- | --- | --- |
+| Codex | `config.mcp_servers.<namespace>.http_headers` of that `thread/start`, `thread/resume` or `thread/fork` | the thread resumed; none for a start or fork, whose thread Codex names only in its answer (a fork's `forked_from` is the thread forked). Each call names its thread in `_meta.threadId` |
+| Claude Code | `mcpServers.<namespace>.headers` of `initialize`, on standard input | the session's thread, new or reopened |
+| Antigravity | refused | none asked |
+
+`HarnessCapabilities::external_mcp_auth` declares whether a harness can take
+the header. Antigravity 1.5.22 keeps a session's MCP servers, headers
+included, in its live-session database
+(`~/.gemini/antigravity-cli/conversations/<session>.db` and its `-wal`,
+`0o600`), so it declares `false`: a session with an authenticated server is
+refused with `EngineError::ExternalAuthUnsupported` before the callback is
+asked or Antigravity starts, and a server that takes no header is given to it
+in `session/new` and `session/load`. Codex 0.174.0 and Claude Code 2.1.337
+write no header to their home, profile, project or temporary folder, and
+declare `true`.
+
+Codex keeps a loaded thread's MCP connections until it unloads the thread.
+At 0.174.0, a `thread/resume` of a thread its app-server still has loaded
+takes neither a fresh header nor another server: the server goes on hearing
+the header the thread was loaded with. The engine resumes only a thread its
+Codex has not loaded, so each resume connects with its own header; while a
+thread stays loaded, its calls carry the header of the start, resume or fork
+that loaded it, until the thread unloads or Codex restarts (the owner's
+decision, `G2-11`).
+
+To run the stub-server checks against the installed runtimes:
+
+```sh
+CHIRALITY_TEST_CODEX=/absolute/path/to/codex \
+CHIRALITY_TEST_CLAUDE=/absolute/path/to/claude \
+CHIRALITY_TEST_AGY=/absolute/path/to/agy \
+cargo test --locked -p chirality-engine external -- --nocapture
+```
+
 ## Exercise the installed runtime without an account
 
 ```sh

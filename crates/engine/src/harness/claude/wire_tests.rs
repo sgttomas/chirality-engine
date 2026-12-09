@@ -95,7 +95,7 @@ async fn a_cli_that_ends_before_it_answers_fails_the_open() {
     let path = script_exe(&dir.0.join("claude"), "exit 0");
     let launch = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease: None, entry: None };
     let project = crate::projects::project_for(&dir.0).unwrap();
-    let opening = chirality_engine_adapters::harness::claude::open(crate::harness::start::Start::launch(launch), &project, None, None, &[], ToolPolicy::default());
+    let opening = chirality_engine_adapters::harness::claude::open(crate::harness::start::Start::launch(launch), &project, None, chirality_engine_adapters::harness::start::Servers { endpoint: None, external: &[] }, &[], ToolPolicy::default());
     let failed = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("no wait for an answer that cannot come");
     assert!(failed.is_err());
 }
@@ -230,7 +230,7 @@ async fn a_restricted_session_refuses_another_tool_server() {
     let (frames, mut claude) = stand_in();
     let opening = tokio::spawn({
         let endpoint = endpoint.clone();
-        async move { chirality_engine_adapters::harness::claude::over(frames, "session-1".into(), Vec::new(), true, Some(&endpoint), ToolPolicy::ApplicationCatalog).await.map(|_| ()) }
+        async move { chirality_engine_adapters::harness::claude::over(frames, "session-1".into(), Vec::new(), true, Some(&endpoint), &[], ToolPolicy::ApplicationCatalog).await.map(|_| ()) }
     });
     let reply = |request: &serde_json::Value, response: serde_json::Value| json!({"type": "control_response", "response": {"subtype": "success", "request_id": request["request_id"], "response": response}});
     let initialize = claude.next().await.expect("the initialize request");

@@ -105,7 +105,7 @@ async fn recorded_claude_code_frames_replay_through_the_frame_transport_seam() {
     });
     let (frames, supplier) = stand_in();
     let played = tokio::spawn(play(entries, places(&root.0), supplier));
-    let session = in_time(claude::over(frames, id.expect("a recorded user message"), Vec::new(), true, None, ToolPolicy::default())).await.unwrap();
+    let session = in_time(claude::over(frames, id.expect("a recorded user message"), Vec::new(), true, None, &[], ToolPolicy::default())).await.unwrap();
     assert_eq!(in_time(turn(&root.0, Harness::ClaudeCode, session)).await, (ANSWER.to_string(), TurnState::Completed));
     in_time(played).await.unwrap().expect("every recorded frame was sent, and none differed");
 }
@@ -115,7 +115,7 @@ async fn recorded_antigravity_frames_replay_through_the_frame_transport_seam() {
     let root = Scratch::new();
     let (frames, supplier) = stand_in();
     let played = tokio::spawn(play(recording("antigravity"), places(&root.0), supplier));
-    let session = in_time(antigravity::over(frames, &project(&root.0), None, None)).await.unwrap();
+    let session = in_time(antigravity::over(frames, &project(&root.0), None, None, &[])).await.unwrap();
     assert_eq!(in_time(turn(&root.0, Harness::Antigravity, session)).await, (ANSWER.to_string(), TurnState::Completed));
     in_time(played).await.unwrap().expect("every recorded frame was sent, and none differed");
 }
@@ -139,7 +139,7 @@ async fn isolated_claude_code_recording() {
     let (project, policy) = (project(&root), ToolPolicy::default());
     let id = uuid::Uuid::new_v4().to_string();
     let (tape, version, frames) = taped_launch(&root, Harness::ClaudeCode, binary, |launch| claude::launch(launch, &project.path, &id, false, false, &[], policy)).await;
-    let session = claude::over(frames, id, Vec::new(), true, None, policy).await.unwrap();
+    let session = claude::over(frames, id, Vec::new(), true, None, &[], policy).await.unwrap();
     assert_eq!(turn(&root, Harness::ClaudeCode, session).await, (ANSWER.to_string(), TurnState::Completed));
     transcript::write_at(&root.join(RECORDING), &tape.finish("claude-code.stream-json", &version, "text_turn", places(&root)));
 }
@@ -151,7 +151,7 @@ async fn isolated_antigravity_recording() {
     let binary = std::path::PathBuf::from(std::env::var_os("CHIRALITY_TEST_AGY").unwrap());
     let project = project(&root);
     let (tape, version, frames) = taped_launch(&root, Harness::Antigravity, binary, |launch| antigravity::launch(launch, &project.path, None)).await;
-    let session = antigravity::over(frames, &project, None, None).await.unwrap();
+    let session = antigravity::over(frames, &project, None, None, &[]).await.unwrap();
     assert_eq!(turn(&root, Harness::Antigravity, session).await, (ANSWER.to_string(), TurnState::Completed));
     transcript::write_at(&root.join(RECORDING), &tape.finish("antigravity.acp", &version, "text_turn", places(&root)));
 }

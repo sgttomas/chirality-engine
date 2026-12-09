@@ -93,9 +93,7 @@ impl ToolNamespace {
     /// is MCP's own (`mcp`, `mcp__…`), an over-long description, no tools, a
     /// tool given twice, or an argument schema that is not of an object.
     pub fn check(&self) -> Result<()> {
-        let identifier = |name: &str, max: usize| !name.is_empty() && name.chars().count() <= max && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-        let mcp = |name: &str| name == "mcp" || name.starts_with("mcp__");
-        if !identifier(&self.name, 64) || mcp(&self.name) {
+        if !identifier(&self.name, 64) || mcp_own(&self.name) {
             return invalid(format!("tool namespace {:?} must be at most 64 letters, digits, _ or -, and not mcp", self.name));
         }
         if self.description.chars().count() > 1024 {
@@ -106,7 +104,7 @@ impl ToolNamespace {
         }
         let mut seen = HashSet::new();
         for tool in &self.tools {
-            if !identifier(&tool.name, 128) || mcp(&tool.name) {
+            if !identifier(&tool.name, 128) || mcp_own(&tool.name) {
                 return invalid(format!("tool name {:?} must be at most 128 letters, digits, _ or -, and not mcp", tool.name));
             }
             if !seen.insert(tool.name.as_str()) {
@@ -118,6 +116,16 @@ impl ToolNamespace {
         }
         Ok(())
     }
+}
+
+/// At most `max` letters, digits, `_` and `-`, and at least one.
+pub(crate) fn identifier(name: &str, max: usize) -> bool {
+    !name.is_empty() && name.chars().count() <= max && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// MCP's own names: `mcp` and `mcp__…`.
+pub(crate) fn mcp_own(name: &str) -> bool {
+    name == "mcp" || name.starts_with("mcp__")
 }
 
 /// Arguments are an object, so their schema describes one: a schema object

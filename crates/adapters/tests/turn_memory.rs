@@ -114,7 +114,7 @@ async fn one_turn() {
     let (says, said) = mpsc::unbounded_channel();
     let frames = Frames { source: Box::new(Said(said)), sink: Arc::new(Sent(Mutex::new(Some(sent_tx)))), supplier: Supplier::new(child.stop_handle(), None) };
     let supplier = tokio::spawn(supply(script, sent, says));
-    let session = claude::over(frames, SESSION.into(), Vec::new(), true, None, ToolPolicy::Standard).await.unwrap();
+    let session = claude::over(frames, SESSION.into(), Vec::new(), true, None, &[], ToolPolicy::Standard).await.unwrap();
     let thread = ThreadId(format!("{}:{SESSION}", Harness::ClaudeCode.prefix()));
     let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
     let out = TurnOutput::begin(store.clone(), live.clone(), Arc::new(Replies::default()), thread, message).unwrap();

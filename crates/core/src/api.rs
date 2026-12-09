@@ -34,6 +34,9 @@ pub struct EngineConfig {
     pub workflow_roots: Vec<PathBuf>,
     /// The application tools offered to every harness's threads.
     pub tools: Option<AppTools>,
+    /// The application's own MCP servers, which each standard session's
+    /// supplier reaches directly ([`ExternalServer`]).
+    pub external: Vec<ExternalServer>,
 }
 
 mod harness;
@@ -41,6 +44,9 @@ pub use harness::*;
 
 mod app_tools;
 pub use app_tools::*;
+
+mod external;
+pub use external::*;
 
 mod settings;
 pub use settings::*;
@@ -506,9 +512,19 @@ pub enum EngineError {
     /// The thread's harness does not declare the action; nothing reached its supplier.
     #[error("{message}")]
     Unsupported { harness: Harness, action: HarnessAction, message: String },
+    /// The harness does not declare `externalMcpAuth`, and the session would
+    /// have an authenticated external server: no header was asked for and
+    /// nothing reached its supplier.
+    #[error("{message}")]
+    ExternalAuthUnsupported { harness: Harness, namespace: String, message: String },
 }
 
 impl EngineError {
+    pub fn external_auth_unsupported(harness: Harness, namespace: &str) -> EngineError {
+        let message = format!("{} cannot be given the {namespace} server's header.", harness.name());
+        EngineError::ExternalAuthUnsupported { harness, namespace: namespace.into(), message }
+    }
+
     pub fn unsupported(harness: Harness, action: HarnessAction) -> EngineError {
         let message = format!("{} does not offer {}.", harness.name(), action.name());
         EngineError::Unsupported { harness, action, message }

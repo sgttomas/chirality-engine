@@ -245,7 +245,7 @@ pub struct ThreadForkParams {
 
 /// The settings a thread's request gives over Codex's own: the application's
 /// MCP servers. Not `Debug`: it holds the bearer.
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct ThreadConfig {
     pub mcp_servers: BTreeMap<String, McpServer>,
 }
@@ -253,7 +253,9 @@ pub struct ThreadConfig {
 #[derive(Serialize)]
 pub struct McpServer {
     pub url: String,
-    pub http_headers: BTreeMap<&'static str, String>,
+    /// None for an external server that takes no header.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub http_headers: BTreeMap<String, String>,
     /// Each pre-approved tool; Codex 0.174.0 has no server-wide setting that
     /// stands for one tool's.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]

@@ -50,9 +50,17 @@ pub struct Session {
     /// else the core's number before it first told of the thread: Codex may
     /// not have kept their first message.
     unkept: Mutex<HashMap<ThreadId, Option<u64>>>,
+    /// One load of a thread at a time in this process: its start, resume or
+    /// fork asks for its external headers once, and a second caller finds it loaded.
+    loading: Mutex<HashMap<ThreadId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Session {
+    /// The lock a load of `thread` in this process holds.
+    pub(crate) fn loading(&self, thread: &ThreadId) -> Arc<tokio::sync::Mutex<()>> {
+        self.loading.lock().unwrap().entry(thread.clone()).or_default().clone()
+    }
+
     /// `None` if the thread is not loaded, else the access Codex loaded it with, if it said.
     pub fn loaded_access(&self, thread: &ThreadId) -> Option<Option<Access>> {
         self.loaded.lock().unwrap().get(thread).copied()
@@ -405,7 +413,7 @@ impl Inner {
                 stopper.kill();
                 Err(stopper.reaped())
             } else {
-                let session = Arc::new(Session { client, generation, stopper, retired: AtomicBool::new(false), done: tokio::sync::watch::channel(false).0, loaded: Mutex::default(), unkept: Mutex::default() });
+                let session = Arc::new(Session { client, generation, stopper, retired: AtomicBool::new(false), done: tokio::sync::watch::channel(false).0, loaded: Mutex::default(), unkept: Mutex::default(), loading: Mutex::default() });
                 *current = Some(session.clone());
                 self.tool_calls.open(generation);
                 let running = version(&response.user_agent);

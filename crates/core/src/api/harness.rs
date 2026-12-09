@@ -172,7 +172,9 @@ pub enum ToolPolicy {
 /// supplier offers them at its Tested Version and the adapter carries them out
 /// end to end. `tool_pre_approval`: the supplier offers a per-tool setting by
 /// which an application tool whose approval is `ToolApproval::PreApproved`
-/// runs with no prompt.
+/// runs with no prompt. `external_mcp_auth`: the supplier, at its Tested
+/// Version, keeps an external server's header no longer than the session it
+/// was given for, so a session can take an authenticated `ExternalServer`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -180,6 +182,7 @@ pub struct HarnessCapabilities {
     pub actions: Vec<HarnessAction>,
     pub settings: Vec<HarnessSetting>,
     pub tool_pre_approval: bool,
+    pub external_mcp_auth: bool,
 }
 
 impl HarnessCapabilities {

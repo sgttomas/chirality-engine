@@ -207,6 +207,7 @@ pub async fn start_engine_hooked(
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
         tools,
+        external: Vec::new(),
     };
     let (connector, mut wires) = FakeCodex::new();
     let engine = match hooks {
