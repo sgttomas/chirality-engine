@@ -37,6 +37,7 @@ macro_rules! reached {
 }
 
 pub mod assignment;
+pub mod ceiling;
 pub mod codex;
 mod elicitation;
 pub mod external;

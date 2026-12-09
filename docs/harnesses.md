@@ -341,6 +341,54 @@ conservatively. Codex runs an unknown level read only. Claude Code and
 Antigravity take the access with a thread's start and send, run at the level
 their own selections set, and report it as unknown.
 
+#### Access ceiling
+
+`HarnessAdapter::access_ceiling` gives an assigner's access. On Codex it is
+that of the last turn the engine started (read only before one). On Claude
+Code it is the mode its supplier last reported on the thread's open session:
+`Unknown` before it has reported one, including when its `initialize` names
+none, and once that session has gone or its supplier has ended. Otherwise it
+is `Unknown`.
+`HarnessAdapter::open_bounded` opens an assigned thread at a level of its
+own harness that stays within that ceiling, keeping a selected level that
+does, and otherwise taking the most that does. Where none does it returns
+`EngineError::AccessCeiling` and starts no supplier. The thread's first turn
+runs only once its supplier reports a level within the ceiling, and never
+on a Claude Code mode it has not reported. A Codex thread reported above the
+ceiling is unsubscribed and never taken in; one reported lower than asked
+runs its first turn at that lower level. Each adapter maps its harness's
+levels at its Tested Version:
+
+| Harness | Level | Access |
+| --- | --- | --- |
+| Codex `0.174.0` | sandbox `readOnly`, the person asked for more (`untrusted`, `on-request`) | `ReadOnly` |
+| | `workspaceWrite`, the person asked for more | `Ask` |
+| | `dangerFullAccess` with `never` | `FullAccess` |
+| | anything else: `never` with a narrower sandbox (it runs an unapproved tool call unasked), another policy with `dangerFullAccess`, a granular policy, a reviewer other than the person, network access, another writable root, `externalSandbox` | `Unknown` |
+| Claude Code `2.1.337` | `manual` (reported as `default`), `plan`, `dontAsk` | `ReadOnly` |
+| | `acceptEdits` | `Ask` |
+| | `bypassPermissions` | `FullAccess` |
+| | `auto` (a classifier may grant what is asked) | `Unknown` |
+| Antigravity `1.5.22` | `default`, `accept-edits`, `plan` | `Unknown` |
+
+Antigravity's modes ask "per your permission settings": the person's saved
+preset, which `agy acp` takes no session setting for and does not report.
+So no Antigravity mode is known to stay within a ceiling below full access.
+An assigned thread starts at:
+
+| Ceiling | Codex | Claude Code | Antigravity |
+| --- | --- | --- | --- |
+| `ReadOnly`, `Unknown` | `read-only`, `on-request` | `default` | refused |
+| `Ask` | `workspace-write` writing neither `/tmp` nor `$TMPDIR`, `on-request` | `acceptEdits` | refused |
+| `FullAccess` | `danger-full-access`, `never` | `acceptEdits` | `default` |
+
+Codex (its `execpolicy` rules) and Claude Code (its `permissions.allow`)
+honor the person's own saved allow rules at every level, as Antigravity
+does its per-tool rules. They are the person's answers given ahead, and the
+engine does not override them (PRD §7). At Claude Code `2.1.337` a saved
+allow rule runs a command unasked in `plan` too. A higher level is reached
+only through the harness's own request to the person.
+
 A harness with a `path_override` is not managed. The engine probes it at
 start and when it is launched, and refuses to install, update or roll it
 back. Each launch opens the executable once and launches that same anchor:

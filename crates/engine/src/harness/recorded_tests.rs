@@ -24,10 +24,10 @@ const ANSWER: &str = "Hello from the stub.";
 /// Where each isolated run leaves its recording, under its scratch root.
 pub(crate) const RECORDING: &str = "frames.ndjson";
 
-pub(super) struct Scratch(pub(super) std::path::PathBuf);
+pub(crate) struct Scratch(pub(crate) std::path::PathBuf);
 
 impl Scratch {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("chirality-recorded-{}-{}", std::process::id(), output::next_id("test")));
         std::fs::create_dir_all(dir.join("project")).unwrap();
         Self(dir.canonicalize().unwrap())
@@ -42,14 +42,14 @@ impl Drop for Scratch {
 
 /// The run's folders, and the project's as Claude Code names it in its profile
 /// (every character but letters and digits a dash).
-pub(super) fn places(root: &Path) -> Places {
+pub(crate) fn places(root: &Path) -> Places {
     let path = |p: std::path::PathBuf| p.display().to_string();
     let project = path(root.join("project"));
     let key = project.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     Places::new(vec![("<project>".into(), project), ("<root>".into(), path(root.to_path_buf())), ("<project-key>".into(), key)])
 }
 
-pub(super) fn project(root: &Path) -> Project {
+pub(crate) fn project(root: &Path) -> Project {
     crate::projects::project_for(&root.join("project")).unwrap()
 }
 

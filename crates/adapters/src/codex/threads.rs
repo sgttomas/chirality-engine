@@ -13,6 +13,7 @@ use crate::ports::History;
 use crate::protocol as p;
 use crate::rpc::RpcError;
 use crate::session::{Inner, Session, engine_error};
+use crate::turns::Sending;
 
 const PAGE: u32 = 100;
 
@@ -187,13 +188,19 @@ impl Inner {
     }
 
     pub(crate) async fn start_thread(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings) -> Result<ThreadId> {
-        self.start_thread_from(project, message, settings, None).await
+        self.start_thread_from(project, message, settings, None, None).await
+    }
+
+    /// Starts a thread at `settings`' access, which is within `ceiling`, and
+    /// runs its first turn only once Codex reports it started within it.
+    pub(crate) async fn start_bounded(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, ceiling: Access) -> Result<ThreadId> {
+        self.start_thread_from(project, message, settings, None, Some(ceiling)).await
     }
 
     /// Starts a thread another thread assigned, with its brief marked as from that thread, and
     /// gives it its title once its first turn has started.
     pub(crate) async fn start_assigned(self: &Arc<Self>, project: &ProjectId, brief: Message, settings: CodexSettings, from: Marker, title: String) -> Result<ThreadId> {
-        let id = self.start_thread_from(project, brief, settings, Some((from, title.clone()))).await?;
+        let id = self.start_thread_from(project, brief, settings, Some((from, title.clone())), None).await?;
         // Codex keeps the title once the thread has its first turn; one it does not take leaves the brief's own when listed.
         self.store.renamed();
         if let Ok(session) = self.session() {
@@ -203,7 +210,8 @@ impl Inner {
     }
 
     /// `assigned`: the assigning thread's mark and the title it gave, which the thread has from the start.
-    async fn start_thread_from(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, assigned: Option<(Marker, String)>) -> Result<ThreadId> {
+    /// `ceiling`: the access Codex must report the thread started within.
+    async fn start_thread_from(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, assigned: Option<(Marker, String)>, ceiling: Option<Access>) -> Result<ThreadId> {
         let project = self.project(project)?;
         // Counted as Codex work until Codex answers; waits while Codex moves to another version.
         let _work = self.work.request().await;
@@ -218,8 +226,14 @@ impl Inner {
             model: settings.model.clone(),
             dynamic_tools: Some(self.hooks.tool_spec().into_iter().collect()),
             config: self.thread_config(session.generation, &project.id, None, None).await?,
+            bound: ceiling.map(|_| crate::codex::access::Bound::at(settings.access)),
         };
-        let started: p::ThreadResponse = session.call("thread/start", params).await?;
+        let started: crate::codex::access::Started = session.call("thread/start", params).await?;
+        // Above the ceiling: never taken in, and Codex keeps it loaded no longer.
+        if let Some(ceiling) = ceiling.filter(|c| !started.access().within(*c)) {
+            let _ = session.call_value("thread/unsubscribe", json!({ "threadId": started.thread.id })).await;
+            return Err(EngineError::access_ceiling(Harness::Codex, ceiling));
+        }
         // Unkept before anyone hears of it: a read made on the news of it is the empty one.
         session.mark_unborn(&ThreadId(started.thread.id.clone()));
         let id = self.adopt_thread(&started.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex started the thread in another folder".into() })?;
@@ -230,14 +244,23 @@ impl Inner {
                 e.title = Some(title.clone());
             });
         }
-        if let Err(e) = self.send_from(&id, message, settings, assigned.map(|(from, _)| from)).await {
-            // No turn started: the thread the engine just made is not listed.
-            self.hooks.forget_thread(&id);
-            self.store.remove_thread(&id);
-            session.forget_loaded(&id);
+        // Started lower than asked, its first turn runs there: higher only through Codex's own request.
+        let (settings, sending) = match ceiling {
+            Some(_) => (CodexSettings { access: settings.access.at_most(started.access()), ..settings }, Sending::Bounded),
+            None => (settings, Sending::MaySteer),
+        };
+        if let Err(e) = self.send_from(&id, message, settings, assigned.map(|(from, _)| from), sending).await {
+            self.unlist(&session, &id);
             return Err(e);
         }
         Ok(id)
+    }
+
+    /// No turn started: the thread the engine just made is not listed.
+    fn unlist(&self, session: &crate::session::Session, id: &ThreadId) {
+        self.hooks.forget_thread(id);
+        self.store.remove_thread(id);
+        session.forget_loaded(id);
     }
 
     pub(crate) async fn fork(self: &Arc<Self>, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {

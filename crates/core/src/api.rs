@@ -517,12 +517,21 @@ pub enum EngineError {
     /// nothing reached its supplier.
     #[error("{message}")]
     ExternalAuthUnsupported { harness: Harness, namespace: String, message: String },
+    /// No level of the harness is known to grant nothing beyond `ceiling`,
+    /// the access of the thread that assigned it: no thread was started.
+    #[error("{message}")]
+    AccessCeiling { harness: Harness, ceiling: Access, message: String },
 }
 
 impl EngineError {
     pub fn external_auth_unsupported(harness: Harness, namespace: &str) -> EngineError {
         let message = format!("{} cannot be given the {namespace} server's header.", harness.name());
         EngineError::ExternalAuthUnsupported { harness, namespace: namespace.into(), message }
+    }
+
+    pub fn access_ceiling(harness: Harness, ceiling: Access) -> EngineError {
+        let message = format!("{} has no access level known to stay within the assigning thread's.", harness.name());
+        EngineError::AccessCeiling { harness, ceiling, message }
     }
 
     pub fn unsupported(harness: Harness, action: HarnessAction) -> EngineError {

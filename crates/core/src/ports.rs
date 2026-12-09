@@ -147,6 +147,15 @@ pub trait HarnessAdapter: Send + Sync {
         None
     }
 
+    /// A thread opened as by [`HarnessAdapter::open`] for an assigner whose
+    /// access is `ceiling`: it starts at a level of this harness's own that
+    /// grants nothing `ceiling` does not, whatever `settings` select, and
+    /// rises only through the harness's own request to the person. Where the
+    /// harness has no such level it is refused, with nothing started.
+    async fn open_bounded(&self, _project: &ProjectId, _message: Message, _settings: TurnSettings, ceiling: Access) -> Result<ThreadId> {
+        Err(EngineError::access_ceiling(self.harness(), ceiling))
+    }
+
     /// The thread a subagent's tool calls are made for: its root caller.
     fn subagent_caller(&self, _thread: &ThreadId) -> Option<ThreadId> {
         None

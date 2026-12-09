@@ -80,18 +80,29 @@ where
     tokio::spawn(op).await.unwrap_or_else(|e| Err(EngineError::Invalid { message: format!("the engine's task ended: {e}") }))
 }
 
+/// How a message is sent to its thread.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Sending {
+    /// Starts a turn, or steers the one running.
+    MaySteer,
+    /// Starts a turn only.
+    Start,
+    /// Starts the first turn of a thread its assigner's ceiling bounds.
+    Bounded,
+}
+
 impl Inner {
     /// Sends a message: starts a turn, or steers the one running.
     pub(crate) async fn send(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings) -> Result<()> {
-        self.send_from(thread, message, settings, None).await
+        self.send_from(thread, message, settings, None, Sending::MaySteer).await
     }
 
     /// Sends a message, marked as from another thread when `from` is set.
-    pub(crate) async fn send_from(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, from: Option<Marker>) -> Result<()> {
+    pub(crate) async fn send_from(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, from: Option<Marker>, sending: Sending) -> Result<()> {
         let (inner, thread) = (self.clone(), thread.clone());
         owned(async move {
             let _admitted = inner.admission.admit(&thread).await;
-            inner.send_admitted(&thread, message, settings, from.as_ref(), true, &mut false).await
+            inner.send_admitted(&thread, message, settings, from.as_ref(), sending, &mut false).await
         })
         .await
     }
@@ -130,7 +141,7 @@ impl Inner {
             return Ok(Start::Dropped);
         };
         let mut sent = false;
-        match self.send_admitted(thread, prepared.message, prepared.settings, prepared.from.as_ref(), false, &mut sent).await {
+        match self.send_admitted(thread, prepared.message, prepared.settings, prepared.from.as_ref(), Sending::Start, &mut sent).await {
             Ok(()) => Ok(Start::Started),
             Err(error) => Err(NotStarted { error, sent: sent.then_some(Sent { after: prepared.after }) }),
         }
@@ -148,7 +159,8 @@ impl Inner {
     }
 
     /// `sent` is set once `turn/start` goes to Codex.
-    async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, from: Option<&Marker>, may_steer: bool, sent: &mut bool) -> Result<()> {
+    async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, from: Option<&Marker>, sending: Sending, sent: &mut bool) -> Result<()> {
+        let may_steer = sending == Sending::MaySteer;
         // Counted as Codex work until Codex answers; waits while Codex moves to another version.
         let _work = self.work.request().await;
         let session = self.session()?;
@@ -174,7 +186,10 @@ impl Inner {
         self.ensure_loaded(&session, thread).await?;
         // Another application's promotion is noticed before a turn starts.
         self.notice_codex().await;
-        let (approval_policy, sandbox_policy) = mapping::access_policy(settings.access);
+        let (approval_policy, sandbox_policy) = match sending {
+            Sending::Bounded => crate::codex::access::bounded_policy(settings.access),
+            _ => mapping::access_policy(settings.access),
+        };
         let params = p::TurnStartParams {
             thread_id: thread.0.clone(),
             input,

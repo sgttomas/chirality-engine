@@ -221,6 +221,8 @@ pub struct ThreadStartParams {
     pub dynamic_tools: Option<Vec<DynamicToolSpec>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<ThreadConfig>,
+    #[serde(flatten)]
+    pub bound: Option<crate::codex::access::Bound>,
 }
 
 #[derive(Serialize)]

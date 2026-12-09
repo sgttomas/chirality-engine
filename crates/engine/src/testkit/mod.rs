@@ -89,6 +89,8 @@ mod scenarios;
 mod shared_app_server;
 #[cfg(unix)]
 pub(crate) mod script_exe;
+pub(crate) mod scripted_codex;
+pub(crate) mod ceiling;
 mod subagents;
 pub(crate) mod stub;
 pub(crate) mod transcript;

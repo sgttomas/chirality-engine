@@ -3,6 +3,7 @@
 //! version, account and history.
 
 reached! {
+    mod access;
     mod account;
     mod calls;
     mod codex_port;
