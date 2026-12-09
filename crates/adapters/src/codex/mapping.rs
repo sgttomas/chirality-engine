@@ -259,7 +259,7 @@ fn subagent_tool(name: &str) -> Option<SubagentTool> {
 
 /// Codex's own presets: read only, ask (Codex's default), full access. A
 /// level the engine does not know runs read only.
-pub(crate) fn access_policy(access: Access) -> (Value, Value) {
+pub fn access_policy(access: Access) -> (Value, Value) {
     match access {
         Access::ReadOnly | Access::Unknown => (json!("on-request"), json!({ "type": "readOnly", "networkAccess": false })),
         Access::Ask => (

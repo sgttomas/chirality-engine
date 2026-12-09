@@ -8,6 +8,7 @@ reached! {
     mod output;
     mod port;
     mod runtime;
+    mod selections;
     mod start;
     #[cfg(any(test, feature = "testkit"))]
     mod supplied;
@@ -18,8 +19,9 @@ mod reach;
 
 pub use native_store::NativeStore;
 pub use port::NativeAdapter;
+pub use selections::{Selections, current_settings};
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -121,6 +123,7 @@ pub struct Harnesses {
     pub store: Arc<NativeStore>,
     registry: Mutex<Registry>,
     replies: Arc<Replies>,
+    seen: selections::Seen,
     /// What a test gives a native harness's adapter in place of its launched process's frames.
     #[cfg(any(test, feature = "testkit"))]
     pub suppliers: std::sync::OnceLock<Arc<dyn supplied::Suppliers>>,
@@ -144,6 +147,7 @@ impl Harnesses {
             store,
             registry: Mutex::default(),
             replies: Default::default(),
+            seen: Default::default(),
             #[cfg(any(test, feature = "testkit"))]
             suppliers: Default::default(),
         }
@@ -304,7 +308,7 @@ impl Harnesses {
             return Err(invalid("The requested session could not be opened."));
         }
         match record.and_then(|r| r.settings) {
-            Some(saved) => restore(slot, open, saved.values).await,
+            Some(saved) => selections::restore(slot, open, saved.values).await,
             None => Ok(open),
         }
     }
@@ -328,6 +332,7 @@ impl Harnesses {
                 let options = slot.during(open.session.configure(settings)).await?;
                 if let Some(id) = thread {
                     self.store.change_native(id, |t| t.settings = Some(current_settings(&options)));
+                    self.seen.record(id, selections::reported(harness, &options));
                 }
                 Ok(options)
             }
@@ -358,7 +363,13 @@ impl Harnesses {
         self.store.native_summary(id).map(|t| t.project)
     }
 
-    pub async fn send(
+    pub async fn send(&self, project: ProjectId, harness: Harness, thread: Option<ThreadId>, message: Message, settings: Selections, input: String) -> Result<ThreadId> {
+        self.send_within(project, harness, thread, message, settings, input, None).await
+    }
+
+    /// [`Harnesses::send`], its turn starting only where the supplier reports a level within `ceiling`.
+    #[allow(clippy::too_many_arguments, reason = "a send's own six and the ceiling it is bounded by")]
+    pub async fn send_within(
         &self,
         project: ProjectId,
         harness: Harness,
@@ -366,6 +377,7 @@ impl Harnesses {
         message: Message,
         settings: Selections,
         input: String,
+        ceiling: Option<Access>,
     ) -> Result<ThreadId> {
         let key = self.key(&project, harness, thread.as_ref())?;
         let slot = self.slot(&key)?;
@@ -382,6 +394,14 @@ impl Harnesses {
             slot.during(open.session.configure(settings)).await?
         };
         let applied = current_settings(&options);
+        // A thread its assigner bounds starts only once its supplier reports a level within.
+        let reported = selections::reported(harness, &options);
+        if let Some(ceiling) = ceiling.filter(|c| !reported.within(*c)) {
+            if let Some(open) = entry.take() {
+                open.close().await;
+            }
+            return Err(EngineError::access_ceiling(harness, ceiling));
+        }
         let id = thread
             .clone()
             .unwrap_or_else(|| ThreadId(format!("{}:{}", harness.prefix(), open.session.id())));
@@ -420,6 +440,7 @@ impl Harnesses {
                 self.store.change_native(&id, |t| t.settings = Some(applied));
             }
         }
+        self.seen.record(&id, reported);
         let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
         let session = open.session.clone();
         let mut completion = completion::Completion::new(out.clone(), session.clone(), id.clone());
@@ -554,36 +575,4 @@ pub(super) fn user_message(input: &str) -> ItemBody {
 /// A message ending as a sentence.
 pub fn sentence(message: String) -> String {
     if message.ends_with('.') { message } else { format!("{message}.") }
-}
-
-/// Selects `saved` in a session just opened, in the runtime's menu order:
-/// changing a model can introduce an effort selector or choices its initial
-/// model did not offer. A selection the session does not offer is left; a
-/// selection it refuses closes the session.
-pub(crate) async fn restore(slot: &Slot, open: Open, mut saved: Selections) -> Result<Open> {
-    let mut options = open.session.options();
-    loop {
-        let choice = options.iter().find_map(|option| {
-            let value = saved.get(&option.id)?;
-            (option.current != *value && option.choices.iter().any(|c| &c.id == value)).then(|| (option.id.clone(), value.clone()))
-        });
-        let Some((id, value)) = choice else { return Ok(open) };
-        saved.remove(&id);
-        options = match slot.during(open.session.configure(BTreeMap::from([(id, value)]))).await {
-            Ok(options) => options,
-            Err(error) => {
-                open.close().await;
-                return Err(error);
-            }
-        };
-    }
-}
-
-/// A supplier's own selections, by option id.
-pub type Selections = BTreeMap<String, String>;
-
-/// The settings a session runs with: its options' current selections, at an
-/// access the engine does not know.
-pub fn current_settings(options: &[HarnessOption]) -> TurnSettings {
-    TurnSettings { access: Access::Unknown, values: options.iter().map(|o| (o.id.clone(), o.current.clone())).collect() }
 }

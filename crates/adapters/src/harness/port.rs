@@ -40,11 +40,11 @@ impl NativeAdapter {
     }
 
     /// Sends in a task of its own, so a caller that stops waiting does not stop the send halfway.
-    async fn send(&self, project: ProjectId, thread: Option<ThreadId>, message: Message, settings: TurnSettings) -> Result<ThreadId> {
+    async fn send(&self, project: ProjectId, thread: Option<ThreadId>, message: Message, settings: TurnSettings, ceiling: Option<Access>) -> Result<ThreadId> {
         let (harnesses, harness, roots) = (self.harnesses.clone(), self.harness, self.workflow_roots.clone());
         let task = tokio::spawn(async move {
             let input = super::prompt(&roots, || harnesses.find_project(&project), &message)?;
-            harnesses.send(project, harness, thread, message, settings.values, input).await
+            harnesses.send_within(project, harness, thread, message, settings.values, input, ceiling).await
         });
         task.await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
     }
@@ -73,12 +73,20 @@ impl HarnessAdapter for NativeAdapter {
     /// The settings' selections apply; the supplier's own selections set the
     /// access a session runs with, which its threads report as unknown.
     async fn open(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {
-        self.send(project.clone(), None, message, settings).await
+        self.send(project.clone(), None, message, settings, None).await
+    }
+
+    /// Refused before any supplier starts where the harness has no level
+    /// within `ceiling`; otherwise its turn starts only once the supplier
+    /// reports the level it was set to (`super::selections`).
+    async fn open_bounded(&self, project: &ProjectId, message: Message, settings: TurnSettings, ceiling: Access) -> Result<ThreadId> {
+        let values = super::selections::bounded(self.harness, &settings, ceiling).ok_or_else(|| EngineError::access_ceiling(self.harness, ceiling))?;
+        self.send(project.clone(), None, message, TurnSettings { values, ..settings }, Some(ceiling)).await
     }
 
     async fn prompt(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         let project = self.harnesses.project_of(thread).ok_or_else(|| EngineError::NotFound { what: format!("harness thread {}", thread.0) })?;
-        self.send(project, Some(thread.clone()), message, settings).await.map(|_| ())
+        self.send(project, Some(thread.clone()), message, settings, None).await.map(|_| ())
     }
 
     async fn interrupt(&self, thread: &ThreadId) -> Result<()> {
@@ -119,5 +127,10 @@ impl HarnessAdapter for NativeAdapter {
 
     async fn project_removed(&self, project: &ProjectId) {
         self.harnesses.close(Some(project)).await;
+    }
+
+    /// The level the assigner's supplier reported in this run; unknown before it has.
+    fn access_ceiling(&self, assigner: &ThreadId) -> Option<Access> {
+        self.harnesses.access_of(assigner).filter(|_| crate::ports::owner(assigner) == self.harness)
     }
 }

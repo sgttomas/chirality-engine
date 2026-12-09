@@ -6,6 +6,7 @@ mod options;
 mod permissions;
 mod projection;
 reached! {
+    mod access;
     mod wire;
 }
 

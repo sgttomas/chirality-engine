@@ -1,0 +1,5 @@
+claude 2.1.337 --help, run with a scratch HOME (the --permission-mode option, verbatim):
+  --permission-mode <mode>              Permission mode to use for the session
+                                        (choices: "acceptEdits", "auto",
+                                        "bypassPermissions", "manual",
+                                        "dontAsk", "plan")
