@@ -64,19 +64,16 @@ fn reported(harness: Harness, options: &[HarnessOption]) -> Access {
     options.iter().find(|o| o.id == levels.option).map_or(Access::Unknown, |o| (levels.access)(&o.current))
 }
 
-/// The access `session` runs at, as its supplier last reported it; unknown
+/// The access `session` runs at, as its supplier last reported it; `None`
 /// where its supplier has reported none.
-pub fn level(harness: Harness, session: &dyn NativeSession) -> Access {
-    if !session.confirmed() {
-        return Access::Unknown;
-    }
-    reported(harness, &session.options())
+fn level(harness: Harness, session: &dyn NativeSession) -> Option<Access> {
+    session.confirmed().then(|| reported(harness, &session.options()))
 }
 
 /// Whether a thread on `session` may start under `ceiling`: only once its
 /// supplier has itself reported a level within it.
 pub fn admits(harness: Harness, session: &dyn NativeSession, ceiling: Access) -> bool {
-    session.confirmed() && level(harness, session).within(ceiling)
+    level(harness, session).is_some_and(|access| access.within(ceiling))
 }
 
 /// `settings`' selections with the level a thread starts at under
@@ -109,6 +106,6 @@ impl Harnesses {
     pub fn access_of(&self, thread: &ThreadId) -> Option<Access> {
         self.store.native_summary(thread)?;
         let session = self.seen.0.lock().unwrap().get(thread).and_then(Weak::upgrade).filter(|s| s.alive());
-        Some(session.map_or(Access::Unknown, |s| level(crate::ports::owner(thread), s.as_ref())))
+        Some(session.and_then(|s| level(crate::ports::owner(thread), s.as_ref())).unwrap_or(Access::Unknown))
     }
 }
