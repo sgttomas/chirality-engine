@@ -244,7 +244,11 @@ impl Inner {
                 e.title = Some(title.clone());
             });
         }
-        let sending = ceiling.map_or(Sending::MaySteer, |_| Sending::Bounded);
+        // Started lower than asked, its first turn runs there: higher only through Codex's own request.
+        let (settings, sending) = match ceiling {
+            Some(_) => (CodexSettings { access: settings.access.at_most(started.access()), ..settings }, Sending::Bounded),
+            None => (settings, Sending::MaySteer),
+        };
         if let Err(e) = self.send_from(&id, message, settings, assigned.map(|(from, _)| from), sending).await {
             self.unlist(&session, &id);
             return Err(e);

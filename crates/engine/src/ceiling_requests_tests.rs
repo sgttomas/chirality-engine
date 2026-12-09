@@ -24,11 +24,22 @@ fn ran(turns: &[Turn]) -> bool {
     outputs(turns).iter().any(|output| output.contains(RAN))
 }
 
-/// Nothing ended the turn while the person had not answered.
+/// While the person has not answered: no command gave output or ended, no
+/// tool gave a result, and the turn did not end.
 async fn unanswered(events: &mut Receiver<Numbered>) {
     tokio::time::sleep(Duration::from_millis(300)).await;
     while let Ok(event) = events.try_recv() {
-        assert!(!matches!(event.event, Event::TurnEnded { .. } | Event::Resolved { .. }), "{event:?}");
+        let ran = match &event.event {
+            Event::Item { item, .. } => match &item.body {
+                ItemBody::Command { output, exit_code, .. } => !output.is_empty() || exit_code.is_some(),
+                ItemBody::ToolCall { result, .. } => result.is_some(),
+                _ => false,
+            },
+            Event::ItemDelta { kind, .. } => *kind == TextKind::Command,
+            Event::TurnEnded { .. } | Event::Resolved { .. } => true,
+            _ => false,
+        };
+        assert!(!ran, "before the person answered: {event:?}");
     }
 }
 

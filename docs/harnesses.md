@@ -347,14 +347,17 @@ their own selections set, and report it as unknown.
 that of the last turn the engine started (read only before one). On Claude
 Code it is the mode its supplier last reported on the thread's open session:
 `Unknown` before it has reported one, including when its `initialize` names
-none, and once that session has gone. Otherwise it is `Unknown`.
+none, and once that session has gone or its supplier has ended. Otherwise it
+is `Unknown`.
 `HarnessAdapter::open_bounded` opens an assigned thread at a level of its
 own harness that stays within that ceiling, keeping a selected level that
 does, and otherwise taking the most that does. Where none does it returns
 `EngineError::AccessCeiling` and starts no supplier. The thread's first turn
-runs only once its supplier reports a level within the ceiling; a Codex
-thread reported above it is unsubscribed and never taken in. Each adapter
-maps its harness's levels at its Tested Version:
+runs only once its supplier reports a level within the ceiling, and never
+on a Claude Code mode it has not reported. A Codex thread reported above the
+ceiling is unsubscribed and never taken in; one reported lower than asked
+runs its first turn at that lower level. Each adapter maps its harness's
+levels at its Tested Version:
 
 | Harness | Level | Access |
 | --- | --- | --- |

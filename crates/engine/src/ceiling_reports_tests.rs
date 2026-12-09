@@ -46,6 +46,12 @@ async fn claude_code_reporting_a_mode_above_the_ceiling_or_none_is_sent_no_messa
     assert!(natives.closed(played).await.is_err_and(|e| e.contains("before sending user")), "no message reached Claude Code");
     assert!(natives.hub.store.native_ids(&natives.project.id).is_empty(), "no thread was made");
     untold(&mut events, |_| true);
+    // Nor under full access: no first turn runs on a mode Claude Code has not reported.
+    let natives = Natives::new();
+    let (opened, played) = natives.start(Harness::ClaudeCode, unnamed(None), SENT, selecting("permissionMode", "default"), Some(FullAccess)).await;
+    assert_eq!(opened, Err(EngineError::access_ceiling(Harness::ClaudeCode, FullAccess)));
+    assert!(natives.closed(played).await.is_err_and(|e| e.contains("before sending user")), "no message reached Claude Code");
+    assert!(natives.hub.store.native_ids(&natives.project.id).is_empty(), "no thread was made");
 }
 
 /// Claude Code's recorded text turn, its `initialize` naming no mode, its
@@ -100,6 +106,24 @@ async fn a_claude_code_assigners_ceiling_is_the_mode_its_supplier_last_reported(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_code_assigner_whose_supplier_has_ended_gives_an_unknown_ceiling() {
+    let natives = Natives::new();
+    // Claude Code reports acceptEdits, finishes the turn, then ends on its own.
+    let mut entries = set_to(Harness::ClaudeCode, text_turn(Harness::ClaudeCode), Some(("acceptEdits", "acceptEdits")));
+    entries.push(Entry::RuntimeExit);
+    let (opened, played) = natives.turned(Harness::ClaudeCode, entries, SENT, selecting("permissionMode", "acceptEdits"), None).await;
+    let thread = opened.expect("opened in acceptEdits");
+    let adapter = natives.adapter(Harness::ClaudeCode);
+    let ended = async {
+        while adapter.access_ceiling(&thread) != Some(Unknown) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), ended).await.expect("unknown once Claude Code has ended");
+    natives.closed(played).await.expect("the recording replayed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_takes_a_lower_reported_level_and_refuses_a_higher_one_without_a_word() {
     let (engine, mut wire, root) = engine("ceiling-reported").await;
     let project = root.join("project").canonicalize().unwrap();
@@ -109,7 +133,10 @@ async fn codex_takes_a_lower_reported_level_and_refuses_a_higher_one_without_a_w
     let codex = codex_open(&engine, &mut wire, &project, "lower", settings, Ask, lower).await;
     assert_eq!(codex.opened, Ok(ThreadId("lower".into())));
     assert_eq!(codex.start["sandbox"], "workspace-write");
-    assert!(codex.turn.is_some() && codex.unsubscribed.is_none());
+    assert_eq!(codex.unsubscribed, None);
+    // Its first turn runs read only, as Codex started it, not at the workspace asked for.
+    let turn = codex.turn.expect("a turn once Codex reports the level");
+    assert_eq!((turn["sandboxPolicy"]["type"].as_str(), turn["approvalPolicy"].as_str()), (Some("readOnly"), Some("on-request")), "{turn}");
     // Above the ceiling, or granting what it asks of no one: refused, unsubscribed, never told of.
     let mut events = engine.subscribe();
     let above = [
