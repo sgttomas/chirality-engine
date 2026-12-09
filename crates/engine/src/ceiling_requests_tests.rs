@@ -1,5 +1,5 @@
 //! A thread started under its assigner's ceiling rises only through its
-//! harness's own request (DEL-04-04 AC-004): on each harness's recorded
+//! harness's own request: on each harness's recorded
 //! frames the request reaches the person as the supplier sent it, nothing
 //! answers it meanwhile, and the action runs only once the person grants it.
 

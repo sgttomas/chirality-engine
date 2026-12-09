@@ -1,4 +1,4 @@
-//! The access ceiling at the adapter port (DEL-04-04 AC-002, AC-003): for
+//! The access ceiling at the adapter port: for
 //! every ordered pair of harnesses and every level an assigner's supplier
 //! reports, a thread opened under the assigner's ceiling starts at a level
 //! its own supplier reports within that ceiling, or is refused with no

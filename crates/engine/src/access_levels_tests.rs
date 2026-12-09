@@ -1,5 +1,5 @@
 //! Each harness's access levels at its Tested Version, as its supplier lists
-//! them, mapped to the neutral access and back (DEL-04-04 AC-001). The lists
+//! them, mapped to the neutral access and back. The lists
 //! are the supplier's: Codex's protocol schema, Claude Code's `--help` and
 //! the mode its recorded sessions report, and the modes Antigravity's
 //! recorded `session/new` offers. What each level grants is stated here by

@@ -253,4 +253,3 @@ pub async fn codex_open(engine: &Engine, wire: &mut Wire, project: &Path, child:
 pub async fn next(wire: &mut Wire) -> Value {
     tokio::time::timeout(Duration::from_secs(5), wire.from_engine.recv()).await.expect("a frame").expect("open")
 }
-
