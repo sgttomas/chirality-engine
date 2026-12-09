@@ -223,8 +223,9 @@ Needed: before REQ-009 is designed. Status: decided (decomposition S1.4,
 `D-16`) and built (`DEL-05-03`): the server is wired directly, with no engine
 proxy, and the application enforces admission, attribution and revocation
 with the per-session header its callback issues; Antigravity, which keeps the
-header on disk, is refused an authenticated server. Open: whether a fresh
-header must reach an already-loaded Codex thread at once (`G2-11`).
+header on disk, is refused an authenticated server. On Codex `0.174.0` a
+live connection keeps its header until the thread unloads or Codex restarts
+(the owner's decision, `G2-11`).
 
 **OQ-005 — Harness-specific capabilities.**
 Unknown: for capabilities some suppliers lack (`fork`, mid-turn steer,

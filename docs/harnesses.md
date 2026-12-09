@@ -159,8 +159,8 @@ takes neither a fresh header nor another server: the server goes on hearing
 the header the thread was loaded with. The engine resumes only a thread its
 Codex has not loaded, so each resume connects with its own header; while a
 thread stays loaded, its calls carry the header of the start, resume or fork
-that loaded it. Whether a fresh header must reach a loaded thread at once is
-open (`G2-11`).
+that loaded it, until the thread unloads or Codex restarts (the owner's
+decision, `G2-11`).
 
 To run the stub-server checks against the installed runtimes:
 

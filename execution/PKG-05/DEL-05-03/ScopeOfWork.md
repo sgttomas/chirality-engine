@@ -36,7 +36,7 @@ check of header freshness on an already-loaded Codex thread lands here
 
 - *External MCP Server.* An application's own stateless Streamable HTTP MCP server, reached by the supplier directly at the URL the application gives.
 - *Authenticated server.* An external server that requires a header; its value comes only from the application's auth callback.
-- *Auth callback.* An application function the engine invokes once per session an authenticated server is wired to, given that session's thread and project, returning the header for that session.
+- *Auth callback.* An application function the engine invokes once per session an authenticated server is wired to, given that session's project and, where the harness knows it before the server is wired (every Claude Code session and a Codex `thread/resume`), its thread, returning the header for that session. On a Codex `thread/start` or `thread/fork` the thread is none, and a fork names the thread forked (`forked_from`): Codex `0.174.0` gives the new thread's ID only in its answer to the request that carries `config.mcp_servers`, and names the calling thread in each call's `_meta.threadId`.
 - *Session.* For Claude Code and Antigravity, one supplier session. For Codex, one `thread/start`, `thread/resume` or `thread/fork` request that carries `config.mcp_servers`.
 - *`external_mcp_auth`.* The capability flag by which an adapter declares whether its harness, at its Tested Version, can be given an external server's header without keeping it beyond the session. Codex `0.174.0` and Claude Code `2.1.337` declare `true`; Antigravity `1.5.22`, which keeps a server's registration, header included, in a `0o600` live-session database, declares `false`.
 - *Already-loaded Codex thread.* A Codex thread whose app-server holds it open; a `thread/resume` of it keeps the live MCP connection until the thread is unloaded and reopened.
@@ -52,7 +52,7 @@ check of header freshness on an already-loaded Codex thread lands here
 
 - **REQ-001** — IF-03 carries an external-server configuration naming a namespace, a URL and whether the server is authenticated; the namespace counts among the session's `0..N` and cannot be a reserved one. IF-03 carries the auth callback, and IF-13 the `external_mcp_auth` flag each adapter declares.
 - **REQ-002** — The external-server configuration belongs only to the standard session path; nothing in the contained session's inputs can carry one.
-- **REQ-003** — On a harness that declares `external_mcp_auth: true`, the callback is invoked once for each session an authenticated server is wired to, with that session's thread and project, and the header it returns is passed only to that session's supplier. The engine never writes the header to a file, a log or engine persistence.
+- **REQ-003** — On a harness that declares `external_mcp_auth: true`, the callback is invoked once for each session an authenticated server is wired to, with that session's project and thread as the auth callback's term states, and the header it returns is passed only to that session's supplier. The engine never writes the header to a file, a log or engine persistence.
 - **REQ-004** — On a harness that declares `external_mcp_auth: false`, opening a session with an authenticated external server returns a typed refusal before the callback is invoked, and an unauthenticated external server is wired and works.
 - **REQ-005** — Each adapter's `external_mcp_auth` rests on what its supplier does with the header at its Tested Version, and is re-examined whenever that Tested Version moves. A harness found to keep the header beyond the session declares `false`.
 - **REQ-006** — The supplier connects to the external server directly; the engine opens no listener and forwards no request for it. IF-03's documentation and `docs/harnesses.md` state CLM-002.
@@ -60,13 +60,13 @@ check of header freshness on an already-loaded Codex thread lands here
 - **REQ-008** — The delivering change regenerates the bindings and updates the wording of `docs/harnesses.md` and the standing in `docs/PRD.md` that it makes untrue.
 - **REQ-009** — This deliverable shall perform no act owned by another deliverable: the engine's bridge and bearer (`DEL-05-01`), Codex wiring to that bridge (`DEL-05-02`), and showing no external server reaches a contained session on Codex (`DEL-06-01`) and on Claude Code and Antigravity (`DEL-06-02`) are each cited to its owner in CLM-001.
 
-**Open.**
+**Decided.**
 
-- **TBD-001** — Whether a fresh header must take effect on an already-loaded Codex thread at once, which would require unloading and reopening the thread, or the live connection's header stands until the thread unloads. This awaits REQ-007's observation and the owner's choice (`G2-11`). Until it is settled, the engine claims per-session freshness on Codex only as far as that observation shows.
+- **TBD-001** — Closed by the owner's decision (Option A, 2026-12-09; `G2-11`): a live Codex `0.174.0` connection keeps its header until the thread unloads or Codex restarts, as REQ-007's observation shows, and the engine claims per-session freshness on Codex no further than IF-03's documentation states.
 
 ### Acceptance criteria
 
-- **AC-001** — On Codex and on Claude Code, a stub external server receives, for each of two sessions, the header the callback issued for that session, the two differ, and the callback was invoked once per session with the session's thread and project.
+- **AC-001** — On Codex and on Claude Code, a stub external server receives, for each of two sessions, the header the callback issued for that session, the two differ, and the callback was invoked once per session with the session's project and, as the auth callback's term states, its thread (none on a Codex `thread/start` or `thread/fork`, a fork naming the thread forked).
 - **AC-002** — On Antigravity, opening a session with an authenticated external server returns the typed refusal, the callback's invocation count stays zero and the stub server receives nothing; an unauthenticated external server on Antigravity is discovered and called.
 - **AC-003** — The external-server configuration is reachable only from the standard session path.
 - **AC-004** — After start, resume, fork and close on Codex and on Claude Code, no file in the scratch profile, the project folder or the temporary folder contains the external header; and the observation that sets each adapter's `external_mcp_auth` is recorded at its Tested Version.
@@ -85,7 +85,7 @@ check of header freshness on an already-loaded Codex thread lands here
 
 **How each criterion is examined.**
 
-- **VER-001** — AC-001, executable check (observes the headers the stub server receives per session, and the callback's invocations and inputs, on Codex and Claude Code): fails an implementation that caches one header across sessions, invokes the callback without the session's thread and project, or sends a header to the wrong session.
+- **VER-001** — AC-001, executable check (observes the headers the stub server receives per session, and the callback's invocations and inputs, on Codex and Claude Code): fails an implementation that caches one header across sessions, invokes the callback without the session's project, or without its thread where the harness knows it before the server is wired, or sends a header to the wrong session.
 - **VER-002** — AC-002, executable check (observes the open's result, the callback's invocation count and the stub server's request log on Antigravity, for an authenticated and an unauthenticated server): fails an implementation that invokes the callback and then discards its header, which leaves a count of one, or that refuses unauthenticated servers too.
 - **VER-003** — AC-003, judgment by the independent reviewer of the delivering pull request: reads every path that constructs session inputs and confirms that only standard session opens can take the external-server configuration.
 - **VER-004** — AC-004, executable check (observes every file the run wrote under the scratch profile, project and temporary folders, searched for the header bytes; and, at each Tested Version, whether the supplier keeps the header): fails an implementation that writes the header to the Codex home or a Claude Code configuration file, or a flag that contradicts the supplier's recorded behaviour.
