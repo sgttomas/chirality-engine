@@ -39,19 +39,41 @@ async fn claude_code_reporting_a_mode_above_the_ceiling_or_none_is_sent_no_messa
     assert!(natives.hub.store.native_ids(&natives.project.id).is_empty(), "no thread was made");
     untold(&mut events, |_| true);
     // Its `initialize` names no mode, and none is asked for under a read-only ceiling: its mode is not assumed.
-    let mut entries = text_turn(Harness::ClaudeCode);
+    let natives = Natives::new();
+    let mut events = natives.events.subscribe();
+    let (opened, played) = natives.start(Harness::ClaudeCode, unnamed(None), SENT, selecting("model", "default"), Some(ReadOnly)).await;
+    assert_eq!(opened, Err(EngineError::access_ceiling(Harness::ClaudeCode, ReadOnly)));
+    assert!(natives.closed(played).await.is_err_and(|e| e.contains("before sending user")), "no message reached Claude Code");
+    assert!(natives.hub.store.native_ids(&natives.project.id).is_empty(), "no thread was made");
+    untold(&mut events, |_| true);
+}
+
+/// Claude Code's recorded text turn, its `initialize` naming no mode, its
+/// session set to `set` where one is given.
+fn unnamed(set: Option<&str>) -> Vec<Entry> {
+    let mut entries = set_to(Harness::ClaudeCode, text_turn(Harness::ClaudeCode), set.map(|mode| (mode, mode)));
     let initialized = entries.iter_mut().find_map(|e| match e {
         Entry::EmitInbound { frame, .. } => frame.pointer_mut("/response/response").filter(|r| r["current_permission_mode"].is_string()),
         _ => None,
     });
     initialized.expect("the recorded initialize").as_object_mut().unwrap().remove("current_permission_mode");
+    entries
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_code_mode_its_initialize_does_not_name_is_known_once_reported() {
+    // Set for the thread: the answer to `set_permission_mode` reports it.
     let natives = Natives::new();
-    let mut events = natives.events.subscribe();
-    let (opened, played) = natives.start(Harness::ClaudeCode, entries, SENT, selecting("model", "default"), Some(ReadOnly)).await;
-    assert_eq!(opened, Err(EngineError::access_ceiling(Harness::ClaudeCode, ReadOnly)));
-    assert!(natives.closed(played).await.is_err_and(|e| e.contains("before sending user")), "no message reached Claude Code");
-    assert!(natives.hub.store.native_ids(&natives.project.id).is_empty(), "no thread was made");
-    untold(&mut events, |_| true);
+    let (opened, played) = natives.turned(Harness::ClaudeCode, unnamed(Some("acceptEdits")), SENT, selecting("permissionMode", "acceptEdits"), Some(Ask)).await;
+    let thread = opened.expect("started once Claude Code reports acceptEdits");
+    assert_eq!(natives.adapter(Harness::ClaudeCode).access_ceiling(&thread), Some(Ask));
+    natives.closed(played).await.expect("the recording replayed");
+    // Not set: unknown until the turn's `system/init` reports it.
+    let natives = Natives::new();
+    let (opened, played) = natives.turned(Harness::ClaudeCode, unnamed(None), SENT, selecting("model", "default"), None).await;
+    let thread = opened.expect("an unbounded thread opens");
+    assert_eq!(natives.adapter(Harness::ClaudeCode).access_ceiling(&thread), Some(ReadOnly), "default, as its turn reported");
+    natives.closed(played).await.expect("the recording replayed");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
