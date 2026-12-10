@@ -1,5 +1,5 @@
-// Rust source reading shared by safety-scan.mjs and boundary-check.mjs, so the
-// core-layering rule and the Module dependency rule read paths the same way.
+// Rust source reading shared by the gate's scripts, so the comment check and
+// the Module dependency rule read Rust the same way.
 
 export function preserveNewlines(slice) {
   return slice.replace(/[^\n]/g, ' ');
@@ -256,7 +256,7 @@ function escapeRe(text) {
 // (e.g. ['assignment']), by any relative head or a local alias of one: `use`
 // trees (nested braces, aliases, `crate`/`super`/`self`, and the module
 // alone, as `use <module> as <alias>;` names it),
-// `crate|super|self::<module>` and bare `<module>::`. With ['assignment'] this is the safety scan's core-layering rule.
+// `crate|super|self::<module>` and bare `<module>::`.
 export function findModuleReferences(code, moduleSegments) {
   const found = [];
   const aliases = relativeAliases(code);

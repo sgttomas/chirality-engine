@@ -188,8 +188,8 @@ function moduleRustHeads(structure, crate) {
 
 // REQ-004 Rust: paths between Modules that share a crate, read with comments
 // and strings stripped; anchored paths are resolved to the file they name,
-// and bare names of another Module's Rust module are read as the safety
-// scan's core-layering rule reads them.
+// and bare names of another Module's Rust module are read by
+// `findModuleReferences`.
 export function rustEdges({ structure, files, read }) {
   const edges = [];
   const fileSet = new Set(files);

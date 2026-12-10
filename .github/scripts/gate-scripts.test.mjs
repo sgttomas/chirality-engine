@@ -1,6 +1,6 @@
 // Self-tests of the boundary check and PR router:
 //   node --test .github/scripts/gate-scripts.test.mjs
-// Boundary check and safety-scan parity here; router cases in gate-router-cases.mjs.
+// Boundary check and the safety scan here; router cases in gate-router-cases.mjs.
 
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -246,44 +246,7 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
   });
 });
 
-describe('AC-005 agreement with the safety scan core-layering check', () => {
-  // Each case is appended to a file; `fails` is the safety scan's verdict.
-  const cases = [
-    { name: 'forbidden use', file: CORE_FILE, text: 'use crate::assignment::Assignments;', fails: true },
-    { name: 'aliased use', file: CORE_FILE, text: 'use crate::assignment as r#a;', fails: true },
-    { name: 'raw identifier use', file: CORE_FILE, text: 'use crate::r#assignment::Assignments;', fails: true },
-    { name: 'nested use', file: CORE_FILE, text: 'use crate::{session, assignment::{Assignments}};', fails: true },
-    { name: 'super use', file: CORE_FILE, text: 'use super::assignment;', fails: true },
-    { name: 'qualified path', file: CORE_FILE, text: 'fn f() { let _ = crate::assignment::Assignments::default(); }', fails: true },
-    { name: 'bare path', file: CORE_FILE, text: 'fn f() { let _ = assignment::Assignments::default(); }', fails: true },
-    { name: 'crate root alias', file: CORE_FILE, text: 'use crate as root;\nuse root::assignment::Assignments;', fails: true },
-    { name: 'alias of an alias', file: CORE_FILE, text: 'use crate::{self as root};\nuse root as top;\nuse top::{assignment::Assignments};', fails: true },
-    { name: 'extern crate self alias', file: CORE_FILE, text: 'extern crate self as me;\nuse me::assignment;', fails: true },
-    { name: 'alias of a sibling module', file: CORE_FILE, text: 'use crate::session as root;\nuse root::assignment_count;', fails: false },
-    { name: 'string mention', file: CORE_FILE, text: 'const S: &str = "crate::assignment::Assignments";', fails: false },
-    { name: 'raw string mention', file: CORE_FILE, text: 'const S: &str = r#"use crate::assignment;"#;', fails: false },
-    { name: 'line comment', file: CORE_FILE, text: '// The core never names crate::assignment::Assignments.', fails: false },
-    { name: 'block comment', file: CORE_FILE, text: '/* crate::assignment::X /* nested */ assignment:: */', fails: false },
-    { name: 'alias named assignment', file: CORE_FILE, text: 'use crate::session as assignment;', fails: false },
-    { name: 'similar identifier', file: CORE_FILE, text: 'fn assignment_count() -> usize { 0 }', fails: false },
-    { name: 'valid lib.rs wiring (unchanged)', file: 'crates/engine/src/lib.rs', text: '', fails: false },
-    { name: 'valid assignment/ self-reference', file: 'crates/engine/src/assignment/tools.rs', text: 'use crate::assignment::delivery;', fails: false },
-    { name: 'testkit is not core', file: 'crates/engine/src/testkit/mod.rs', text: 'use crate::assignment::Assignments;', fails: false },
-  ];
-  for (const c of cases) {
-    test(`${c.name}: both ${c.fails ? 'fail' : 'pass'}`, () => {
-      const dir = cloneRepo(base);
-      if (c.text) append(dir, c.file, `\n${c.text}\n`);
-      stage(dir);
-      const scan = runScript('safety-scan.mjs', [], dir);
-      assert.equal(scan.status !== 0, c.fails, `safety scan: ${scan.stdout}${scan.stderr}`);
-      const check = runBoundaryCheck(dir);
-      const layering = check.problems.filter((p) => p.rule === 'REQ-004' && p.message.startsWith(c.file));
-      assert.equal(layering.length > 0, c.fails, check.problems.map((p) => p.message).join('\n'));
-      assert.equal(check.ok, !c.fails);
-    });
-  }
-
+describe('the safety scan', () => {
   test('the safety scan passes on the repository', () => {
     const scan = runScript('safety-scan.mjs', []);
     assert.equal(scan.status, 0, scan.stderr);

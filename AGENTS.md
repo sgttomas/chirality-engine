@@ -148,11 +148,7 @@ things are required:
    `.github/scripts/gate-route.mjs` gives each change one route. Every route
    runs the safety scan (merge conflict markers; forbidden files and secrets:
    credentials, API tokens, private keys, `.env` files, Codex homes, session
-   records, binaries; the core-layering check: until `crates/core/src/` has a
-   tracked `.rs` file, no tracked `.rs` file in `crates/engine/src/` outside
-   `lib.rs`, `assignment/`, or `testkit/`, and from then on none in
-   `crates/core/src/` outside `testkit/`, imports or references `assignment`,
-   and at least 16 such files are checked; source comments in tracked Rust, TypeScript and JavaScript
+   records, binaries; source comments in tracked Rust, TypeScript and JavaScript
    carry no deferral marker, reasonless suppression, commented-out code or
    workflow reference, and Rust lint attributes give a `reason`), the
    boundary check, the router report and the warrant check.

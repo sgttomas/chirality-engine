@@ -25,7 +25,8 @@ refused.
   or another the person has added, with a title and a brief, optionally a
   workflow picked into the brief, a model, a reasoning effort and an access
   level. On its own harness the new thread takes the assigner's selections
-  unless the call names others; on another harness, that harness's own unless
+  unless the call names others; on another harness, that harness's own (its
+  default model) unless
   named. Returns the new thread's id, harness, project and the access it
   started at.
 - `message`: send text to any thread, by id, to start or continue an exchange.
