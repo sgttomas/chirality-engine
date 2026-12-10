@@ -116,6 +116,7 @@ async fn recorded_antigravity_frames_replay_through_the_frame_transport_seam() {
     let (frames, supplier) = stand_in();
     let played = tokio::spawn(play(recording("antigravity"), places(&root.0), supplier));
     let session = in_time(antigravity::over(frames, &project(&root.0), None, None, &[])).await.unwrap();
+    assert_eq!(session.fork_point(&TurnId("turn".into())), None, "an Antigravity session has nowhere to fork");
     assert_eq!(in_time(turn(&root.0, Harness::Antigravity, session)).await, (ANSWER.to_string(), TurnState::Completed));
     in_time(played).await.unwrap().expect("every recorded frame was sent, and none differed");
 }
