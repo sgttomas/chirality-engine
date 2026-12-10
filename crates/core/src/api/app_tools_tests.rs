@@ -69,6 +69,6 @@ fn an_endpoint_serves_the_engines_own_namespace_only_as_the_engine_serves_it() {
     let renamed_tool = ToolNamespace { tools: own.tools.iter().cloned().map(|t| AppTool { name: format!("{}s", t.name), ..t }).collect(), ..own.clone() };
     let fewer = ToolNamespace { tools: own.tools[1..].to_vec(), ..own.clone() };
     for taken in [namespace("chirality", &["assign"]), described, renamed_tool, fewer] {
-        assert!(check_served(&[taken.clone()]).is_err(), "{taken:?}");
+        assert!(check_served(std::slice::from_ref(&taken)).is_err(), "{taken:?}");
     }
 }
