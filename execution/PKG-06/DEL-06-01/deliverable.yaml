@@ -47,9 +47,16 @@ needs:
 code_paths:
 - Cargo.toml
 - Cargo.lock
+- crates/adapters/Cargo.toml
+- crates/adapters/src/lib.rs
 - crates/adapters/src/contained/**
 - crates/adapters/src/codex/**
+- crates/adapters/tests/contained*
+- crates/adapters/tests/memory/**
+- crates/adapters/tests/fixtures/contained/**
 - crates/mcp/src/**
 - crates/embedded/**
+- crates/engine/Cargo.toml
+- crates/engine/src/lib.rs
 - docs/embedding.md
 - execution/PRODUCT_STRUCTURE.md

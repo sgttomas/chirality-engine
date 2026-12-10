@@ -163,14 +163,18 @@ pub async fn turn(session: &ContainedCodex, host: &mut Host, turn: &str) {
 }
 
 /// The cause the session closed with, read from its events.
+/// The cause `Closed` carries; a session that never closes fails, not hangs.
 pub async fn closed(events: &mut ContainedEvents) -> TerminationCause {
-    loop {
-        match events.recv().await {
-            Some(ContainedEvent::Closed { cause }) => return cause,
-            Some(_) => {}
-            None => panic!("no Closed event"),
+    let closed = async {
+        loop {
+            match events.recv().await {
+                Some(ContainedEvent::Closed { cause }) => return cause,
+                Some(_) => {}
+                None => panic!("no Closed event"),
+            }
         }
-    }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), closed).await.expect("the session closed")
 }
 
 // ---------- Codex's MCP client ----------

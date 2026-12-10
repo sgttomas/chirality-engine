@@ -289,3 +289,7 @@ fn supplier(reply: Reply) -> ContainedError {
         _ => ContainedError::Closed { cause: TerminationCause::Protocol(crate::contained::Fault::InvalidFrame) },
     }
 }
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;
