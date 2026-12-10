@@ -8,9 +8,10 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
 use crate::api::*;
+use crate::assignment::{Ended, shape};
 use crate::queue::TurnQueue;
 use crate::routing::{Change, Routes};
 use crate::sink::{RuntimePatch, StreamEvent, Update};
@@ -27,8 +28,6 @@ struct State {
     fences: HashMap<u64, u64>,
     /// The number of the last event sent.
     seq: u64,
-    /// The thread each turn a queued delivery from another thread started came from.
-    marks: HashMap<(ThreadId, TurnId), MessageFrom>,
     /// The thread each thread's last ended turn owes a report.
     owed: HashMap<ThreadId, ThreadId>,
 }
@@ -40,17 +39,9 @@ pub(crate) struct Store {
     routes: OnceLock<Routes>,
     /// What waits for a thread's running turn to end, told of each turn and thread as they are applied.
     turns: TurnQueue,
-}
-
-/// Marks the first message of a turn's `items` that has no sender with `from`.
-fn mark<'a>(items: impl IntoIterator<Item = &'a mut Item>, from: &MessageFrom) {
-    let first = items.into_iter().find_map(|item| match &mut item.body {
-        ItemBody::UserMessage { from, .. } => Some(from),
-        _ => None,
-    });
-    if let Some(unmarked @ None) = first {
-        *unmarked = Some(from.clone());
-    }
+    /// Each turn that ends, told to the assignments, which report it where it owes a report.
+    ended: mpsc::UnboundedSender<Ended>,
+    ended_receiver: Mutex<Option<mpsc::UnboundedReceiver<Ended>>>,
 }
 
 /// A harness before the engine has looked: not installed, idle, with no actions until its adapter declares them, no version record until the installs give it, and no account or models until its supplier tells them.
@@ -86,7 +77,13 @@ pub fn now() -> i64 {
 impl Store {
     pub fn new() -> Store {
         let state = State { harnesses: Harness::ALL.into_iter().map(initial).collect(), ..State::default() };
-        Store { state: Mutex::new(state), events: broadcast::channel(4096).0, routes: OnceLock::new(), turns: TurnQueue::new() }
+        let (ended, receiver) = mpsc::unbounded_channel();
+        Store { state: Mutex::new(state), events: broadcast::channel(4096).0, routes: OnceLock::new(), turns: TurnQueue::new(), ended, ended_receiver: Mutex::new(Some(receiver)) }
+    }
+
+    /// Each turn that ends from now on, once: for the one task that reports them.
+    pub fn turn_ends(&self) -> Option<mpsc::UnboundedReceiver<Ended>> {
+        self.ended_receiver.lock().unwrap().take()
     }
 
     pub fn turns(&self) -> &TurnQueue {
@@ -107,6 +104,30 @@ impl Store {
     #[cfg(feature = "testkit")]
     pub fn record_route(&self, harness: Harness, thread: ThreadSummary) {
         self.routes.get().expect("an assembled engine routes").apply(vec![Change::Record(harness, Box::new(thread))]);
+    }
+
+    /// The thread that assigned this one, and whether it has closed the assignment.
+    pub fn assignment(&self, id: &ThreadId) -> (Option<ThreadId>, bool) {
+        self.routes.get().map_or((None, false), |r| r.assignment(id))
+    }
+
+    /// Records that `by` assigned the thread, and tells the thread so.
+    pub fn assigned(&self, id: &ThreadId, by: &ThreadId) {
+        if let Some(routes) = self.routes.get() {
+            routes.apply(vec![Change::Assigned(id.clone(), by.clone())]);
+        }
+        let mut state = self.state.lock().unwrap();
+        let Some((_, thread)) = state.threads.get_mut(id) else { return };
+        thread.assigned_by = Some(by.clone());
+        let thread = thread.clone();
+        self.send(&mut state, Event::Thread { thread });
+    }
+
+    /// Records that the thread's assignment is closed.
+    pub fn closed(&self, id: &ThreadId) {
+        if let Some(routes) = self.routes.get() {
+            routes.apply(vec![Change::Closed(id.clone())]);
+        }
     }
 
     /// Writes what the routing index could not write before.
@@ -207,39 +228,20 @@ impl Store {
     }
 
     /// Tells the turn-delivery queue of a turn's start or end before anyone
-    /// hears of it, and marks a message a queued delivery from another thread
-    /// brought with that thread.
+    /// hears of it, and the assignments of its end; and shapes an item as
+    /// every harness's are (another thread's mark read, the engine's own tools named).
     fn turned(&self, state: &mut State, event: &mut StreamEvent) {
         match event {
-            StreamEvent::TurnStarted { thread, turn } => {
-                if let Some(mark) = self.turns.started(thread) {
-                    let title = state.threads.get(&mark.from).and_then(|(_, t)| t.title.clone());
-                    state.marks.insert((thread.clone(), turn.clone()), MessageFrom { thread: mark.from, title, report: mark.report });
-                }
-            }
-            StreamEvent::TurnEnded { thread, .. } => {
+            StreamEvent::TurnStarted { thread, .. } => self.turns.started(thread),
+            StreamEvent::TurnEnded { thread, turn, state: ending } => {
                 let owed = self.turns.ended(thread);
                 state.owed.remove(thread);
-                state.owed.extend(owed.map(|to| (thread.clone(), to)));
+                state.owed.extend(owed.clone().map(|to| (thread.clone(), to)));
+                let _ = self.ended.send(Ended { thread: thread.clone(), turn: turn.clone(), state: ending.clone(), owed });
             }
-            StreamEvent::Item { thread, turn, item } => {
-                if let Some(from) = state.marks.get(&(thread.clone(), turn.clone())) {
-                    mark([item], from);
-                }
-            }
+            StreamEvent::Item { item, .. } => shape(item),
             StreamEvent::ItemDelta { .. } => {}
         }
-    }
-
-    /// `turns` of `thread`, each message a queued delivery from another thread brought marked with that thread.
-    pub fn marked(&self, thread: &ThreadId, mut turns: Vec<Turn>) -> Vec<Turn> {
-        let state = self.state.lock().unwrap();
-        for turn in turns.iter_mut() {
-            if let Some(from) = state.marks.get(&(thread.clone(), turn.id.clone())) {
-                mark(turn.items.iter_mut(), from);
-            }
-        }
-        turns
     }
 
     /// The thread the thread's last ended turn owes a report.
@@ -257,7 +259,9 @@ impl Store {
         let has = |state: &State, project: &ProjectId| state.projects.iter().any(|p| &p.id == project);
         for update in updates {
             match update {
-                Update::Thread(thread) => {
+                Update::Thread(mut thread) => {
+                    // Who assigned a thread is the engine's to know, not its supplier's.
+                    thread.assigned_by = self.routes.get().and_then(|r| r.assignment(&thread.id).0);
                     if has(&state, &thread.project) {
                         routing.push(Change::Record(owner, Box::new(thread.clone())));
                     }
@@ -272,7 +276,6 @@ impl Store {
                     }
                     state.threads.remove(&thread);
                     state.born.remove(&thread);
-                    state.marks.retain(|(t, _), _| *t != thread);
                     state.owed.remove(&thread);
                     self.turns.archived(&thread);
                     self.send(&mut state, Event::ThreadRemoved { thread });

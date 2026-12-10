@@ -107,7 +107,7 @@ fn recording_engine(name: &str, fails: &[Harness]) -> (Engine, Vec<Arc<Recording
     let (config, root) = config(name);
     let recording: Vec<Arc<Recording>> = Harness::ALL.into_iter().map(|h| Recording::new(h, fails.contains(&h))).collect();
     let adapters = recording.iter().map(|r| r.clone() as Arc<dyn HarnessAdapter>).collect();
-    let engine = Engine::assemble(config, Gate::empty(), adapters, Arc::new(NoInstalls), &[project_p(&root)]).unwrap();
+    let engine = Engine::assemble(config, Gate::empty(), adapters, Arc::new(NoInstalls), &[project_p(&root)], &Default::default()).unwrap();
     (engine, recording, root)
 }
 

@@ -13,6 +13,7 @@
 
 pub mod api;
 mod assemble;
+pub mod assignment;
 mod board;
 mod engine;
 #[cfg(test)]
@@ -54,8 +55,13 @@ pub struct Engine {
 
 impl Engine {
     fn of(core: Core) -> Engine {
+        Engine::of_core(Arc::new(core))
+    }
+
+    /// The engine over a core it already has, as an engine's own task acts on it.
+    pub(crate) fn of_core(inner: Arc<Core>) -> Engine {
         Engine {
-            inner: Arc::new(core),
+            inner,
             #[cfg(feature = "testkit")]
             reach: None,
         }

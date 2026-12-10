@@ -1,4 +1,4 @@
-//! The queue alone: order and sender, marks and owed reports, what closing,
+//! The queue alone: order and sender, owed reports, what closing,
 //! archiving and stopping drop, and a delivery's end however it comes.
 
 use super::*;
@@ -23,7 +23,7 @@ fn running(thread: &str) -> (TurnQueue, mpsc::UnboundedReceiver<ThreadId>) {
     let queue = TurnQueue::new();
     let rx = queue.deliveries().expect("the deliveries, once");
     assert!(queue.deliveries().is_none(), "and only once");
-    assert_eq!(queue.started(&id(thread)), None, "a turn no delivery started is no thread's");
+    queue.started(&id(thread));
     (queue, rx)
 }
 
@@ -41,7 +41,7 @@ fn two_senders_arrive_in_the_order_sent_each_with_its_sender_one_turn_at_a_time(
     assert_eq!((text.as_str(), from), ("one", a.clone()));
     assert!(queue.claim(&id("r")).is_none(), "a delivery under way is claimed once");
     assert!(queue.offer(queued("r", Sender::Person, Delivery::Message, "four")).is_none(), "a delivery under way takes the thread");
-    assert_eq!(queue.started(&id("r")), Some(Mark { from: id("a"), report: None }), "its turn is the sender's");
+    queue.started(&id("r"));
     queue.delivered(&id("r"), first);
     assert_eq!(claimed(&queue, &mut rx), None, "its turn runs");
     // The first delivery's turn ends before the first delivery is told done: the second is under way.
@@ -71,7 +71,7 @@ fn a_delivered_report_starts_a_turn_that_owes_no_report() {
     queue.ended(&id("lead"));
     let (_, from, report) = claimed(&queue, &mut rx).expect("the report comes due");
     assert_eq!(from, Sender::Thread(id("worker")));
-    assert_eq!(queue.started(&id("lead")), Some(Mark { from: id("worker"), report: Some(TurnEnd::Completed) }));
+    queue.started(&id("lead"));
     queue.delivered(&id("lead"), report);
     assert_eq!(queue.ended(&id("lead")), None, "the turn the report started owes no report");
     let (_, _, message) = claimed(&queue, &mut rx).expect("the message comes due");
@@ -80,7 +80,7 @@ fn a_delivered_report_starts_a_turn_that_owes_no_report() {
     assert_eq!(queue.ended(&id("lead")), Some(id("other")), "the next turn, a message's, owes its sender one");
     assert_eq!(queue.ended(&id("lead")), None, "a thread with no turn running ends nothing");
     let Some((_, token)) = queue.offer(queued("lead", Sender::Person, Delivery::Report(TurnEnd::Failed), "now")) else { panic!("idle") };
-    assert_eq!(queue.started(&id("lead")), None, "the person's delivery marks no sender");
+    queue.started(&id("lead"));
     queue.delivered(&id("lead"), token);
     assert_eq!(queue.ended(&id("lead")), None);
 }
@@ -133,6 +133,25 @@ fn what_is_dropped_after_coming_due_is_not_delivered() {
     assert_eq!(claimed(&queue, &mut rx), None, "a turn that started meanwhile keeps it waiting");
     queue.ended(&id("t"));
     assert_eq!(claimed(&queue, &mut rx).map(|(text, _, _)| text).as_deref(), Some("waits on"));
+}
+
+#[test]
+fn closing_an_assignment_drops_the_assigned_threads_waiting_reports_alone() {
+    let (queue, mut rx) = running("lead");
+    let worker = Sender::Thread(id("worker"));
+    queue.offer(queued("lead", worker.clone(), Delivery::Report(TurnEnd::Completed), "a report"));
+    queue.offer(queued("lead", worker.clone(), Delivery::Message, "a message"));
+    queue.offer(queued("lead", Sender::Thread(id("other")), Delivery::Report(TurnEnd::Stopped), "another's report"));
+    queue.drop_reports(&id("lead"), &id("worker"));
+    assert_eq!(queue.waiting(&id("lead")), vec![(worker, Delivery::Message), (Sender::Thread(id("other")), Delivery::Report(TurnEnd::Stopped))]);
+    queue.drop_reports(&id("nobody"), &id("worker"));
+    queue.offer(queued("solo", Sender::Thread(id("worker")), Delivery::Report(TurnEnd::Completed), "now"));
+    queue.started(&id("solo"));
+    queue.offer(queued("solo", Sender::Thread(id("worker")), Delivery::Report(TurnEnd::Completed), "waits"));
+    queue.drop_reports(&id("solo"), &id("worker"));
+    assert!(queue.waiting(&id("solo")).is_empty(), "a thread with nothing left waiting is idle once its turn ends");
+    queue.ended(&id("lead"));
+    assert_eq!(claimed(&queue, &mut rx).map(|(text, _, _)| text).as_deref(), Some("a message"));
 }
 
 #[test]

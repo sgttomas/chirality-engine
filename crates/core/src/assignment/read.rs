@@ -1,0 +1,291 @@
+//! `read`: another thread as its agent can take it in, from its supplier's
+//! history through the harness port, without waking that thread or queuing
+//! anything there; nothing is kept.
+//!
+//! The answer starts with the thread's title, project, status and last error;
+//! then its items newest first. Every text in it is cut to a size, and the
+//! whole to about 16 KB: the first item of an answer is cut further until it
+//! fits, so every answer shows something or ends. `before` (a cursor an answer
+//! gives) goes on from where that answer stopped: from a turn and an item in
+//! it, found however many turns have come since.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::NAMESPACE;
+use super::tools::status_word;
+use crate::Engine;
+use crate::api::*;
+use crate::ports::History;
+
+/// The most an answer holds, in bytes of JSON.
+pub const ANSWER_LIMIT: usize = 16 * 1024;
+const DEFAULT_ITEMS: usize = 20;
+const MOST_ITEMS: usize = 100;
+/// The longest `before` taken: longer than any a read gives.
+const MOST_CURSOR: usize = 1024;
+
+/// How much of each kind of text an item keeps, in characters, and how many files a change lists.
+#[derive(Clone, Copy, PartialEq)]
+struct Limits {
+    text: usize,
+    output: usize,
+    name: usize,
+    paths: usize,
+}
+
+const FULL: Limits = Limits { text: 2000, output: 600, name: 200, paths: 20 };
+const LEAST: Limits = Limits { text: 16, output: 16, name: 16, paths: 1 };
+
+impl Limits {
+    fn halved(self) -> Limits {
+        let half = |n: usize, least: usize| (n / 2).max(least);
+        Limits { text: half(self.text, LEAST.text), output: half(self.output, LEAST.output), name: half(self.name, LEAST.name), paths: half(self.paths, LEAST.paths) }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum View {
+    /// Messages in, and the agent's final replies.
+    #[default]
+    Messages,
+    /// The work as well: commands, file changes and tool calls.
+    Activity,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReadArgs {
+    pub thread: String,
+    #[serde(default)]
+    pub view: View,
+    /// The cursor an earlier answer gave.
+    pub before: Option<String>,
+    /// How many items at most.
+    pub limit: Option<usize>,
+}
+
+/// Where an answer stopped: the items of `turn` before `item`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Cursor {
+    turn: String,
+    item: usize,
+}
+
+/// What the answer starts with.
+pub(super) struct Header {
+    pub thread: ThreadId,
+    pub title: Option<String>,
+    pub project: Option<String>,
+    pub status: ThreadStatus,
+    pub error: Option<String>,
+}
+
+/// Another thread, as `caller`'s agent reads it.
+pub(super) async fn read(engine: &Engine, caller: &ThreadId, args: ReadArgs) -> std::result::Result<Value, String> {
+    let target = ThreadId(args.thread.clone());
+    if &target == caller {
+        return Err("That is this thread.".into());
+    }
+    let summary = engine.core().store.summary(&target).ok_or_else(|| EngineError::NotFound { what: format!("thread {}", target.0) }.to_string())?;
+    let history = engine.adapter(summary.harness).history(&target).await.map_err(|e| e.to_string())?;
+    let turns = match history {
+        History::Turns(turns) | History::Fenced { turns, .. } => super::shaped(turns),
+        History::Unkept { .. } => Vec::new(),
+    };
+    let project = engine.core().store.projects().into_iter().find(|p| p.id == summary.project).map(|p| p.name);
+    // The failure the engine saw, or else the latest turn's, if it failed.
+    let error = match &summary.status {
+        ThreadStatus::Failed { message } => Some(message.clone()),
+        _ => turns.last().and_then(|t| match &t.state {
+            TurnState::Failed { message } => Some(message.clone()),
+            _ => None,
+        }),
+    };
+    let header = Header { thread: target, title: summary.title, project, status: summary.status, error };
+    answer(header, &args, &turns)
+}
+
+/// `text`, cut to `limit` characters, with the cut said.
+fn cut(text: &str, limit: usize) -> String {
+    let count = text.chars().count();
+    if count <= limit {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(limit).collect();
+    format!("{kept}… [cut: {} more characters]", count - limit)
+}
+
+fn turn_word(state: &TurnState) -> &'static str {
+    match state {
+        TurnState::Running => "running",
+        TurnState::Completed => "completed",
+        TurnState::Interrupted => "stopped",
+        TurnState::Failed { .. } => "failed",
+    }
+}
+
+fn tool_status(status: ToolCallStatus) -> &'static str {
+    match status {
+        ToolCallStatus::Running => "inProgress",
+        ToolCallStatus::Completed => "completed",
+        ToolCallStatus::Failed => "failed",
+    }
+}
+
+/// A turn's items as the reader gets them, each built when asked for, by its place in the turn (a
+/// failed turn's failure after its last item).
+struct TurnItems<'a> {
+    turn: &'a Turn,
+    view: View,
+    /// A completed turn's final reply: its last message.
+    reply: Option<usize>,
+    /// Its latest message.
+    latest: Option<usize>,
+}
+
+impl<'a> TurnItems<'a> {
+    fn new(turn: &'a Turn, view: View) -> Self {
+        let latest = turn.items.iter().rposition(|item| matches!(item.body, ItemBody::AgentMessage { .. }));
+        let reply = latest.filter(|_| turn.state == TurnState::Completed);
+        TurnItems { turn, view, reply, latest }
+    }
+
+    /// The places, newest first.
+    fn places(&self) -> impl Iterator<Item = usize> + use<> {
+        (0..=self.turn.items.len()).rev()
+    }
+
+    fn entry(&self, i: usize, at: Limits) -> Option<Value> {
+        let activity = self.view == View::Activity;
+        let Some(item) = self.turn.items.get(i) else {
+            return match &self.turn.state {
+                TurnState::Failed { message } => Some(json!({ "kind": "turnFailed", "text": cut(message, at.output) })),
+                _ => None,
+            };
+        };
+        Some(match &item.body {
+            ItemBody::AgentMessage { text } if Some(i) == self.reply => json!({ "kind": "reply", "text": cut(text, at.text) }),
+            // The latest word of a turn with no final reply: how that turn stands says what it is.
+            ItemBody::AgentMessage { text } if self.reply.is_none() && Some(i) == self.latest => json!({ "kind": "update", "turn": turn_word(&self.turn.state), "text": cut(text, at.text) }),
+            ItemBody::AgentMessage { text } if activity => json!({ "kind": "message", "text": cut(text, at.text) }),
+            ItemBody::Command { command, output, exit_code, .. } if activity => json!({
+                "kind": "command",
+                "command": cut(command, at.output),
+                "exitCode": exit_code,
+                "output": cut(output, at.output),
+            }),
+            ItemBody::FileChange { files } if activity => {
+                let shown: Vec<String> = files.iter().take(at.paths).map(|f| cut(&f.path.display().to_string(), at.name)).collect();
+                json!({ "kind": "fileChange", "files": shown, "moreFiles": files.len() - shown.len() })
+            }
+            body => other(body, activity, at)?,
+        })
+    }
+}
+
+/// Any other item, from its body: messages in always, the work in the activity view.
+fn other(body: &ItemBody, activity: bool, at: Limits) -> Option<Value> {
+    Some(match body {
+        ItemBody::UserMessage { text, from: Some(from), .. } => {
+            let kind = if from.report.is_some() { "report" } else { "message" };
+            json!({ "kind": kind, "from": { "thread": cut(&from.thread.0, at.name), "title": from.title.as_deref().map(|t| cut(t, at.name)) }, "text": cut(text, at.text) })
+        }
+        ItemBody::UserMessage { text, .. } => json!({ "kind": "person", "text": cut(text, at.text) }),
+        _ if !activity => return None,
+        ItemBody::ToolCall { server, tool, arguments, status, result, .. } => {
+            let name = server.as_ref().map_or_else(|| tool.clone(), |s| format!("{s}.{tool}"));
+            json!({
+                "kind": "tool",
+                "name": cut(&name, at.name),
+                "arguments": cut(arguments, at.output),
+                "status": tool_status(*status),
+                "result": result.as_deref().map(|r| cut(r, at.output)),
+            })
+        }
+        ItemBody::ThreadTool { tool, thread, text, status } => json!({
+            "kind": "tool",
+            "name": format!("{NAMESPACE}.{}", serde_json::to_value(tool).ok()?.as_str()?),
+            "thread": thread.as_ref().map(|t| cut(&t.0, at.name)),
+            "text": text.as_deref().map(|t| cut(t, at.text)),
+            "status": tool_status(*status),
+        }),
+        ItemBody::SubagentTool { tool, status, .. } => json!({ "kind": "tool", "name": serde_json::to_value(tool).ok()?, "status": tool_status(*status) }),
+        ItemBody::Subagent { thread, path, activity } => json!({ "kind": "subagent", "thread": cut(&thread.0, at.name), "path": cut(path, at.name), "activity": serde_json::to_value(activity).ok()? }),
+        ItemBody::WebSearch { query } => json!({ "kind": "webSearch", "query": cut(query, at.output) }),
+        ItemBody::Error { message } => json!({ "kind": "error", "text": cut(message, at.output) }),
+        _ => return None,
+    })
+}
+
+fn size(value: &Value) -> usize {
+    value.to_string().len() + 1
+}
+
+/// The first item of an answer, cut further until it fits in `room` (or, if it cannot, said to be too large).
+fn fit(items: &TurnItems, at: usize, mut value: Value, room: usize) -> Value {
+    let mut limits = FULL;
+    while size(&value) > room && limits != LEAST {
+        limits = limits.halved();
+        value = items.entry(at, limits).unwrap_or(value);
+    }
+    if size(&value) > room { json!({ "kind": value["kind"].clone(), "text": "[too large to show]" }) } else { value }
+}
+
+/// The answer to a read: `header`, then items of `turns` (oldest first), newest first.
+pub(super) fn answer(header: Header, args: &ReadArgs, turns: &[Turn]) -> std::result::Result<Value, String> {
+    let refused = || "`before` is not one a read gave.".to_string();
+    let start: Option<Cursor> = match &args.before {
+        Some(text) if text.len() <= MOST_CURSOR => Some(serde_json::from_str(text).map_err(|_| refused())?),
+        Some(_) => return Err(refused()),
+        None => None,
+    };
+    let mut answer = json!({
+        "thread": cut(&header.thread.0, FULL.name),
+        "title": header.title.as_deref().map(|t| cut(t, FULL.name)),
+        "project": header.project.as_deref().map(|t| cut(t, FULL.name)),
+        "status": status_word(&header.status),
+        "error": header.error.as_deref().map(|e| cut(e, FULL.output)),
+        "items": [],
+        "more": false,
+    });
+    let limit = args.limit.unwrap_or(DEFAULT_ITEMS).clamp(1, MOST_ITEMS);
+    // Room for the cursor, escaped.
+    let mut used = size(&answer) + 2 * MOST_CURSOR;
+    let mut shown: Vec<Value> = Vec::new();
+    // Going on from a cursor: the turns newer than its own were shown already, and of its own, the items before its place.
+    let from = match &start {
+        Some(cursor) => turns.iter().rposition(|t| t.id.0 == cursor.turn).ok_or("The turn `before` names is no longer in the thread.")?,
+        None => turns.len().saturating_sub(1),
+    };
+    for turn in turns[..turns.len().min(from + 1)].iter().rev() {
+        let before = start.as_ref().filter(|c| c.turn == turn.id.0).map(|c| c.item);
+        let items = TurnItems::new(turn, args.view);
+        for at in items.places().filter(|at| before.is_none_or(|b| *at < b)) {
+            let Some(value) = items.entry(at, FULL) else { continue };
+            if shown.len() == limit || !shown.is_empty() && used + size(&value) > ANSWER_LIMIT {
+                let cursor = Cursor { turn: turn.id.0.clone(), item: at + 1 };
+                let cursor = serde_json::to_string(&cursor).unwrap_or_default();
+                // A turn id too long to give back ends the answer here.
+                if cursor.len() <= MOST_CURSOR {
+                    answer["more"] = json!(true);
+                    answer["before"] = json!(cursor);
+                }
+                answer["items"] = Value::Array(shown);
+                return Ok(answer);
+            }
+            // The first item is cut until it fits, so every answer shows something or ends.
+            let value = if shown.is_empty() { fit(&items, at, value, ANSWER_LIMIT.saturating_sub(used)) } else { value };
+            used += size(&value);
+            shown.push(value);
+        }
+    }
+    answer["items"] = Value::Array(shown);
+    Ok(answer)
+}
+
+#[cfg(test)]
+#[path = "read_tests.rs"]
+mod tests;

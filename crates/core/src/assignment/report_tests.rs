@@ -1,0 +1,139 @@
+//! Reports on every harness: in the order their turns ended, said in the
+//! turn where one owed cannot be made, dropped with what they report from,
+//! and kept across a restart by the routing index alone.
+
+use serde_json::json;
+
+use super::fake::*;
+use super::tests::marked;
+use super::*;
+use crate::api::Harness;
+use crate::ports::HarnessAdapter;
+
+async fn assigned(world: &World, lead: &ThreadId, to: Harness, title: &str) -> ThreadId {
+    let made = world.answer(lead, "assign", json!({"title": title, "brief": "Go.", "harness": to})).await;
+    ThreadId(made["thread"].as_str().unwrap().into())
+}
+
+#[tokio::test]
+async fn reports_to_one_thread_come_in_the_order_their_turns_ended_and_wait_for_its_turn() {
+    for (from, to) in pairs().into_iter().filter(|(_, to)| *to != Harness::Antigravity) {
+        let world = World::new(&root(&format!("order-{from:?}-{to:?}")));
+        let lead = world.thread(from, Access::Ask).await;
+        let (a, b) = (assigned(&world, &lead, to, "A").await, assigned(&world, &lead, Harness::Codex, "B").await);
+        world.engine.send(&lead, message("Wait."), at(Access::Ask)).await.unwrap();
+        world.end(&b, "B first.").await;
+        world.end(&a, "A second.").await;
+        world.settled().await;
+        assert_eq!(world.fake(from).sent(&lead).len(), 2, "both wait for the lead's running turn");
+        world.end(&lead, "Waited.").await;
+        world.until("B's report", || world.fake(from).sent(&lead).len() == 3).await;
+        world.end(&lead, "Heard B.").await;
+        world.until("A's report", || world.fake(from).sent(&lead).len() == 4).await;
+        let sent = world.fake(from).sent(&lead);
+        assert_eq!(sent[2..], [marked(&b, Some("B"), Some(TurnEnd::Completed), "B first."), marked(&a, Some("A"), Some(TurnEnd::Completed), "A second.")], "{from:?} to {to:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_report_owed_and_not_made_is_said_in_its_turn_and_one_not_owed_says_nothing() {
+    for harness in Harness::ALL {
+        let world = World::new(&root(&format!("unmade-{harness:?}")));
+        let (lead, other) = (world.thread(Harness::Codex, Access::Ask).await, world.thread(harness, Access::Ask).await);
+        let mut events = world.engine.subscribe();
+        world.answer(&lead, "message", json!({"thread": other.0, "text": "Look."})).await;
+        world.fake(harness).unreadable.store(true, std::sync::atomic::Ordering::SeqCst);
+        world.end(&other, "Looked.").await;
+        world.settled().await;
+        let said: Vec<String> = std::iter::from_fn(|| events.try_recv().ok()).filter_map(|n| match n.event {
+            Event::Item { thread, item: Item { body: ItemBody::Error { message }, .. }, .. } if thread == other => Some(message),
+            _ => None,
+        }).collect();
+        assert_eq!(said, [format!("This turn's reply was not reported back: {}.", EngineError::Supplier { harness, message: "unreadable".into() })]);
+        assert_eq!(world.summary(&other).status, ThreadStatus::Idle, "the thread is as it was");
+        assert_eq!(world.fake(Harness::Codex).sent(&lead).len(), 1, "no report");
+        let mut events = world.engine.subscribe();
+        let worker = assigned(&world, &lead, Harness::Codex, "W").await;
+        world.fake(Harness::Codex).unreadable.store(true, std::sync::atomic::Ordering::SeqCst);
+        world.engine.send(&worker, message("From the person."), at(Access::Ask)).await.unwrap();
+        world.end(&worker, "x").await;
+        world.until("the person's message", || world.fake(Harness::Codex).sent(&worker).len() == 2).await;
+        world.end(&worker, "y").await;
+        world.settled().await;
+        assert!(std::iter::from_fn(|| events.try_recv().ok()).all(|n| !matches!(n.event, Event::Item { item: Item { body: ItemBody::Error { .. }, .. }, .. })), "a turn that owed none says nothing");
+    }
+}
+
+#[tokio::test]
+async fn only_the_read_of_history_has_a_deadline() {
+    let world = World::new(&root("deadline"));
+    let (lead, other) = (world.thread(Harness::ClaudeCode, Access::Ask).await, world.thread(Harness::Antigravity, Access::Ask).await);
+    world.answer(&lead, "message", json!({"thread": other.0, "text": "Look."})).await;
+    world.fake(Harness::Antigravity).hangs.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut events = world.engine.subscribe();
+    world.end(&other, "Looked.").await;
+    let said = tokio::time::timeout(report::REPORT_LIMIT * 3, async {
+        loop {
+            if let Ok(Numbered { event: Event::Item { item: Item { body: ItemBody::Error { message }, .. }, .. }, .. }) = events.recv().await {
+                return message;
+            }
+        }
+    });
+    assert_eq!(said.await.unwrap(), "This turn's reply was not reported back: its supplier did not answer in time.");
+}
+
+#[tokio::test]
+async fn archiving_either_thread_drops_its_waiting_report_and_a_refused_one_is_told() {
+    let world = World::new(&root("archived"));
+    let lead = world.thread(Harness::Antigravity, Access::FullAccess).await;
+    let (a, b) = (assigned(&world, &lead, Harness::ClaudeCode, "A").await, assigned(&world, &lead, Harness::Codex, "B").await);
+    world.engine.send(&lead, message("Wait."), at(Access::Ask)).await.unwrap();
+    world.end(&a, "From A.").await;
+    world.end(&b, "From B.").await;
+    world.settled().await;
+    world.fake(Harness::ClaudeCode).close(&a).await.unwrap();
+    world.engine.core().gate.flush().await;
+    world.fake(Harness::Antigravity).refuses.lock().unwrap().push("From B.".into());
+    world.end(&lead, "Waited.").await;
+    world.until("the refusal to be told", || matches!(world.summary(&lead).status, ThreadStatus::Failed { .. })).await;
+    assert_eq!(world.fake(Harness::Antigravity).sent(&lead).len(), 2, "neither report started a turn");
+    let ThreadStatus::Failed { message: told } = world.summary(&lead).status else { unreachable!() };
+    assert_eq!(told, "A message from another thread was not delivered: refused");
+}
+
+#[tokio::test]
+async fn after_a_restart_an_open_assignment_reports_a_closed_one_does_not_and_the_index_holds_no_word_of_either() {
+    for (from, to) in pairs().into_iter().filter(|(_, to)| *to != Harness::Antigravity) {
+        let root = root(&format!("restart-{from:?}-{to:?}"));
+        let first = World::new(&root);
+        let lead = first.thread(from, Access::FullAccess).await;
+        let (open, closed) = (assigned(&first, &lead, to, "Open").await, assigned(&first, &lead, to, "Closed").await);
+        first.end(&open, "OPEN-REPLY-SENTINEL").await;
+        first.end(&closed, "CLOSED-REPLY-SENTINEL").await;
+        first.settled().await;
+        first.answer(&lead, "close", json!({"thread": closed.0})).await;
+        first.engine.shutdown().await;
+
+        let again = World::again(&root);
+        assert_eq!((again.summary(&open).assigned_by, again.summary(&closed).assigned_by), (Some(lead.clone()), Some(lead.clone())));
+        for (thread, text) in [(&open, "OPEN-MESSAGE-SENTINEL"), (&closed, "CLOSED-MESSAGE-SENTINEL")] {
+            again.answer(&lead, "message", json!({"thread": thread.0, "text": text})).await;
+            again.end(thread, "AFTER-SENTINEL").await;
+        }
+        // A turn its assigner's message opened that the engine did not see start.
+        started_unseen(&again, &open, &marked(&lead, None, None, "UNSEEN-SENTINEL")).await;
+        again.end(&open, "UNSEEN-REPLY-SENTINEL").await;
+        started_unseen(&again, &closed, &marked(&lead, None, None, "UNSEEN-SENTINEL")).await;
+        again.end(&closed, "UNSEEN-REPLY-SENTINEL").await;
+        again.settled().await;
+        let reports: Vec<String> = again.fake(from).sent(&lead).into_iter().filter_map(|text| mark::parse(&text).map(|(from, text)| format!("{}: {text}", from.thread.0))).collect();
+        assert_eq!(reports, [format!("{}: AFTER-SENTINEL", open.0)], "{from:?} to {to:?}: the open one's report waits for the lead's turn");
+        again.end(&lead, "Heard.").await;
+        again.until("the unseen turn's report", || again.fake(from).sent(&lead).len() == 2).await;
+        assert_eq!(again.fake(from).sent(&lead)[1], marked(&open, Some("Open"), Some(TurnEnd::Completed), "UNSEEN-REPLY-SENTINEL"));
+        let index = std::fs::read(root.join("state/routing.json")).unwrap();
+        assert!(!index.windows(9).any(|w| w == b"SENTINEL") && !index.windows(3).any(|w| w == b"Go."), "{}", String::from_utf8_lossy(&index));
+        again.settled().await;
+        drop(first);
+    }
+}

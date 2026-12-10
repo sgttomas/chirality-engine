@@ -154,7 +154,7 @@ fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, 
     let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval: false, external_mcp_auth: false };
     let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, calls: Mutex::default(), turns: Mutex::default() });
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(Idle(Harness::Codex)), Arc::new(Idle(Harness::Antigravity)), turns.clone()];
-    let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(&root)]).unwrap();
+    let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(&root)], &Default::default()).unwrap();
     (engine, turns, root)
 }
 
@@ -370,37 +370,35 @@ async fn a_message_from_a_thread_is_marked_with_it_and_a_report_owes_no_report()
     let project = ProjectId("p".into());
     let open = |text: &'static str| engine.start_thread(&project, Harness::ClaudeCode, message(text), any_settings());
     let (lead, receiver) = (open("lead").await.unwrap(), open("receiver").await.unwrap());
-    let from_lead = |kind, text| engine.message(&receiver, Harness::ClaudeCode, Sender::Thread(lead.clone()), kind, message(text), any_settings());
-    from_lead(Delivery::Message, "from the lead").await.unwrap();
-    from_lead(Delivery::Report(TurnEnd::Completed), "the lead reports").await.unwrap();
+    let from = |report| MessageFrom { thread: lead.clone(), title: None, report };
+    engine.deliver(&receiver, from(None), Delivery::Message, "from the lead").await.unwrap();
+    engine.deliver(&receiver, from(Some(TurnEnd::Completed)), Delivery::Report(TurnEnd::Completed), "the lead reports").await.unwrap();
     let mut events = engine.subscribe();
     turns.end(&receiver, "receiver");
-    given(&turns, &["open lead", "open receiver", "prompt from the lead"]).await;
+    let mark = |report| crate::assignment::mark::marked(&MessageFrom { thread: lead.clone(), title: None, report }, "");
+    let (from_lead, reports) = (format!("{}from the lead", mark(None)), format!("{}the lead reports", mark(Some(TurnEnd::Completed))));
+    given(&turns, &["open lead", "open receiver", &format!("prompt {from_lead}")]).await;
     assert_eq!(engine.core().store.owed(&receiver), None, "the person's turn owes no report");
-    turns.end(&receiver, "from the lead");
-    given(&turns, &["open lead", "open receiver", "prompt from the lead", "prompt the lead reports"]).await;
+    turns.end(&receiver, &from_lead);
+    given(&turns, &["open lead", "open receiver", &format!("prompt {from_lead}"), &format!("prompt {reports}")]).await;
     assert_eq!(engine.core().store.owed(&receiver), Some(lead.clone()), "the lead's message's turn owes the lead a report");
-    turns.end(&receiver, "the lead reports");
+    turns.end(&receiver, &reports);
     assert_eq!(engine.core().store.owed(&receiver), None, "the report's turn owes none");
     let first_from = |items: &[Item]| items.iter().find_map(|i| match &i.body {
-        ItemBody::UserMessage { from, .. } => Some(from.clone()),
+        ItemBody::UserMessage { from, text, .. } => Some((from.clone(), text.clone())),
         _ => None,
     });
-    let marked = |report| Some(Some(MessageFrom { thread: lead.clone(), title: None, report }));
+    let marked = |report, text: &str| Some((Some(MessageFrom { thread: lead.clone(), title: None, report }), text.to_string()));
     let view = engine.read_thread(&receiver).await.unwrap();
     let read: Vec<_> = view.turns.iter().map(|t| first_from(&t.items)).collect();
-    assert_eq!(read, [Some(None), marked(None), marked(Some(TurnEnd::Completed))]);
+    assert_eq!(read, [Some((None, "receiver".to_string())), marked(None, "from the lead"), marked(Some(TurnEnd::Completed), "the lead reports")], "read from the supplier's history");
     let told: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|n| match n.event {
             Event::Item { item, .. } => Some(first_from(&[item])),
             _ => None,
         })
         .collect();
-    assert_eq!(told, [marked(None), marked(Some(TurnEnd::Completed))], "as the events told it");
-    engine.core().store.apply(Harness::ClaudeCode, vec![Update::ThreadRemoved(receiver.clone())]);
-    let unmarked = turns.turns.lock().unwrap().iter().filter(|(t, _)| *t == receiver).map(|(_, turn)| turn.clone()).collect();
-    let forgotten = engine.core().store.marked(&receiver, unmarked);
-    assert_eq!(forgotten.iter().map(|t| first_from(&t.items)).collect::<Vec<_>>(), vec![Some(None::<MessageFrom>); 3], "a removed thread's marks go with it");
+    assert_eq!(told, [marked(None, "from the lead"), marked(Some(TurnEnd::Completed), "the lead reports")], "as the events told it");
     let _ = std::fs::remove_dir_all(root);
 }
 

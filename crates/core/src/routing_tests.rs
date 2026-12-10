@@ -90,6 +90,33 @@ fn each_harness_records_what_opens_its_threads_and_they_come_back_from_disk() {
 }
 
 #[test]
+fn an_assignment_and_its_close_are_recorded_and_kept_with_nothing_said_in_them() {
+    let dir = scratch("assigned");
+    let store = store(&dir.0);
+    let (lead, worker, other) = (ThreadId("claudeCode:lead".into()), ThreadId("019w".into()), ThreadId("antigravity:o".into()));
+    store.apply(Harness::ClaudeCode, vec![Update::Thread(ThreadSummary { harness: Harness::ClaudeCode, ..thread(&lead.0, "p", 1) })]);
+    store.apply(Harness::Codex, vec![Update::Thread(ThreadSummary { title: Some("Check the piles secretly".into()), ..thread(&worker.0, "p", 2) })]);
+    store.apply(Harness::Antigravity, vec![Update::Thread(ThreadSummary { harness: Harness::Antigravity, ..thread(&other.0, "p", 3) })]);
+    assert_eq!(store.assignment(&worker), (None, false), "an adapter's word is not an assignment");
+    assert_eq!(store.summary(&worker).unwrap().assigned_by, None);
+    store.assigned(&worker, &lead);
+    store.assigned(&other, &lead);
+    store.closed(&other);
+    assert_eq!(store.summary(&worker).unwrap().assigned_by.as_ref(), Some(&lead), "told at once");
+    store.apply(Harness::Codex, vec![Update::Thread(thread(&worker.0, "p", 4))]);
+    assert_eq!(store.summary(&worker).unwrap().assigned_by.as_ref(), Some(&lead), "kept through the adapter's next word");
+    store.assigned(&ThreadId("unrouted".into()), &lead);
+    store.closed(&ThreadId("unrouted".into()));
+    let reopened = Routes::load(&dir.0).unwrap();
+    assert_eq!((reopened.assignment(&worker), reopened.assignment(&other)), ((Some(lead.clone()), false), (Some(lead.clone()), true)));
+    assert_eq!(reopened.assignment(&ThreadId("unrouted".into())), (None, false));
+    let recorded = reopened.recorded(&ProjectId("p".into()));
+    assert_eq!(recorded.iter().map(|(_, t)| t.assigned_by.clone()).collect::<Vec<_>>(), [Some(lead.clone()), Some(lead.clone()), None], "newest first");
+    let text = std::fs::read_to_string(dir.0.join("routing.json")).unwrap();
+    assert!(text.contains("\"assignedBy\"") && text.contains("\"closed\": true"));
+}
+
+#[test]
 fn an_ended_thread_is_forgotten_and_one_that_leaves_with_its_project_is_kept() {
     let dir = scratch("ended");
     let store = store(&dir.0);

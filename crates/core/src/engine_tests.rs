@@ -253,7 +253,7 @@ fn synthetic_over(config: EngineConfig, root: &std::path::Path, asks: Vec<Reques
         entered: tokio::sync::Notify::new(),
     });
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(Idle(Harness::Codex)), adapter.clone(), Arc::new(Idle(Harness::ClaudeCode))];
-    let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(root)]).unwrap();
+    let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(root)], &Default::default()).unwrap();
     // The projects it is told of from here on.
     adapter.projects.lock().unwrap().clear();
     (engine, adapter)

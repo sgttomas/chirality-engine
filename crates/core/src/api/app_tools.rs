@@ -55,6 +55,13 @@ impl AppTools {
     }
 }
 
+/// [`check_namespaces`] on what a tool endpoint serves: the engine's own
+/// namespace exactly as the engine serves it, beside the application's.
+pub fn check_served(namespaces: &[ToolNamespace]) -> Result<()> {
+    let application: Vec<ToolNamespace> = namespaces.iter().filter(|ns| !crate::assignment::is_own(ns)).cloned().collect();
+    check_namespaces(&application)
+}
+
 /// [`AppTools::check`] on the namespaces alone.
 pub fn check_namespaces(namespaces: &[ToolNamespace]) -> Result<()> {
     let mut seen = HashSet::new();

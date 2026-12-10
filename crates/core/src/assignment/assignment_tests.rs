@@ -1,0 +1,235 @@
+//! Assignment on every pair of harnesses, through the engine's tools as a
+//! supplier calls them: each case the Codex-only module covered, run for
+//! every assigner's and assigned thread's harness.
+
+use serde_json::json;
+
+use super::fake::*;
+use super::*;
+use crate::api::Harness;
+
+pub(super) fn marked(from: &ThreadId, title: Option<&str>, report: Option<TurnEnd>, text: &str) -> String {
+    mark::marked(&MessageFrom { thread: from.clone(), title: title.map(String::from), report }, text)
+}
+
+#[tokio::test]
+async fn every_pair_assigns_messages_finds_reads_hears_reports_and_closes() {
+    for (from, to) in pairs() {
+        let world = World::new(&root(&format!("pair-{from:?}-{to:?}")));
+        let lead = world.thread(from, Access::FullAccess).await;
+        let made = world.answer(&lead, "assign", json!({"title": "Piles", "brief": "Check the piles.", "harness": to})).await;
+        let worker = ThreadId(made["thread"].as_str().unwrap().into());
+        assert_eq!((made["harness"].clone(), crate::owner(&worker)), (json!(to), to), "{from:?} to {to:?}");
+        let summary = world.summary(&worker);
+        assert_eq!((summary.assigned_by.as_ref(), summary.title.as_deref()), (Some(&lead), Some("Piles")));
+        assert_eq!(world.fake(to).sent(&worker), [marked(&lead, None, None, "Check the piles.")], "the brief is marked as from the assigner");
+        world.end(&worker, "The piles are fine.").await;
+        world.settled().await;
+        let report = marked(&worker, Some("Piles"), Some(TurnEnd::Completed), "The piles are fine.");
+        assert_eq!(world.fake(from).sent(&lead).last(), Some(&report), "{from:?} to {to:?}: the report reaches the assigner");
+        let view = world.engine.read_thread(&lead).await.unwrap();
+        let ItemBody::UserMessage { from: sender, text, .. } = &view.turns.last().unwrap().items[0].body else { panic!("a message") };
+        assert_eq!((sender.as_ref().map(|s| (&s.thread, s.report)), text.as_str()), (Some((&worker, Some(TurnEnd::Completed))), "The piles are fine."));
+        world.end(&lead, "Noted.").await;
+        world.settled().await;
+        assert_eq!(world.fake(to).sent(&worker).len(), 1, "a report's turn reports nothing");
+
+        // Found among the threads before it is read.
+        let listed = world.answer(&lead, "threads", json!({})).await;
+        let found = listed["threads"].as_array().unwrap().iter().find(|t| t["id"] == worker.0).expect("the assigned thread is listed");
+        assert_eq!((found["relation"].as_str(), found["harness"].clone(), found["project"].as_str()), (Some("you assigned it"), json!(to), Some("P")));
+        let other = world.answer(&worker, "threads", json!({})).await;
+        assert!(other["threads"].as_array().unwrap().iter().any(|t| t["id"] == lead.0 && t["relation"] == "it assigned you"));
+        let read = world.answer(&lead, "read", json!({"thread": found["id"]})).await;
+        assert_eq!((read["title"].as_str(), read["status"].as_str()), (Some("Piles"), Some("idle")));
+        let kinds: Vec<&str> = read["items"].as_array().unwrap().iter().map(|i| i["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["reply", "message"], "the brief is a message from the assigner");
+        assert_eq!(read["items"][1]["from"]["thread"], lead.0);
+
+        let sent = world.answer(&lead, "message", json!({"thread": worker.0, "text": "And the deck."})).await;
+        assert_eq!(sent["delivered"], "now");
+        assert_eq!(world.fake(to).sent(&worker).last(), Some(&marked(&lead, None, None, "And the deck.")));
+        world.end(&worker, "The deck is fine.").await;
+        world.settled().await;
+        assert_eq!(world.fake(from).sent(&lead).last(), Some(&marked(&worker, Some("Piles"), Some(TurnEnd::Completed), "The deck is fine.")));
+        world.end(&lead, "Noted.").await;
+
+        assert_eq!(world.answer(&lead, "close", json!({"thread": worker.0})).await["closed"], true);
+        let reports = world.fake(from).sent(&lead).len();
+        world.answer(&lead, "message", json!({"thread": worker.0, "text": "One more."})).await;
+        world.end(&worker, "Done.").await;
+        world.settled().await;
+        assert_eq!(world.fake(from).sent(&lead).len(), reports, "{from:?} to {to:?}: a closed assignment reports no more");
+    }
+}
+
+#[tokio::test]
+async fn a_message_to_a_running_thread_waits_for_its_turn_and_never_steers() {
+    for (from, to) in pairs() {
+        let world = World::new(&root(&format!("waits-{from:?}-{to:?}")));
+        let (lead, other) = (world.thread(from, Access::Ask).await, world.thread(to, Access::Ask).await);
+        world.engine.send(&other, message("Work on."), at(Access::Ask)).await.unwrap();
+        let sent = world.answer(&lead, "message", json!({"thread": other.0, "text": "When you can."})).await;
+        assert_eq!(sent["delivered"], "when its running turn ends");
+        assert_eq!(world.fake(to).sent(&other).len(), 2, "nothing steered the running turn");
+        world.end(&other, "Worked.").await;
+        world.until("the message to start its own turn", || world.fake(to).sent(&other).len() == 3).await;
+        assert_eq!(world.fake(to).sent(&other)[2], marked(&lead, None, None, "When you can."));
+        assert!(world.fake(to).calls().last().unwrap().ends_with("Ask"), "with the receiving thread's own access");
+    }
+}
+
+#[tokio::test]
+async fn a_turn_the_person_starts_in_an_assigned_thread_reports_nothing() {
+    for (from, to) in pairs() {
+        let world = World::new(&root(&format!("person-{from:?}-{to:?}")));
+        let lead = world.thread(from, Access::FullAccess).await;
+        let made = world.answer(&lead, "assign", json!({"title": "T", "brief": "Go.", "harness": to})).await;
+        let worker = ThreadId(made["thread"].as_str().unwrap().into());
+        world.end(&worker, "Gone.").await;
+        world.settled().await;
+        world.end(&lead, "Noted.").await;
+        let heard = world.fake(from).sent(&lead).len();
+        world.engine.send(&worker, message("From the person."), at(Access::Ask)).await.unwrap();
+        world.end(&worker, "To the person.").await;
+        world.settled().await;
+        assert_eq!(world.fake(from).sent(&lead).len(), heard, "{from:?} to {to:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_assigned_thread_starts_within_its_assigners_access_or_is_refused_with_nothing_started() {
+    use Access::*;
+    for (from, to) in pairs() {
+        for (assigner, asked) in [(ReadOnly, Some(FullAccess)), (Ask, None), (Ask, Some(ReadOnly)), (FullAccess, Some(Ask)), (FullAccess, None)] {
+            let world = World::new(&root(&format!("access-{from:?}-{to:?}-{assigner:?}")));
+            let lead = world.thread(from, assigner).await;
+            let mut args = json!({"title": "T", "brief": "Go.", "harness": to});
+            if let Some(asked) = asked {
+                args["access"] = json!(asked);
+            }
+            let opened = world.call(&lead, "assign", args).await;
+            let call = world.fake(to).calls().into_iter().rfind(|c| c.contains("within")).unwrap();
+            assert!(call.starts_with(&format!("open {:?} within {assigner:?}", asked.unwrap_or(assigner))), "{call}");
+            if to == Harness::Antigravity && assigner != FullAccess {
+                assert!(!opened.success, "Antigravity has no level below full access");
+                assert!(world.engine.snapshot().threads.iter().all(|t| t.assigned_by.is_none()) && world.engine.snapshot().threads.len() == 1, "nothing started");
+                continue;
+            }
+            let worker = world.engine.snapshot().threads.into_iter().find(|t| t.assigned_by.as_ref() == Some(&lead)).unwrap();
+            assert!(worker.settings.unwrap().access.within(assigner), "{from:?} to {to:?} under {assigner:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_assigners_access_the_supplier_does_not_say_is_no_ceiling_but_read_only() {
+    let world = World::new(&root("unknown-ceiling"));
+    let lead = world.thread(Harness::ClaudeCode, Access::FullAccess).await;
+    world.fake(Harness::ClaudeCode).ceilings.lock().unwrap().clear();
+    world.answer(&lead, "assign", json!({"title": "T", "brief": "Go.", "harness": "codex", "access": "fullAccess"})).await;
+    let call = world.fake(Harness::Codex).calls().into_iter().rfind(|c| c.contains("within")).unwrap();
+    assert_eq!(call, "open FullAccess within Unknown -", "another harness takes none of the assigner's selections");
+    let worker = world.engine.snapshot().threads.into_iter().find(|t| t.assigned_by.as_ref() == Some(&lead)).unwrap();
+    assert_eq!(worker.settings.unwrap().access, Access::ReadOnly);
+    let same = world.answer(&lead, "assign", json!({"title": "T", "brief": "Go.", "model": "big"})).await;
+    let call = world.fake(Harness::ClaudeCode).calls().into_iter().rfind(|c| c.contains("within")).unwrap();
+    assert_eq!((call.as_str(), same["harness"].as_str()), ("open Unknown within Unknown big", Some("claudeCode")), "its own harness, the model named");
+}
+
+#[tokio::test]
+async fn a_subagent_its_supplier_names_is_refused_every_tool_and_takes_no_message() {
+    for harness in Harness::ALL {
+        let world = World::new(&root(&format!("subagent-{harness:?}")));
+        let (lead, other) = (world.thread(harness, Access::FullAccess).await, world.thread(harness, Access::Ask).await);
+        let child = ThreadId(format!("{}-child", lead.0));
+        world.fake(harness).subagents.lock().unwrap().insert(lead.clone(), other.clone());
+        for (tool, args) in [("assign", json!({"title": "T", "brief": "Go."})), ("message", json!({"thread": other.0, "text": "x"})), ("threads", json!({})), ("read", json!({"thread": other.0})), ("close", json!({"thread": other.0}))] {
+            assert_eq!(world.refused(&lead, tool, args).await, SUBAGENT_REFUSED, "{harness:?} {tool}");
+        }
+        let unknown = world.refused(&child, "threads", json!({})).await;
+        assert!(unknown.contains("not found"), "{unknown}");
+        let mut summary = world.summary(&other);
+        summary.subagent = Some(Subagent { parent: lead.clone(), path: "/root/w".into(), nickname: None });
+        world.engine.core().store.apply(harness, vec![crate::sink::Update::Thread(summary)]);
+        world.fake(harness).subagents.lock().unwrap().clear();
+        assert_eq!(world.refused(&other, "assign", json!({"title": "T", "brief": "Go."})).await, SUBAGENT_REFUSED, "listed as a subagent");
+        let to_subagent = world.refused(&lead, "message", json!({"thread": other.0, "text": "x"})).await;
+        assert_eq!(to_subagent, "A subagent takes its messages from the agent that started it.");
+    }
+}
+
+#[tokio::test]
+async fn assign_names_another_project_and_a_workflow_and_refuses_what_is_not_there() {
+    let world = World::new(&root("projects"));
+    let folder = world.projects[1].path.join(".chirality/workflows/estimate");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("WORKFLOW.md"), "---\nname: Estimate\ndescription: Estimates.\n---\nEstimate.\n").unwrap();
+    let lead = world.thread(Harness::Codex, Access::FullAccess).await;
+    let made = world.answer(&lead, "assign", json!({"title": "T", "brief": "Go.", "project": "q", "workflow": "estimate", "harness": "claudeCode"})).await;
+    assert_eq!(made["project"], "Q");
+    let worker = ThreadId(made["thread"].as_str().unwrap().into());
+    assert_eq!(world.summary(&worker).project, ProjectId("q".into()));
+    let by_path = world.answer(&lead, "assign", json!({"title": "T", "brief": "Go.", "project": world.projects[1].path})).await;
+    assert_eq!(by_path["project"], "Q");
+    let refused = world.refused(&lead, "assign", json!({"title": "T", "brief": "Go.", "project": "elsewhere"})).await;
+    assert_eq!(refused, "There is no project \"elsewhere\"; the projects are \"P\", \"Q\".");
+    let refused = world.refused(&lead, "assign", json!({"title": "T", "brief": "Go.", "workflow": "none"})).await;
+    assert_eq!(refused, "There is no workflow \"none\" in P.");
+    assert!(world.refused(&lead, "assign", json!({"title": "T"})).await.starts_with("Invalid arguments: "));
+    assert!(world.refused(&lead, "assign", json!({"title": "T", "brief": "b", "harness": "other"})).await.starts_with("Invalid arguments: "));
+    assert_eq!(world.refused(&lead, "other", json!({})).await, "There is no tool chirality.other.");
+}
+
+#[tokio::test]
+async fn message_read_and_close_refuse_this_thread_and_what_it_did_not_assign() {
+    let world = World::new(&root("refusals"));
+    let (lead, other) = (world.thread(Harness::Codex, Access::Ask).await, world.thread(Harness::Antigravity, Access::Ask).await);
+    assert_eq!(world.refused(&lead, "message", json!({"thread": lead.0, "text": "x"})).await, "That is this thread.");
+    assert_eq!(world.refused(&lead, "read", json!({"thread": lead.0})).await, "That is this thread.");
+    assert_eq!(world.refused(&lead, "close", json!({"thread": other.0})).await, "This thread did not assign that thread.");
+    for tool in ["message", "read", "close"] {
+        let missing = world.refused(&lead, tool, json!({"thread": "codex-none", "text": "x"})).await;
+        assert!(missing.contains("not found") || missing.starts_with("Invalid arguments"), "{tool}: {missing}");
+    }
+}
+
+#[tokio::test]
+async fn a_brief_whose_turn_ends_before_its_assignment_is_recorded_still_reports() {
+    for (from, to) in pairs().into_iter().filter(|(_, to)| *to != Harness::Antigravity) {
+        let world = World::new(&root(&format!("quick-{from:?}-{to:?}")));
+        let lead = world.thread(from, Access::Ask).await;
+        *world.fake(to).quick.lock().unwrap() = Some("At once.".into());
+        let made = world.answer(&lead, "assign", json!({"title": "T", "brief": "Go.", "harness": to})).await;
+        let worker = ThreadId(made["thread"].as_str().unwrap().into());
+        world.settled().await;
+        assert_eq!(world.fake(from).sent(&lead).last(), Some(&marked(&worker, Some("T"), Some(TurnEnd::Completed), "At once.")), "{from:?} to {to:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_engines_tools_are_pre_approved_and_its_own_namespace_alone_is_served_beside_an_applications() {
+    let own = tools::namespace(&[]);
+    assert!(own.tools.iter().all(|t| t.approval == ToolApproval::PreApproved));
+    assert_eq!(own.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["assign", "message", "threads", "read", "close"]);
+    assert!(own.check().is_ok() && is_own(&own));
+    let asking = tools::namespace(&["read".into()]);
+    assert!(is_own(&asking), "approval is not what makes it the engine's");
+    assert_eq!(asking.tools.iter().filter(|t| t.approval == ToolApproval::Ask).count(), 1);
+    let mut changed = own.clone();
+    changed.tools[0].description.push('.');
+    assert!(!is_own(&changed));
+    let named = ToolNamespace { name: NAMESPACE.into(), description: own.description.clone(), tools: own.tools[..1].to_vec() };
+    assert!(!is_own(&named));
+    let handler = Arc::new(|_: ToolCall| async { ToolOutput::text("the application's") });
+    let app = AppTools { namespaces: vec![ToolNamespace { name: "estimate".into(), description: "E.".into(), tools: own.tools[..1].to_vec() }], handler };
+    let served = Binding::new().served(Some(app.clone()));
+    assert_eq!(served.namespaces.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["chirality", "estimate"]);
+    assert!(check_served(&served.namespaces).is_ok(), "the engine's own namespace is served");
+    assert!(check_namespaces(&served.namespaces).is_err() && AppTools { namespaces: vec![changed], ..app.clone() }.check().is_err(), "no application declares it");
+    assert!(check_served(&[named]).is_err(), "nor anything else under its name");
+    let call = |namespace: &str| ToolCall { thread: id("t"), project: ProjectId("p".into()), turn: TurnId("t".into()), item: ItemId("i".into()), namespace: Some(namespace.into()), tool: "assign".into(), arguments: "{}".into() };
+    assert_eq!(served.handler.call(call("estimate")).await, ToolOutput::text("the application's"));
+    assert_eq!(served.handler.call(call(NAMESPACE)).await, ToolOutput::failure("The engine has shut down."), "unbound");
+    assert_eq!(Binding::new().served(None).handler.call(call("estimate")).await, ToolOutput::failure("Unsupported tool."));
+}

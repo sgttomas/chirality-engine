@@ -1,6 +1,7 @@
 //! The routing index: for every thread the engine routes, on any harness,
 //! what it takes to find and open the thread again after a restart (its
-//! harness, project, the supplier's own id, settings, title and recency) and
+//! harness, project, the supplier's own id, settings, title and recency),
+//! the thread that assigned it and whether that assignment is closed, and
 //! nothing said in it. It is kept in the state folder, and read and written
 //! only here. Engines that share the folder each write only their own changes,
 //! over the index as it is on disk, one at a time under a lock file. A write
@@ -43,6 +44,12 @@ struct Route {
     /// The thread whose agent started this one, for a supplier's subagent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parent: Option<ThreadId>,
+    /// The thread whose agent assigned this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assigned_by: Option<ThreadId>,
+    /// The assigner has closed the assignment: no more reports go to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    closed: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -59,7 +66,7 @@ impl Route {
         };
         let settings = thread.settings.clone();
         let parent = thread.subagent.as_ref().map(|s| s.parent.clone());
-        Some(Route { harness, project: thread.project.clone(), native, settings, title: thread.title.clone(), updated_at: thread.updated_at, parent })
+        Some(Route { harness, project: thread.project.clone(), native, settings, title: thread.title.clone(), updated_at: thread.updated_at, parent, assigned_by: None, closed: false })
     }
 
     fn id(&self) -> ThreadId {
@@ -80,7 +87,7 @@ impl Route {
             unread: false,
             forked_from: None,
             subagent: self.parent.clone().map(|parent| Subagent { parent, path: String::new(), nickname: None }),
-            assigned_by: None,
+            assigned_by: self.assigned_by.clone(),
             updated_at: self.updated_at,
             settings: self.settings.clone(),
         }
@@ -131,12 +138,26 @@ pub(crate) enum Change {
     Record(Harness, Box<ThreadSummary>),
     /// A thread that has ended, in a project the engine still has.
     Forget(ThreadId),
+    /// The first thread was assigned by the second.
+    Assigned(ThreadId, ThreadId),
+    /// The assignment of the thread was closed.
+    Closed(ThreadId),
 }
 
 struct Held {
     routes: BTreeMap<ThreadId, Route>,
     /// This engine's changes not yet on disk: a route, or `None` for one removed.
     pending: BTreeMap<ThreadId, Option<Route>>,
+}
+
+impl Held {
+    /// Keeps `route` for the thread, to be written, where it changes what is kept.
+    fn put(&mut self, id: &ThreadId, route: Option<Route>) {
+        if let Some(route) = route.filter(|r| self.routes.get(id) != Some(r)) {
+            self.routes.insert(id.clone(), route.clone());
+            self.pending.insert(id.clone(), Some(route));
+        }
+    }
 }
 
 pub(crate) struct Routes {
@@ -156,6 +177,11 @@ impl Routes {
         self.held.lock().unwrap().routes.get(id).map(|r| r.harness)
     }
 
+    /// The thread that assigned this one, and whether it has closed the assignment.
+    pub fn assignment(&self, id: &ThreadId) -> (Option<ThreadId>, bool) {
+        self.held.lock().unwrap().routes.get(id).map_or((None, false), |r| (r.assigned_by.clone(), r.closed))
+    }
+
     /// Each harness's threads in `project`, as recorded, newest first; at the
     /// same recency (whole seconds), the later id first, as Codex's ids rise with time.
     pub fn recorded(&self, project: &ProjectId) -> Vec<(Harness, ThreadSummary)> {
@@ -173,15 +199,26 @@ impl Routes {
         for change in changes {
             match change {
                 Change::Record(harness, thread) => {
-                    if let Some(route) = Route::of(harness, &thread).filter(|r| held.routes.get(&thread.id) != Some(r)) {
-                        held.routes.insert(thread.id.clone(), route.clone());
-                        held.pending.insert(thread.id, Some(route));
-                    }
+                    let kept = held.routes.get(&thread.id).map(|r| (r.assigned_by.clone(), r.closed));
+                    // An assignment is the engine's to record, never an adapter's to set or drop.
+                    let route = Route::of(harness, &thread).map(|route| match kept {
+                        Some((assigned_by, closed)) => Route { assigned_by, closed, ..route },
+                        None => route,
+                    });
+                    held.put(&thread.id, route);
                 }
                 Change::Forget(id) => {
                     if held.routes.remove(&id).is_some() {
                         held.pending.insert(id, None);
                     }
+                }
+                Change::Assigned(id, by) => {
+                    let route = held.routes.get(&id).cloned().map(|route| Route { assigned_by: Some(by), closed: false, ..route });
+                    held.put(&id, route);
+                }
+                Change::Closed(id) => {
+                    let route = held.routes.get(&id).cloned().map(|route| Route { closed: true, ..route });
+                    held.put(&id, route);
                 }
             }
         }

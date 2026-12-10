@@ -72,13 +72,6 @@ impl State {
     }
 }
 
-/// The thread a started turn's first message came from, and the turn it reports if it is a report.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Mark {
-    pub from: ThreadId,
-    pub report: Option<TurnEnd>,
-}
-
 pub(crate) struct TurnQueue {
     state: Mutex<State>,
     due: mpsc::UnboundedSender<ThreadId>,
@@ -141,20 +134,14 @@ impl TurnQueue {
         Some((entry, token))
     }
 
-    /// A turn of the thread started: the thread whose delivery started it, if another thread's did.
-    pub fn started(&self, thread: &ThreadId) -> Option<Mark> {
+    /// A turn of the thread started: with the origin of the delivery that started it, if one did.
+    pub fn started(&self, thread: &ThreadId) {
         let mut state = self.lock();
         let origin = match state.phases.remove(thread) {
             Some(Phase::Delivering(_, origin)) => Some(origin),
             _ => None,
         };
-        let mark = match &origin {
-            Some((Sender::Thread(from), Delivery::Report(end))) => Some(Mark { from: from.clone(), report: Some(*end) }),
-            Some((Sender::Thread(from), Delivery::Message)) => Some(Mark { from: from.clone(), report: None }),
-            _ => None,
-        };
         state.phases.insert(thread.clone(), Phase::Running(origin));
-        mark
     }
 
     /// A turn of the thread ended: the next message waiting for it comes due.
@@ -184,6 +171,18 @@ impl TurnQueue {
     #[cfg(any(test, feature = "testkit"))]
     pub fn closed(&self, thread: &ThreadId) {
         self.lock().waiting.remove(thread);
+    }
+
+    /// The reports `from` has waiting for `to` are dropped: `to` closed the assignment.
+    pub fn drop_reports(&self, to: &ThreadId, from: &ThreadId) {
+        let mut state = self.lock();
+        let sender = Sender::Thread(from.clone());
+        if let Some(waiting) = state.waiting.get_mut(to) {
+            waiting.retain(|entry| !(entry.from == sender && matches!(entry.kind, Delivery::Report(_))));
+            if waiting.is_empty() {
+                state.waiting.remove(to);
+            }
+        }
     }
 
     /// The thread was archived or removed: what waits for it, and what it sent
@@ -238,11 +237,21 @@ pub(crate) async fn deliver(core: Weak<Core>, mut due: mpsc::UnboundedReceiver<T
     }
 }
 
-/// Delivers one message as a turn of its own. A delivery its supplier refuses is dropped.
+/// Delivers one message as a turn of its own, another thread's with the
+/// receiving thread's settings as they are now. A delivery its supplier
+/// refuses is dropped; another thread's is told on the receiving thread.
 async fn make(core: Arc<Core>, entry: Queued, token: u64) {
     let _ending = Ending { queue: core.store.turns(), thread: entry.to.clone(), token };
     let adapter = core.adapter(entry.harness);
-    let _ = adapter.prompt(&entry.to, entry.message, entry.settings).await;
+    let settings = match entry.from {
+        Sender::Thread(_) => core.receiving(&entry.to),
+        Sender::Person => entry.settings,
+    };
+    if let Err(error) = adapter.prompt(&entry.to, entry.message, settings).await
+        && entry.from != Sender::Person
+    {
+        core.not_delivered(entry.harness, &entry.to, &error);
+    }
     core.gate.flush().await;
 }
 
