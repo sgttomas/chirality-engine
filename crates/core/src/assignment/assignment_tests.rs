@@ -258,3 +258,20 @@ fn each_status_is_one_word_of_the_listing() {
     let words: Vec<&str> = statuses.iter().map(tools::status_word).collect();
     assert_eq!(words, ["waiting on the person", "waiting on the person", "running", "failed", "idle"]);
 }
+
+#[tokio::test]
+async fn a_message_runs_at_its_receivers_own_access_and_one_not_known_runs_read_only() {
+    for to in Harness::ALL {
+        let world = World::new(&root(&format!("receiving-{to:?}")));
+        let lead = world.thread(Harness::Codex, Access::FullAccess).await;
+        for (own, delivered) in [(Access::ReadOnly, "ReadOnly"), (Access::Ask, "Ask"), (Access::Unknown, "ReadOnly")] {
+            let other = world.thread(to, own).await;
+            world.answer(&lead, "message", json!({"thread": other.0, "text": "Look."})).await;
+            let prompt = world.fake(to).calls().into_iter().rev().find(|c| c.starts_with(&format!("prompt {} ", other.0))).expect("prompted");
+            assert!(prompt.ends_with(delivered), "{to:?} at {own:?}: {prompt}, never the sender's full access");
+            world.end(&other, "Looked.").await;
+            world.settled().await;
+            world.end(&lead, "Heard.").await;
+        }
+    }
+}

@@ -1,0 +1,313 @@
+//! A message from another thread on the paths a real Codex cannot be made to
+//! take on demand, against the scripted Codex: a Stop Codex never settles,
+//! access lowered while a message waits, access not known after a restart, a
+//! fork and a project added back, and Codex stopping as a message is sent.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::fake::{Wire, add_listing, start_engine, thread, turn};
+use super::harness::{settings, text};
+use crate::Engine;
+use crate::api::*;
+
+fn id(s: &str) -> ThreadId {
+    ThreadId(s.into())
+}
+
+fn note(method: &str, thread: &str, turn_id: &str, status: &str) -> Value {
+    json!({"method": method, "params": {"threadId": thread, "turn": turn(turn_id, status, json!([]))}})
+}
+
+/// The engine with one project listing threads `a` and `b`.
+async fn engine_with(name: &str) -> (Engine, tokio::sync::mpsc::UnboundedReceiver<Wire>, Wire, String) {
+    let (engine, wires, mut wire, codex, folder) = start_engine(name, None).await;
+    codex.hold("thread/list");
+    add_listing(&engine, &mut wire, &folder, listed("")).await;
+    (engine, wires, wire, folder.display().to_string())
+}
+
+fn listed(cwd: &str) -> Vec<Value> {
+    vec![thread("a", cwd, "lead"), thread("b", cwd, "worker")]
+}
+
+/// A turn the person sends, as the engine sends it: resumed first when not loaded.
+async fn person_turn(engine: &Engine, wire: &mut Wire, thread: &str, turn_id: &str, access: Access, resumed: Option<Value>) {
+    let sending = tokio::spawn({
+        let (engine, thread) = (engine.clone(), id(thread));
+        async move { engine.send(&thread, text("go"), settings(access)).await }
+    });
+    if let Some(sandbox) = resumed {
+        wire.answer("thread/resume", json!({"thread": {"id": thread, "status": {"type": "idle"}, "cwd": "/"}, "sandbox": sandbox})).await;
+    }
+    wire.answer("turn/start", json!({"turn": turn(turn_id, "inProgress", json!([]))})).await;
+    sending.await.unwrap().expect("the turn starts");
+    wire.send(note("turn/started", thread, turn_id, "inProgress"));
+    until(engine, thread, |s| *s == ThreadStatus::Working).await;
+}
+
+/// Returns once `thread`'s status is as `holds` wants.
+async fn until(engine: &Engine, thread: &str, holds: impl Fn(&ThreadStatus) -> bool) {
+    let status = || engine.snapshot().threads.into_iter().find(|t| t.id.0 == thread).map(|t| t.status);
+    let waited = tokio::time::timeout(Duration::from_secs(5), async {
+        while !status().as_ref().is_some_and(&holds) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    assert!(waited.await.is_ok(), "{thread} stood {:?}", status());
+}
+
+/// Thread `a`'s message `text` to `to`.
+fn from_a(engine: &Engine, to: &str, text: &str) -> tokio::task::JoinHandle<Result<()>> {
+    let (engine, to, text) = (engine.clone(), id(to), text.to_string());
+    tokio::spawn(async move { engine.send_from(&to, id("a"), None, super::harness::text(&text)).await })
+}
+
+/// Answers what the engine asks before a message's turn starts (a resume, at
+/// `sandbox`; a read of the thread's turns, of which it has none), then the
+/// `turn/start`, as `turn_id`.
+async fn delivered(wire: &mut Wire, turn_id: &str, sandbox: &str) -> Value {
+    loop {
+        let frame = wire.next().await;
+        let answer = |result: Value| json!({"id": frame["id"], "result": result});
+        match frame["method"].as_str() {
+            Some("thread/resume") => wire.send(answer(json!({"thread": {"id": frame["params"]["threadId"], "status": {"type": "idle"}, "cwd": "/"}, "sandbox": {"type": sandbox}}))),
+            Some("thread/read") => wire.send(answer(json!({"thread": {"id": frame["params"]["threadId"], "status": {"type": "idle"}, "cwd": "/"}}))),
+            Some("thread/turns/list") => wire.send(answer(json!({"data": [], "nextCursor": null}))),
+            Some("turn/start") => {
+                wire.send(answer(json!({"turn": turn(turn_id, "inProgress", json!([]))})));
+                return frame;
+            }
+            _ => panic!("unexpected {frame}"),
+        }
+    }
+}
+
+async fn quiet_for(wire: &mut Wire, times: usize) {
+    for _ in 0..times {
+        wire.quiet().await;
+    }
+}
+
+/// Answers a restarted Codex's listings and reads of `b`'s turns (`kept`) for
+/// `limit`; the first other request it sends, if any.
+async fn restarted(wire: &mut Wire, cwd: &str, kept: &Value, limit: Duration) -> Option<Value> {
+    let end = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < end {
+        let Ok(frame) = tokio::time::timeout(Duration::from_millis(600), wire.next()).await else { continue };
+        let answer = |result: Value| json!({"id": frame["id"], "result": result});
+        match frame["method"].as_str() {
+            Some("thread/list") => {
+                let threads = if frame["params"]["ancestorThreadId"].is_string() { vec![] } else { listed(cwd) };
+                wire.send(answer(json!({"data": threads, "nextCursor": null})));
+            }
+            Some("thread/read") => wire.send(answer(json!({"thread": {"id": frame["params"]["threadId"], "status": {"type": "idle"}, "cwd": cwd}}))),
+            Some("thread/turns/list") => wire.send(answer(json!({"data": [kept.clone()], "nextCursor": null}))),
+            _ => return Some(frame),
+        }
+    }
+    None
+}
+
+/// Whether `b` was told, among `events` so far, that a message was not delivered to it.
+fn told(events: &mut tokio::sync::broadcast::Receiver<Numbered>) -> bool {
+    std::iter::from_fn(|| events.try_recv().ok()).any(|n| matches!(n.event, Event::Thread { thread } if thread.id.0 == "b" && matches!(&thread.status, ThreadStatus::Failed { message } if message.starts_with("A message from another thread was not delivered"))))
+}
+
+fn marked_by_a(frame: &Value, text: &str) -> bool {
+    let sent = frame["params"]["input"][0]["text"].as_str().unwrap_or_default();
+    crate::assignment::mark::parse(sent).is_some_and(|(from, said)| from.thread == id("a") && said == text)
+}
+
+/// A Stop Codex never settles leaves the turn running: a waiting message is
+/// not delivered (it would steer the turn) until Codex ends it, and access
+/// the person lowered while it waited is the access its turn runs with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_waits_out_an_unsettled_stop_and_takes_the_access_lowered_meanwhile() {
+    let (engine, _wires, mut wire, _) = engine_with("deliver-stop").await;
+    person_turn(&engine, &mut wire, "b", "t1", Access::FullAccess, Some(json!({"type": "dangerFullAccess"}))).await;
+    from_a(&engine, "b", "And this.").await.unwrap().expect("taken to wait");
+    assert_eq!(engine.waiting(Some(&id("b"))), 1);
+
+    // Stop is sent, answered, and the turn never ends.
+    let stopping = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.interrupt(&id("b")).await }
+    });
+    wire.answer("turn/interrupt", json!({})).await;
+    assert!(stopping.await.unwrap().is_err(), "the Stop is reported as not taken");
+    quiet_for(&mut wire, 4).await;
+
+    // The person sends with less access: a start (the turn may have ended unannounced), which Codex takes as a new turn.
+    person_turn(&engine, &mut wire, "b", "t2", Access::ReadOnly, None).await;
+    wire.send(note("turn/completed", "b", "t1", "interrupted"));
+    quiet_for(&mut wire, 2).await;
+    wire.send(note("turn/completed", "b", "t2", "completed"));
+    let frame = delivered(&mut wire, "t3", "readOnly").await;
+    assert_eq!(frame["params"]["sandboxPolicy"]["type"], "readOnly", "{frame}");
+    assert!(marked_by_a(&frame, "And this."), "{frame}");
+    engine.shutdown().await;
+}
+
+/// After a restart nothing is known of a thread's access: a message's turn runs read only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_to_a_thread_whose_access_is_not_known_runs_read_only() {
+    let (engine, _wires, mut wire, _) = engine_with("deliver-unknown").await;
+    let summary = engine.snapshot().threads.into_iter().find(|t| t.id.0 == "b").unwrap();
+    assert_eq!(summary.settings, None, "a listing without a model says nothing of settings");
+    let posting = from_a(&engine, "b", "Go.");
+    let frame = delivered(&mut wire, "t1", "workspaceWrite").await;
+    posting.await.unwrap().expect("delivered");
+    assert_eq!(frame["params"]["sandboxPolicy"]["type"], "readOnly", "{frame}");
+    engine.shutdown().await;
+}
+
+/// A thread forked after a restart, and the thread it was forked from, are
+/// loaded at the access Codex gives each: a message from a thread with more
+/// access does not raise a read-only one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_after_a_restart_keeps_the_access_codex_loaded_it_with() {
+    let (engine, _wires, mut wire, cwd) = engine_with("deliver-fork").await;
+    let forking = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.fork(&id("b"), &TurnId("t0".into())).await }
+    });
+    wire.answer("thread/resume", json!({"thread": {"id": "b", "status": {"type": "idle"}, "cwd": cwd}, "sandbox": {"type": "readOnly"}})).await;
+    wire.answer("thread/fork", json!({"thread": {"id": "c", "status": {"type": "idle"}, "cwd": cwd, "preview": "worker"}, "sandbox": {"type": "readOnly"}})).await;
+    assert_eq!(forking.await.unwrap().expect("the thread is forked"), id("c"));
+    for (thread, turn_id) in [("b", "t1"), ("c", "t2")] {
+        let posting = from_a(&engine, thread, "Go.");
+        let frame = delivered(&mut wire, turn_id, "workspaceWrite").await;
+        posting.await.unwrap().expect("delivered");
+        assert_eq!((frame["params"]["threadId"].as_str(), frame["params"]["sandboxPolicy"]["type"].as_str()), (Some(thread), Some("readOnly")), "{frame}");
+    }
+    engine.shutdown().await;
+}
+
+/// A project removed and added back is taken in afresh: its threads are
+/// resumed again, and a message does not raise a read-only one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_added_back_loads_its_threads_afresh() {
+    let (engine, _wires, mut wire, cwd) = engine_with("deliver-readd").await;
+    person_turn(&engine, &mut wire, "b", "t1", Access::ReadOnly, Some(json!({"type": "readOnly"}))).await;
+    wire.send(note("turn/completed", "b", "t1", "completed"));
+    let idle = || engine.snapshot().threads.iter().any(|t| t.id.0 == "b" && t.status == ThreadStatus::Idle);
+    tokio::time::timeout(Duration::from_secs(5), async { while !idle() { tokio::time::sleep(Duration::from_millis(20)).await } }).await.expect("the turn ends");
+    let project = engine.snapshot().projects[0].id.clone();
+    engine.remove_project(&project).await.unwrap();
+    add_listing(&engine, &mut wire, std::path::Path::new(&cwd), listed("")).await;
+    let posting = from_a(&engine, "b", "Go.");
+    let frame = delivered(&mut wire, "t2", "readOnly").await;
+    posting.await.unwrap().expect("delivered");
+    assert_eq!(frame["params"]["sandboxPolicy"]["type"], "readOnly", "{frame}");
+    engine.shutdown().await;
+}
+
+/// Codex stops after a message's start is sent and before it answers: once
+/// back, the message is not sent again, and the thread says it was not
+/// delivered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_whose_start_codex_stopped_under_is_never_sent_twice_and_is_told() {
+    let (engine, mut wires, mut wire, cwd) = engine_with("deliver-lost").await;
+    let mut events = engine.subscribe();
+    person_turn(&engine, &mut wire, "b", "t1", Access::Ask, Some(json!({"type": "workspaceWrite"}))).await;
+    from_a(&engine, "b", "Go.").await.unwrap().expect("taken to wait");
+    wire.send(note("turn/completed", "b", "t1", "completed"));
+    let frame = wire.next().await;
+    assert_eq!(frame["method"], "turn/start", "{frame}");
+    wire.kill();
+    let mut wire = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
+    let kept = turn("t2", "completed", json!([{"type": "userMessage", "id": "u", "content": frame["params"]["input"].clone()}]));
+    assert_eq!(restarted(&mut wire, &cwd, &kept, Duration::from_secs(3)).await, None, "sent again, or more");
+    assert_eq!(engine.waiting(Some(&id("b"))), 0);
+    assert!(told(&mut events), "the thread is told the message was not delivered");
+    engine.shutdown().await;
+}
+
+/// Codex stops before a message's start is sent, as the engine resumes the
+/// thread for it: its sender is told it was not delivered, and once Codex is
+/// back it is not sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_codex_stopped_before_is_not_sent_later_and_its_sender_is_told() {
+    let (engine, mut wires, mut wire, cwd) = engine_with("deliver-unsent").await;
+    let posting = from_a(&engine, "b", "Go.");
+    let frame = wire.next().await;
+    assert_eq!((frame["method"].as_str(), frame["params"]["threadId"].as_str()), (Some("thread/resume"), Some("b")), "{frame}");
+    wire.kill();
+    assert!(posting.await.unwrap().is_err(), "the sender is told it was not delivered");
+    let mut wire = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
+    assert_eq!(restarted(&mut wire, &cwd, &turn("t0", "completed", json!([])), Duration::from_secs(3)).await, None, "sent later");
+    engine.shutdown().await;
+}
+
+/// `b`'s turn `turn_id` as Codex keeps it: opened by `a`'s message `text`, ending with `reply`.
+fn kept(turn_id: &str, text: &str, reply: &str) -> Value {
+    let from = crate::assignment::mark::marked(&MessageFrom { thread: id("a"), title: None, report: None }, text);
+    let items = json!([{"type": "userMessage", "id": "u", "content": [{"type": "text", "text": from}]}, {"type": "agentMessage", "id": "m", "text": reply}]);
+    turn(turn_id, "completed", items)
+}
+
+/// A message waiting behind a delivered turn starts as that turn's end is
+/// told, and the ended turn still reports to `a`, its own message's sender.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_started_behind_a_delivered_one_leaves_its_report() {
+    let (engine, _wires, mut wire, cwd) = engine_with("deliver-overlap").await;
+    let posting = from_a(&engine, "b", "First.");
+    delivered(&mut wire, "t1", "workspaceWrite").await;
+    posting.await.unwrap().expect("delivered");
+    wire.send(note("turn/started", "b", "t1", "inProgress"));
+    until(&engine, "b", |s| *s == ThreadStatus::Working).await;
+    from_a(&engine, "b", "Next.").await.unwrap().expect("taken to wait");
+    assert_eq!(engine.waiting(Some(&id("b"))), 1);
+    wire.send(note("turn/completed", "b", "t1", "completed"));
+    let (mut next, mut report) = (None, None);
+    while next.is_none() || report.is_none() {
+        let frame = wire.next().await;
+        let answer = |result: Value| json!({"id": frame["id"], "result": result});
+        match (frame["method"].as_str(), frame["params"]["threadId"].as_str()) {
+            (Some("thread/read"), Some(t)) => wire.send(answer(json!({"thread": thread(t, &cwd, "")}))),
+            (Some("thread/turns/list"), Some("b")) => wire.send(answer(json!({"data": [kept("t1", "First.", "First done.")], "nextCursor": null}))),
+            (Some("thread/turns/list"), _) => wire.send(answer(json!({"data": [], "nextCursor": null}))),
+            (Some("thread/resume"), Some(t)) => wire.send(answer(json!({"thread": {"id": t, "status": {"type": "idle"}, "cwd": cwd}, "sandbox": {"type": "workspaceWrite"}}))),
+            (Some("turn/start"), Some("b")) => {
+                wire.send(answer(json!({"turn": turn("t2", "inProgress", json!([]))})));
+                next = Some(frame);
+            }
+            (Some("turn/start"), Some("a")) => {
+                wire.send(answer(json!({"turn": turn("r1", "inProgress", json!([]))})));
+                report = Some(frame);
+            }
+            _ => panic!("unexpected {frame}"),
+        }
+    }
+    assert!(marked_by_a(next.as_ref().unwrap(), "Next."), "{next:?}");
+    let report = report.unwrap();
+    let sent = report["params"]["input"][0]["text"].as_str().unwrap_or_default();
+    let (from, said) = crate::assignment::mark::parse(sent).expect("a report");
+    assert_eq!((&from.thread, from.report, said), (&id("b"), Some(TurnEnd::Completed), "First done."), "{report}");
+    engine.shutdown().await;
+}
+
+/// A report whose look began before its threads' project was removed is not
+/// made: the threads it was between went with the project.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_report_looked_at_across_a_removal_is_not_made() {
+    let (engine, _wires, mut wire, cwd) = engine_with("deliver-removed").await;
+    let posting = from_a(&engine, "b", "Go.");
+    delivered(&mut wire, "t1", "workspaceWrite").await;
+    posting.await.unwrap().expect("delivered");
+    wire.send(note("turn/started", "b", "t1", "inProgress"));
+    wire.send(note("turn/completed", "b", "t1", "completed"));
+    wire.answer("thread/read", json!({"thread": thread("b", &cwd, "worker")})).await;
+    let look = wire.next().await;
+    assert_eq!((look["method"].as_str(), look["params"]["threadId"].as_str()), (Some("thread/turns/list"), Some("b")), "{look}");
+    let project = engine.snapshot().projects[0].id.clone();
+    engine.remove_project(&project).await.unwrap();
+    wire.send(json!({"id": look["id"], "result": {"data": [kept("t1", "Go.", "Done.")], "nextCursor": null}}));
+    if let Ok(frame) = tokio::time::timeout(Duration::from_secs(1), wire.next()).await {
+        panic!("the report was made: {frame}");
+    }
+    assert!(engine.reports_settled(), "the look is over");
+    engine.shutdown().await;
+}

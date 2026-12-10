@@ -48,8 +48,9 @@ type Origin = (Sender, Delivery);
 /// A thread the queue is not idle on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
-    /// A turn runs; its origin is set when a delivery started it.
-    Running(Option<Origin>),
+    /// A turn runs, once its supplier has told of its start; its origin is
+    /// set when a delivery started it.
+    Running(Option<TurnId>, Option<Origin>),
     /// The first message waiting is delivered once the deliverer claims it.
     Due,
     /// A delivery is under way until its token ends it or its turn starts.
@@ -60,6 +61,9 @@ enum Phase {
 struct State {
     waiting: HashMap<ThreadId, VecDeque<Queued>>,
     phases: HashMap<ThreadId, Phase>,
+    /// Turns still running when a newer one of their thread started, as a
+    /// Stop their supplier never settled leaves them, with their origins.
+    older: HashMap<ThreadId, HashMap<TurnId, Option<Origin>>>,
     tokens: u64,
 }
 
@@ -106,6 +110,21 @@ impl TurnQueue {
         Some((entry, token))
     }
 
+    /// The person's message starts a turn on an idle thread now: the thread
+    /// is taken as it is by a delivery, so a message from another thread
+    /// waits for that turn though its supplier has not told of its start.
+    /// `None` when the queue already holds the thread.
+    pub fn starting(&self, thread: &ThreadId) -> Option<u64> {
+        let mut state = self.lock();
+        if state.phases.contains_key(thread) || state.waiting.contains_key(thread) {
+            return None;
+        }
+        state.tokens += 1;
+        let token = state.tokens;
+        state.phases.insert(thread.clone(), Phase::Delivering(token, (Sender::Person, Delivery::Message)));
+        Some(token)
+    }
+
     /// An idle thread with a message waiting is due for its delivery.
     fn due(&self, state: &mut State, thread: &ThreadId) {
         if state.waiting.contains_key(thread) {
@@ -134,25 +153,39 @@ impl TurnQueue {
         Some((entry, token))
     }
 
-    /// A turn of the thread started: with the origin of the delivery that
-    /// started it, if one did, whether or not its supplier's acceptance came first.
-    pub fn started(&self, thread: &ThreadId) {
+    /// The thread's turn `turn` started: with the origin of the delivery that
+    /// started it, if one did, whether or not its supplier's acceptance came
+    /// first. One that starts while another still runs leaves that one older.
+    pub fn started(&self, thread: &ThreadId, turn: &TurnId) {
         let mut state = self.lock();
         let origin = match state.phases.remove(thread) {
-            Some(Phase::Delivering(_, origin) | Phase::Running(Some(origin))) => Some(origin),
+            Some(Phase::Running(Some(running), origin)) if &running != turn => {
+                state.older.entry(thread.clone()).or_default().insert(running, origin);
+                None
+            }
+            Some(Phase::Delivering(_, origin) | Phase::Running(_, Some(origin))) => Some(origin),
             _ => None,
         };
-        state.phases.insert(thread.clone(), Phase::Running(origin));
+        state.phases.insert(thread.clone(), Phase::Running(Some(turn.clone()), origin));
     }
 
-    /// A turn of the thread ended: the next message waiting for it comes due.
-    /// The thread the ended turn owes a report: the one whose message started
-    /// it; none when the person or a report did.
-    pub fn ended(&self, thread: &ThreadId) -> Option<ThreadId> {
+    /// The thread's turn `turn` ended: unless a newer one still runs, the next
+    /// message waiting for it comes due. The thread the ended turn owes a
+    /// report: the one whose message started it; none when the person or a report did.
+    pub fn ended(&self, thread: &ThreadId, turn: &TurnId) -> Option<ThreadId> {
         let mut state = self.lock();
-        let Some(Phase::Running(origin)) = state.phases.get(thread).cloned() else { return None };
-        state.phases.remove(thread);
-        self.due(&mut state, thread);
+        let older = state.older.get_mut(thread).and_then(|older| older.remove(turn));
+        state.older.retain(|_, older| !older.is_empty());
+        let origin = match older {
+            Some(origin) => origin,
+            None => {
+                let Some(Phase::Running(_, origin)) = state.phases.get(thread).cloned() else { return None };
+                state.phases.remove(thread);
+                state.older.remove(thread);
+                self.due(&mut state, thread);
+                origin
+            }
+        };
         match origin {
             Some((Sender::Thread(from), Delivery::Message)) => Some(from),
             _ => None,
@@ -168,7 +201,7 @@ impl TurnQueue {
             && at == token
         {
             match accepted {
-                true => state.phases.insert(thread.clone(), Phase::Running(Some(origin))),
+                true => state.phases.insert(thread.clone(), Phase::Running(None, Some(origin))),
                 false => {
                     state.phases.remove(thread);
                     self.due(&mut state, thread);
@@ -202,6 +235,7 @@ impl TurnQueue {
         let mut state = self.lock();
         state.waiting.remove(thread);
         state.phases.remove(thread);
+        state.older.remove(thread);
         let sender = Sender::Thread(thread.clone());
         state.waiting.retain(|_, waiting| {
             waiting.retain(|entry| entry.from != sender);

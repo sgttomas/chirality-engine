@@ -244,9 +244,9 @@ impl Store {
     /// every harness's are (another thread's mark read, the engine's own tools named).
     fn turned(&self, state: &mut State, event: &mut StreamEvent) {
         match event {
-            StreamEvent::TurnStarted { thread, .. } => self.turns.started(thread),
+            StreamEvent::TurnStarted { thread, turn } => self.turns.started(thread, turn),
             StreamEvent::TurnEnded { thread, turn, state: ending } => {
-                let owed = self.turns.ended(thread);
+                let owed = self.turns.ended(thread, turn);
                 state.owed.remove(thread);
                 state.owed.extend(owed.clone().map(|to| (thread.clone(), to)));
                 let _ = self.ended.send(Ended { thread: thread.clone(), turn: turn.clone(), state: ending.clone(), owed });

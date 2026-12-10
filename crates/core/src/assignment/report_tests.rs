@@ -207,3 +207,25 @@ async fn a_turn_opened_by_a_mark_not_its_assigners_reports_to_no_one() {
     world.settled().await;
     assert_eq!((world.fake(Harness::Codex).sent(&lead).len(), world.fake(Harness::Antigravity).sent(&other).len()), before);
 }
+
+#[tokio::test]
+async fn an_assigned_threads_turn_opened_by_its_assigners_report_reports_nothing_back() {
+    for (from, to) in pairs().into_iter().filter(|(_, to)| *to != Harness::Antigravity) {
+        let world = World::new(&root(&format!("no-echo-{from:?}-{to:?}")));
+        let lead = world.thread(from, Access::FullAccess).await;
+        let worker = assigned(&world, &lead, to, "W").await;
+        world.end(&worker, "Brief done.").await;
+        world.settled().await;
+        world.end(&lead, "Heard.").await;
+        world.settled().await;
+        // The worker asks its assigner; the assigner's turn reports back to the worker.
+        world.answer(&worker, "message", json!({"thread": lead.0, "text": "A question."})).await;
+        world.end(&lead, "An answer.").await;
+        world.settled().await;
+        assert_eq!(world.fake(to).sent(&worker).last(), Some(&marked(&lead, None, Some(TurnEnd::Completed), "An answer.")), "{from:?} to {to:?}");
+        let heard = world.fake(from).sent(&lead).len();
+        world.end(&worker, "Thanks.").await;
+        world.settled().await;
+        assert_eq!(world.fake(from).sent(&lead).len(), heard, "{from:?} to {to:?}: a report's turn reports nothing, to its assigner neither");
+    }
+}

@@ -352,7 +352,16 @@ impl Engine {
         if self.core().declares(harness, HarnessAction::Steer).is_ok() {
             return match self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
                 true => self.flushed(adapter.steer(thread, message, settings).await).await,
-                false => self.flushed(adapter.prompt(thread, message, settings).await).await,
+                false => {
+                    let queue = self.core().store.turns();
+                    let mut ending = queue.starting(thread).map(|token| Ending { queue, thread: thread.clone(), token, accepted: false });
+                    let result = adapter.prompt(thread, message, settings).await;
+                    if let Some(ending) = &mut ending {
+                        ending.accepted = result.is_ok();
+                    }
+                    drop(ending);
+                    self.flushed(result).await
+                }
             };
         }
         self.start_deliverer();

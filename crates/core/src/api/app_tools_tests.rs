@@ -60,3 +60,15 @@ fn tools_a_supplier_would_call_by_one_name_are_refused_in_either_order() {
     }
     assert!(app(vec![namespace("site", &["map"]), namespace("map", &["site"])]).check().is_ok());
 }
+
+#[test]
+fn an_endpoint_serves_the_engines_own_namespace_only_as_the_engine_serves_it() {
+    let own = crate::assignment::Binding::new().served(None).namespaces.remove(0);
+    assert!(check_served(&[own.clone(), namespace("estimate", &["read"])]).is_ok());
+    let described = ToolNamespace { description: "Other tools.".into(), ..own.clone() };
+    let renamed_tool = ToolNamespace { tools: own.tools.iter().cloned().map(|t| AppTool { name: format!("{}s", t.name), ..t }).collect(), ..own.clone() };
+    let fewer = ToolNamespace { tools: own.tools[1..].to_vec(), ..own.clone() };
+    for taken in [namespace("chirality", &["assign"]), described, renamed_tool, fewer] {
+        assert!(check_served(&[taken.clone()]).is_err(), "{taken:?}");
+    }
+}

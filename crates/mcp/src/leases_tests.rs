@@ -29,13 +29,15 @@ fn a_cancellation_reaches_only_its_callers_running_call() {
 
 /// Each namespace is an MCP server of its own, whose requests a client numbers
 /// apart: a caller's first call to each takes the same ID, as Codex 0.174.0's
-/// does; one ID taken twice on one server is refused.
+/// does, and is cancelled alone; one ID taken twice on one server is refused.
 #[test]
 fn a_request_id_is_the_callers_own_on_each_server() {
     let mut leases = Leases::new(Attribution::SharedProcess);
     let generation = leases.begin(ThreadId("a".into()), TurnId("1".into()), ProjectId("p".into())).unwrap();
     let first = leases.admit(Some("a"), 0, &Id::Number(1), generation, &Limits::default()).ok().unwrap();
     let other = leases.admit(Some("a"), 1, &Id::Number(1), generation, &Limits::default()).ok().expect("the same ID on another server");
+    leases.cancel(Some("a"), 1, &Id::Number(1));
+    assert_eq!((*first.cancelled.borrow(), *other.cancelled.borrow()), (false, true), "a cancellation reaches the call to its own server alone");
     leases.finish(&first.thread, first.generation, 0, &Id::Number(1));
     let again = leases.admit(Some("a"), 0, &Id::Number(1), generation, &Limits::default()).err().expect("refused");
     assert_eq!(serde_json::to_value(again).unwrap()["message"], "The tool request ID was already used.");
