@@ -33,6 +33,25 @@ pub struct Script {
     pub heard: Vec<String>,
     /// Streams this text and waits until the turn is stopped.
     pub hold: Option<String>,
+    /// Calls of the engine's own tools, one after another, each once the one
+    /// before has its output; then `say`.
+    #[serde(default)]
+    pub calls: Vec<Call>,
+}
+
+/// A call of one of the engine's own tools. In `arguments`, the text
+/// `$assigned` stands for the thread the conversation lists as the one this
+/// thread assigned (from an earlier `threads` answer).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Call {
+    pub tool: String,
+    #[serde(default = "no_arguments")]
+    pub arguments: serde_json::Value,
+}
+
+fn no_arguments() -> serde_json::Value {
+    serde_json::json!({})
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

@@ -82,8 +82,8 @@ impl Recording {
 pub struct Native {
     places: Places,
     live: bool,
-    /// Live: a tape of each launched process's frames.
-    tapes: Mutex<Vec<Arc<Tape>>>,
+    /// Live: a tape of each launched process's frames, with its harness.
+    tapes: Mutex<Vec<(Harness, Arc<Tape>)>>,
     /// Replay: the sessions not yet started.
     sessions: Mutex<VecDeque<Vec<Entry>>>,
     /// Where a replay departed from its recording.
@@ -113,18 +113,33 @@ impl Native {
     /// Live: the recording of every session taped, with the `files` the supplier kept.
     pub fn recording(&self, protocol: &str, version: &str, scenario: &str, files: Vec<(usize, String, Vec<Value>)>) -> Recording {
         let mut scrubber = Scrubber::new(self.places.clone());
+        let mut recording = self.sessions(&mut scrubber, |_| (protocol.to_owned(), version.to_owned()), scenario);
+        recording.files = self.kept(&mut scrubber, files);
+        recording
+    }
+
+    /// Live: every session taped, each told as its harness's `protocol`
+    /// (protocol and version), scrubbed by `scrubber`, which other suppliers
+    /// in the same run share.
+    pub fn sessions(&self, scrubber: &mut Scrubber, protocol: impl Fn(Harness) -> (String, String), scenario: &str) -> Recording {
         let mut recording = Recording::default();
-        for tape in self.tapes.lock().unwrap().iter() {
-            let mut session = vec![Entry::TranscriptStart { protocol: protocol.into(), version: version.into(), scenario: scenario.into() }];
-            session.extend(tape.scrubbed(&mut scrubber));
+        for (harness, tape) in self.tapes.lock().unwrap().iter() {
+            let (protocol, version) = protocol(*harness);
+            let mut session = vec![Entry::TranscriptStart { protocol, version, scenario: scenario.into() }];
+            session.extend(tape.scrubbed(scrubber));
             recording.sessions.push(session);
         }
+        recording
+    }
+
+    fn kept(&self, scrubber: &mut Scrubber, files: Vec<(usize, String, Vec<Value>)>) -> Vec<Kept> {
+        let mut kept = Vec::new();
         for (restart, path, lines) in files {
             let lines = lines.into_iter().map(|line| crate::testkit::frames::without_process_ids(None, scrubber.scrub(line))).collect();
             let path = scrubber.scrub(Value::String(path)).as_str().unwrap_or_default().to_string();
-            recording.files.push(Kept::SupplierFile { restart, path, lines });
+            kept.push(Kept::SupplierFile { restart, path, lines });
         }
-        recording
+        kept
     }
 }
 
@@ -155,9 +170,9 @@ impl Suppliers for Native {
         Some(frames)
     }
 
-    fn launched(&self, _harness: Harness, frames: Frames) -> Frames {
+    fn launched(&self, harness: Harness, frames: Frames) -> Frames {
         let tape = Arc::new(Tape::default());
-        self.tapes.lock().unwrap().push(tape.clone());
+        self.tapes.lock().unwrap().push((harness, tape.clone()));
         taped(frames, tape)
     }
 

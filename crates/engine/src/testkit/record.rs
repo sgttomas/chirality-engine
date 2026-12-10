@@ -86,8 +86,13 @@ impl Recorder {
 
     /// The scrubbed transcript.
     pub fn finish(&self, scenario: &str, places: Places) -> Vec<Entry> {
+        self.finish_with(scenario, &mut Scrubber::new(places))
+    }
+
+    /// The transcript scrubbed by `scrubber`, which another supplier's in the
+    /// same run shares, so an id stands for the same thread in each.
+    pub fn finish_with(&self, scenario: &str, scrubber: &mut Scrubber) -> Vec<Entry> {
         let log = self.log.lock().unwrap();
-        let mut scrubber = Scrubber::new(places);
         let mut out = vec![Entry::TranscriptStart { protocol: "codex.app-server".into(), version: VERSION.into(), scenario: scenario.into() }];
         for entry in &log.entries {
             out.push(match entry.clone() {
@@ -240,6 +245,13 @@ impl Replay {
             }
             told.await;
         }
+    }
+
+    pub fn debug_position(&self) -> String {
+        let c = self.cursor.lock().unwrap();
+        let label = |e: &Entry| match e { Entry::ExpectOutbound { label, frame } => format!("OUT {label} {}", frame.to_string().chars().take(300).collect::<String>()), Entry::EmitInbound { label, frame } => format!("IN {label} {}", frame.to_string().chars().take(200).collect::<String>()), other => format!("{other:?}") };
+        let around: Vec<String> = c.entries.iter().enumerate().skip(c.at.saturating_sub(3)).take(6).map(|(n, e)| format!("{n}{} {}", if c.matched.contains(&n) { "*" } else { "" }, label(e))).collect();
+        format!("at {}: {}", c.at, around.join("\n"))
     }
 
     /// Where the recording stands: the frame it waits for the engine to send, if it waits for one.

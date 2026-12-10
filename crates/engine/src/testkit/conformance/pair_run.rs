@@ -1,0 +1,348 @@
+//! One pair inside its isolated run: the engine over both suppliers, live
+//! (taped) or from their recording; the person's steps on the assigning
+//! thread, and what each must show.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::broadcast;
+
+use super::super::child::{harnesses_from_env, live_vars};
+use super::super::drive;
+use super::super::run::places;
+use super::super::supply::{Native, Recording};
+use crate::Engine;
+use crate::Reach;
+use crate::api::*;
+use crate::testkit::record::{Recorder, Replay};
+use crate::testkit::transcript::{Entry, Scrubber};
+use crate::transport::{Launch, ProcessConnector};
+
+const CODEX: &str = "codex.app-server";
+
+/// What the run's suppliers are: live executables, or the recording.
+struct Supplies {
+    live: bool,
+    recorder: Option<Recorder>,
+    replay: Option<Arc<Replay>>,
+    native: Option<Arc<Native>>,
+}
+
+fn live(harness: Harness) -> Option<(PathBuf, String)> {
+    let (binary, model) = live_vars(harness);
+    Some((std::env::var_os(binary)?.into(), std::env::var(model).ok()?))
+}
+
+fn config(root: &Path, pair: &[Harness]) -> EngineConfig {
+    let own = |h: Harness| {
+        let path_override = match (pair.contains(&h), live(h)) {
+            (true, Some((binary, _))) => Some(binary),
+            _ => Some(root.join(format!("absent-{}", h.name().replace(' ', "-")))),
+        };
+        let home = (h == Harness::Codex).then(|| root.join("home"));
+        (h, HarnessConfig { path_override, home, ..HarnessConfig::default() })
+    };
+    EngineConfig {
+        harnesses: HarnessesConfig { managed_dir: Some(root.join("managed")), allow_managed_installs: false, check_updates: false, each: Harness::ALL.map(own).into() },
+        state_dir: root.join("state"),
+        workflow_roots: Vec::new(),
+        tools: None,
+        external: Vec::new(),
+    }
+}
+
+/// The engine over both suppliers, connected, with what records or replays them.
+async fn engine(root: &Path, pair: &[Harness]) -> (Engine, Supplies) {
+    let places = places(root);
+    let recording = (!pair.iter().any(|h| live(*h).is_some())).then(|| Recording::read(&root.join("recording.ndjson")));
+    let config = config(root, pair);
+    // Known before the engine starts, the project's threads are listed as it connects, never beside a turn.
+    let project = crate::projects::project_for(&root.join("project")).expect("the project's folder");
+    crate::projects::save(&config.state_dir, &[project]).expect("the project is kept");
+    let mut supplies = Supplies { live: recording.is_none(), recorder: None, replay: None, native: None };
+    let engine = match (pair.contains(&Harness::Codex), &recording) {
+        (true, None) => {
+            let (_, model) = live(Harness::Codex).expect("Codex runs live");
+            let mut settings = vec!["analytics.enabled=false".to_string(), "model_provider=\"openai\"".to_string(), format!("openai_base_url=\"{model}\"")];
+            settings.extend(crate::transport::settings(&config));
+            let launch = Launch { home: config.harnesses.get(Harness::Codex).home.clone(), settings, env: Some(codex_environment(root)), cwd: Some(root.join("project")) };
+            let recorder = Recorder::new();
+            let installs = crate::harness::install::Installs::alone(&config.harnesses);
+            let connector = recorder.connector(Arc::new(ProcessConnector { launch, installs: crate::managed::Managed::over(&installs) }));
+            let engine = Engine::made_with(config, connector, Some(recorder.tap())).expect("the engine is made over Codex");
+            supplies.recorder = Some(recorder);
+            engine
+        }
+        (true, Some(recording)) => {
+            let codex: Vec<Entry> = recording.sessions.iter().filter(|s| protocol(s) == CODEX).flatten().cloned().collect();
+            let replay = Replay::ending(codex, places.clone(), true);
+            supplies.replay = Some(replay.clone());
+            Engine::made_with(config, replay, None).expect("the engine is made over the recording")
+        }
+        (false, _) => Engine::new(config).expect("the engine is made"),
+    };
+    if pair.iter().any(|h| *h != Harness::Codex) {
+        let native = match &recording {
+            None => Native::live(places),
+            Some(recording) => Native::replay(places, &Recording { sessions: recording.sessions.iter().filter(|s| protocol(s) != CODEX).cloned().collect(), files: Vec::new() }),
+        };
+        let _ = engine.inner().harnesses.suppliers.set(native.clone());
+        engine.checked().await;
+        if let Some(recording) = &recording {
+            for harness in pair.iter().filter(|h| **h != Harness::Codex) {
+                let version = version(recording, *harness);
+                engine.inner().installs.publish(*harness, InstallState::Ready { version, path: "/work/supplier".into(), update_available: None, rollback_version: None });
+            }
+        }
+        supplies.native = Some(native);
+    }
+    engine.connect().await.expect("the engine starts");
+    (engine, supplies)
+}
+
+fn protocol(session: &[Entry]) -> &str {
+    match session.first() {
+        Some(Entry::TranscriptStart { protocol, .. }) => protocol,
+        _ => "",
+    }
+}
+
+fn protocol_of(harness: Harness) -> &'static str {
+    match harness {
+        Harness::Codex => CODEX,
+        Harness::ClaudeCode => "claude-code.stream-json",
+        Harness::Antigravity => "antigravity.acp",
+    }
+}
+
+fn version(recording: &Recording, harness: Harness) -> String {
+    recording.sessions.iter().find(|s| protocol(s) == protocol_of(harness)).and_then(|s| match s.first() {
+        Some(Entry::TranscriptStart { version, .. }) => Some(version.clone()),
+        _ => None,
+    }).expect("the recording names the harness's version")
+}
+
+/// Codex's environment: nothing inherited; the network goes nowhere but loopback.
+fn codex_environment(root: &Path) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = [("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".to_string()), ("HOME", root.join("userhome").display().to_string()), ("TMPDIR", format!("{}/", root.join("tmp").display())), ("TZ", "UTC".into()), ("LANG", "en_US.UTF-8".into()), ("NO_PROXY", "127.0.0.1,localhost,::1".into())]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    env.extend(["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"].map(|name| (name.to_string(), "http://127.0.0.1:9".to_string())));
+    env
+}
+
+/// What the person sees and does: each thread's turns as they end, and each
+/// request answered as the person allowing it (a harness asking before a
+/// pre-approved tool asks the person, never the engine).
+struct Person {
+    engine: Engine,
+    /// Each thread's turns ended so far, and how many of them the run has looked at.
+    ends: Arc<Mutex<HashMap<ThreadId, Vec<TurnState>>>>,
+    seen: HashMap<ThreadId, usize>,
+    /// Requests the person was asked, by thread.
+    asked: Arc<Mutex<HashMap<ThreadId, usize>>>,
+}
+
+impl Person {
+    fn new(engine: &Engine) -> Person {
+        let (asked, ends): (Arc<Mutex<HashMap<ThreadId, usize>>>, Arc<Mutex<HashMap<ThreadId, Vec<TurnState>>>>) = Default::default();
+        let (mut events, answering, counted, ended) = (engine.subscribe(), engine.clone(), asked.clone(), ends.clone());
+        tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(Numbered { event: Event::Pending { request }, .. }) => {
+                        *counted.lock().unwrap().entry(request.thread.clone()).or_default() += 1;
+                        let answering = answering.clone();
+                        tokio::spawn(async move { answering.answer(&request.id, drive::allow(&request.request)).await });
+                    }
+                    Ok(Numbered { event: Event::TurnEnded { thread, state, .. }, .. }) => ended.lock().unwrap().entry(thread).or_default().push(state),
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(missed)) => panic!("{missed} events were missed"),
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
+        Person { engine: engine.clone(), ends, seen: HashMap::new(), asked }
+    }
+
+    /// How the thread's next turn not yet looked at ended, once it has.
+    async fn ended(&mut self, thread: &ThreadId) -> TurnState {
+        let at = *self.seen.entry(thread.clone()).or_default();
+        let found = tokio::time::timeout(Duration::from_secs(40), async {
+            loop {
+                if let Some(state) = self.ends.lock().unwrap().get(thread).and_then(|ends| ends.get(at).cloned()) {
+                    return state;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        let state = found.await.unwrap_or_else(|_| panic!("{} did not end a turn", thread.0));
+        self.seen.insert(thread.clone(), at + 1);
+        state
+    }
+
+    async fn turns(&self, thread: &ThreadId) -> Vec<Turn> {
+        self.engine.read_thread(thread).await.expect("the thread reads").turns
+    }
+
+    fn summary(&self, thread: &ThreadId) -> ThreadSummary {
+        self.engine.snapshot().threads.into_iter().find(|t| &t.id == thread).expect("the thread is listed")
+    }
+
+    async fn send(&self, thread: &ThreadId, text: &str, settings: &TurnSettings) {
+        self.engine.send(thread, message(text), settings.clone()).await.expect("the message is sent");
+    }
+}
+
+fn message(text: &str) -> Message {
+    Message { text: text.into(), attachments: Vec::new(), workflow: None, threads: Vec::new() }
+}
+
+/// The first message of each turn, with the thread it came from and the turn end it reports.
+fn opened(turns: &[Turn]) -> Vec<(String, Option<(ThreadId, Option<TurnEnd>)>)> {
+    turns.iter().filter_map(|t| t.items.iter().find_map(|i| match &i.body {
+        ItemBody::UserMessage { text, from, .. } => Some((text.clone(), from.as_ref().map(|f| (f.thread.clone(), f.report)))),
+        _ => None,
+    })).collect()
+}
+
+fn thread_tools(turns: &[Turn]) -> Vec<(ThreadTool, Option<ThreadId>, ToolCallStatus)> {
+    turns.iter().flat_map(|t| &t.items).filter_map(|i| match &i.body {
+        ItemBody::ThreadTool { tool, thread, status, .. } => Some((*tool, thread.clone(), *status)),
+        _ => None,
+    }).collect()
+}
+
+/// The settings the assigning thread starts with: full access where its
+/// harness reports one, as an assignment to Antigravity needs.
+fn assigner_settings(harness: Harness, engine: &Engine) -> TurnSettings {
+    let settings = match drive::default_settings(harness, engine) {
+        drive::Settings::Codex(settings) | drive::Settings::Native(settings) => settings,
+    };
+    TurnSettings { access: Access::FullAccess, ..settings }
+}
+
+pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
+    let pair = harnesses_from_env();
+    let (engine, supplies) = engine(root, &pair).await;
+    let project = engine.snapshot().projects[0].id.clone();
+    let mut person = Person::new(&engine);
+    let settings = assigner_settings(from, &engine);
+    let starting = engine.start_thread(&project, from, message("STUB[assign] Assign the piles."), settings.clone());
+    let Ok(lead) = tokio::time::timeout(Duration::from_secs(30), starting).await else {
+        panic!("the lead did not start: Codex {:?}; natives {:?}", supplies.replay.as_ref().map(|r| r.stands()), supplies.native.as_ref().and_then(|n| n.failure()));
+    };
+    let lead = lead.expect("the lead starts");
+    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    let assigned = engine.snapshot().threads.into_iter().find(|t| t.assigned_by.as_ref() == Some(&lead));
+    // Antigravity reports no mode's grants: its own threads assign none of its threads.
+    let worker = match assigned {
+        Some(worker) => {
+            // The title the call gave where its harness renames a thread; else its brief's, as any thread's first message.
+            let renames = engine.snapshot().harnesses.into_iter().find(|h| h.harness == to).unwrap().capabilities.offers(HarnessAction::Rename);
+            assert_eq!((worker.harness, worker.title.as_deref()), (to, Some(if renames { "Piles" } else { "STUB[brief] Check the piles." })));
+            // As each harness reports its own thread's access.
+            let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
+            let started = engine.harness_adapter(to).access_ceiling(&worker.id).unwrap_or(Access::Unknown);
+            assert!(started.within(ceiling), "started at {started:?} under {ceiling:?}");
+            worker.id
+        }
+        None => {
+            // Antigravity has no mode known to stay within a ceiling below full access, which
+            // neither an Antigravity nor a Claude Code thread reports: refused, with nothing started.
+            let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
+            assert!(to == Harness::Antigravity && ceiling != Access::FullAccess, "{from:?} to {to:?} refused under {ceiling:?}");
+            let tools = thread_tools(&person.turns(&lead).await);
+            assert_eq!(tools, [(ThreadTool::Assign, None, ToolCallStatus::Failed)], "refused, with nothing started");
+            assert_eq!(engine.snapshot().threads.len(), 1);
+            let other = engine.start_thread(&project, to, message("STUB[start] Stand by."), settings.clone()).await.expect("a thread of the person's");
+            assert_eq!(person.ended(&other).await, TurnState::Completed);
+            other
+        }
+    };
+    let by_lead = |report| Some((lead.clone(), report));
+    let from_worker = |report| Some((worker.clone(), report));
+    if person.summary(&worker).assigned_by.is_some() {
+        // The brief is the worker's first message, from the lead; its turn reports back.
+        assert_eq!(person.ended(&worker).await, TurnState::Completed);
+        assert_eq!(opened(&person.turns(&worker).await)[0], ("STUB[brief] Check the piles.".into(), by_lead(None)));
+        assert_eq!(person.ended(&lead).await, TurnState::Completed);
+        assert_eq!(opened(&person.turns(&lead).await).last(), Some(&("The piles are fine. STUB[heard]".to_string(), from_worker(Some(TurnEnd::Completed)))));
+    }
+
+    // Found among the threads, then read.
+    person.send(&lead, "STUB[find] Find the thread you assigned and read it.", &settings).await;
+    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    let tools = thread_tools(&person.turns(&lead).await);
+    assert!(tools.ends_with(&[(ThreadTool::Threads, None, ToolCallStatus::Completed), (ThreadTool::Read, Some(worker.clone()), ToolCallStatus::Completed)]), "{tools:?}");
+
+    // A message, whose turn reports back.
+    person.send(&lead, "STUB[ask] Ask it about the deck.", &settings).await;
+    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    assert_eq!(person.ended(&worker).await, TurnState::Completed);
+    assert_eq!(opened(&person.turns(&worker).await).last(), Some(&("STUB[deck] And the deck?".to_string(), by_lead(None))));
+    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    assert_eq!(opened(&person.turns(&lead).await).last(), Some(&("The deck is fine. STUB[again]".to_string(), from_worker(Some(TurnEnd::Completed)))));
+
+    // Closed: a message's turn reports no more.
+    person.send(&lead, "STUB[close] Close it and ask once more.", &settings).await;
+    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    let closing = thread_tools(&person.turns(&lead).await);
+    let closed = person.summary(&worker).assigned_by.is_some();
+    let close = if closed { ToolCallStatus::Completed } else { ToolCallStatus::Failed };
+    assert!(closing.ends_with(&[(ThreadTool::Close, Some(worker.clone()), close), (ThreadTool::Message, Some(worker.clone()), ToolCallStatus::Completed)]), "{closing:?}");
+    assert_eq!(person.ended(&worker).await, TurnState::Completed);
+    let heard = person.turns(&lead).await.len();
+    let reported = tokio::time::timeout(Duration::from_secs(3), person.ended(&lead)).await;
+    match closed {
+        true => assert!(reported.is_err() && person.turns(&lead).await.len() == heard, "a report came after the close"),
+        // Antigravity's own thread was never assigned: its turn reports as any message's does.
+        false => assert!(reported.is_ok()),
+    }
+
+    // A pre-approved tool runs with no prompt where its harness can pre-approve; on Antigravity the person is asked.
+    let asked = person.asked.lock().unwrap().get(&lead).copied().unwrap_or_default();
+    let calls = thread_tools(&person.turns(&lead).await).len();
+    match engine.snapshot().harnesses.into_iter().find(|h| h.harness == from).unwrap().capabilities.tool_pre_approval {
+        true => assert_eq!(asked, 0, "the engine's tools are pre-approved"),
+        false => assert_eq!(asked, calls, "Antigravity asks the person before each call"),
+    }
+    finish(root, engine, supplies, from, to).await;
+}
+
+/// Shuts the engine down; live, writes the recording of every supplier, scrubbed together.
+async fn finish(root: &Path, engine: Engine, supplies: Supplies, from: Harness, to: Harness) {
+    let versions: BTreeMap<Harness, String> = engine.snapshot().harnesses.into_iter().filter_map(|h| Some((h.harness, h.running_version.or(match h.install {
+        InstallState::Ready { version, .. } => Some(version),
+        _ => None,
+    })?))).collect();
+    if let Some(recorder) = &supplies.recorder {
+        recorder.stop();
+    }
+    engine.shutdown().await;
+    drop(engine);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let scenario = format!("{}-{}", super::super::child::key(from), super::super::child::key(to));
+    if !supplies.live {
+        if let Some(native) = &supplies.native {
+            if let Some(failure) = native.failure() {
+                panic!("the replay departed from its recording: {failure}");
+            }
+            native.finish();
+        }
+        return;
+    }
+    let mut scrubber = Scrubber::new(places(root));
+    let mut recording = Recording::default();
+    if let Some(recorder) = &supplies.recorder {
+        recording.sessions.push(recorder.finish_with(&scenario, &mut scrubber));
+    }
+    if let Some(native) = &supplies.native {
+        let version = |h: Harness| (protocol_of(h).to_string(), versions.get(&h).cloned().expect("the harness reported its version"));
+        recording.sessions.extend(native.sessions(&mut scrubber, version, &scenario).sessions);
+    }
+    std::fs::write(root.join("recorded.ndjson"), recording.text()).unwrap();
+}

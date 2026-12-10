@@ -183,7 +183,7 @@ fn turn_view(body: &Value) -> (String, HashMap<String, String>) {
         Value::Array(parts) => parts
             .iter()
             .filter_map(|p| p["text"].as_str().or(p["encrypted_content"].as_str()))
-            .filter(|t| !t.starts_with("<thread-message "))
+            .map(|t| crate::assignment::mark::parse(t).map_or(t, |(_, text)| text))
             .collect::<Vec<_>>()
             .join("\n"),
         _ => String::new(),

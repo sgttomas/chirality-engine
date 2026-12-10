@@ -178,8 +178,11 @@ async fn assign(engine: &Engine, caller: &ThreadSummary, args: AssignArgs) -> An
     };
     let harness = args.harness.unwrap_or(caller.harness);
     let ceiling = engine.adapter(caller.harness).access_ceiling(&caller.id).unwrap_or(Access::Unknown);
-    // The assigner's own selections on its own harness; on another, that harness's own unless named.
-    let mut values = caller.settings.as_ref().filter(|_| harness == caller.harness).map(|s| s.values.clone()).unwrap_or_default();
+    // The assigner's own selections on its own harness; on another, its default model where it lists one, unless named.
+    let mut values = match caller.settings.as_ref().filter(|_| harness == caller.harness) {
+        Some(own) => own.values.clone(),
+        None => core.store.harness(harness).models.into_iter().filter(|m| m.is_default).map(|m| ("model".to_string(), m.id)).collect(),
+    };
     values.extend([("model", args.model), ("effort", args.effort)].into_iter().filter_map(|(k, v)| Some((k.to_string(), v?))));
     let settings = TurnSettings { access: args.access.unwrap_or(ceiling), values };
     let from = MessageFrom { thread: caller.id.clone(), title: caller.title.clone(), report: None };
