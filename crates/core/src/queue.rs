@@ -134,11 +134,12 @@ impl TurnQueue {
         Some((entry, token))
     }
 
-    /// A turn of the thread started: with the origin of the delivery that started it, if one did.
+    /// A turn of the thread started: with the origin of the delivery that
+    /// started it, if one did, whether or not its supplier's acceptance came first.
     pub fn started(&self, thread: &ThreadId) {
         let mut state = self.lock();
         let origin = match state.phases.remove(thread) {
-            Some(Phase::Delivering(_, origin)) => Some(origin),
+            Some(Phase::Delivering(_, origin) | Phase::Running(Some(origin))) => Some(origin),
             _ => None,
         };
         state.phases.insert(thread.clone(), Phase::Running(origin));
@@ -158,12 +159,22 @@ impl TurnQueue {
         }
     }
 
-    /// The delivery `token` ended: unless its turn started, the thread is free for the next.
-    pub fn delivered(&self, thread: &ThreadId, token: u64) {
+    /// The delivery `token` ended: unless its turn started, the thread is free
+    /// for the next. One its supplier `accepted` runs from now on, with its
+    /// origin, though its supplier has not told of its start yet.
+    pub fn delivered(&self, thread: &ThreadId, token: u64, accepted: bool) {
         let mut state = self.lock();
-        if matches!(state.phases.get(thread), Some(Phase::Delivering(at, _)) if *at == token) {
-            state.phases.remove(thread);
-            self.due(&mut state, thread);
+        if let Some(Phase::Delivering(at, origin)) = state.phases.get(thread).cloned()
+            && at == token
+        {
+            match accepted {
+                true => state.phases.insert(thread.clone(), Phase::Running(Some(origin))),
+                false => {
+                    state.phases.remove(thread);
+                    self.due(&mut state, thread);
+                    None
+                }
+            };
         }
     }
 
@@ -210,17 +221,19 @@ impl TurnQueue {
     }
 }
 
-/// A delivery under way. However it ends, finished, refused or abandoned
-/// halfway, its thread is free for the next delivery unless its turn started.
+/// A delivery under way. However it ends, refused or abandoned halfway, its
+/// thread is free for the next delivery unless its turn started, or its
+/// supplier `accepted` it.
 pub(crate) struct Ending<'a> {
     pub queue: &'a TurnQueue,
     pub thread: ThreadId,
     pub token: u64,
+    pub accepted: bool,
 }
 
 impl Drop for Ending<'_> {
     fn drop(&mut self) {
-        self.queue.delivered(&self.thread, self.token);
+        self.queue.delivered(&self.thread, self.token, self.accepted);
     }
 }
 
@@ -241,16 +254,16 @@ pub(crate) async fn deliver(core: Weak<Core>, mut due: mpsc::UnboundedReceiver<T
 /// receiving thread's settings as they are now. A delivery its supplier
 /// refuses is dropped; another thread's is told on the receiving thread.
 async fn make(core: Arc<Core>, entry: Queued, token: u64) {
-    let _ending = Ending { queue: core.store.turns(), thread: entry.to.clone(), token };
+    let mut ending = Ending { queue: core.store.turns(), thread: entry.to.clone(), token, accepted: false };
     let adapter = core.adapter(entry.harness);
     let settings = match entry.from {
         Sender::Thread(_) => core.receiving(&entry.to),
         Sender::Person => entry.settings,
     };
-    if let Err(error) = adapter.prompt(&entry.to, entry.message, settings).await
-        && entry.from != Sender::Person
-    {
-        core.not_delivered(entry.harness, &entry.to, &error);
+    match adapter.prompt(&entry.to, entry.message, settings).await {
+        Ok(()) => ending.accepted = true,
+        Err(error) if entry.from != Sender::Person => core.not_delivered(entry.harness, &entry.to, &error),
+        Err(_) => {}
     }
     core.gate.flush().await;
 }

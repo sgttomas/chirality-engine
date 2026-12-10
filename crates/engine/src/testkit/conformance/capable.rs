@@ -152,12 +152,13 @@ impl Runner {
         self.arrives_from(&arrivals).await;
     }
 
-    /// The messages sent while the turn ran, which has ended: where the harness
-    /// declares steer, they joined that turn; where it does not, each started a
-    /// turn of its own after it, in the order sent, marked with its sender, and
-    /// owing that sender a report unless it is one.
+    /// The messages sent while the turn ran, which has ended: the person's,
+    /// where the harness declares steer, joined that turn; otherwise, and
+    /// always for another thread's, each started a turn of its own after it, in
+    /// the order sent, marked with its sender, and owing that sender a report
+    /// unless it is one.
     pub(super) async fn arrives_from(&mut self, arrivals: &[Arrival]) {
-        let steers = self.declaration().offers(HarnessAction::Steer);
+        let steers = self.declaration().offers(HarnessAction::Steer) && arrivals.iter().all(|a| a.sender.is_none());
         let thread = self.thread();
         if !steers {
             for arrival in arrivals {

@@ -1,7 +1,7 @@
 //! Every recorded standard-session Codex `thread/start`, `thread/resume` and
-//! `thread/fork`: the application's tools named in `config.mcp_servers`
-//! whenever the scenario has them, and never in `dynamicTools`, which carries
-//! the engine's own namespace alone.
+//! `thread/fork`: no `dynamicTools`; the engine's own namespace named in
+//! `config.mcp_servers`, each of its tools pre-approved; and the
+//! application's tools there whenever the scenario has them.
 
 use std::path::Path;
 
@@ -9,7 +9,7 @@ use super::apptools::{NAMESPACE, for_scenario};
 use super::transcript::{Entry, read_at};
 
 #[test]
-fn recorded_codex_threads_reach_the_applications_tools_over_mcp_alone() {
+fn recorded_codex_threads_reach_the_engines_and_the_applications_tools_over_mcp_alone() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
     let mut checked = 0;
     for folder in [fixtures.join("codex"), fixtures.join("conformance/recorded/codex")] {
@@ -22,8 +22,11 @@ fn recorded_codex_threads_reach_the_applications_tools_over_mcp_alone() {
                     continue;
                 }
                 let params = &frame["params"];
-                let dynamic: Vec<_> = params["dynamicTools"].as_array().into_iter().flatten().map(|t| t["name"].as_str().unwrap()).collect();
-                assert!(dynamic.iter().all(|name| *name == crate::assignment::NAMESPACE), "{scenario}: {dynamic:?}");
+                assert!(params.get("dynamicTools").is_none(), "{scenario}: {params}");
+                let own = &params["config"]["mcp_servers"][crate::assignment::NAMESPACE];
+                assert_eq!((own["url"].as_str(), own["http_headers"]["Authorization"].as_str()), (Some("http://<mcp>/mcp/chirality"), Some("Bearer <bearer>")), "{scenario}");
+                let approved: Vec<&String> = own["tools"].as_object().map(|t| t.keys().collect()).unwrap_or_default();
+                assert_eq!(approved, ["assign", "close", "message", "read", "threads"], "{scenario}");
                 let server = &params["config"]["mcp_servers"][NAMESPACE];
                 assert_eq!(server.is_object(), tooled, "{scenario}: {params}");
                 if tooled {

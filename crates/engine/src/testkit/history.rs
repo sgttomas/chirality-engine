@@ -13,7 +13,8 @@ use crate::protocol as p;
 pub(super) async fn codex_thread(ctx: &Ctx, project: &Project) -> (ThreadId, u64) {
     let session = ctx.engine.inner().session().unwrap();
     let before = ctx.engine.snapshot().seq;
-    let params = json!({ "cwd": project.path.display().to_string(), "model": "gpt-6.2-sol" });
+    let config = ctx.engine.inner().plane.config(session.generation);
+    let params = json!({ "cwd": project.path.display().to_string(), "model": "gpt-6.2-sol", "config": config });
     let started: p::ThreadResponse = session.call("thread/start", params).await.expect("Codex starts the thread");
     let thread = ctx.engine.inner().adopt_thread(&started.thread, None).expect("the thread is in the project");
     session.mark_loaded(&thread, None);

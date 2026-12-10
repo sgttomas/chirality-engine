@@ -84,7 +84,7 @@ async fn a_claude_code_mode_its_initialize_does_not_name_is_known_once_reported(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claude_code_assigners_ceiling_is_the_mode_its_supplier_last_reported() {
-    let natives = Natives::new();
+    let natives = Natives::served();
     let mut events = natives.events.subscribe();
     let recorded = transcript::read_at(&fixture("conformance/recorded/claudeCode/approval.ndjson"));
     let mut entries = set_to(Harness::ClaudeCode, recorded, Some(("acceptEdits", "acceptEdits")));

@@ -335,8 +335,9 @@ impl Engine {
         self.start_deliverer();
         let queued = Queued { to: thread.clone(), harness, from: Sender::Thread(from.thread), kind, message, settings: self.core().receiving(thread) };
         let Some((entry, token)) = self.core().store.turns().offer(queued) else { return Ok(Posted::Later) };
-        let _ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token };
+        let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
         let result = self.adapter(harness).prompt(thread, entry.message, self.core().receiving(thread)).await;
+        ending.accepted = result.is_ok();
         self.core().gate.flush().await;
         result.map(|()| Posted::Now)
     }
@@ -355,8 +356,9 @@ impl Engine {
         self.start_deliverer();
         let queued = Queued { to: thread.clone(), harness, from: Sender::Person, kind: Delivery::Message, message, settings };
         let Some((entry, token)) = self.core().store.turns().offer(queued) else { return Ok(()) };
-        let _ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token };
+        let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
         let result = adapter.prompt(thread, entry.message, entry.settings).await;
+        ending.accepted = result.is_ok();
         self.core().gate.flush().await;
         result
     }

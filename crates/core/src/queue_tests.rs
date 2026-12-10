@@ -42,22 +42,22 @@ fn two_senders_arrive_in_the_order_sent_each_with_its_sender_one_turn_at_a_time(
     assert!(queue.claim(&id("r")).is_none(), "a delivery under way is claimed once");
     assert!(queue.offer(queued("r", Sender::Person, Delivery::Message, "four")).is_none(), "a delivery under way takes the thread");
     queue.started(&id("r"));
-    queue.delivered(&id("r"), first);
+    queue.delivered(&id("r"), first, false);
     assert_eq!(claimed(&queue, &mut rx), None, "its turn runs");
     // The first delivery's turn ends before the first delivery is told done: the second is under way.
     assert_eq!(queue.ended(&id("r")), Some(id("a")), "a turn another thread's message started owes it a report");
     let (text, from, second) = claimed(&queue, &mut rx).expect("the second comes due");
     assert_eq!((text.as_str(), from), ("two", b));
-    queue.delivered(&id("r"), first);
+    queue.delivered(&id("r"), first, false);
     assert_eq!(claimed(&queue, &mut rx), None, "an earlier delivery's end does not end the one under way");
     // A delivery its supplier refused starts no turn: the next comes due.
-    queue.delivered(&id("r"), second);
+    queue.delivered(&id("r"), second, false);
     let (text, _, third) = claimed(&queue, &mut rx).expect("the third comes due");
     assert_eq!(text, "three");
-    drop(Ending { queue: &queue, thread: id("r"), token: third });
+    drop(Ending { queue: &queue, thread: id("r"), token: third, accepted: false });
     let (text, _, fourth) = claimed(&queue, &mut rx).expect("an abandoned delivery frees the thread for the next");
     assert_eq!(text, "four");
-    queue.delivered(&id("r"), fourth);
+    queue.delivered(&id("r"), fourth, false);
     assert!(queue.waiting(&id("r")).is_empty());
     let Some((entry, _)) = queue.offer(queued("r", Sender::Person, Delivery::Message, "five")) else { panic!("an idle thread takes a message now") };
     assert_eq!(entry.message.text, "five");
@@ -72,16 +72,16 @@ fn a_delivered_report_starts_a_turn_that_owes_no_report() {
     let (_, from, report) = claimed(&queue, &mut rx).expect("the report comes due");
     assert_eq!(from, Sender::Thread(id("worker")));
     queue.started(&id("lead"));
-    queue.delivered(&id("lead"), report);
+    queue.delivered(&id("lead"), report, false);
     assert_eq!(queue.ended(&id("lead")), None, "the turn the report started owes no report");
     let (_, _, message) = claimed(&queue, &mut rx).expect("the message comes due");
     queue.started(&id("lead"));
-    queue.delivered(&id("lead"), message);
+    queue.delivered(&id("lead"), message, false);
     assert_eq!(queue.ended(&id("lead")), Some(id("other")), "the next turn, a message's, owes its sender one");
     assert_eq!(queue.ended(&id("lead")), None, "a thread with no turn running ends nothing");
     let Some((_, token)) = queue.offer(queued("lead", Sender::Person, Delivery::Report(TurnEnd::Failed), "now")) else { panic!("idle") };
     queue.started(&id("lead"));
-    queue.delivered(&id("lead"), token);
+    queue.delivered(&id("lead"), token, false);
     assert_eq!(queue.ended(&id("lead")), None);
 }
 
@@ -152,6 +152,31 @@ fn closing_an_assignment_drops_the_assigned_threads_waiting_reports_alone() {
     assert!(queue.waiting(&id("solo")).is_empty(), "a thread with nothing left waiting is idle once its turn ends");
     queue.ended(&id("lead"));
     assert_eq!(claimed(&queue, &mut rx).map(|(text, _, _)| text).as_deref(), Some("a message"));
+}
+
+/// A supplier that answers a delivery's start before it tells of the turn
+/// (Codex): the turn still owes its sender a report, and what waits still waits for it.
+#[test]
+fn a_delivery_accepted_before_its_turn_is_told_keeps_its_origin() {
+    let (queue, mut rx) = running("r");
+    queue.ended(&id("r"));
+    let Some((_, token)) = queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "from a")) else { panic!("idle") };
+    queue.offer(queued("r", Sender::Person, Delivery::Message, "waits"));
+    queue.delivered(&id("r"), token, true);
+    assert_eq!(claimed(&queue, &mut rx), None, "the accepted delivery's turn runs");
+    queue.delivered(&id("r"), token, true);
+    queue.started(&id("r"));
+    assert_eq!(queue.ended(&id("r")), Some(id("a")), "its turn owes its sender a report");
+    assert_eq!(claimed(&queue, &mut rx).map(|(text, _, _)| text).as_deref(), Some("waits"));
+    // Told of its turn's start and end before the acceptance came back: the acceptance changes nothing.
+    let (queue, mut rx) = running("t");
+    queue.ended(&id("t"));
+    let Some((_, token)) = queue.offer(queued("t", Sender::Thread(id("b")), Delivery::Message, "from b")) else { panic!("idle") };
+    queue.started(&id("t"));
+    assert_eq!(queue.ended(&id("t")), Some(id("b")));
+    queue.delivered(&id("t"), token, true);
+    let Some(_) = queue.offer(queued("t", Sender::Person, Delivery::Message, "after")) else { panic!("the thread is idle again") };
+    assert_eq!(claimed(&queue, &mut rx), None);
 }
 
 #[test]

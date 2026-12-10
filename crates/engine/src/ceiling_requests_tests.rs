@@ -55,7 +55,7 @@ fn recording(path: &str) -> (Vec<Entry>, Value) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_code_under_a_read_only_ceiling_runs_a_command_only_once_the_person_allows_it() {
-    let natives = Natives::new();
+    let natives = Natives::served();
     let mut events = natives.events.subscribe();
     let (entries, recorded) = recording("conformance/recorded/claudeCode/approval.ndjson");
     let settings = TurnSettings { access: Access::Unknown, values: Default::default() };
@@ -77,7 +77,7 @@ async fn claude_code_under_a_read_only_ceiling_runs_a_command_only_once_the_pers
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn antigravity_under_full_access_still_runs_a_command_only_once_the_person_allows_it() {
-    let natives = Natives::new();
+    let natives = Natives::served();
     let mut events = natives.events.subscribe();
     let (entries, recorded) = recording("conformance/recorded/antigravity/approval.ndjson");
     let settings = TurnSettings { access: Access::Unknown, values: Default::default() };
