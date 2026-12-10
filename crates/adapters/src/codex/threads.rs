@@ -80,6 +80,13 @@ impl Inner {
                     continue;
                 }
                 let Some(id) = self.adopt_listed(thread, read_at) else { continue };
+                if self.needs_confirming(thread) {
+                    // Whether it is a fork, which the listing leaves out; a thread that cannot be read is not taken as assigned.
+                    let read_at = self.store.renames();
+                    if let Ok(read) = session.call::<p::ThreadResponse>("thread/read", json!({ "threadId": id.0 })).await {
+                        self.refresh_thread(&read.thread, read_at);
+                    }
+                }
                 let unknown_turn = matches!(thread.status, p::ThreadStatus::Active) && self.store.thread(&id).is_some_and(|e| e.active_turn.is_none());
                 if unknown_turn && let Some(turn) = running_turn(&session, &id).await {
                     self.take_running(&id, turn);

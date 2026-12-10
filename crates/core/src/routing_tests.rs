@@ -36,7 +36,7 @@ fn thread(id: &str, project: &str, updated_at: i64) -> ThreadSummary {
         unread: true,
         forked_from: Some(ThreadId("elsewhere".into())),
         subagent: None,
-        assigned_by: Some(ThreadId("assigner".into())),
+        assigned_by: None,
         updated_at,
         settings: None,
     }
@@ -95,16 +95,20 @@ fn an_assignment_and_its_close_are_recorded_and_kept_with_nothing_said_in_them()
     let store = store(&dir.0);
     let (lead, worker, other) = (ThreadId("claudeCode:lead".into()), ThreadId("019w".into()), ThreadId("antigravity:o".into()));
     store.apply(Harness::ClaudeCode, vec![Update::Thread(ThreadSummary { harness: Harness::ClaudeCode, ..thread(&lead.0, "p", 1) })]);
-    store.apply(Harness::Codex, vec![Update::Thread(ThreadSummary { title: Some("Check the piles secretly".into()), ..thread(&worker.0, "p", 2) })]);
+    store.apply(Harness::Codex, vec![Update::Thread(ThreadSummary { title: Some("Check the piles secretly".into()), assigned_by: Some(ThreadId("assigner".into())), ..thread(&worker.0, "p", 2) })]);
     store.apply(Harness::Antigravity, vec![Update::Thread(ThreadSummary { harness: Harness::Antigravity, ..thread(&other.0, "p", 3) })]);
-    assert_eq!(store.assignment(&worker), (None, false), "an adapter's word is not an assignment");
-    assert_eq!(store.summary(&worker).unwrap().assigned_by, None);
+    // An adapter tells of an assignment only where its supplier keeps one made before the index kept them: taken where none is recorded.
+    let recovered = ThreadId("assigner".into());
+    assert_eq!(store.assignment(&worker), (Some(recovered.clone()), false), "taken where none is recorded");
+    assert_eq!(store.summary(&worker).unwrap().assigned_by, Some(recovered));
     store.assigned(&worker, &lead, None);
     store.assigned(&other, &lead, None);
     store.closed(&other);
     assert_eq!(store.summary(&worker).unwrap().assigned_by.as_ref(), Some(&lead), "told at once");
     store.apply(Harness::Codex, vec![Update::Thread(thread(&worker.0, "p", 4))]);
-    assert_eq!(store.summary(&worker).unwrap().assigned_by.as_ref(), Some(&lead), "kept through the adapter's next word");
+    assert_eq!(store.summary(&worker).unwrap().assigned_by.as_ref(), Some(&lead), "a recorded assignment is kept through the adapter's next word");
+    store.apply(Harness::Antigravity, vec![Update::Thread(ThreadSummary { harness: Harness::Antigravity, ..thread(&other.0, "p", 5) })]);
+    assert_eq!(store.assignment(&other), (Some(lead.clone()), true), "and its close");
     store.assigned(&ThreadId("unrouted".into()), &lead, None);
     store.closed(&ThreadId("unrouted".into()));
     let reopened = Routes::load(&dir.0).unwrap();

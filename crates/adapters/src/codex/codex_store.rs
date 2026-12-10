@@ -81,6 +81,9 @@ struct State {
     /// Threads an assigner's ceiling bounds: every turn of them runs at the
     /// policy their first turn was started at, whoever's message starts it.
     bounded: std::collections::HashSet<ThreadId>,
+    /// The assigner a thread's first message names, where Codex's reply said
+    /// it is no fork: an assignment made before the routing index kept them.
+    assigners: HashMap<ThreadId, ThreadId>,
 }
 
 /// What a snapshot shows of the Codex threads and the projects.
@@ -109,6 +112,17 @@ impl CodexStore {
 
     pub fn is_bounded(&self, thread: &ThreadId) -> bool {
         self.state.lock().unwrap().bounded.contains(thread)
+    }
+
+    /// `by` assigned the thread, as its first message's mark says; it runs bounded.
+    pub fn set_assigner(&self, thread: &ThreadId, by: &ThreadId) {
+        let mut state = self.state.lock().unwrap();
+        state.bounded.insert(thread.clone());
+        let learned = state.assigners.insert(thread.clone(), by.clone()).as_ref() != Some(by);
+        if learned && state.threads.contains_key(thread) {
+            let told = summary(&state, thread);
+            self.commit(&mut state, vec![Update::Thread(told)]);
+        }
     }
 
     /// Hands a step's changes to the core under the state's lock, so they keep the order of the state.
@@ -396,7 +410,7 @@ fn summary(state: &State, id: &ThreadId) -> ThreadSummary {
         unread: entry.unread,
         forked_from: entry.forked_from.clone(),
         subagent: entry.subagent.clone(),
-        assigned_by: None,
+        assigned_by: state.assigners.get(id).cloned(),
         updated_at: entry.updated_at,
         settings: entry.starting.as_ref().or(entry.settings.as_ref()).map(CodexSettings::told),
     }

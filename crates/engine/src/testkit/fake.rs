@@ -242,6 +242,11 @@ pub(super) async fn add_listing(engine: &Engine, wire: &mut Wire, folder: &std::
         tokio::select! {
             added = &mut adding => break added,
             frame = wire.next() => match frame["method"].as_str() {
+                // A thread whose first message names an assigner, read to learn whether it is a fork.
+                Some("thread/read") => {
+                    let t = threads.iter().find(|t| t["id"] == frame["params"]["threadId"]).unwrap().clone();
+                    wire.send(json!({"id": frame["id"], "result": {"thread": t}}));
+                }
                 // A thread's subagents, which these have none of.
                 Some("thread/list") => wire.send(json!({"id": frame["id"], "result": {"data": [], "nextCursor": null}})),
                 _ => panic!("unexpected {frame}"),

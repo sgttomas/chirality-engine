@@ -344,11 +344,15 @@ impl Store {
         for update in updates {
             match update {
                 Update::Thread(mut thread) => {
-                    // Who assigned a thread is the engine's to know, not its supplier's; and a title it gave stays.
-                    thread.assigned_by = self.routes.get().and_then(|r| r.assignment(&thread.id).0);
+                    // Who assigned a thread is the engine's to know: its supplier tells only of an
+                    // assignment made before the routing index kept them, which is kept from now on.
+                    let recorded = self.routes.get().and_then(|r| r.assignment(&thread.id).0);
+                    let recovered = thread.assigned_by.take().filter(|_| recorded.is_none());
+                    thread.assigned_by = recorded.or(recovered.clone());
                     thread.title = thread.title.take().or_else(|| self.routes.get().and_then(|r| r.title(&thread.id)));
                     if has(&state, &thread.project) {
                         routing.push(Change::Record(owner, Box::new(thread.clone())));
+                        routing.extend(recovered.map(|by| Change::Assigned(thread.id.clone(), by, None)));
                     }
                     let at = state.seq;
                     state.born.entry(thread.id.clone()).or_insert(at);

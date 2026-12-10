@@ -203,7 +203,7 @@ impl Inner {
     /// Records a thread Codex reports if it belongs to one of the projects.
     /// `read_at`: [`crate::codex_store::CodexStore::renames`] when the reply holding `thread` was asked for.
     pub fn adopt_thread(&self, thread: &p::Thread, read_at: Option<u64>) -> Option<ThreadId> {
-        self.take_thread(thread, read_at, false)
+        self.take_thread(thread, read_at, false, true)
     }
 
     /// A thread Codex says has started: one the engine routes, or a subagent
@@ -219,14 +219,25 @@ impl Inner {
         }
     }
 
-    /// A thread as Codex's listing gives it.
+    /// A thread as Codex's listing gives it. The listing does not say whether a
+    /// thread is a fork, so a marked first message is not taken as an
+    /// assignment from it (see [`Inner::needs_confirming`]).
     pub(crate) fn adopt_listed(&self, thread: &p::Thread, read_at: u64) -> Option<ThreadId> {
-        self.take_thread(thread, Some(read_at), false)
+        self.take_thread(thread, Some(read_at), false, false)
     }
 
     /// What a read says of a thread, for a thread still in the snapshot.
     pub(crate) fn refresh_thread(&self, thread: &p::Thread, read_at: u64) {
-        self.take_thread(thread, Some(read_at), true);
+        self.take_thread(thread, Some(read_at), true, true);
+    }
+
+    /// A listed thread whose first message names an assigner, the engine
+    /// knowing none: a read of it says whether it is a fork, which a listing does not.
+    pub(crate) fn needs_confirming(&self, thread: &p::Thread) -> bool {
+        let id = ThreadId(thread.id.clone());
+        let marked = chirality_engine_core::assignment::mark::parse(&thread.preview).is_some_and(|(from, _)| from.report.is_none() && from.thread != id);
+        let known = self.store.thread(&id);
+        marked && thread.parent_thread_id.is_none() && !self.store.is_bounded(&id) && known.is_some_and(|e| e.forked_from.is_none() && e.subagent.is_none())
     }
 
     /// A subagent the engine has not seen, started by a thread it has, in that
@@ -265,7 +276,10 @@ impl Inner {
 
     /// A thread the engine has stays in its project, and a subagent is in its
     /// nearest known ancestor's, whatever its folder.
-    fn take_thread(&self, thread: &p::Thread, read_at: Option<u64>, known_only: bool) -> Option<ThreadId> {
+    /// `trusted`: the reply says whether the thread is a fork, so its first
+    /// message's mark can be taken as an assignment made before the routing
+    /// index kept them.
+    fn take_thread(&self, thread: &p::Thread, read_at: Option<u64>, known_only: bool, trusted: bool) -> Option<ThreadId> {
         let parent = thread.parent_thread_id.clone().map(ThreadId);
         let id = ThreadId(thread.id.clone());
         if let Some(parent) = &parent {
@@ -281,6 +295,12 @@ impl Inner {
             p::ThreadStatus::Active => thread.turns.iter().rev().find(|t| t.status == p::TurnStatus::InProgress).map(|t| TurnId(t.id.clone())),
             _ => None,
         };
+        // A fork has its parent's first message too, and is no assignment.
+        let forked = thread.forked_from_id.is_some() || self.store.thread(&id).is_some_and(|e| e.forked_from.is_some());
+        let assigner = chirality_engine_core::assignment::mark::parse(&thread.preview).map(|(from, _)| from).filter(|from| from.report.is_none() && from.thread != id);
+        if let Some(from) = assigner.filter(|_| trusted && parent.is_none() && !forked) {
+            self.store.set_assigner(&id, &from.thread);
+        }
         self.store.upsert_thread(id.clone(), read_at, known_only, |existing| ThreadEntry {
             project: project.id,
             cwd: thread.cwd.clone(),
