@@ -130,16 +130,13 @@ async fn a_running_claude_code_turn_is_not_forked() {
     native.finish();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_fork_claude_code_keeps_is_forked_again_and_outlasts_the_engine() {
-    let scratch = Scratch::new();
-    let root = scratch.0.clone();
+/// The thread forked through its first turn, and its fork sent one message,
+/// over the recorded sessions of both: the engine, the thread, its first turn and the fork.
+async fn kept_fork(root: &Path) -> (Engine, Arc<Native>, ThreadId, TurnId, ThreadId) {
     let mut recording = Recording::read(&super::recorded(Harness::ClaudeCode, "fork"));
-    // The thread forked and its fork, sent one message; no restart.
     recording.sessions.truncate(2);
     recording.files.clear();
-    let (engine, native) = engine(&root, Some(&recording)).await;
-    let native = native.unwrap();
+    let (engine, native) = engine(root, Some(&recording)).await;
     let project = engine.add_project(root.join("project")).await.unwrap();
     let mut events = engine.subscribe();
     let thread = drive::start(Harness::ClaudeCode, &engine, &project.id, message("STUB[one] First."), &settings(&engine)).await.unwrap();
@@ -150,15 +147,37 @@ async fn a_fork_claude_code_keeps_is_forked_again_and_outlasts_the_engine() {
     let fork = engine.fork(&thread, &first).await.unwrap();
     drive::send(&engine, &fork, message("STUB[forked] Go on from the first."), &settings(&engine)).await.unwrap();
     assert_eq!(ended(&mut events, &fork).await, TurnState::Completed);
+    (engine, native.unwrap(), thread, first, fork)
+}
 
-    // Claude Code keeps the fork now: it forks again, through a turn it was forked with.
+fn routed(root: &Path) -> String {
+    std::fs::read_to_string(root.join("state/routing.json")).unwrap()
+}
+
+fn native_id(thread: &ThreadId) -> String {
+    thread.0.split_once(':').unwrap().1.to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_claude_code_keeps_outlasts_the_engine() {
+    let scratch = Scratch::new();
+    let (engine, native, _, _, fork) = kept_fork(&scratch.0).await;
+    engine.shutdown().await;
+    assert_eq!(native.failure(), None);
+    native.finish();
+    assert!(routed(&scratch.0).contains(&native_id(&fork)), "the fork Claude Code keeps stays in the routing index");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_claude_code_keeps_is_forked_again_through_a_turn_it_was_forked_with() {
+    let scratch = Scratch::new();
+    let (engine, native, _, first, fork) = kept_fork(&scratch.0).await;
     let again = engine.fork(&fork, &first).await.unwrap();
     let listed = engine.snapshot().threads.into_iter().find(|t| t.id == again).expect("the fork's fork is listed");
     assert_eq!(listed.forked_from.as_ref(), Some(&fork));
     engine.shutdown().await;
     assert_eq!(native.failure(), None);
     native.finish();
-    let native_id = |t: &ThreadId| t.0.split_once(':').unwrap().1.to_owned();
-    let index = std::fs::read_to_string(root.join("state/routing.json")).unwrap();
+    let index = routed(&scratch.0);
     assert!(index.contains(&native_id(&fork)) && !index.contains(&native_id(&again)), "the fork Claude Code keeps stays, its unsent fork goes: {index}");
 }
