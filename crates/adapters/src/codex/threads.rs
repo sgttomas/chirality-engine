@@ -270,11 +270,13 @@ impl Inner {
         let forked: p::LoadResponse = session.call("thread/fork", params).await?;
         let id = self.adopt_thread(&forked.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex forked the thread into another folder".into() })?;
         let parent = self.store.thread(thread);
+        // The fork runs at the access Codex reports for it, which may be below its parent's.
+        let reported = forked.access();
         self.store.update_thread(&id, |e| {
             e.forked_from = Some(thread.clone());
             if let Some(parent) = &parent {
-                e.settings = parent.settings.clone();
-                e.access_known = parent.access_known;
+                e.settings = parent.settings.clone().map(|s| CodexSettings { access: s.access.at_most(reported), ..s });
+                e.access_known = true;
                 if let Some(title) = &parent.title {
                     e.title.get_or_insert_with(|| title.clone());
                 }

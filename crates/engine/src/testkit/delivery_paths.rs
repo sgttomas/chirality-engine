@@ -185,6 +185,40 @@ async fn a_fork_after_a_restart_keeps_the_access_codex_loaded_it_with() {
     engine.shutdown().await;
 }
 
+/// A fork of a thread whose access was confirmed higher runs at the access
+/// Codex reports for the fork: its ceiling, and its first delivery's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_runs_at_the_access_codex_reports_for_it_not_its_parents() {
+    let (engine, _wires, mut wire, cwd) = engine_with("deliver-fork-own").await;
+    person_turn(&engine, &mut wire, "b", "t1", Access::Ask, Some(json!({"type": "workspaceWrite"}))).await;
+    wire.send(note("turn/completed", "b", "t1", "completed"));
+    until(&engine, "b", |s| *s == ThreadStatus::Idle).await;
+    assert_eq!(engine.harness_adapter(Harness::Codex).access_ceiling(&id("b")), Some(Access::Ask), "the parent's, confirmed");
+    let forking = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.fork(&id("b"), &TurnId("t1".into())).await }
+    });
+    wire.answer("thread/fork", json!({"thread": {"id": "c", "status": {"type": "idle"}, "cwd": cwd, "preview": "worker"}, "sandbox": {"type": "readOnly"}})).await;
+    assert_eq!(forking.await.unwrap().expect("the thread is forked"), id("c"));
+    assert_eq!(engine.harness_adapter(Harness::Codex).access_ceiling(&id("c")), Some(Access::ReadOnly));
+    let posting = from_a(&engine, "c", "Go.");
+    let frame = delivered(&mut wire, "t2", "workspaceWrite").await;
+    posting.await.unwrap().expect("delivered");
+    assert_eq!(frame["params"]["sandboxPolicy"]["type"].as_str(), Some("readOnly"), "{frame}");
+    engine.shutdown().await;
+    // A parent whose saved access Codex has not confirmed: the fork's is confirmed by Codex's report.
+    let (engine, _wires, mut wire, cwd) = recorded_with("deliver-fork-saved", Some(settings(Access::Ask)), false).await;
+    let forking = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.fork(&id("b"), &TurnId("t0".into())).await }
+    });
+    wire.answer("thread/resume", json!({"thread": {"id": "b", "status": {"type": "idle"}, "cwd": cwd}, "sandbox": {"type": "workspaceWrite"}})).await;
+    wire.answer("thread/fork", json!({"thread": {"id": "c", "status": {"type": "idle"}, "cwd": cwd, "preview": "worker"}, "sandbox": {"type": "workspaceWrite"}})).await;
+    assert_eq!(forking.await.unwrap().expect("the thread is forked"), id("c"));
+    assert_eq!(engine.harness_adapter(Harness::Codex).access_ceiling(&id("c")), Some(Access::Ask));
+    engine.shutdown().await;
+}
+
 /// A project removed and added back is taken in afresh: its threads are
 /// resumed again, and a message does not raise a read-only one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
