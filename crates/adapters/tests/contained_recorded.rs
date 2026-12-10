@@ -34,7 +34,10 @@ fn limits(scenario: &str) -> ContainedLimits {
 /// The latched cause, as the recording names it, in `Closed` and after it.
 fn ended_as_recorded(scenario: &str, replayed: &Replayed) -> TerminationCause {
     let cause = replayed.session.terminal_cause().expect("closed");
-    assert_eq!(serde_json::to_value(cause).unwrap(), replayed.recorded["cause"], "{scenario}");
+    // Codex asks the tool plane for a resource read as it starts the read's
+    // item: whichever the session sees first ends it, at the same rank.
+    let raced = scenario == "contained_read_resource" && cause == TerminationCause::Boundary(BoundaryCause::BridgeRefusal(Refusal::UnknownMethod));
+    assert!(serde_json::to_value(cause).unwrap() == replayed.recorded["cause"] || raced, "{scenario}: {cause:?}");
     assert_eq!(replayed.events.last(), Some(&ContainedEvent::Closed { cause }), "{scenario}: Closed comes last, with the cause");
     assert_eq!(replayed.calls as u64, replayed.recorded["calls"].as_u64().unwrap(), "{scenario}: the calls the handler saw");
     cause
@@ -60,7 +63,8 @@ async fn each_recorded_session_ends_as_it_did_live() {
             "contained_list_resources" | "contained_list_templates" | "contained_read_resource" => TerminationCause::Boundary(BoundaryCause::ForeignOrBuiltInTool),
             _ => TerminationCause::HostClosed,
         };
-        assert_eq!(cause, expected, "{scenario}");
+        let raced = TerminationCause::Boundary(BoundaryCause::BridgeRefusal(Refusal::UnknownMethod));
+        assert!(cause == expected || scenario == "contained_read_resource" && cause == raced, "{scenario}: {cause:?}");
         // What ended the session is not published.
         let crossed = replayed.events.iter().any(|e| matches!(e, ContainedEvent::Notification { activity: Some(ItemActivity::ForeignToolCall | ItemActivity::BuiltInTool(_)), .. }));
         assert!(!crossed, "{scenario}: {:?}", replayed.events);

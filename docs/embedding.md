@@ -234,9 +234,13 @@ replays them):
   `chirality` tool. Without `[tools.experimental_request_user_input]
   enabled = false`, `request_user_input` is offered too.
 - **The resource stubs**, invoked, start an `mcpToolCall` item (server
-  `codex` for the two lists, the catalog's server for a read) before Codex
-  asks the tool plane, which refuses `resources/*` with −32601; the item ends
-  the session first (`Boundary(ForeignOrBuiltInTool)`).
+  `codex` for the two lists, the catalog's server for a read), and Codex
+  asks the tool plane, which refuses `resources/*` with −32601. For a list
+  the item comes first and ends the session
+  (`Boundary(ForeignOrBuiltInTool)`). For a read, Codex sends the request as
+  it starts the item, so whichever the session sees first ends it: the item,
+  or the refusal (`Boundary(BridgeRefusal(UnknownMethod))`), at the same
+  rank.
 - **A call Codex does not offer never runs.** A call naming another tool,
   `request_user_input` in a turn that does not allow it included, is
   answered to the model by Codex itself (`unsupported call: …`) and puts

@@ -57,18 +57,19 @@ async fn a_refusal_reported_after_close_raises_nothing() {
 async fn a_close_while_the_tool_plane_starts_closes_the_plane() {
     let (session, _events) = session();
     let session = Arc::new(session);
-    // Held, `connect` waits for it once the plane has started.
-    let mut out = session.shared.output.lock().unwrap();
-    let connect = tokio::spawn({
-        let session = session.clone();
-        async move { session.connect().await }
-    });
-    while !session.shared.lock_state().connect_called {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    let mut st = session.shared.lock_state();
-    session.shared.close_step(&mut out, &mut st, TerminationCause::HostClosed);
-    drop((out, st));
+    let connect = {
+        // Held, `connect` waits for it once the plane has started.
+        let mut out = session.shared.output.lock().unwrap();
+        let connect = tokio::spawn({
+            let session = session.clone();
+            async move { session.connect().await }
+        });
+        while !session.shared.lock_state().connect_called {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        session.shared.close_step(&mut out, &mut session.shared.lock_state(), TerminationCause::HostClosed);
+        connect
+    };
     closed_by_host(connect.await.unwrap());
     assert!(session.shared.output.lock().unwrap().plane.is_none() && session.shared.lock_state().plane.is_none(), "no plane left open");
     tokio::time::timeout(std::time::Duration::from_secs(5), session.finished()).await.expect("finished");
