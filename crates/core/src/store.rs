@@ -36,7 +36,7 @@ struct State {
     /// is told of them waits, in order, until it is known whether one is the
     /// assigned thread, so no event of it is told without its assigner.
     holding: HashMap<ThreadId, Harness>,
-    held: Vec<Event>,
+    held: Vec<(ThreadId, Event)>,
 }
 
 /// The thread an event tells of, if any.
@@ -191,9 +191,9 @@ impl Store {
 
     /// Tells, in the order they came, the held events of the threads `of` picks, each as `patch` leaves it.
     fn release(&self, state: &mut State, of: impl Fn(&ThreadId) -> bool, patch: impl Fn(&mut Event)) {
-        let (mut now, kept): (Vec<Event>, Vec<Event>) = std::mem::take(&mut state.held).into_iter().partition(|e| about(e).is_some_and(&of));
+        let (now, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut state.held).into_iter().partition(|(thread, _)| of(thread));
         state.held = kept;
-        for mut event in now.drain(..) {
+        for (_, mut event) in now {
             patch(&mut event);
             self.send(state, event);
         }
@@ -201,9 +201,15 @@ impl Store {
 
     /// Tells `event`, or holds it with what is held of its thread.
     fn publish(&self, state: &mut State, event: Event) {
-        match about(&event).is_some_and(|thread| state.holding.contains_key(thread)) {
-            true => state.held.push(event),
-            false => self.send(state, event),
+        let thread = about(&event).cloned();
+        self.publish_about(state, thread, event);
+    }
+
+    /// Tells `event`, which is about `thread`, or holds it with what is held of that thread.
+    fn publish_about(&self, state: &mut State, thread: Option<ThreadId>, event: Event) {
+        match thread.filter(|thread| state.holding.contains_key(thread)) {
+            Some(thread) => state.held.push((thread, event)),
+            None => self.send(state, event),
         }
     }
 
@@ -377,8 +383,10 @@ impl Store {
                     self.publish(&mut state, Event::Pending { request });
                 }
                 Update::Resolved(request) => {
+                    // Told after its request, which may be held with its thread.
+                    let thread = state.requests.iter().find(|(_, r)| r.id == request).map(|(_, r)| r.thread.clone());
                     state.requests.retain(|(_, r)| r.id != request);
-                    self.send(&mut state, Event::Resolved { request });
+                    self.publish_about(&mut state, thread, Event::Resolved { request });
                 }
                 Update::Stream(mut event) => {
                     self.turned(&mut state, &mut event);
@@ -445,6 +453,31 @@ mod tests {
         // Events about no thread are never held.
         let unheld = [Event::Projects { projects: vec![] }, Event::Resolved { request: RequestId("r".into()) }];
         assert!(unheld.iter().all(|e| about(e).is_none()));
+    }
+
+    #[test]
+    fn a_held_requests_resolution_is_told_after_it_and_the_snapshot_agrees() {
+        let store = Store::new();
+        let mut events = store.subscribe();
+        let holding = store.opening(Harness::ClaudeCode);
+        let thread = ThreadSummary { id: ThreadId("w".into()), harness: Harness::ClaudeCode, project: ProjectId("p".into()), title: None, status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 1, settings: None };
+        let request = PendingRequest { id: RequestId("r".into()), thread: thread.id.clone(), request: Request::Permissions { reason: None } };
+        store.apply(Harness::ClaudeCode, vec![Update::Thread(thread), Update::Pending(request), Update::Resolved(RequestId("r".into()))]);
+        assert!(events.try_recv().is_err(), "all held while the assignment opens");
+        drop(holding);
+        let told: Vec<&str> = std::iter::from_fn(|| events.try_recv().ok())
+            .map(|n| match n.event {
+                Event::Thread { .. } => "thread",
+                Event::Pending { .. } => "pending",
+                Event::Resolved { .. } => "resolved",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(told, ["thread", "pending", "resolved"]);
+        assert!(store.snapshot().pending.is_empty(), "a subscriber that applies them ends where the snapshot is");
+        // A request of a thread not held is resolved at once.
+        store.apply(Harness::ClaudeCode, vec![Update::Resolved(RequestId("gone".into()))]);
+        assert!(matches!(events.try_recv().map(|n| n.event), Ok(Event::Resolved { .. })));
     }
 
     #[test]
