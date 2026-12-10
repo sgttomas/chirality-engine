@@ -125,9 +125,7 @@ impl Store {
 
     /// Records that `by` assigned the thread, and tells the thread so.
     pub fn assigned(&self, id: &ThreadId, by: &ThreadId) {
-        if let Some(routes) = self.routes.get() {
-            routes.apply(vec![Change::Assigned(id.clone(), by.clone())]);
-        }
+        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Assigned(id.clone(), by.clone())]);
         let mut state = self.state.lock().unwrap();
         let Some((_, thread)) = state.threads.get_mut(id) else { return };
         thread.assigned_by = Some(by.clone());
@@ -137,9 +135,7 @@ impl Store {
 
     /// Records that the thread's assignment is closed.
     pub fn closed(&self, id: &ThreadId) {
-        if let Some(routes) = self.routes.get() {
-            routes.apply(vec![Change::Closed(id.clone())]);
-        }
+        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Closed(id.clone())]);
     }
 
     /// Writes what the routing index could not write before.

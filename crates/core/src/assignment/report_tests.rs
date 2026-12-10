@@ -242,3 +242,17 @@ async fn a_look_with_no_answer_holds_no_other_threads_reports() {
     assert_eq!(world.fake(Harness::ClaudeCode).sent(&other)[1], marked(&quick, Some("Quick"), Some(TurnEnd::Completed), "Quick done."));
     assert_eq!(world.fake(Harness::Codex).sent(&held).len(), 1, "the look at the slow turn has no answer yet");
 }
+
+#[tokio::test]
+async fn a_turn_owing_no_one_that_ends_while_an_assignment_opens_is_looked_at_and_reports_nothing() {
+    let world = World::new(&root("opening"));
+    let (lead, other) = (world.thread(Harness::Codex, Access::FullAccess).await, world.thread(Harness::ClaudeCode, Access::Ask).await);
+    world.settled().await;
+    // As while the lead's `assign` waits for its thread to open.
+    let opening = world.engine.core().assignments.opening(&lead);
+    world.engine.send(&other, message("Go on."), at(Access::Ask)).await.unwrap();
+    world.end(&other, "Went on.").await;
+    world.settled().await;
+    drop(opening);
+    assert_eq!(world.fake(Harness::Codex).sent(&lead).len(), 1, "the person's turn reports to no one");
+}

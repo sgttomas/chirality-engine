@@ -85,7 +85,7 @@ impl HarnessAdapter for Turns {
         if message.text == "refused" {
             return Err(EngineError::Invalid { message: "refused".into() });
         }
-        if message.text == "pends" {
+        if message.text.ends_with("pends") {
             std::future::pending::<()>().await;
         }
         self.begin(thread, &message.text);
@@ -249,6 +249,29 @@ async fn without_steer_a_message_sent_while_a_turn_runs_starts_its_own_turn_once
     drop((engine, turns));
     let ended = tokio::time::timeout(Duration::from_secs(5), deliverer).await;
     assert!(matches!(ended, Ok(Ok(()))), "the deliverer ends with the engine: {ended:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The person's message on a harness with steer is sent at once, even while
+/// another thread's message is being delivered to the same thread.
+#[tokio::test]
+async fn with_steer_the_persons_message_waits_for_no_delivery_under_way() {
+    let (engine, turns, root) = engine_over("unheld", vec![HarnessAction::Send, HarnessAction::Steer]);
+    let project = ProjectId("p".into());
+    let (lead, receiver) = (engine.start_thread(&project, Harness::ClaudeCode, message("lead"), any_settings()).await.unwrap(), engine.start_thread(&project, Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap());
+    turns.end(&receiver, "receiver");
+    engine.core().gate.flush().await;
+    let from = MessageFrom { thread: lead.clone(), title: None, report: None };
+    let delivering = tokio::spawn({
+        let engine = engine.clone();
+        let receiver = receiver.clone();
+        async move { engine.deliver(&receiver, from, Delivery::Message, "pends").await }
+    });
+    let pending = format!("prompt {}", crate::assignment::mark::marked(&MessageFrom { thread: lead.clone(), title: None, report: None }, "pends"));
+    given(&turns, &["open lead", "open receiver", &pending]).await;
+    send(&engine, &receiver, "mine").await;
+    assert_eq!(turns.calls(), ["open lead", "open receiver", pending.as_str(), "prompt mine"]);
+    delivering.abort();
     let _ = std::fs::remove_dir_all(root);
 }
 
