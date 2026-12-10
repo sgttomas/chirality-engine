@@ -87,9 +87,11 @@ parent thread's, as every call on that session is.
   has seen that turn end, never steering it, after what waits there before it.
   Messages to a thread arrive in order, each starting a turn of its own. A
   delivered turn runs with the receiving thread's own settings as they are when
-  it starts, read only where its access is not known. A delivery its supplier
-  refuses is told on the receiving thread. What waits is held in memory only:
-  a delivery waiting when the engine stops is not made.
+  it starts, read only where its access is not known. A `message` its
+  supplier refuses at once fails the call; a delivery refused after waiting,
+  and a report, is told on the receiving thread. Neither is sent again, even
+  when the refusal was a supplier stopping as it was sent. What waits is held
+  in memory only: a delivery waiting when the engine stops is not made.
 - **Reports.** When a turn that another thread's message started (a brief, or
   any `message`, whether or not that thread assigned this one) ends, its last
   reply goes back to that thread, marked as a report with how the turn ended. A
