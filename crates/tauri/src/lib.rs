@@ -36,7 +36,7 @@ pub const EVENT: &str = "engine";
 pub const PREFIX: &str = "engine:";
 
 /// The engine's commands, each named [`PREFIX`] and its name here.
-pub const COMMANDS: [&str; 26] = [
+pub const COMMANDS: [&str; 27] = [
     "snapshot",
     "sign_in",
     "cancel_sign_in",
