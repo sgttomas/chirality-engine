@@ -2,8 +2,11 @@
 //! a thread on the first harness assigns a thread on the second, hears its
 //! report, finds it among `threads` and reads it, messages it and hears
 //! again, then closes the assignment, after which a message's turn reports
-//! nothing. And on each harness alone, a tool of the engine's that asks
-//! before each call: the harness asks the person, never the engine. Each
+//! nothing. Where the second harness has no access level known to stay
+//! within the first's, the assignment is refused with nothing started, as
+//! its own case (`refused-<pair>`). And on each harness alone, a tool of the
+//! engine's that asks before each call: the harness asks the person, never
+//! the engine. Each
 //! case is one engine over its suppliers, its recording one file
 //! (`fixtures/conformance/pairs/<case>.ndjson`) holding every supplier's
 //! frames, scrubbed together so an id stands for one thread in all.
@@ -28,26 +31,37 @@ mod pair_run;
 /// The test the isolated child runs for a case.
 const CASE: &str = "testkit::conformance::pairs::isolated_pair";
 
-/// One run: a pair's assignment, or one harness's asked call.
+/// One run: a pair's assignment, a pair's refused assignment, or one harness's asked call.
 #[derive(Clone, Copy)]
 pub enum Case {
     Pair(Harness, Harness),
+    Refused(Harness, Harness),
     Asked(Harness),
 }
 
 /// The prefix of an asked call's case name.
 const ASKED: &str = "asked-";
+/// The prefix of a refused assignment's case name.
+const REFUSED: &str = "refused-";
+
+/// Whether a thread on `from` is refused an assignment to `to`: Antigravity
+/// reports no mode's grants, so only a ceiling of full access holds one of
+/// its threads, and neither an Antigravity nor a Claude Code thread reports full access.
+pub fn refused(from: Harness, to: Harness) -> bool {
+    to == Harness::Antigravity && from != Harness::Codex
+}
 
 impl Case {
     /// Every ordered pair of harnesses, each with itself too, then each harness's asked call.
     pub fn all() -> Vec<Case> {
-        let pairs = Harness::ALL.into_iter().flat_map(|from| Harness::ALL.into_iter().map(move |to| Case::Pair(from, to)));
+        let pairs = Harness::ALL.into_iter().flat_map(|from| Harness::ALL.into_iter().map(move |to| if refused(from, to) { Case::Refused(from, to) } else { Case::Pair(from, to) }));
         pairs.chain(Harness::ALL.map(Case::Asked)).collect()
     }
 
     fn name(self) -> String {
         match self {
             Case::Pair(from, to) => format!("{}-{}", key(from), key(to)),
+            Case::Refused(from, to) => format!("{REFUSED}{}-{}", key(from), key(to)),
             Case::Asked(harness) => format!("{ASKED}{}", key(harness)),
         }
     }
@@ -59,14 +73,14 @@ impl Case {
     /// The harness the run starts its first thread on.
     fn first(self) -> Harness {
         match self {
-            Case::Pair(from, _) | Case::Asked(from) => from,
+            Case::Pair(from, _) | Case::Refused(from, _) | Case::Asked(from) => from,
         }
     }
 
     fn harnesses(self) -> Vec<Harness> {
         match self {
-            Case::Pair(from, to) if from != to => vec![from, to],
-            Case::Pair(only, _) | Case::Asked(only) => vec![only],
+            Case::Pair(from, to) | Case::Refused(from, to) if from != to => vec![from, to],
+            Case::Pair(only, _) | Case::Refused(only, _) | Case::Asked(only) => vec![only],
         }
     }
 
@@ -81,7 +95,7 @@ impl Case {
     /// What each thread's stub model does, by the key its message carries.
     fn scenario(self) -> serde_json::Value {
         match self {
-            Case::Pair(_, to) => scenario(to),
+            Case::Pair(_, to) | Case::Refused(_, to) => scenario(to),
             Case::Asked(_) => json!({"model": {"look": {"calls": [{"tool": "threads", "arguments": {}}], "say": "Looked."}}, "steps": ["read"]}),
         }
     }
@@ -177,6 +191,7 @@ async fn isolated_pair() {
     super::observe::read_controls(&root);
     match Case::of(&std::env::var("CHIRALITY_CONFORMANCE_NAME").unwrap()) {
         Case::Pair(from, to) => pair_run::run(&root, (from, to)).await,
+        Case::Refused(from, to) => pair_run::refused(&root, (from, to)).await,
         Case::Asked(harness) => pair_run::asked(&root, harness).await,
     }
 }

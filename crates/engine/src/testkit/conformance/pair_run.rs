@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde_json::json;
 use tokio::sync::broadcast;
 
 use super::super::child::{harnesses_from_env, live_vars};
@@ -128,11 +129,12 @@ fn protocol_of(harness: Harness) -> &'static str {
     }
 }
 
+/// The harness's version as its recording names it; its Tested Version where it never ran.
 fn version(recording: &Recording, harness: Harness) -> String {
     recording.sessions.iter().find(|s| protocol(s) == protocol_of(harness)).and_then(|s| match s.first() {
         Some(Entry::TranscriptStart { version, .. }) => Some(version.clone()),
         _ => None,
-    }).expect("the recording names the harness's version")
+    }).unwrap_or_else(|| super::super::tested(harness).to_string())
 }
 
 /// Codex's environment: nothing inherited; the network goes nowhere but loopback.
@@ -217,10 +219,6 @@ impl Person {
         self.engine.read_thread(thread).await.expect("the thread reads").turns
     }
 
-    fn summary(&self, thread: &ThreadId) -> ThreadSummary {
-        self.engine.snapshot().threads.into_iter().find(|t| &t.id == thread).expect("the thread is listed")
-    }
-
     async fn send(&self, thread: &ThreadId, text: &str, settings: &TurnSettings) {
         self.engine.send(thread, message(text), settings.clone()).await.expect("the message is sent");
     }
@@ -245,13 +243,15 @@ fn thread_tools(turns: &[Turn]) -> Vec<(ThreadTool, Option<ThreadId>, ToolCallSt
     }).collect()
 }
 
-/// The settings the assigning thread starts with: full access where its
-/// harness reports one, as an assignment to Antigravity needs.
-fn assigner_settings(harness: Harness, engine: &Engine) -> TurnSettings {
-    let settings = match drive::default_settings(harness, engine) {
+/// The settings the assigning thread starts with: full access where an
+/// assignment to Antigravity needs it; a Codex thread otherwise asks, so the
+/// thread it assigns starts below full access.
+fn assigner_settings((from, to): (Harness, Harness), engine: &Engine) -> TurnSettings {
+    let settings = match drive::default_settings(from, engine) {
         drive::Settings::Codex(settings) | drive::Settings::Native(settings) => settings,
     };
-    TurnSettings { access: Access::FullAccess, ..settings }
+    let access = if from == Harness::Codex && to != Harness::Antigravity { Access::Ask } else { Access::FullAccess };
+    TurnSettings { access, ..settings }
 }
 
 /// A tool of the engine's that asks before each call (the namespace's
@@ -277,48 +277,25 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     let (engine, supplies) = engine(root, &pair, &Binding::new()).await;
     let project = engine.snapshot().projects[0].id.clone();
     let mut person = Person::new(&engine);
-    let settings = assigner_settings(from, &engine);
-    let starting = engine.start_thread(&project, from, message("STUB[assign] Assign the piles."), settings.clone());
-    let Ok(lead) = tokio::time::timeout(Duration::from_secs(30), starting).await else {
-        panic!("the lead did not start: Codex {:?}; natives {:?}", supplies.replay.as_ref().map(|r| r.stands()), supplies.native.as_ref().and_then(|n| n.failure()));
-    };
-    let lead = lead.expect("the lead starts");
+    let settings = assigner_settings((from, to), &engine);
+    let lead = lead(&engine, &project, from, &settings, &supplies).await;
     assert_eq!(person.ended(&lead).await, TurnState::Completed);
-    let assigned = engine.snapshot().threads.into_iter().find(|t| t.assigned_by.as_ref() == Some(&lead));
-    // Antigravity reports no mode's grants: its own threads assign none of its threads.
-    let worker = match assigned {
-        Some(worker) => {
-            // The title the call gave, on every harness; its brief is never kept.
-            assert_eq!((worker.harness, worker.title.as_deref()), (to, Some("Piles")));
-            index_holds_title_alone(root, "as the thread is made");
-            // As each harness reports its own thread's access.
-            let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
-            let started = engine.harness_adapter(to).access_ceiling(&worker.id).unwrap_or(Access::Unknown);
-            assert!(started.within(ceiling), "started at {started:?} under {ceiling:?}");
-            worker.id
-        }
-        None => {
-            // Antigravity has no mode known to stay within a ceiling below full access, which
-            // neither an Antigravity nor a Claude Code thread reports: refused, with nothing started.
-            let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
-            assert!(to == Harness::Antigravity && ceiling != Access::FullAccess, "{from:?} to {to:?} refused under {ceiling:?}");
-            let tools = thread_tools(&person.turns(&lead).await);
-            assert_eq!(tools, [(ThreadTool::Assign, None, ToolCallStatus::Failed)], "refused, with nothing started");
-            assert_eq!(engine.snapshot().threads.len(), 1);
-            let other = engine.start_thread(&project, to, message("STUB[start] Stand by."), settings.clone()).await.expect("a thread of the person's");
-            assert_eq!(person.ended(&other).await, TurnState::Completed);
-            other
-        }
-    };
+    let worker = engine.snapshot().threads.into_iter().find(|t| t.assigned_by.as_ref() == Some(&lead)).unwrap_or_else(|| panic!("{from:?} assigned no {to:?} thread"));
+    // The title the call gave, on every harness; its brief is never kept.
+    assert_eq!((worker.harness, worker.title.as_deref()), (to, Some("Piles")));
+    index_holds_title_alone(root, "as the thread is made");
+    // As each harness reports its own thread's access.
+    let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
+    let started = engine.harness_adapter(to).access_ceiling(&worker.id).unwrap_or(Access::Unknown);
+    assert!(started.within(ceiling), "started at {started:?} under {ceiling:?}");
+    let worker = worker.id;
     let by_lead = |report| Some((lead.clone(), report));
     let from_worker = |report| Some((worker.clone(), report));
-    if person.summary(&worker).assigned_by.is_some() {
-        // The brief is the worker's first message, from the lead; its turn reports back.
-        assert_eq!(person.ended(&worker).await, TurnState::Completed);
-        assert_eq!(opened(&person.turns(&worker).await)[0], ("STUB[brief] Check the piles.".into(), by_lead(None)));
-        assert_eq!(person.ended(&lead).await, TurnState::Completed);
-        assert_eq!(opened(&person.turns(&lead).await).last(), Some(&("The piles are fine. STUB[heard]".to_string(), from_worker(Some(TurnEnd::Completed)))));
-    }
+    // The brief is the worker's first message, from the lead; its turn reports back.
+    assert_eq!(person.ended(&worker).await, TurnState::Completed);
+    assert_eq!(opened(&person.turns(&worker).await)[0], ("STUB[brief] Check the piles.".into(), by_lead(None)));
+    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    assert_eq!(opened(&person.turns(&lead).await).last(), Some(&("The piles are fine. STUB[heard]".to_string(), from_worker(Some(TurnEnd::Completed)))));
 
     // Found among the threads, then read.
     person.send(&lead, "STUB[find] Find the thread you assigned and read it.", &settings).await;
@@ -336,20 +313,13 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
 
     // Closed: a message's turn reports no more.
     person.send(&lead, "STUB[close] Close it and ask once more.", &settings).await;
-    let assigned = person.summary(&worker).assigned_by.is_some();
     assert_eq!(person.ended(&lead).await, TurnState::Completed);
     let closing = thread_tools(&person.turns(&lead).await);
-    let closed = person.summary(&worker).assigned_by.is_some();
-    let close = if closed { ToolCallStatus::Completed } else { ToolCallStatus::Failed };
-    assert!(closing.ends_with(&[(ThreadTool::Close, Some(worker.clone()), close), (ThreadTool::Message, Some(worker.clone()), ToolCallStatus::Completed)]), "{closing:?}");
+    assert!(closing.ends_with(&[(ThreadTool::Close, Some(worker.clone()), ToolCallStatus::Completed), (ThreadTool::Message, Some(worker.clone()), ToolCallStatus::Completed)]), "{closing:?}");
     assert_eq!(person.ended(&worker).await, TurnState::Completed);
     let heard = person.turns(&lead).await.len();
     let reported = tokio::time::timeout(Duration::from_secs(3), person.ended(&lead)).await;
-    match closed {
-        true => assert!(reported.is_err() && person.turns(&lead).await.len() == heard, "a report came after the close"),
-        // Antigravity's own thread was never assigned: its turn reports as any message's does.
-        false => assert!(reported.is_ok()),
-    }
+    assert!(reported.is_err() && person.turns(&lead).await.len() == heard, "a report came after the close");
 
     // A pre-approved tool runs with no prompt where its harness can pre-approve; on Antigravity the person is asked.
     let asked = person.asked.lock().unwrap().get(&lead).copied().unwrap_or_default();
@@ -359,11 +329,69 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
         false => assert_eq!(asked, calls, "Antigravity asks the person before each call"),
     }
     assert_eq!(*person.unanswered.lock().unwrap(), Vec::<RequestId>::new(), "only the person answers");
+    index_holds_title_alone(root, "after the close");
     let scenario = format!("{}-{}", super::super::child::key(from), super::super::child::key(to));
-    if assigned {
-        index_holds_title_alone(root, "after the close");
-    }
     finish(root, engine, supplies, &scenario).await;
+}
+
+/// The assigning thread, started with its first message.
+async fn lead(engine: &Engine, project: &ProjectId, from: Harness, settings: &TurnSettings, supplies: &Supplies) -> ThreadId {
+    let starting = engine.start_thread(project, from, message("STUB[assign] Assign the piles."), settings.clone());
+    let Ok(lead) = tokio::time::timeout(Duration::from_secs(30), starting).await else {
+        panic!("the lead did not start: Codex {:?}; natives {:?}", supplies.replay.as_ref().map(|r| r.stands()), supplies.native.as_ref().and_then(|n| n.failure()));
+    };
+    lead.expect("the lead starts")
+}
+
+/// An assignment to a harness with no access level known to stay within the
+/// assigning thread's: the call fails with the typed refusal and nothing
+/// starts. Over the recording, the call's recorded result is the refusal the
+/// engine gives the same call now.
+pub async fn refused(root: &Path, (from, to): (Harness, Harness)) {
+    let tools = Binding::new();
+    let (engine, supplies) = engine(root, &harnesses_from_env(), &tools).await;
+    let project = engine.snapshot().projects[0].id.clone();
+    let mut person = Person::new(&engine);
+    let lead = lead(&engine, &project, from, &assigner_settings((from, to), &engine), &supplies).await;
+    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    assert_eq!(thread_tools(&person.turns(&lead).await), [(ThreadTool::Assign, None, ToolCallStatus::Failed)]);
+    assert_eq!(engine.snapshot().threads.len(), 1, "nothing started");
+    let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
+    assert_ne!(ceiling, Access::FullAccess, "{from:?} reports full access");
+    let refusal = EngineError::access_ceiling(to, ceiling).to_string();
+    let call = ToolCall {
+        thread: lead.clone(),
+        project,
+        turn: TurnId("again".into()),
+        item: ItemId("again".into()),
+        namespace: Some(chirality_engine_core::assignment::NAMESPACE.into()),
+        tool: "assign".into(),
+        arguments: json!({"title": "Piles", "brief": "STUB[brief] Check the piles.", "harness": to}).to_string(),
+    };
+    let output = tools.served(None).tools().handler.call(call).await;
+    assert!(!output.success && matches!(output.content.as_slice(), [ToolContent::Text(text)] if *text == refusal), "{output:?}");
+    assert_eq!(engine.snapshot().threads.len(), 1, "asked again, nothing started");
+    if !supplies.live {
+        let recording = Recording::read(&root.join("recording.ndjson"));
+        let inbound = recording.sessions.iter().flatten().filter_map(|e| match e {
+            Entry::EmitInbound { frame, .. } => Some(frame),
+            _ => None,
+        });
+        assert!(inbound.into_iter().any(|frame| holds(frame, &refusal)), "no recorded call failed with {refusal:?}");
+    }
+    assert_eq!(*person.unanswered.lock().unwrap(), Vec::<RequestId>::new(), "only the person answers");
+    let scenario = format!("refused-{}-{}", super::super::child::key(from), super::super::child::key(to));
+    finish(root, engine, supplies, &scenario).await;
+}
+
+/// Whether `text` is one of the frame's strings, whole.
+fn holds(frame: &serde_json::Value, text: &str) -> bool {
+    match frame {
+        serde_json::Value::String(s) => s == text,
+        serde_json::Value::Array(items) => items.iter().any(|v| holds(v, text)),
+        serde_json::Value::Object(fields) => fields.values().any(|v| holds(v, text)),
+        _ => false,
+    }
 }
 
 /// The routing index's bytes hold the assigned thread's title and none of its brief.
