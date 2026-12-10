@@ -309,7 +309,7 @@ pub async fn assignment_person(ctx: &mut Ctx) {
 
     ctx.engine.send(&assigned, text("STUB[mine] Check the deck as well."), settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&assigned).await.1, TurnState::Completed);
-    until(ctx, "the person's turn looked at", |ctx| reports(ctx)).await;
+    until(ctx, "the person's turn looked at", reports).await;
     let lead_view = ctx.read_thread(&lead).await;
     assert_eq!(lead_view.turns.len(), 2, "the person's turn reported nothing");
     assert_eq!(ctx.engine.waiting(Some(&lead)), 0);

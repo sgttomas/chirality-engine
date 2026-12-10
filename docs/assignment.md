@@ -26,9 +26,8 @@ refused.
   workflow picked into the brief, a model, a reasoning effort and an access
   level. On its own harness the new thread takes the assigner's selections
   unless the call names others; on another harness, that harness's own (its
-  default model) unless
-  named. Returns the new thread's id, harness, project and the access it
-  started at.
+  default model) unless named. Returns the new thread's id, harness, project
+  and the access it started at.
 - `message`: send text to any thread, by id, to start or continue an exchange.
 - `threads`: the threads the agent can address, on every harness and in every
   project, most recently active first, each with its title, harness, project,

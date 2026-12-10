@@ -148,23 +148,29 @@ fn codex_environment(root: &Path) -> Vec<(String, String)> {
 /// How long the person takes to answer a request: anything else answering it would do so first.
 const ANSWERING: Duration = Duration::from_millis(200);
 
+/// Each thread's count, or list, of what the person has seen of it.
+type PerThread<T> = Arc<Mutex<HashMap<ThreadId, T>>>;
+
+/// The first message of a turn, with the thread it came from and the turn end it reports.
+type Opening = (String, Option<(ThreadId, Option<TurnEnd>)>);
+
 /// What the person sees and does: each thread's turns as they end, and each
 /// request answered as the person allowing it (a harness asking before a
 /// pre-approved tool asks the person, never the engine).
 struct Person {
     engine: Engine,
     /// Each thread's turns ended so far, and how many of them the run has looked at.
-    ends: Arc<Mutex<HashMap<ThreadId, Vec<TurnState>>>>,
+    ends: PerThread<Vec<TurnState>>,
     seen: HashMap<ThreadId, usize>,
     /// Requests the person was asked, by thread.
-    asked: Arc<Mutex<HashMap<ThreadId, usize>>>,
+    asked: PerThread<usize>,
     /// Requests resolved before the person answered them.
     unanswered: Arc<Mutex<Vec<RequestId>>>,
 }
 
 impl Person {
     fn new(engine: &Engine) -> Person {
-        let (asked, ends): (Arc<Mutex<HashMap<ThreadId, usize>>>, Arc<Mutex<HashMap<ThreadId, Vec<TurnState>>>>) = Default::default();
+        let (asked, ends): (PerThread<usize>, PerThread<Vec<TurnState>>) = Default::default();
         let unanswered: Arc<Mutex<Vec<RequestId>>> = Arc::default();
         let answered: Arc<Mutex<HashSet<RequestId>>> = Arc::default();
         let (mut events, answering, counted, ended, early) = (engine.subscribe(), engine.clone(), asked.clone(), ends.clone(), unanswered.clone());
@@ -225,7 +231,7 @@ fn message(text: &str) -> Message {
 }
 
 /// The first message of each turn, with the thread it came from and the turn end it reports.
-fn opened(turns: &[Turn]) -> Vec<(String, Option<(ThreadId, Option<TurnEnd>)>)> {
+fn opened(turns: &[Turn]) -> Vec<Opening> {
     turns.iter().filter_map(|t| t.items.iter().find_map(|i| match &i.body {
         ItemBody::UserMessage { text, from, .. } => Some((text.clone(), from.as_ref().map(|f| (f.thread.clone(), f.report)))),
         _ => None,
