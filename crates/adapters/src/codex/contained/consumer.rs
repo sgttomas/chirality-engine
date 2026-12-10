@@ -104,6 +104,11 @@ impl Turns {
     }
 }
 
+/// The frames one poll of the consumer handles at most: well within the
+/// runtime's cooperative budget, so the consumer yields before the runtime
+/// makes it.
+const FRAMES_PER_POLL: usize = 32;
+
 /// The consumer task: polls the pending read, which the state owns, under
 /// both locks, and handles each frame before it releases them; nothing is
 /// awaited while a lock is held.
@@ -114,8 +119,9 @@ pub(crate) async fn consume(shared: Arc<Shared>, task: Task) {
 
 impl Shared {
     /// Each frame ready, one at a time under both locks; `Ready` once closed.
+    /// After [`FRAMES_PER_POLL`] it hands the worker back, woken to go on.
     fn poll_frames(&self, cx: &mut Context<'_>) -> Poll<()> {
-        loop {
+        for _ in 0..FRAMES_PER_POLL {
             let (mut out, mut st) = self.lock();
             if st.closed {
                 return Poll::Ready(());
@@ -139,6 +145,8 @@ impl Shared {
                 self.close_step(&mut out, &mut st, cause);
             }
         }
+        cx.waker().wake_by_ref();
+        Poll::Pending
     }
 
     /// The frame is the session's, at its capacity's class, until decoding

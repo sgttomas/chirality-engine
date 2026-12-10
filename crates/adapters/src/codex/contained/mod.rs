@@ -51,9 +51,6 @@ impl ContainedCodex {
         limits.check().map_err(invalid)?;
         let names = start::names(&catalog.namespace).map_err(invalid)?;
         let work_dir = start::work_dir(&work_dir).map_err(invalid)?.to_owned();
-        if !start::fits(&names, &work_dir) {
-            return Err(invalid("thread/start would be over 131,071 bytes"));
-        }
         let ledger = Ledger::new(limits.session_bytes(), limits.event_bytes as u64);
         let over = |_| invalid("limits exceed the budget");
         let ring = crate::contained::budget::Ring::new(&ledger, limits.ring_slots() as usize).map_err(over)?;

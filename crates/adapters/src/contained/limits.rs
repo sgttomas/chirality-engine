@@ -124,7 +124,7 @@ impl ContainedLimits {
 mod tests {
     use super::*;
 
-    pub(crate) const LIMITS: ContainedLimits = ContainedLimits {
+    const LIMITS: ContainedLimits = ContainedLimits {
         pending_calls: 16,
         calls_per_turn: 1024,
         calls: 1024,

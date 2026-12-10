@@ -132,3 +132,65 @@ async fn a_request_for_the_persons_input_ends_the_session_unanswered() {
     drop(session);
     assert!(host.from_session.recv().await.is_none(), "nothing answers it");
 }
+
+/// An event's name, for comparing sequences.
+fn name(event: &ContainedEvent) -> String {
+    match event {
+        ContainedEvent::Notification { method, item, status, .. } => {
+            let detail = item.as_ref().and_then(|i| i.item_type.clone()).or(status.clone());
+            format!("{method:?}{}", detail.map(|d| format!(" {d}")).unwrap_or_default())
+        }
+        other => format!("{other:?}").split_whitespace().next().unwrap().to_owned(),
+    }
+}
+
+fn names(replayed: &Replayed) -> Vec<String> {
+    replayed.events.iter().map(name).collect()
+}
+
+/// A recorded turn's items, as told, after its start.
+const TEXT: [&str; 8] = [
+    "ItemStarted userMessage",
+    "ItemCompleted userMessage",
+    "ItemStarted agentMessage",
+    "ItemCompleted agentMessage",
+    "TokenUsage",
+    "RateLimits",
+    "ThreadStatus idle",
+    "TurnCompleted completed",
+];
+
+const STARTED: [&str; 2] = ["ThreadStatus active", "TurnStarted inProgress"];
+const OPENED: [&str; 3] = ["RemoteControl", "ThreadStarted", "McpServerStatus starting"];
+
+fn joined(parts: &[&[&str]]) -> Vec<String> {
+    parts.iter().flat_map(|p| p.iter().map(|n| n.to_string())).collect()
+}
+
+/// Each recorded session told in wire order (the separate engine's recorded checks, ported).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_recorded_sessions_are_told_in_wire_order() {
+    let ready: &[&str] = &["McpServerStatus ready"];
+    // A text-only whole turn, then another.
+    let text = replay("contained_text_turn", LIMITS).await;
+    assert_eq!(names(&text), joined(&[&OPENED, &STARTED, ready, &TEXT, &STARTED, &TEXT, &["Closed"]]));
+    let turn = |at: usize| match &text.events[at] {
+        ContainedEvent::Notification { turn: Some(turn), .. } => turn.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_ne!(turn(4), turn(15), "two turns");
+    // A stream cut short, retried.
+    let retry = replay("contained_retry", LIMITS).await;
+    let retried = ["ItemStarted userMessage", "ItemCompleted userMessage", "RateLimits", "Retrying"];
+    assert_eq!(names(&retry), joined(&[&OPENED, &STARTED, ready, &retried, &TEXT[2..], &["Closed"]]));
+    // A catalog call answered whole, between its item's start and completion.
+    let call = replay("contained_catalog_call", LIMITS).await;
+    let called = ["ItemStarted mcpToolCall", "ItemCompleted mcpToolCall", "TokenUsage", "RateLimits"];
+    assert_eq!(names(&call), joined(&[&OPENED, ready, &STARTED, &TEXT[..2], &called, &TEXT[2..], &["Closed"]]));
+    assert!(call.events.iter().any(|e| matches!(e, ContainedEvent::Notification { activity: Some(ItemActivity::CatalogToolCall), .. })));
+    // A call pending when the host interrupts the turn: the turn ends, the call is cancelled.
+    let stopped = replay("contained_interrupt", LIMITS).await;
+    let tail = ["ItemStarted mcpToolCall", "TokenUsage", "RateLimits", "ThreadStatus idle", "TurnCompleted interrupted", "Closed"];
+    assert_eq!(names(&stopped), joined(&[&OPENED, &STARTED, ready, &TEXT[..2], &tail]));
+    assert_eq!(stopped.session.terminal_cause(), Some(TerminationCause::HostClosed), "a cancelled call is no refusal");
+}

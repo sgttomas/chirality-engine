@@ -159,22 +159,6 @@ pub(crate) struct Plane<'a> {
     pub authorization: &'a str,
 }
 
-/// The longest endpoint a contained catalog is served at, and its header.
-pub(crate) fn longest(names: &Names) -> (String, String) {
-    (format!("http://127.0.0.1:65535/mcp/{}", names.namespace()), format!("Bearer {}", "0".repeat(32)))
-}
-
-/// Whether `thread/start` fits a frame with the longest endpoint and policy
-/// and no model, provider or instructions (`open_thread` adds those).
-pub(crate) fn fits(names: &Names, work_dir: &str) -> bool {
-    let (url, authorization) = longest(names);
-    let policy = ThreadPolicy { sandbox: SandboxMode::DangerFullAccess, approval: ApprovalPolicy::OnRequest };
-    let options = ThreadOptions { model: None, provider: None, base_instructions: None, policy };
-    let mut w = Writer::measure();
-    thread_start(&mut w, 2, names, work_dir, &Plane { url: &url, authorization: &authorization }, &options);
-    w.fits()
-}
-
 /// `thread/start`: the given model, provider and instructions, the work
 /// folder, ephemeral, the policy, no environments, and in `config` the tool
 /// plane as the one MCP server, each catalog tool approved; no `dynamicTools`.
@@ -196,4 +180,40 @@ pub(crate) fn thread_start(w: &mut Writer, id: i64, names: &Names, work_dir: &st
         w.string(tool).raw(":{\"approval_mode\":\"approve\"}");
     }
     w.raw("}}}}}}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{AppTool, ToolApproval};
+
+    /// The largest catalog and work folder `new` takes give a `thread/start`
+    /// well within a frame, so only the host's options can make it too long.
+    #[test]
+    fn the_largest_catalog_fits_a_frame() {
+        let tool = |n: usize| AppTool { name: format!("{n:0>128}"), description: String::new(), input_schema: serde_json::json!({"type": "object"}), approval: ToolApproval::PreApproved };
+        let namespace = ToolNamespace { name: "n".repeat(64), description: String::new(), tools: (0..TOOLS).map(tool).collect() };
+        let names = names(&namespace).ok().unwrap();
+        let work_dir = format!("/{}", "w".repeat(1023));
+        let (url, authorization) = (format!("http://127.0.0.1:65535/mcp/{}", names.namespace()), format!("Bearer {}", "0".repeat(32)));
+        let policy = ThreadPolicy { sandbox: SandboxMode::DangerFullAccess, approval: ApprovalPolicy::OnRequest };
+        let mut w = Writer::new();
+        thread_start(&mut w, 2, &names, &work_dir, &Plane { url: &url, authorization: &authorization }, &ThreadOptions { model: None, provider: None, base_instructions: None, policy });
+        assert!(w.text().is_some_and(|t| t.len() < 16 * 1024));
+        let sent: serde_json::Value = serde_json::from_str(w.text().unwrap()).unwrap();
+        assert_eq!(sent["params"]["config"]["mcp_servers"][names.namespace()]["tools"].as_object().unwrap().len(), TOOLS);
+    }
+
+    #[test]
+    fn a_catalog_codex_or_the_tool_plane_would_not_take_is_refused() {
+        let tool = |name: &str| AppTool { name: name.into(), description: String::new(), input_schema: serde_json::json!({"type": "object"}), approval: ToolApproval::PreApproved };
+        let namespace = |name: &str, tools: Vec<AppTool>| ToolNamespace { name: name.into(), description: String::new(), tools };
+        assert!(names(&namespace("codex", vec![tool("a")])).is_err(), "Codex's own server's name");
+        assert!(names(&namespace("chirality", vec![tool("a")])).is_err(), "the engine's namespace");
+        assert!(names(&namespace("n", (0..=TOOLS).map(|n| tool(&format!("t{n}"))).collect())).is_err(), "over 64 tools");
+        assert!(names(&namespace("n", vec![tool("a"), tool("a")])).is_err());
+        assert!(work_dir(std::path::Path::new("relative")).is_err());
+        assert!(work_dir(std::path::Path::new(&format!("/{}", "w".repeat(1024)))).is_err());
+        assert_eq!(work_dir(std::path::Path::new("/w")), Ok("/w"));
+    }
 }

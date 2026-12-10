@@ -119,7 +119,7 @@ mod tests {
         }
         let call = |server: &'static str, tool: &'static str| item("mcpToolCall", Some(raw(server)), Some(raw(tool)), &catalog);
         assert_eq!(call(r#""contained""#, r#""solve""#), CatalogToolCall);
-        assert_eq!(call(r#""contained""#, r#""solve""#), CatalogToolCall, "unescaped on the stack");
+        assert_eq!(call(r#""contain\u0065d""#, r#""solv\u0065""#), CatalogToolCall, "unescaped on the stack");
         assert_eq!(call(r#""contained""#, r#""read_mcp_resource""#), ForeignToolCall, "a resource stub on the catalog's server");
         assert_eq!(call(r#""codex""#, r#""list_mcp_resources""#), BuiltInTool(K::McpResource), "Codex's own");
         assert_eq!(call(r#""other""#, r#""solve""#), ForeignToolCall);
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(of(r#"[{"type":"webSearch"},{"type":"commandExecution"},{"type":"nope"}]"#), Some(BuiltInTool(K::WebSearch)), "the first boundary");
         assert_eq!(of(r#"[{"type":"agentMessage"},1]"#), Some(UnrecognizedToolCall), "a non-object entry");
         assert_eq!(of(r#"[{"id":"x"}]"#), Some(UnrecognizedToolCall), "no type");
-        assert_eq!(of(r#"[{"type":"plan"}]"#), Some(UnrecognizedToolCall), "an escaped type");
+        assert_eq!(of(r#"[{"type":"pl\u0061n"}]"#), Some(UnrecognizedToolCall), "an escaped type");
         assert_eq!(of(&format!(r#"[{{"type":"{}"}}]"#, "a".repeat(65))), Some(UnrecognizedToolCall), "an over-long type");
         assert_eq!(of(r#"[{"type":"agentMessage","type":"plan"}]"#), Some(UnrecognizedToolCall), "a repeated key");
         assert_eq!(of("null"), Some(UnrecognizedToolCall));

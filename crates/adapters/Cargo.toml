@@ -21,6 +21,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 chirality-engine-anchor = { path = "../anchor", features = ["test-double"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
 chirality-engine-adapters = { path = ".", features = ["testkit"] }
 
 [target."cfg(unix)".dependencies]

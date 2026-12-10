@@ -238,3 +238,106 @@ impl Plane {
         self.rpc(id, "tools/call", json!({"name": tool, "arguments": arguments, "_meta": {"progressToken": id}})).await
     }
 }
+
+// ---------- transports that fail ----------
+
+/// A source playing what a test gives it, errors included. Frames put
+/// [`Scripting::behind`] wake no one: only a poll that does not wait (the
+/// drain), or one the next fed frame wakes, finds them, first.
+pub struct Scripted(pub mpsc::Receiver<std::result::Result<Vec<u8>, FrameError>>, pub Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>);
+
+impl FrameSource for Scripted {
+    fn next<'a, 'b>(&'a mut self) -> std::pin::Pin<Box<dyn std::future::Future<Output = std::result::Result<Vec<u8>, FrameError>> + Send + 'b>>
+    where
+        'a: 'b,
+        Self: 'b,
+    {
+        Box::pin(std::future::poll_fn(move |cx| {
+            if let Some(frame) = self.1.lock().unwrap().pop_front() {
+                return std::task::Poll::Ready(Ok(frame));
+            }
+            self.0.poll_recv(cx).map(|frame| frame.unwrap_or(Err(FrameError::Ended)))
+        }))
+    }
+}
+
+/// A sink that takes `takes` frames, then fails each, or waits forever when `hangs`.
+pub struct Failing {
+    pub taken: Mutex<Vec<Vec<u8>>>,
+    pub takes: usize,
+    pub hangs: bool,
+    /// Frames it was asked to send and did not take.
+    pub refused: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl FrameSink for Failing {
+    async fn send(&self, frame: &[u8]) -> std::result::Result<(), FrameError> {
+        let took = {
+            let mut taken = self.taken.lock().unwrap();
+            let takes = taken.len() < self.takes;
+            if takes {
+                taken.push(frame.to_vec());
+            }
+            takes
+        };
+        if took {
+            return Ok(());
+        }
+        self.refused.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.hangs {
+            std::future::pending::<()>().await;
+        }
+        Err(FrameError::Io(std::io::Error::other("the supplier's input is gone")))
+    }
+
+    async fn close(&self) {}
+}
+
+pub struct Scripting {
+    pub to_session: mpsc::Sender<std::result::Result<Vec<u8>, FrameError>>,
+    pub behind: Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>,
+    pub sink: Arc<Failing>,
+    pub process: Double,
+}
+
+/// A transport over [`Scripted`] and [`Failing`].
+pub fn scripted(takes: usize, hangs: bool) -> (Frames, Scripting) {
+    let (to_session, from_host) = mpsc::channel(256);
+    let behind = Arc::<Mutex<std::collections::VecDeque<Vec<u8>>>>::default();
+    let sink = Arc::new(Failing { taken: Mutex::new(Vec::new()), takes, hangs, refused: Default::default() });
+    let (child, process) = SupervisedChild::double().unwrap();
+    let frames = Frames { source: Box::new(Scripted(from_host, behind.clone())), sink: sink.clone(), supplier: Supplier::new(child.stop_handle(), None) };
+    (frames, Scripting { to_session, behind, sink, process })
+}
+
+impl Scripting {
+    /// The frames the sink took, as JSON.
+    pub fn taken(&self) -> Vec<Value> {
+        self.sink.taken.lock().unwrap().iter().map(|f| serde_json::from_slice(f).unwrap()).collect()
+    }
+
+    pub async fn feed(&self, frame: impl Into<String>) {
+        self.to_session.send(Ok(frame.into().into_bytes())).await.unwrap();
+    }
+
+    /// Puts `frame` where only a poll that does not wait finds it.
+    pub fn queue_behind(&self, frame: impl Into<String>) {
+        self.behind.lock().unwrap().push_back(frame.into().into_bytes());
+    }
+
+    pub async fn fail(&self, error: FrameError) {
+        self.to_session.send(Err(error)).await.unwrap();
+    }
+
+    /// Waits until the session has asked for `n` frames to be sent.
+    pub async fn sent(&self, n: usize) -> Value {
+        for _ in 0..2000 {
+            if let Some(frame) = self.taken().get(n - 1) {
+                return frame.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        panic!("the session sent no frame {n}: {:?}", self.taken());
+    }
+}

@@ -131,6 +131,3 @@ impl std::fmt::Display for ContainedError {
 }
 
 impl std::error::Error for ContainedError {}
-
-#[cfg(test)]
-pub(crate) use limits::tests::LIMITS;

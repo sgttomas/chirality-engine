@@ -386,6 +386,7 @@ dependencies = [
  "chirality-engine-anchor",
  "chirality-engine-core",
  "chirality-engine-mcp",
+ "proptest",
  "rustix",
  "serde",
  "serde_json",
