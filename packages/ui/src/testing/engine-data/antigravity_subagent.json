@@ -1,0 +1,1041 @@
+{
+  "after": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/antigravity",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.22"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "message": "Claude Code at /work/run/absent-Claude-Code cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 35,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": true,
+        "updatedAt": 1795000000
+      }
+    ]
+  },
+  "before": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/antigravity",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.22"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "message": "Claude Code at /work/run/absent-Claude-Code cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [],
+    "seq": 0,
+    "threads": []
+  },
+  "events": [
+    {
+      "projects": [
+        {
+          "id": "project-1",
+          "name": "project",
+          "path": "/work/run/project"
+        }
+      ],
+      "type": "projects"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/antigravity",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.22"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "starting"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/antigravity",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.22"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "Delegate the threads",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-1"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"Prompt\":\"CHIRALITY_SUBAGENT_TASK\",\"Role\":\"Thread Reader\",\"TypeName\":\"self\"}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Run invoke_subagent"
+        },
+        "done": false,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000002"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"Prompt\":\"CHIRALITY_SUBAGENT_TASK\",\"Role\":\"Thread Reader\",\"TypeName\":\"self\"}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "completed",
+          "tool": "Run invoke_subagent"
+        },
+        "done": true,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000002"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": null,
+          "thread": null,
+          "tool": "threads"
+        },
+        "done": false,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000004"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-1",
+        "request": {
+          "detail": "{\"toolSummary\":\"List the threads\"}",
+          "kind": "choice",
+          "options": [
+            {
+              "id": "allow",
+              "label": "Allow"
+            },
+            {
+              "id": "deny",
+              "label": "Deny"
+            }
+          ],
+          "title": "Run mcp_chirality_threads"
+        },
+        "thread": "antigravity:00000000-0000-0000-0000-000000000001"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "needsApproval"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-1",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": null,
+          "thread": null,
+          "tool": "threads"
+        },
+        "done": false,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000004"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "completed",
+          "text": null,
+          "thread": null,
+          "tool": "threads"
+        },
+        "done": true,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000004"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": null,
+          "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+          "tool": "read"
+        },
+        "done": false,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000005"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-2",
+        "request": {
+          "detail": "{\"thread\":\"antigravity:00000000-0000-0000-0000-000000000001\",\"toolSummary\":\"Read the parent thread\"}",
+          "kind": "choice",
+          "options": [
+            {
+              "id": "allow",
+              "label": "Allow"
+            },
+            {
+              "id": "deny",
+              "label": "Deny"
+            }
+          ],
+          "title": "Run mcp_chirality_read"
+        },
+        "thread": "antigravity:00000000-0000-0000-0000-000000000001"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "needsApproval"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-2",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": null,
+          "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+          "tool": "read"
+        },
+        "done": false,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000005"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "failed",
+          "text": null,
+          "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+          "tool": "read"
+        },
+        "done": true,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000005"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": "witness",
+          "status": "running",
+          "tool": "check"
+        },
+        "done": false,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000006"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-3",
+        "request": {
+          "detail": "{\"toolSummary\":\"Check the turn\"}",
+          "kind": "choice",
+          "options": [
+            {
+              "id": "allow",
+              "label": "Allow"
+            },
+            {
+              "id": "deny",
+              "label": "Deny"
+            }
+          ],
+          "title": "Run mcp_witness_check"
+        },
+        "thread": "antigravity:00000000-0000-0000-0000-000000000001"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "needsApproval"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-3",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": "witness",
+          "status": "running",
+          "tool": "check"
+        },
+        "done": false,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000006"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{}",
+          "images": [],
+          "kind": "toolCall",
+          "result": "checked",
+          "server": "witness",
+          "status": "completed",
+          "tool": "check"
+        },
+        "done": true,
+        "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000006"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": "acp-text-1",
+      "kind": "agentMessage",
+      "text": "Delegated.",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": "acp-text-1",
+      "kind": "agentMessage",
+      "text": "\n\nDelegated.",
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Delegated.\n\nDelegated."
+        },
+        "done": true,
+        "id": "acp-text-1"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Delegate the threads",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+      "turn": "turn-1",
+      "type": "turnEnded"
+    }
+  ],
+  "instructions": {},
+  "reads": [
+    {
+      "afterEvents": 35,
+      "view": {
+        "seq": 35,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "antigravity",
+          "id": "antigravity:00000000-0000-0000-0000-000000000001",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "mode": "default",
+              "model": "gemini-3.1-pro",
+              "thought_level": "low"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "Delegate the threads",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "Delegate the threads",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "arguments": "{\"Prompt\":\"CHIRALITY_SUBAGENT_TASK\",\"Role\":\"Thread Reader\",\"TypeName\":\"self\"}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": null,
+                  "server": null,
+                  "status": "completed",
+                  "tool": "Run invoke_subagent"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000002"
+              },
+              {
+                "body": {
+                  "kind": "threadTool",
+                  "status": "completed",
+                  "text": null,
+                  "thread": null,
+                  "tool": "threads"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000004"
+              },
+              {
+                "body": {
+                  "kind": "threadTool",
+                  "status": "failed",
+                  "text": null,
+                  "thread": "antigravity:00000000-0000-0000-0000-000000000001",
+                  "tool": "read"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000005"
+              },
+              {
+                "body": {
+                  "arguments": "{}",
+                  "images": [],
+                  "kind": "toolCall",
+                  "result": "checked",
+                  "server": "witness",
+                  "status": "completed",
+                  "tool": "check"
+                },
+                "done": true,
+                "id": "acp-tool-00000000-0000-0000-0000-000000000003:00000000-0000-0000-0000-000000000006"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Delegated.\n\nDelegated."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "workflows": []
+}

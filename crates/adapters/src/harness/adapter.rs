@@ -17,6 +17,10 @@ pub trait NativeSession: Send + Sync {
         true
     }
     fn take_history(&self) -> Vec<Turn>;
+    /// The supplier's message a fork through `turn` ends with, where the session can be forked there.
+    fn fork_point(&self, _turn: &TurnId) -> Option<String> {
+        None
+    }
     async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>>;
     async fn prompt(&self, input: String, settings: Selections, events: TurnOutput) -> Result<TurnState>;
     async fn interrupt(&self) -> Result<()>;

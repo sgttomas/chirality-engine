@@ -91,7 +91,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "fork"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -247,7 +248,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "fork"
           ],
           "externalMcpAuth": true,
           "settings": [

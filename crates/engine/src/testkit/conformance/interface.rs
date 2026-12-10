@@ -1,7 +1,8 @@
 //! The interface's replay data for Claude Code and Antigravity: each one's
-//! flow (`fixtures/conformance/interface/<harness>.json`, a scenario that
-//! runs on that harness alone) replayed over its recorded frames, and what the
-//! engine said written as the interface's tests take it.
+//! flows (`fixtures/conformance/interface/<harness>.json` and
+//! `<harness>_<flow>.json`, scenarios that run on that harness alone) replayed
+//! over their recorded frames, and what the engine said written as the
+//! interface's tests take it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,26 +13,48 @@ use serde_json::Value;
 use super::child::{self, Mode};
 use crate::api::Harness;
 
-/// The name a flow's recording is kept under.
-pub const NAME: &str = "interface";
+/// The name a harness's first flow's recording is kept under; another's is this, `_` and the flow's.
+const NAME: &str = "interface";
 
-/// `harness`'s flow, if it has one.
-pub fn flow(harness: Harness) -> Option<PathBuf> {
-    Some(super::scenario::folder().join("interface").join(format!("{}.json", child::key(harness)))).filter(|p| p.is_file())
+/// One of a harness's flows: the name its recording is kept under, its file and its data's name.
+pub struct Flow {
+    pub name: String,
+    pub path: PathBuf,
+    data: String,
 }
 
-/// Where the interface package keeps `harness`'s data.
-pub fn data_path(harness: Harness) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../packages/ui/src/testing/engine-data/{}.json", child::key(harness)))
+/// `harness`'s flows, in name order.
+pub fn flows(harness: Harness) -> Vec<Flow> {
+    let key = child::key(harness);
+    let mut flows: Vec<Flow> = std::fs::read_dir(super::scenario::folder().join("interface"))
+        .expect("the interface flows' folder")
+        .map(|entry| entry.unwrap().path())
+        .filter_map(|path| {
+            let stem = path.file_stem()?.to_str()?.to_owned();
+            let own = path.extension().is_some_and(|e| e == "json") && (stem == key || stem.strip_prefix(key)?.starts_with('_'));
+            own.then(|| Flow { name: format!("{NAME}{}", &stem[key.len()..]), path, data: stem })
+        })
+        .collect();
+    flows.sort_by(|a, b| a.name.cmp(&b.name));
+    flows
 }
 
-/// The data the current adapters give from `harness`'s recorded flow.
-pub async fn data(harness: Harness) -> String {
-    let path = flow(harness).expect("the harness has an interface flow");
-    let outcome = child::run(harness, NAME, &path, Mode::Replay(&super::recorded(harness, NAME))).await;
-    assert!(outcome.passed && outcome.observed.holds(), "the {harness:?} interface flow did not replay: {}\n{}", outcome.observed.summary(), outcome.log);
+/// Where the interface package keeps the data of `flow`.
+pub fn data_path(flow: &Flow) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../packages/ui/src/testing/engine-data/{}.json", flow.data))
+}
+
+/// The data the current adapters give from `harness`'s recorded `flow`.
+pub async fn data(harness: Harness, flow: &Flow) -> String {
+    let outcome = child::run(harness, &flow.name, &flow.path, Mode::Replay(&super::recorded(harness, &flow.name))).await;
+    assert!(outcome.passed && outcome.observed.holds(), "the {harness:?} interface flow {} did not replay: {}\n{}", flow.name, outcome.observed.summary(), outcome.log);
     let exported = outcome.export.expect("the flow exported its data");
-    serde_json::to_string_pretty(&stable(&exported)).unwrap() + "\n"
+    stable_data(&exported)
+}
+
+/// `text`, the interface's data, with what differs from run to run made fixed, as it is written.
+pub fn stable_data(text: &str) -> String {
+    serde_json::to_string_pretty(&stable(text)).unwrap() + "\n"
 }
 
 /// The data with what differs from run to run made fixed: the project's id,
@@ -63,6 +86,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn each_harness_has_its_own_flow_first_and_its_others_by_name() {
+        let names = |h| flows(h).into_iter().map(|f| (f.name.clone(), data_path(&f).file_name().unwrap().to_string_lossy().into_owned())).collect::<Vec<_>>();
+        assert_eq!(names(Harness::ClaudeCode), [("interface".into(), "claudeCode.json".into()), ("interface_fork".into(), "claudeCode_fork.json".into())]);
+        assert_eq!(names(Harness::Antigravity), [("interface".to_string(), "antigravity.json".to_string())]);
+        assert!(flows(Harness::Codex).is_empty());
+    }
 
     #[test]
     fn what_differs_from_run_to_run_is_made_fixed() {

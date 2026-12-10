@@ -10,7 +10,10 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
-pub(super) fn read(project: &Path, id: &str) -> Result<Vec<Turn>> {
+/// The message each turn's reply ends with, by turn: where a fork through that turn is cut.
+pub type Cuts = HashMap<TurnId, String>;
+
+pub(super) fn read(project: &Path, id: &str) -> Result<(Vec<Turn>, Cuts)> {
     let uuid = uuid::Uuid::try_parse(id).map_err(|_| invalid("Invalid Claude Code session ID."))?;
     if !uuid.hyphenated().to_string().eq_ignore_ascii_case(id) {
         return Err(invalid("Invalid Claude Code session ID."));
@@ -167,7 +170,7 @@ struct Segment {
     tail_uuid: String,
 }
 
-fn project_rows(mut reader: impl BufRead, project: &str, session: &str) -> Result<Vec<Turn>> {
+fn project_rows(mut reader: impl BufRead, project: &str, session: &str) -> Result<(Vec<Turn>, Cuts)> {
     let mut rows = Vec::new();
     let mut positions = HashMap::new();
     let mut initial_project_seen = false;
@@ -292,7 +295,7 @@ fn active_branch(rows: &[Row], parents: &[Option<usize>]) -> Result<Vec<usize>> 
     Ok(main)
 }
 
-fn visible_turns(rows: &[Row], main: Vec<usize>) -> Vec<Turn> {
+fn visible_turns(rows: &[Row], main: Vec<usize>) -> (Vec<Turn>, Cuts) {
     let main_ids: HashSet<_> = main.iter().copied().collect();
 
     // Parallel tools can produce siblings, not ancestors. Include other
@@ -318,10 +321,10 @@ fn visible_turns(rows: &[Row], main: Vec<usize>) -> Vec<Turn> {
     }
     let mut projection = Projection::default();
     for n in main {
-        projection.row(&rows[n]);
+        projection.row(&rows[n], true);
         if let Some(siblings) = sibling_blocks.remove(&n) {
             for sibling in siblings {
-                projection.row(&rows[sibling]);
+                projection.row(&rows[sibling], false);
             }
         }
     }
@@ -330,13 +333,14 @@ fn visible_turns(rows: &[Row], main: Vec<usize>) -> Vec<Turn> {
             projection.finish_results(row, &tool_ids);
         }
     }
-    projection.turns
+    (projection.turns, projection.cuts)
 }
 
 #[derive(Default)]
 struct Projection {
     turns: Vec<Turn>,
     tool_items: HashMap<String, (usize, usize)>,
+    cuts: Cuts,
 }
 
 impl Projection {
@@ -352,7 +356,8 @@ impl Projection {
             }
         }
     }
-    fn row(&mut self, row: &Row) {
+    /// Projects `row`; one on the `main` branch, as Claude Code resumes it, may end its turn's reply.
+    fn row(&mut self, row: &Row, main: bool) {
         let Some(m) = &row.message else {
             return;
         };
@@ -398,6 +403,9 @@ impl Projection {
                 turn.state = TurnState::Failed { message: text(&m.content) };
             } else if m.model.as_deref() == Some("<synthetic>") {
                 return;
+            }
+            if main {
+                self.cuts.insert(turn.id.clone(), id.to_owned());
             }
             if row.is_aborted_mid_stream {
                 turn.state = TurnState::Interrupted;

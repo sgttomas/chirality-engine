@@ -29,6 +29,8 @@ pub struct Frame {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub session_id: Option<String>,
+    /// The message's own id, as Claude Code keeps it in the conversation.
+    pub uuid: Option<String>,
     pub request_id: Option<String>,
     #[serde(default)]
     pub request: Value,
@@ -109,53 +111,72 @@ pub struct Connection {
     pub writer: Writer,
 }
 
+/// How a session's process begins: a new session, one Claude Code keeps,
+/// resumed, or a new one holding another's conversation up to and including
+/// the message `at` (Claude Code writes it once it is sent a message).
+#[derive(Clone, Copy, Debug)]
+pub enum Begin<'a> {
+    New,
+    Resume,
+    Fork { from: &'a str, at: &'a str },
+}
+
 /// Launches Claude Code for the session `id`, and gives its frames.
 /// `approved`: the application's tools Claude Code runs with no prompt, by
 /// the names it calls them (`mcp__<namespace>__<tool>`).
-pub fn launch(launch: Launchable, cwd: &Path, id: &str, resume: bool, app_tools: bool, approved: &[String], policy: ToolPolicy) -> Result<Frames> {
-    let mut args: Vec<&OsStr> = Vec::new();
-    let mut env: Vec<(&OsStr, Option<&OsStr>)> = Vec::new();
-    if app_tools {
-        // The MCP endpoint and its authorization header arrive in initialize on stdin.
-        args.push(OsStr::new("--await-initialize"));
-    }
+pub fn launch(launch: Launchable, cwd: &Path, id: &str, begin: Begin<'_>, app_tools: bool, approved: &[String], policy: ToolPolicy) -> Result<Frames> {
     let approved = approved.join(",");
-    if !approved.is_empty() {
-        args.extend([OsStr::new("--allowedTools"), OsStr::new(&approved)]);
-    }
+    let args = arguments(id, begin, app_tools, &approved, policy)?;
+    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    let mut env: Vec<(&OsStr, Option<&OsStr>)> = Vec::new();
     if policy == ToolPolicy::ApplicationCatalog {
-        if !app_tools {
-            return Err(invalid("Claude Code needs an application tool catalog for restricted mode."));
-        }
-        args.extend(["--restricted", "--tools", "", "--strict-mcp-config"].map(OsStr::new));
         env.push((OsStr::new("ENABLE_TOOL_SEARCH"), Some(OsStr::new("false"))));
     }
     if launch.managed() {
         // A managed version changes only when the person updates it.
         env.push((OsStr::new("DISABLE_AUTOUPDATER"), Some(OsStr::new("1"))));
     }
-    args.extend(
-        [
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            "--replay-user-messages",
-            "--permission-prompt-tool",
-            "stdio",
-            "--permission-mode",
-            "manual",
-            if resume { "--resume" } else { "--session-id" },
-            id,
-        ]
-        .map(OsStr::new),
-    );
     let spec = SpawnSpec { args: &args, env: &env, current_dir: Some(cwd), stdin: Pipe::Piped, stdout: Pipe::Piped, lease: launch.lease.as_ref(), ..SpawnSpec::default() };
     let child = launch.anchor.spawn(&spec).map_err(|e| invalid(format!("Cannot start {}: {e}", launch.path.display())))?;
     Ok(frames::piped(child, launch.lease, MAX_FRAME))
+}
+
+/// Claude Code's arguments for the session `id`, begun as `begin`.
+fn arguments<'a>(id: &'a str, begin: Begin<'a>, app_tools: bool, approved: &'a str, policy: ToolPolicy) -> Result<Vec<&'a str>> {
+    let mut args = Vec::new();
+    if app_tools {
+        // The MCP endpoint and its authorization header arrive in initialize on stdin.
+        args.push("--await-initialize");
+    }
+    if !approved.is_empty() {
+        args.extend(["--allowedTools", approved]);
+    }
+    if policy == ToolPolicy::ApplicationCatalog {
+        if !app_tools {
+            return Err(invalid("Claude Code needs an application tool catalog for restricted mode."));
+        }
+        args.extend(["--restricted", "--tools", "", "--strict-mcp-config"]);
+    }
+    args.extend([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--permission-mode",
+        "manual",
+    ]);
+    match begin {
+        Begin::New => args.extend(["--session-id", id]),
+        Begin::Resume => args.extend(["--resume", id]),
+        Begin::Fork { from, at } => args.extend(["--resume", from, "--fork-session", "--resume-session-at", at, "--session-id", id]),
+    }
+    Ok(args)
 }
 
 
@@ -326,3 +347,4 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
         let _ = tx.channel.send(Err(error)).await;
     }
 }
+

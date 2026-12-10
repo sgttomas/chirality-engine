@@ -7,7 +7,7 @@ fn msg(id: &str, parent: Option<&str>, kind: &str, content: Value) -> Value {
 
 fn project(rows: &[Value]) -> Result<Vec<Turn>> {
     let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
-    project_rows(text.as_bytes(), "/p", "native")
+    project_rows(text.as_bytes(), "/p", "native").map(|(turns, _)| turns)
 }
 
 #[test]
@@ -92,4 +92,24 @@ fn project_keys_match_the_native_utf16_truncation_and_hash() {
     assert_eq!(project_key("/scratch/🦦 plan"), "-scratch----plan");
     let long = format!("/{}", "a".repeat(200));
     assert_eq!(project_key(&long), format!("-{}-b6ymvl", "a".repeat(199)));
+}
+
+#[test]
+fn a_fork_through_a_turn_is_cut_at_the_last_message_of_its_reply_on_the_resumed_branch() {
+    let first = msg("first", None, "user", json!("One"));
+    let mut call = msg("call", Some("first"), "assistant", json!([{"type":"tool_use","name":"Bash","id":"tool-1","input":{}}]));
+    call["message"]["id"] = json!("response");
+    let mut sibling = msg("side", Some("first"), "assistant", json!([{"type":"text","text":"Beside"}]));
+    sibling["message"]["id"] = json!("response");
+    let result = msg("result", Some("call"), "user", json!([{"type":"tool_result","tool_use_id":"tool-1","content":"ok"}]));
+    let reply = msg("reply", Some("result"), "assistant", json!([{"type":"text","text":"Done"}]));
+    let mut synthetic = msg("synthetic", Some("reply"), "assistant", json!([{"type":"text","text":"No response requested."}]));
+    synthetic["message"]["model"] = json!("<synthetic>");
+    let second = msg("second", Some("synthetic"), "user", json!("Two"));
+    let rows = [first, call, sibling, result, reply, synthetic, second];
+    let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let (turns, cuts) = project_rows(text.as_bytes(), "/p", "native").unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(cuts.get(&TurnId("first".into())).map(String::as_str), Some("reply"), "the reply's last message, not a sibling block or a synthetic one");
+    assert_eq!(cuts.get(&TurnId("second".into())), None, "a turn with no reply has nowhere to cut");
 }

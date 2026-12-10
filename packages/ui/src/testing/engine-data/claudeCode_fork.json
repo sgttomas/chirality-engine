@@ -1,0 +1,1300 @@
+{
+  "after": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude-code",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 27,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000034",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": true,
+        "updatedAt": 1795000000
+      }
+    ]
+  },
+  "before": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude-code",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 0,
+    "threads": []
+  },
+  "configuredOptions": null,
+  "events": [
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude-code",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "starting"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude-code",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[one] First.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-1"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_0-0",
+      "kind": "agentMessage",
+      "text": "Reply one.",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Reply one."
+        },
+        "done": true,
+        "id": "claude-msg_0-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-2",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[two] Second.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-2"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_1-0",
+      "kind": "agentMessage",
+      "text": "Reply two.",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-2",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Reply two."
+        },
+        "done": true,
+        "id": "claude-msg_1-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-2",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000034",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000034",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000034",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000034",
+      "turn": "turn-3",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[forked] Go on from the first.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-3"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000034",
+      "turn": "turn-3",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_2-0",
+      "kind": "agentMessage",
+      "text": "Forked reply.",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000034",
+      "turn": "turn-3",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Forked reply."
+        },
+        "done": true,
+        "id": "claude-msg_2-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000034",
+      "turn": "turn-3",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000034",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[one] First.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000034",
+      "turn": "turn-3",
+      "type": "turnEnded"
+    }
+  ],
+  "instructions": {},
+  "options": null,
+  "reads": [
+    {
+      "afterEvents": 18,
+      "view": {
+        "seq": 18,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "effort": "default",
+              "model": "default",
+              "permissionMode": "default"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[one] First.",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[one] First.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply one."
+                },
+                "done": true,
+                "id": "claude-msg_0-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-2",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[two] Second.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply two."
+                },
+                "done": true,
+                "id": "claude-msg_1-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 18,
+      "view": {
+        "seq": 18,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "effort": "default",
+              "model": "default",
+              "permissionMode": "default"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[one] First.",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[one] First.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply one."
+                },
+                "done": true,
+                "id": "claude-msg_0-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-2",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[two] Second.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply two."
+                },
+                "done": true,
+                "id": "claude-msg_1-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 19,
+      "view": {
+        "seq": 19,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": "claudeCode:00000000-0000-0000-0000-000000000003",
+          "harness": "claudeCode",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000034",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "effort": "default",
+              "model": "default",
+              "permissionMode": "default"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[one] First.",
+          "unread": false,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[one] First.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply one."
+                },
+                "done": true,
+                "id": "claude-msg_0-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 27,
+      "view": {
+        "seq": 27,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": "claudeCode:00000000-0000-0000-0000-000000000003",
+          "harness": "claudeCode",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000034",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "effort": "default",
+              "model": "default",
+              "permissionMode": "default"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[one] First.",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[one] First.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply one."
+                },
+                "done": true,
+                "id": "claude-msg_0-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-3",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[forked] Go on from the first.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-3"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Forked reply."
+                },
+                "done": true,
+                "id": "claude-msg_2-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 27,
+      "view": {
+        "seq": 27,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "effort": "default",
+              "model": "default",
+              "permissionMode": "default"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[one] First.",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[one] First.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply one."
+                },
+                "done": true,
+                "id": "claude-msg_0-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-2",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[two] Second.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply two."
+                },
+                "done": true,
+                "id": "claude-msg_1-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 27,
+      "view": {
+        "seq": 27,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "effort": "default",
+              "model": "default",
+              "permissionMode": "default"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[one] First.",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[one] First.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply one."
+                },
+                "done": true,
+                "id": "claude-msg_0-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-2",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[two] Second.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Reply two."
+                },
+                "done": true,
+                "id": "claude-msg_1-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "workflows": []
+}

@@ -72,9 +72,9 @@ impl Harnesses {
         Ok(Start::launch(self.launch(harness).await?))
     }
 
-    /// A session of `harness` in `project`, a new one or `native` resumed,
-    /// given `endpoint` and the application's own servers.
-    pub(super) async fn connect(&self, harness: Harness, project: &Project, native: Option<&str>, endpoint: Option<&Endpoint>) -> Result<Arc<dyn NativeSession>> {
+    /// A session of `harness` in `project`, a new one, `native` resumed, or
+    /// `native` begun as `fork`, given `endpoint` and the application's own servers.
+    pub(super) async fn connect(&self, harness: Harness, project: &Project, native: Option<&str>, fork: Option<&claude::Fork>, endpoint: Option<&Endpoint>) -> Result<Arc<dyn NativeSession>> {
         let config = self.config.get(harness);
         // A restricted launch's endpoint serves the application's catalog alone, when it has one.
         if config.tools == ToolPolicy::ApplicationCatalog && endpoint.is_none() {
@@ -89,7 +89,7 @@ impl Harnesses {
                     ToolPolicy::ApplicationCatalog => self.served.as_deref().and_then(Served::application_tools),
                     ToolPolicy::Standard => self.served.as_deref().map(Served::tools),
                 };
-                claude::open(start, project, native, servers, &offered.map(claude::approved).unwrap_or_default(), config.tools).await
+                claude::open(start, project, native, fork, servers, &offered.map(claude::approved).unwrap_or_default(), config.tools).await
             }
         }
     }

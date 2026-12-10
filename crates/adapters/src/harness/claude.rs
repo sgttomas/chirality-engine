@@ -19,6 +19,7 @@ use tokio::task::{AbortHandle, JoinSet};
 use uuid::Uuid;
 
 use super::{NativeSession, Selections, TurnOutput, invalid};
+use history::Cuts;
 use crate::api::*;
 use crate::frames::Frames;
 use super::start::{Servers, Start};
@@ -26,6 +27,7 @@ use crate::external::Wired;
 use crate::mcp::Endpoint;
 use options::Options;
 use projection::{CatalogNames, Projection};
+pub use wire::Begin;
 use wire::{Connection, Frame, TurnFrame};
 
 struct Session {
@@ -34,8 +36,32 @@ struct Session {
     catalog_names: Option<CatalogNames>,
     options: Mutex<Options>,
     history: Mutex<Vec<Turn>>,
+    /// Where a fork through each turn is cut.
+    cuts: Mutex<Cuts>,
     awaiting_first_init: AtomicBool,
+    /// For a fork, set once Claude Code has begun its first turn, and so keeps it.
+    kept: Option<Arc<AtomicBool>>,
     interrupted: Arc<AtomicBool>,
+}
+
+/// A session forked from another at a message, which Claude Code keeps only
+/// once it is sent a message: until then it is this.
+pub struct Fork {
+    /// The session forked.
+    pub from: String,
+    /// The message its conversation ends with.
+    pub at: String,
+    /// The forked session's turns up to and including that message's.
+    pub turns: Vec<Turn>,
+    pub cuts: Cuts,
+    pub kept: Arc<AtomicBool>,
+}
+
+/// What a session holds of its conversation as it opens.
+struct Held {
+    history: Vec<Turn>,
+    cuts: Cuts,
+    kept: Option<Arc<AtomicBool>>,
 }
 
 #[cfg(feature = "testkit")]
@@ -48,26 +74,41 @@ pub fn approved(tools: &AppTools) -> Vec<String> {
 }
 
 /// The session's external headers are asked for once its id, and so its
-/// thread, is known, and before Claude Code starts.
+/// thread, is known, and before Claude Code starts. `resume` names a session
+/// Claude Code keeps, or with `fork`, the fork's own.
 pub async fn open(
     start: Start,
     project: &Project,
     resume: Option<&str>,
+    fork: Option<&Fork>,
     servers: Servers<'_>,
     approved: &[String],
     policy: ToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
-    let (id, history) = prepare(project, resume, start.new_session()).await?;
+    let (id, held) = prepare(project, resume, fork, start.new_session()).await?;
     let thread = ThreadId(format!("{}:{id}", Harness::ClaudeCode.prefix()));
     crate::external::refuse(servers.external, Harness::ClaudeCode, super::port::capabilities(Harness::ClaudeCode).external_mcp_auth)?;
     let external = crate::external::issue(servers.external, Harness::ClaudeCode, &project.id, Some(&thread), None).await?;
     let initialized = servers.endpoint.is_some() || !external.is_empty();
-    let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, resume.is_some(), initialized, approved, policy))?;
-    over(frames, id, history, resume.is_none(), servers.endpoint, &external, policy).await
+    let begin = begin(fork, resume);
+    let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, begin, initialized, approved, policy))?;
+    let fresh = !matches!(begin, Begin::Resume);
+    session(frames, id, held, fresh, servers.endpoint, &external, policy).await
 }
 
-/// The session's id, `chosen` or a new one unless it `resume`s, and the history Claude Code keeps of it.
-async fn prepare(project: &Project, resume: Option<&str>, chosen: Option<String>) -> Result<(String, Vec<Turn>)> {
+/// How the session's process begins: as Claude Code's fork while the session is one, else
+/// resuming the session Claude Code keeps, else a new one.
+fn begin<'a>(fork: Option<&'a Fork>, resume: Option<&str>) -> Begin<'a> {
+    match (fork, resume) {
+        (Some(fork), _) => Begin::Fork { from: &fork.from, at: &fork.at },
+        (None, Some(_)) => Begin::Resume,
+        (None, None) => Begin::New,
+    }
+}
+
+/// The session's id, `chosen` or a new one unless it `resume`s, and what is
+/// held of its conversation: the history Claude Code keeps of it, or a fork's.
+async fn prepare(project: &Project, resume: Option<&str>, fork: Option<&Fork>, chosen: Option<String>) -> Result<(String, Held)> {
     let id = match resume {
         Some(id) => Uuid::parse_str(id)
             .map_err(|_| invalid("Invalid Claude Code session ID."))?
@@ -75,16 +116,19 @@ async fn prepare(project: &Project, resume: Option<&str>, chosen: Option<String>
             .to_string(),
         None => chosen.unwrap_or_else(|| Uuid::new_v4().to_string()),
     };
-    let history = if resume.is_some() {
+    if let Some(fork) = fork {
+        return Ok((id, Held { history: fork.turns.clone(), cuts: fork.cuts.clone(), kept: Some(fork.kept.clone()) }));
+    }
+    let (history, cuts) = if resume.is_some() {
         let path = project.path.clone();
         let id = id.clone();
         tokio::task::spawn_blocking(move || history::read(&path, &id))
             .await
             .map_err(invalid)??
     } else {
-        Vec::new()
+        Default::default()
     };
-    Ok((id, history))
+    Ok((id, Held { history, cuts, kept: None }))
 }
 
 /// The session `id` over Claude Code's frames, with the `history` it had
@@ -92,12 +136,25 @@ async fn prepare(project: &Project, resume: Option<&str>, chosen: Option<String>
 pub async fn over(
     frames: Frames,
     id: String,
-    mut history: Vec<Turn>,
+    history: Vec<Turn>,
     fresh: bool,
     endpoint: Option<&Endpoint>,
     external: &[Wired],
     policy: ToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
+    session(frames, id, Held { history, cuts: Cuts::new(), kept: None }, fresh, endpoint, external, policy).await
+}
+
+async fn session(
+    frames: Frames,
+    id: String,
+    held: Held,
+    fresh: bool,
+    endpoint: Option<&Endpoint>,
+    external: &[Wired],
+    policy: ToolPolicy,
+) -> Result<Arc<dyn NativeSession>> {
+    let Held { mut history, cuts, kept } = held;
     let conn = Connection::over(frames, &id);
     let reply = match mcp::initialize(&conn, endpoint, external, policy).await {
         Ok(reply) => reply,
@@ -118,7 +175,9 @@ pub async fn over(
         conn,
         catalog_names,
         history: Mutex::new(history),
+        cuts: Mutex::new(cuts),
         awaiting_first_init: AtomicBool::new(fresh),
+        kept,
         interrupted: Arc::new(AtomicBool::new(false)),
     }))
 }
@@ -136,6 +195,9 @@ impl NativeSession for Session {
     }
     fn take_history(&self) -> Vec<Turn> {
         std::mem::take(&mut *self.history.lock().unwrap())
+    }
+    fn fork_point(&self, turn: &TurnId) -> Option<String> {
+        self.cuts.lock().unwrap().get(turn).cloned()
     }
     fn options(&self) -> Vec<HarnessOption> {
         self.options.lock().unwrap().view()
@@ -198,6 +260,10 @@ impl NativeSession for Session {
             let TurnFrame::Message(frame) = frame else {
                 return Ok(TurnState::Interrupted);
             };
+            // The agent's own message, which a fork through this turn ends with if it is the last.
+            if frame.kind == "assistant" && frame.parent_tool_use_id.is_none() && let Some(uuid) = &frame.uuid {
+                self.cuts.lock().unwrap().insert(out.turn_id().clone(), uuid.clone());
+            }
             match frame.kind.as_str() {
                 "control_request" => {
                     let Some(id) = frame.request_id else { continue };
@@ -233,6 +299,9 @@ impl NativeSession for Session {
                 "system" if matches!(frame.subtype.as_deref(), Some("init" | "status")) => {
                     if frame.subtype.as_deref() == Some("init") && self.awaiting_first_init.swap(false, Ordering::AcqRel) {
                         out.started();
+                        if let Some(kept) = &self.kept {
+                            kept.store(true, Ordering::Release);
+                        }
                     }
                     self.options.lock().unwrap().observe(&frame);
                 }
@@ -286,5 +355,13 @@ mod tests {
         };
         assert_eq!(approved(&tools), ["mcp__estimate__check", "mcp__survey__level"]);
         assert!(approved(&AppTools { namespaces: vec![namespace("estimate", vec![tool("plot", ToolApproval::Ask)])], ..tools }).is_empty());
+    }
+
+    #[test]
+    fn a_fork_begins_as_claude_codes_fork_until_claude_code_keeps_it() {
+        let fork = Fork { from: "source".into(), at: "message".into(), turns: vec![], cuts: Cuts::new(), kept: Arc::default() };
+        assert!(matches!(begin(Some(&fork), Some("fork")), Begin::Fork { from: "source", at: "message" }));
+        assert!(matches!(begin(None, Some("kept")), Begin::Resume));
+        assert!(matches!(begin(None, None), Begin::New));
     }
 }

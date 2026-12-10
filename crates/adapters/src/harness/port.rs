@@ -18,14 +18,17 @@ use crate::ports::{HarnessAdapter, History};
 /// Code 2.1.337 holds the MCP servers its `initialize` names in memory alone;
 /// Antigravity 1.5.22 keeps a session's servers, headers included, in its
 /// live-session database (`0o600`), so it takes no external server's header.
+/// Claude Code 2.1.337 forks a session at a message (`--fork-session
+/// --resume-session-at`); Antigravity 1.5.22's ACP offers no fork.
 pub(crate) fn capabilities(harness: Harness) -> HarnessCapabilities {
     use HarnessAction::*;
-    let (own, tool_pre_approval, external_mcp_auth) = match harness {
-        Harness::ClaudeCode => (HarnessSetting::PermissionMode, true, true),
-        _ => (HarnessSetting::Mode, false, false),
+    let (own, tool_pre_approval, external_mcp_auth, fork) = match harness {
+        Harness::ClaudeCode => (HarnessSetting::PermissionMode, true, true, Some(Fork)),
+        _ => (HarnessSetting::Mode, false, false, None),
     };
     let settings = vec![HarnessSetting::Model, HarnessSetting::Effort, own];
-    HarnessCapabilities { actions: vec![Send, Stop, Approve, Question, Resume], settings, tool_pre_approval, external_mcp_auth }
+    let actions = [Send, Stop, Approve, Question, Resume].into_iter().chain(fork).collect();
+    HarnessCapabilities { actions, settings, tool_pre_approval, external_mcp_auth }
 }
 
 pub struct NativeAdapter {
@@ -91,6 +94,13 @@ impl HarnessAdapter for NativeAdapter {
 
     async fn interrupt(&self, thread: &ThreadId) -> Result<()> {
         self.harnesses.interrupt(thread).await
+    }
+
+    async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
+        if !self.capabilities().offers(HarnessAction::Fork) {
+            return Err(crate::ports::unavailable());
+        }
+        self.harnesses.fork(thread, through).await
     }
 
     async fn history(&self, thread: &ThreadId) -> Result<History> {

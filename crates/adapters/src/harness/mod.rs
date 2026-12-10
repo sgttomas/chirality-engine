@@ -4,6 +4,7 @@ reached! {
     mod antigravity;
     mod claude;
     mod completion;
+    mod fork;
     mod native_store;
     mod output;
     mod port;
@@ -125,6 +126,7 @@ pub struct Harnesses {
     registry: Mutex<Registry>,
     replies: Arc<Replies>,
     seen: selections::Seen,
+    forks: fork::Forks,
     /// What a test gives a native harness's adapter in place of its launched process's frames.
     #[cfg(any(test, feature = "testkit"))]
     pub suppliers: std::sync::OnceLock<Arc<dyn supplied::Suppliers>>,
@@ -149,6 +151,7 @@ impl Harnesses {
             registry: Mutex::default(),
             replies: Default::default(),
             seen: Default::default(),
+            forks: Default::default(),
             #[cfg(any(test, feature = "testkit"))]
             suppliers: Default::default(),
         }
@@ -290,8 +293,9 @@ impl Harnesses {
             (_, Some(Some(app))) => Some(Arc::new(slot.during(Bridge::start(Arc::new(app), Attribution::SessionBound)).await?)),
             (None, None) | (_, Some(None)) => None,
         };
+        let fork = key.thread.as_ref().and_then(|id| self.forks.unkept(id));
         let connected = slot
-            .during(self.connect(key.harness, &project, native, tools.as_deref().map(Bridge::endpoint)))
+            .during(self.connect(key.harness, &project, native, fork.as_deref(), tools.as_deref().map(Bridge::endpoint)))
             .await;
         let session = match connected {
             Ok(session) => session,
@@ -532,6 +536,9 @@ impl Harnesses {
             });
         }
         while closing.join_next().await.is_some() {}
+        if project.is_none() {
+            self.forget_unkept();
+        }
         if let Some(project) = project {
             for id in self.store.native_ids(project) {
                 self.store.remove_native(&id);

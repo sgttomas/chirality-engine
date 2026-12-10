@@ -21,6 +21,7 @@
 
 mod child;
 mod drive;
+mod fork_refusals;
 pub(crate) mod interface;
 mod models;
 mod observe;
@@ -130,8 +131,8 @@ async fn live_conformance() {
             report.push(live_one(harness, &binary, &name, &path, recorded(harness, &name)).await);
             eprintln!("{}", report.last().unwrap().1.lines().next().unwrap_or_default());
         }
-        if let Some(path) = interface::flow(harness).filter(|_| only().is_none_or(|o| o == interface::NAME)) {
-            report.push(live_one(harness, &binary, interface::NAME, &path, recorded(harness, interface::NAME)).await);
+        for flow in interface::flows(harness).into_iter().filter(|f| only().is_none_or(|o| o == f.name)) {
+            report.push(live_one(harness, &binary, &flow.name, &flow.path, recorded(harness, &flow.name)).await);
             eprintln!("{}", report.last().unwrap().1.lines().next().unwrap_or_default());
         }
     }
