@@ -38,6 +38,7 @@ macro_rules! reached {
 
 pub mod ceiling;
 pub mod codex;
+pub mod contained;
 mod elicitation;
 pub mod external;
 pub mod frames;

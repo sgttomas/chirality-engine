@@ -2,6 +2,8 @@
 //! its JSON-RPC client and protocol types, restart onto a newly active
 //! version, account and history.
 
+pub mod contained;
+
 reached! {
     mod access;
     mod account;
