@@ -10,7 +10,7 @@
 //!   `CHIRALITY_TEST_CODEX`, `CHIRALITY_TEST_CLAUDE` or `CHIRALITY_TEST_AGY`
 //!   at its Tested Version, with a scratch profile and a loopback stub model;
 //!   `CHIRALITY_CONFORMANCE_RECORD=1` keeps the frames as the recordings, and
-//!   with them the frames of each harness's interface flow
+//!   with them the frames of each harness's interface flows
 //!   (`fixtures/conformance/interface`), from which `interface_data` writes the
 //!   interface's replay data.
 //!

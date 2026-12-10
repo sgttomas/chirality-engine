@@ -30,7 +30,14 @@ needs:
     tool-call frames.
   when: When recording Antigravity subagent frames.
 code_paths:
-- crates/adapters/src/claude/**
-- crates/adapters/src/antigravity/**
+- crates/adapters/src/harness/claude.rs
+- crates/adapters/src/harness/claude/**
+- crates/adapters/src/harness/antigravity.rs
+- crates/adapters/src/harness/antigravity/**
+- crates/adapters/src/harness/fork.rs
+- crates/adapters/src/harness/port.rs
 - crates/engine/fixtures/**
+- crates/engine/src/testkit/conformance/**
+- crates/engine/src/testkit/native_subagents.rs
 - packages/ui/src/testing/engine-data/**
+- docs/harnesses.md

@@ -341,6 +341,33 @@ conservatively. Codex runs an unknown level read only. Claude Code and
 Antigravity take the access with a thread's start and send, run at the level
 their own selections set, and report it as unknown.
 
+#### Fork and subagents
+
+`HarnessAction::Fork` is declared where the supplier forks a conversation
+at a message: Codex (`thread/fork`) and Claude Code. A Claude Code fork
+through a turn that has ended launches `--resume <thread's session>
+--fork-session --resume-session-at <the turn's last message> --session-id
+<fork's session>`, and leaves the thread forked as it was. Claude Code keeps
+the fork only once it is sent a message. Until then the engine holds the
+fork's turns in memory, and a fork with no message yet leaves the snapshot
+and the routing index when the engine shuts down. Antigravity `1.5.22`'s
+ACP offers no fork.
+
+What each supplier sends about its own subagents at its Tested Version, and
+what the engine shows:
+
+| Harness | The supplier sends | The engine shows |
+| --- | --- | --- |
+| Codex | Each subagent as a thread of its own | The subagent's thread under its parent, read, followed and stopped like any thread |
+| Claude Code | The `Agent` tool call, `system/task_*` frames naming the task and that tool call, and the subagent's own messages marked with `parent_tool_use_id`. `stop_task` stops one running subagent, and the parent's turn goes on | The `Agent` tool call. The subagent's own messages are not shown as the parent's |
+| Antigravity | `invoke_subagent` as one tool call, completed when the subagent starts. The subagent's tool calls and their approvals arrive on the parent's session, its text does not. ACP has no request to stop a subagent | That tool call, and the subagent's tool calls and approvals as the parent session's |
+
+At `2.1.337` Claude Code runs a subagent in the background unless the
+model asks otherwise. The parent's turn then ends while the subagent
+works, and Claude Code starts a turn of its own when it finishes. The
+engine shows neither, and refuses a request Claude Code makes between
+turns.
+
 #### Access ceiling
 
 `HarnessAdapter::access_ceiling` gives an assigner's access. On Codex it is
