@@ -116,7 +116,6 @@ pub(super) async fn read(engine: &Engine, caller: &ThreadId, args: ReadArgs) -> 
     let header = Header { thread: target.clone(), title: summary.title, project, status: summary.status, error };
     let fetch = |page: Option<String>| {
         let had = if page.is_none() { newest.take() } else { None };
-        let pages = pages.clone();
         async move {
             match had {
                 Some(newest) => Ok(newest),
