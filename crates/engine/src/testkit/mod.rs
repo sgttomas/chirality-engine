@@ -16,6 +16,10 @@ mod admission;
 mod antigravity;
 mod claude;
 mod claude_model;
+mod claude_subagent;
+mod gemini_subagent;
+mod heard;
+mod native_subagents;
 mod claude_scratch;
 #[cfg(unix)]
 mod conformance;

@@ -47,6 +47,11 @@ async fn record_antigravity_tool_frames() {
 
 /// Runs `case` in isolation; a recording it leaves is kept as `scenario`.
 async fn run_isolated(case: &str, scenario: &str) {
+    run_isolated_then(case, scenario, |_| {}).await;
+}
+
+/// [`run_isolated`], `after` given the run's root before it is removed.
+pub(super) async fn run_isolated_then(case: &str, scenario: &str, after: impl FnOnce(&Path)) {
     let Some(bin) = std::env::var_os("CHIRALITY_TEST_AGY") else {
         return;
     };
@@ -88,6 +93,7 @@ async fn run_isolated(case: &str, scenario: &str) {
     if run.root.join(crate::harness::recorded_tests::RECORDING).is_file() {
         super::frames::keep(&run.root, "antigravity", scenario, &bin);
     }
+    after(&run.root);
     std::fs::remove_dir_all(run.root).unwrap();
 }
 

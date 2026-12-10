@@ -32,7 +32,9 @@ async fn respond(mut stream: TcpStream) -> std::io::Result<()> {
     let result = last["content"]
         .as_array()
         .and_then(|parts| parts.iter().find(|p| p["type"] == "tool_result"));
-    let content = if let Some(content) = application_tool(messages, &body["tools"], &text, result) {
+    let content = if let Some(content) = super::claude_subagent::answer(&head, &body) {
+        content
+    } else if let Some(content) = application_tool(messages, &body["tools"], &text, result) {
         content
     } else if let Some(content) = external_tool(messages, &body["tools"], &text, result) {
         content

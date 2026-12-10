@@ -57,6 +57,8 @@ async fn serve(mut stream: TcpStream, scratch: &Path) {
     let is_agent = body.get("tools").is_some();
     let part = if !is_agent {
         json!({"text":"Local workflow check"})
+    } else if let Some(part) = super::gemini_subagent::answer(&body, last_request, scratch).await {
+        part
     } else if last_request.contains("STUB[hello]") {
         json!({"text":"Hello from the stub."})
     } else if last_request.contains("Delegate the measurement") {

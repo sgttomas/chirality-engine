@@ -11,7 +11,8 @@
 //! - the answer it reports (its `tool_result`, or its completed or failed
 //!   `tool_call_update`) must be the one the endpoint gives, a failure too.
 //!
-//! The URL and header are the ones the adapter gave in that frame.
+//! The URL and header are the ones the adapter gave in that frame, and the
+//! call's `_meta` the keys the harness sends at its Tested Version (`meta`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -55,6 +56,25 @@ fn started(frame: &Value) -> Vec<(String, String, Value)> {
     }
     let uses = frame["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_use");
     uses.map(|block| (block["id"].as_str().unwrap_or_default().to_owned(), block["name"].as_str().unwrap_or_default().to_owned(), block["input"].clone())).collect()
+}
+
+/// The `_meta` the supplier sends with call `id`, which `frame` says it makes:
+/// Claude Code 2.1.337 names the call's tool use (`claudecode/toolUseId`);
+/// Antigravity 1.5.22 names a subagent's call's conversations (its own, which
+/// prefixes the call's id, and its parent's and root's, the session's), and a
+/// progress token of its own making, left out here. An Antigravity call of the
+/// session's own conversation is sent without.
+fn meta(frame: &Value, id: &str, progress: u64) -> Option<Value> {
+    if frame["type"] == "assistant" {
+        return Some(json!({"claudecode/toolUseId": id, "progressToken": progress}));
+    }
+    let (conversation, _) = id.split_once(':')?;
+    let session = &frame["params"]["sessionId"];
+    Some(json!({
+        "antigravity.google/conversation_id": conversation,
+        "antigravity.google/parent_conversation_id": session,
+        "antigravity.google/root_conversation_id": session,
+    }))
 }
 
 /// What the supplier reports a call answered: whether it failed, and its text.
@@ -151,7 +171,11 @@ impl Plane {
             let found = self.servers.iter().find_map(|(server, url, header)| Some((name.strip_prefix(&format!("mcp__{server}__")).or_else(|| name.strip_prefix(&format!("mcp_{server}_")))?, url, header)));
             let Some((tool, url, header)) = found else { continue };
             self.next += 1;
-            let body = json!({"jsonrpc": "2.0", "id": self.next, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}).to_string();
+            let mut params = json!({"name": tool, "arguments": arguments});
+            if let Some(meta) = meta(frame, &id, self.next) {
+                params["_meta"] = meta;
+            }
+            let body = json!({"jsonrpc": "2.0", "id": self.next, "method": "tools/call", "params": params}).to_string();
             match asked(&id, upcoming) {
                 Some(request) => {
                     self.held.insert(request, (id, url.clone(), header.clone(), body));
