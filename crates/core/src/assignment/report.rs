@@ -113,6 +113,14 @@ async fn look(engine: &Engine, ended: &Ended) -> std::result::Result<Option<Foun
         }
         _ => return Ok(None),
     };
+    // An assignment found from the thread's first message is closed where its assigner's history says so.
+    if core.store.unconfirmed(&ended.thread) && core.store.assignment(&ended.thread).0.as_ref() == Some(&recipient) {
+        if closed_by(engine, &recipient, &ended.thread).await? {
+            core.store.closed(&ended.thread);
+            return Ok(None);
+        }
+        core.store.confirmed(&ended.thread);
+    }
     // Its last message that is not commentary, as a read takes its reply; else its last.
     let said = |commentary: bool| turn.items.iter().rev().find_map(|item| match &item.body {
         ItemBody::AgentMessage { text, phase } if commentary || *phase != Some(MessagePhase::Commentary) => Some(text.clone()),
@@ -120,6 +128,17 @@ async fn look(engine: &Engine, ended: &Ended) -> std::result::Result<Option<Foun
     });
     let reply = said(false).or_else(|| said(true));
     Ok(Some(Found { recipient, end, reply: reply.unwrap_or_default() }))
+}
+
+/// Whether `assigner` closed its assignment of `thread` by its own completed call.
+async fn closed_by(engine: &Engine, assigner: &ThreadId, thread: &ThreadId) -> std::result::Result<bool, String> {
+    let Some(summary) = engine.core().store.summary(assigner) else { return Ok(false) };
+    let turns = match engine.adapter(summary.harness).history(assigner).await.map_err(|e| e.to_string())? {
+        History::Turns(turns) | History::Fenced { turns, .. } => super::shaped(turns),
+        History::Unkept { .. } => Vec::new(),
+    };
+    let close = |body: &ItemBody| matches!(body, ItemBody::ThreadTool { tool: ThreadTool::Close, thread: Some(t), status: ToolCallStatus::Completed, .. } if t == thread);
+    Ok(turns.iter().flat_map(|t| &t.items).any(|item| close(&item.body)))
 }
 
 /// Delivers the report, unless either thread has gone or the assignment it reports on has closed meanwhile.

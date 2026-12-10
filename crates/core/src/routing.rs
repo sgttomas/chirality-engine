@@ -50,6 +50,10 @@ struct Route {
     /// The assigner has closed the assignment: no more reports go to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     closed: bool,
+    /// The assignment was found from the thread's first message, made before
+    /// the index kept assignments: whether its assigner closed it is not yet read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unconfirmed: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -66,7 +70,7 @@ impl Route {
         };
         let settings = thread.settings.clone();
         let parent = thread.subagent.as_ref().map(|s| s.parent.clone());
-        Some(Route { harness, project: thread.project.clone(), native, settings, title: thread.title.clone(), updated_at: thread.updated_at, parent, assigned_by: None, closed: false })
+        Some(Route { harness, project: thread.project.clone(), native, settings, title: thread.title.clone(), updated_at: thread.updated_at, parent, assigned_by: None, closed: false, unconfirmed: false })
     }
 
     fn id(&self) -> ThreadId {
@@ -143,6 +147,11 @@ pub(crate) enum Change {
     Assigned(ThreadId, ThreadId, Option<String>),
     /// The assignment of the thread was closed.
     Closed(ThreadId),
+    /// The first thread was assigned by the second before the index kept
+    /// assignments, as its first message says; whether it was closed is not yet read.
+    Recovered(ThreadId, ThreadId),
+    /// The assignment found from the thread's first message was not closed.
+    Confirmed(ThreadId),
 }
 
 struct Held {
@@ -188,6 +197,11 @@ impl Routes {
         self.held.lock().unwrap().routes.get(id).map_or((None, false), |r| (r.assigned_by.clone(), r.closed))
     }
 
+    /// Whether the thread's assignment was found from its first message and its close is not yet read.
+    pub fn unconfirmed(&self, id: &ThreadId) -> bool {
+        self.held.lock().unwrap().routes.get(id).is_some_and(|r| r.unconfirmed)
+    }
+
     /// Each harness's threads in `project`, as recorded, newest first; at the
     /// same recency (whole seconds), the later id first, as Codex's ids rise with time.
     pub fn recorded(&self, project: &ProjectId) -> Vec<(Harness, ThreadSummary)> {
@@ -205,10 +219,10 @@ impl Routes {
         for change in changes {
             match change {
                 Change::Record(harness, thread) => {
-                    let kept = held.routes.get(&thread.id).map(|r| (r.assigned_by.clone(), r.closed));
+                    let kept = held.routes.get(&thread.id).map(|r| (r.assigned_by.clone(), r.closed, r.unconfirmed));
                     // An assignment is the engine's to record, never an adapter's to set or drop.
                     let route = Route::of(harness, &thread).map(|route| match kept {
-                        Some((assigned_by, closed)) => Route { assigned_by, closed, ..route },
+                        Some((assigned_by, closed, unconfirmed)) => Route { assigned_by, closed, unconfirmed, ..route },
                         None => route,
                     });
                     held.put(&thread.id, route);
@@ -223,7 +237,15 @@ impl Routes {
                     held.put(&id, route);
                 }
                 Change::Closed(id) => {
-                    let route = held.routes.get(&id).cloned().map(|route| Route { closed: true, ..route });
+                    let route = held.routes.get(&id).cloned().map(|route| Route { closed: true, unconfirmed: false, ..route });
+                    held.put(&id, route);
+                }
+                Change::Recovered(id, by) => {
+                    let route = held.routes.get(&id).cloned().map(|route| Route { assigned_by: Some(by), unconfirmed: true, ..route });
+                    held.put(&id, route);
+                }
+                Change::Confirmed(id) => {
+                    let route = held.routes.get(&id).cloned().map(|route| Route { unconfirmed: false, ..route });
                     held.put(&id, route);
                 }
             }

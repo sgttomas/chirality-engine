@@ -516,3 +516,54 @@ async fn an_assignment_made_before_the_index_kept_them_is_recovered_and_its_fork
     assert!(index.contains("\"assignedBy\": \"a\""), "kept from now on: {index}");
     engine.shutdown().await;
 }
+
+/// An assignment made before the routing index kept them, which its assigner
+/// closed then, as its history says: it reports nothing, and is kept closed.
+/// An open one beside it reports; a fork of the closed one is its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_assignment_closed_before_the_index_kept_them_reports_nothing_and_an_open_one_reports() {
+    let (engine, _wires, mut wire, codex, folder) = start_engine("deliver-legacy-closed", None).await;
+    codex.hold("thread/list");
+    let cwd = folder.display().to_string();
+    let brief = r#"<thread-message from="a"/>Check the piles."#;
+    let mut fork = thread("d", "", brief);
+    fork["forkedFromId"] = json!("b");
+    add_listing(&engine, &mut wire, &folder, vec![thread("a", "", "lead"), thread("b", "", brief), thread("c", "", brief), fork]).await;
+    let relation = |t: &str| engine.snapshot().threads.into_iter().find(|s| s.id.0 == t).and_then(|s| s.assigned_by);
+    assert_eq!((relation("b"), relation("c"), relation("d")), (Some(id("a")), Some(id("a")), None));
+    // The assigner's own calls, as the engine before this one recorded them: one closed b; one to close c failed.
+    let closed = json!({"id": "tclose", "status": "completed", "error": null, "items": [{"type": "dynamicToolCall", "id": "call_close", "namespace": "chirality", "tool": "close", "arguments": {"thread": "b"}, "status": "completed", "success": true, "contentItems": [{"type": "inputText", "text": "{\"closed\":true,\"thread\":\"b\"}"}]}, {"type": "dynamicToolCall", "id": "call_refused", "namespace": "chirality", "tool": "close", "arguments": {"thread": "c"}, "status": "failed", "success": false, "contentItems": [{"type": "inputText", "text": "This thread did not assign that thread."}]}]});
+    let mut answer_until_start = async |wire: &mut Wire, limit: Duration| -> Option<Value> {
+        let end = tokio::time::Instant::now() + limit;
+        while tokio::time::Instant::now() < end {
+            let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), wire.next()).await else { continue };
+            let who = frame["params"]["threadId"].as_str().unwrap_or_default().to_string();
+            let result = match frame["method"].as_str() {
+                Some("thread/read") => json!({"thread": thread(&who, &cwd, if who == "a" { "lead" } else { brief })}),
+                Some("thread/turns/list") if who == "a" => json!({"data": [closed.clone()], "nextCursor": null}),
+                Some("thread/turns/list") => json!({"data": [kept(if who == "b" { "t2" } else { "t3" }, "A message.", "Finished.")], "nextCursor": null}),
+                Some("thread/resume") => json!({"thread": thread(&who, &cwd, "lead"), "sandbox": {"type": "readOnly"}}),
+                Some("turn/start") => return Some(frame),
+                _ => panic!("unexpected {frame}"),
+            };
+            wire.send(json!({"id": frame["id"], "result": result}));
+        }
+        None
+    };
+    wire.send(note("turn/started", "b", "t2", "inProgress"));
+    wire.send(note("turn/completed", "b", "t2", "completed"));
+    assert_eq!(answer_until_start(&mut wire, Duration::from_secs(3)).await, None, "the closed assignment reported");
+    let index = std::fs::read_to_string(folder.parent().unwrap().join("state/routing.json")).unwrap();
+    let route = |t: &str| serde_json::from_str::<Value>(&index).unwrap()["threads"].as_array().unwrap().iter().find(|r| r["native"] == t).cloned().unwrap();
+    assert_eq!((route("b")["closed"].clone(), route("b").get("unconfirmed").cloned()), (json!(true), None), "kept closed: {index}");
+    wire.send(note("turn/started", "c", "t3", "inProgress"));
+    wire.send(note("turn/completed", "c", "t3", "completed"));
+    let report = answer_until_start(&mut wire, Duration::from_secs(5)).await.expect("the open assignment reports");
+    let sent = report["params"]["input"][0]["text"].as_str().unwrap_or_default();
+    let (from, said) = crate::assignment::mark::parse(sent).expect("a marked report");
+    assert_eq!((report["params"]["threadId"].as_str(), from.thread, from.report, said), (Some("a"), id("c"), Some(TurnEnd::Completed), "Finished."));
+    let index = std::fs::read_to_string(folder.parent().unwrap().join("state/routing.json")).unwrap();
+    let c = serde_json::from_str::<Value>(&index).unwrap()["threads"].as_array().unwrap().iter().find(|r| r["native"] == "c").cloned().unwrap();
+    assert_eq!((c.get("closed"), c.get("unconfirmed")), (None, None), "read once, open: {index}");
+    engine.shutdown().await;
+}

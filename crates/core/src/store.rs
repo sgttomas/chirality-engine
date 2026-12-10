@@ -213,6 +213,18 @@ impl Store {
         }
     }
 
+    /// Whether the thread's assignment was found from its first message and its close is not yet read.
+    pub(crate) fn unconfirmed(&self, id: &ThreadId) -> bool {
+        self.routes.get().is_some_and(|r| r.unconfirmed(id))
+    }
+
+    /// Records that the assignment found from the thread's first message was not closed.
+    pub(crate) fn confirmed(&self, id: &ThreadId) {
+        if let Some(routes) = self.routes.get() {
+            routes.apply(vec![Change::Confirmed(id.clone())]);
+        }
+    }
+
     /// Records that the thread's assignment is closed.
     pub fn closed(&self, id: &ThreadId) {
         self.routes.get().expect("an assembled engine routes").apply(vec![Change::Closed(id.clone())]);
@@ -358,7 +370,7 @@ impl Store {
                     thread.title = thread.title.take().or_else(|| self.routes.get().and_then(|r| r.title(&thread.id)));
                     if has(&state, &thread.project) {
                         routing.push(Change::Record(owner, Box::new(thread.clone())));
-                        routing.extend(recovered.map(|by| Change::Assigned(thread.id.clone(), by, None)));
+                        routing.extend(recovered.map(|by| Change::Recovered(thread.id.clone(), by)));
                     }
                     let at = state.seq;
                     state.born.entry(thread.id.clone()).or_insert(at);
