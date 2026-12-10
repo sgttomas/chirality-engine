@@ -60,7 +60,16 @@ async fn an_unidentified_subagents_call_is_answered_as_its_parent_threads_in_its
         let store = &engine.inner().harnesses.store;
         store.publish_native(summary(&parent, harness, None));
         store.publish_native(summary(&worker, harness, Some(&parent)));
-        let served = engine.inner().harnesses.served().expect("the engine's tools are served");
+        // What the engine's own namespace is handed with each call it answers.
+        let seen: Arc<std::sync::Mutex<Vec<(String, ThreadId, TurnId)>>> = Arc::default();
+        let served = engine.inner().harnesses.served().expect("the engine's tools are served").observed(Arc::new({
+            let seen = seen.clone();
+            move |call: &ToolCall| {
+                if call.namespace.as_deref() == Some(crate::assignment::NAMESPACE) {
+                    seen.lock().unwrap().push((call.tool.clone(), call.thread.clone(), call.turn.clone()));
+                }
+            }
+        }));
         let bridge = Bridge::serve(&served, Attribution::SessionBound).await.unwrap();
         let _turn = bridge.begin(parent.clone(), TurnId("parent-turn".into()), ProjectId("scripted".into())).unwrap();
         let endpoint = bridge.endpoint();
@@ -71,6 +80,8 @@ async fn an_unidentified_subagents_call_is_answered_as_its_parent_threads_in_its
         assert_eq!((failed, relation), (false, Some(json!("you assigned it"))), "{harness:?}: the parent's view of the threads");
         let read = call(endpoint, 2, crate::assignment::NAMESPACE, "read", json!({"thread": parent.0}), &meta).await;
         assert_eq!(text(&read), (true, "That is this thread."), "{harness:?}: the parent reading itself");
+        let turn = TurnId("parent-turn".into());
+        assert_eq!(*seen.lock().unwrap(), [("threads".into(), parent.clone(), turn.clone()), ("read".into(), parent.clone(), turn)], "{harness:?}: each chirality call as the parent's, in its turn");
         let app = call(endpoint, 3, "estimate", "check", json!({}), &meta).await;
         assert_eq!(text(&app), (false, format!("{} parent-turn", parent.0).as_str()), "{harness:?}: the parent's thread and turn");
         bridge.close().await;
