@@ -232,21 +232,58 @@ async fn a_read_asks_the_supplier_for_no_more_pages_than_its_answer_needs() {
 
 #[tokio::test]
 async fn a_supplier_page_too_long_to_give_back_goes_on_from_the_turn_alone() {
-    let turns: Vec<Turn> = (0..3).map(|n| turn(&n.to_string(), TurnState::Completed, vec![user(&format!("Ask {n}.")), said(&format!("Reply {n}."))])).collect();
-    let newest: Vec<Turn> = turns.iter().rev().cloned().collect();
-    let fetch = |page: Option<String>| {
-        let given = match page {
-            None => Ok(TurnsPage { turns: newest[..2].to_vec(), next: Some("c".repeat(5000)) }),
-            Some(_) => Err("not this page".to_string()),
+    // The answer stops on the second page, whose cursor is too long to give back.
+    let fetch = |cursor: Option<String>| {
+        let (id, next) = match cursor.as_deref() {
+            None => ("new", Some("q".repeat(2200))),
+            Some(s) if s.len() == 2200 => ("older", None),
+            Some(other) => panic!("no such page {other}"),
         };
-        async move { given }
+        let turns = vec![turn(id, TurnState::Completed, vec![user("Ask."), said(id)])];
+        async move { Ok(TurnsPage { turns, next }) }
     };
-    let read = answer(header("Piles"), &args(View::Messages, None, Some(3)), fetch).await.unwrap();
-    assert_eq!(texts(&read), ["Reply 2.", "Ask 2.", "Reply 1."]);
-    let before = read["before"].as_str().unwrap();
-    assert!(before.len() <= MOST_CURSOR, "{before}");
-    let next = read_paged(header("Piles"), &args(View::Messages, Some(before.to_string()), Some(3)), &turns, 2, &Cell::new(0)).await.unwrap();
-    assert_eq!((texts(&next), &next["more"]), (vec!["Ask 1.".to_string(), "Reply 0.".into(), "Ask 0.".into()], &json!(false)));
+    let first = answer(header("Piles"), &args(View::Messages, None, Some(3)), fetch).await.unwrap();
+    assert_eq!(texts(&first), ["new", "Ask.", "older"]);
+    let before = first["before"].as_str().expect("the older question remains");
+    let cursor: Cursor = serde_json::from_str(before).unwrap();
+    assert_eq!(cursor, Cursor { page: None, turn: Some("older".into()), item: 1 }, "the page left out, the turn kept");
+    let next = answer(header("Piles"), &args(View::Messages, Some(before.into()), None), fetch).await.unwrap();
+    assert_eq!((texts(&next), &next["more"]), (vec!["Ask.".to_string()], &json!(false)));
+}
+
+#[tokio::test]
+async fn going_on_past_more_pages_than_one_read_looks_through_reaches_the_oldest() {
+    // Twenty-three pages of work alone, each cursor too long to give back, and a message on the last.
+    let fetch = |cursor: Option<String>| {
+        let at = cursor.map_or(0, |s| s.trim_start_matches('x').parse::<usize>().unwrap());
+        let body = if at == 22 { user("The older message.") } else { ItemBody::Reasoning { summary: "Thinking.".into() } };
+        let next = (at < 22).then(|| format!("{}{}", "x".repeat(2048), at + 1));
+        let page = TurnsPage { turns: vec![turn(&at.to_string(), TurnState::Completed, vec![body])], next };
+        async move { Ok(page) }
+    };
+    let (mut before, mut seen) = (None, Vec::new());
+    for _ in 0..5 {
+        let read = answer(header("Piles"), &args(View::Messages, before.clone(), None), fetch).await.unwrap();
+        seen.extend(texts(&read));
+        match read["before"].as_str() {
+            Some(next) => {
+                assert_ne!(Some(next), before.as_deref(), "every answer with more goes further");
+                before = Some(next.to_string());
+            }
+            None => break,
+        }
+    }
+    assert_eq!(seen, ["The older message."]);
+    assert_eq!(before.as_deref().map(|b| serde_json::from_str::<Cursor>(b).unwrap().turn), Some(Some("19".into())), "one read looked through twenty pages");
+}
+
+#[tokio::test]
+async fn a_cursor_naming_a_place_no_read_gave_is_refused() {
+    let turns = vec![turn("t", TurnState::Completed, vec![user("One."), said("Two.")])];
+    let past = serde_json::to_string(&Cursor { page: None, turn: Some("t".into()), item: 4 }).unwrap();
+    assert_eq!(read_all(header("Piles"), &args(View::Messages, Some(past), None), &turns).await, Err("`before` is not one a read gave.".into()));
+    let last = serde_json::to_string(&Cursor { page: None, turn: Some("t".into()), item: 3 }).unwrap();
+    assert!(read_all(header("Piles"), &args(View::Messages, Some(last), None), &turns).await.is_ok(), "after a failed turn's failure, the furthest a read gives");
 }
 
 #[tokio::test]
@@ -266,11 +303,11 @@ async fn a_read_looks_through_so_many_pages_and_goes_on_from_where_it_stopped() 
     assert_eq!(cursor, Cursor { page: Some("c19".into()), turn: Some("10".into()), item: 0 }, "after the last turn read");
     let rest = read_paged(header("Piles"), &args(View::Messages, read["before"].as_str().map(String::from), None), &quiet, 1, &Cell::new(0)).await.unwrap();
     assert_eq!(rest["more"], false, "the rest within one more read");
-    // A turn not yet found among so many pages: the next read looks on from the page after.
-    let far = serde_json::to_string(&Cursor { page: None, turn: Some("0".into()), item: 0 }).unwrap();
-    let read = read_paged(header("Piles"), &args(View::Messages, Some(far), None), &quiet, 1, &Cell::new(0)).await.unwrap();
-    let cursor: Cursor = serde_json::from_str(read["before"].as_str().unwrap()).unwrap();
-    assert_eq!(cursor, Cursor { page: Some("c20".into()), turn: Some("0".into()), item: 0 });
+    // A turn further than so many pages: the pages read to find it are not counted.
+    let far = serde_json::to_string(&Cursor { page: None, turn: Some("1".into()), item: 0 }).unwrap();
+    let asked = Cell::new(0);
+    let read = read_paged(header("Piles"), &args(View::Messages, Some(far), None), &quiet, 1, &asked).await.unwrap();
+    assert_eq!((asked.get(), &read["more"]), (30, &json!(false)), "found on the 29th page, and the last read after it");
 }
 
 #[tokio::test]

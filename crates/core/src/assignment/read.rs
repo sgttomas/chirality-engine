@@ -27,7 +27,9 @@ const DEFAULT_ITEMS: usize = 20;
 const MOST_ITEMS: usize = 100;
 /// The longest `before` taken: longer than any a read gives.
 const MOST_CURSOR: usize = 1024;
-/// How many of the supplier's pages one read looks through at most.
+/// How many of the supplier's pages one read looks through at most, from
+/// the turn its cursor names: those before it, read to find it, are not
+/// counted, so every answer that says there is more goes further.
 const MOST_PAGES: usize = 20;
 
 /// How much of each kind of text an item keeps, in characters, and how many files a change lists.
@@ -313,13 +315,17 @@ where
     let mut anchor = start.turn.map(|turn| (turn, start.item));
     // The last turn read whole, and the page it is on.
     let mut last: Option<(Option<String>, String)> = None;
-    for _ in 0..MOST_PAGES {
+    let mut counted = 0;
+    while counted < MOST_PAGES {
         let TurnsPage { turns, next } = fetch(page.clone()).await?;
         let empty = turns.is_empty();
         for turn in super::shaped(turns) {
             let before = match &anchor {
                 Some((t, item)) if *t == turn.id.0 => {
                     let item = *item;
+                    if item > turn.items.len() + 1 {
+                        return Err(refused());
+                    }
                     anchor = None;
                     Some(item)
                 }
@@ -340,20 +346,16 @@ where
             }
             last = Some((page.clone(), turn.id.0.clone()));
         }
+        counted += usize::from(anchor.is_none());
         match next {
             Some(next) if !empty => page = Some(next),
             _ if anchor.is_some() => return Err("The turn `before` names is no longer in the thread.".into()),
             _ => return Ok(finish(answer, shown, None)),
         }
     }
-    // As many pages as one read looks through: the next goes on after the last turn read, or, its
-    // turn not found yet, looks on from the next page.
-    // Every page read held a turn, so one was read whole where none is still sought.
-    let cursor = match anchor {
-        Some((turn, item)) => Cursor { page, turn: Some(turn), item },
-        None => Cursor { page: last.as_ref().and_then(|(page, _)| page.clone()), turn: last.map(|(_, turn)| turn), item: 0 },
-    };
-    Ok(finish(answer, shown, Some(cursor)))
+    // As many pages as one read looks through after the cursor's turn: the next goes on after the last turn read.
+    let cursor = last.map(|(page, turn)| Cursor { page, turn: Some(turn), item: 0 });
+    Ok(finish(answer, shown, cursor))
 }
 
 #[cfg(test)]
