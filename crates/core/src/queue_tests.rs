@@ -266,3 +266,14 @@ fn a_thread_known_to_be_working_takes_a_message_to_wait() {
     assert_eq!(queue.ended(&id("r"), &TurnId("found".into())), None, "the found turn owes no report");
     assert_eq!(claimed(&queue, &mut rx).map(|(text, _, _)| text), Some("later".to_string()));
 }
+
+#[test]
+fn a_turn_told_started_again_keeps_the_sender_it_owes() {
+    let (queue, _rx) = running("r");
+    queue.ended(&id("r"), &turn());
+    let Some((_, token)) = queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "from a"), false) else { panic!("idle") };
+    queue.delivered(&id("r"), token, true);
+    queue.started(&id("r"), &turn());
+    queue.started(&id("r"), &turn());
+    assert_eq!(queue.ended(&id("r"), &turn()), Some(id("a")), "the same turn told twice is one turn");
+}

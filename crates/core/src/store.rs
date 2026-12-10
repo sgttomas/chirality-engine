@@ -440,6 +440,8 @@ mod tests {
         assert!(events.try_recv().is_err(), "held while the other assignment opens");
         drop(second);
         assert!(matches!(events.try_recv().map(|n| n.event), Ok(Event::Thread { thread }) if thread.id.0 == "w"));
+        store.apply(Harness::Codex, vec![Update::Stream(StreamEvent::TurnStarted { thread: ThreadId("w".into()), turn: TurnId("u".into()) })]);
+        assert!(matches!(events.try_recv().map(|n| n.event), Ok(Event::TurnStarted { .. })), "once released, its events are told as they come");
         // Events about no thread are never held.
         let unheld = [Event::Projects { projects: vec![] }, Event::Resolved { request: RequestId("r".into()) }];
         assert!(unheld.iter().all(|e| about(e).is_none()));

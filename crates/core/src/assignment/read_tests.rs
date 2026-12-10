@@ -142,6 +142,8 @@ async fn a_first_item_too_big_is_cut_until_it_fits() {
     assert!(read.to_string().len() <= ANSWER_LIMIT, "{}", read.to_string().len());
     assert_eq!(read["items"].as_array().unwrap().len(), 1, "the first item, cut to fit");
     assert_eq!(read["more"], true);
+    let kept = read["items"][0]["text"].as_str().unwrap();
+    assert!(kept.starts_with('\u{1}') && kept.chars().filter(|c| *c == '\u{1}').count() > 2 * LEAST.text, "cut no further than it must: {} kept", kept.chars().count());
 }
 
 #[tokio::test]

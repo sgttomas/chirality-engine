@@ -524,3 +524,22 @@ async fn a_message_whose_supplier_stopped_is_told_when_the_supplier_back_refuses
         let _ = std::fs::remove_dir_all(root);
     }
 }
+
+/// The person's own message, waiting and then refused or lost as its turn
+/// starts, is theirs to send again: it is not told as another thread's
+/// message not delivered, nor sent again.
+#[tokio::test]
+async fn the_persons_waiting_message_refused_or_lost_is_not_told_or_sent_again() {
+    for (n, failure) in [EngineError::Supplier { harness: Harness::ClaudeCode, message: "no".into() }, stopped()].into_iter().enumerate() {
+        let (engine, turns, root) = engine_over(&format!("persons-{n}"), vec![HarnessAction::Send]);
+        let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), any_settings()).await.unwrap();
+        send(&engine, &thread, "second").await;
+        *turns.failing.lock().unwrap() = vec![("prompt", failure)];
+        turns.end(&thread, "first");
+        given(&turns, &["open first", "prompt second"]).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(turns.calls(), ["open first", "prompt second"], "{n}: not sent again");
+        assert!(!matches!(engine.core().store.summary(&thread).map(|s| s.status), Some(ThreadStatus::Failed { .. })), "{n}: not told as another thread's");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
