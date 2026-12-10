@@ -294,3 +294,19 @@ fn settings_in_either_recorded_form_are_kept_and_those_that_cannot_be_read_are_n
         ("e", None),
     ]);
 }
+
+#[test]
+fn a_recovered_assignment_is_held_in_memory_alone_until_its_close_is_read() {
+    let dir = scratch("recovered");
+    let routes = Routes::load(&dir.0).unwrap();
+    let id = |s: &str| ThreadId(s.into());
+    routes.apply(vec![Change::Record(Harness::Codex, Box::new(thread("w", "p", 1))), Change::Record(Harness::Codex, Box::new(thread("v", "p", 1)))]);
+    routes.apply(vec![Change::Recovered(id("w"), id("a")), Change::Recovered(id("v"), id("a"))]);
+    assert_eq!((routes.assignment(&id("w")), routes.unconfirmed(&id("w"))), ((Some(id("a")), false), true));
+    let index = std::fs::read_to_string(dir.0.join(FILE)).unwrap();
+    assert!(!index.contains("assignedBy") && !index.contains("closed"), "{index}");
+    // Forgotten, it is no one's; assigned by the engine itself, that assignment stands alone.
+    routes.apply(vec![Change::Forget(id("w")), Change::Assigned(id("v"), id("b"), None)]);
+    assert_eq!((routes.assignment(&id("w")), routes.unconfirmed(&id("w"))), ((None, false), false));
+    assert_eq!((routes.assignment(&id("v")), routes.unconfirmed(&id("v"))), ((Some(id("b")), false), false));
+}

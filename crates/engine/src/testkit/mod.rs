@@ -77,6 +77,7 @@ mod peers;
 #[cfg(unix)]
 pub(crate) mod processes;
 mod unkept;
+mod legacy_assignments;
 mod subagent_calls;
 mod tool_plane;
 mod tool_frames;

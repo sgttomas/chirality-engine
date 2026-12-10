@@ -218,11 +218,9 @@ impl Store {
         self.routes.get().is_some_and(|r| r.unconfirmed(id))
     }
 
-    /// Records that the assignment found from the thread's first message was not closed.
+    /// Records the assignment found from the thread's first message, which was not closed.
     pub(crate) fn confirmed(&self, id: &ThreadId) {
-        if let Some(routes) = self.routes.get() {
-            routes.apply(vec![Change::Confirmed(id.clone())]);
-        }
+        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Confirmed(id.clone())]);
     }
 
     /// Records that the thread's assignment is closed.

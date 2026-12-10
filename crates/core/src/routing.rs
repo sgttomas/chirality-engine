@@ -50,10 +50,6 @@ struct Route {
     /// The assigner has closed the assignment: no more reports go to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     closed: bool,
-    /// The assignment was found from the thread's first message, made before
-    /// the index kept assignments: whether its assigner closed it is not yet read.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    unconfirmed: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -70,7 +66,7 @@ impl Route {
         };
         let settings = thread.settings.clone();
         let parent = thread.subagent.as_ref().map(|s| s.parent.clone());
-        Some(Route { harness, project: thread.project.clone(), native, settings, title: thread.title.clone(), updated_at: thread.updated_at, parent, assigned_by: None, closed: false, unconfirmed: false })
+        Some(Route { harness, project: thread.project.clone(), native, settings, title: thread.title.clone(), updated_at: thread.updated_at, parent, assigned_by: None, closed: false })
     }
 
     fn id(&self) -> ThreadId {
@@ -148,14 +144,18 @@ pub(crate) enum Change {
     /// The assignment of the thread was closed.
     Closed(ThreadId),
     /// The first thread was assigned by the second before the index kept
-    /// assignments, as its first message says; whether it was closed is not yet read.
+    /// assignments, as its first message says: held in memory alone until
+    /// whether it was closed is read.
     Recovered(ThreadId, ThreadId),
-    /// The assignment found from the thread's first message was not closed.
+    /// The assignment found from the thread's first message was not closed: it is recorded.
     Confirmed(ThreadId),
 }
 
 struct Held {
     routes: BTreeMap<ThreadId, Route>,
+    /// Assignments found from threads' first messages whose close is not yet
+    /// read, by thread, with their assigners: in memory, never written.
+    recovered: BTreeMap<ThreadId, ThreadId>,
     /// This engine's changes not yet on disk: a route, or `None` for one removed.
     pending: BTreeMap<ThreadId, Option<Route>>,
 }
@@ -179,7 +179,7 @@ impl Routes {
     /// The index in `dir`; none yet is an empty one. A file left from an interrupted write is not read.
     pub fn load(dir: &Path) -> Result<Routes> {
         let routes = read(dir).map_err(|e| EngineError::Invalid { message: format!("{FILE} cannot be read: {e}") })?;
-        Ok(Routes { dir: dir.to_path_buf(), held: Mutex::new(Held { routes, pending: BTreeMap::new() }) })
+        Ok(Routes { dir: dir.to_path_buf(), held: Mutex::new(Held { routes, recovered: BTreeMap::new(), pending: BTreeMap::new() }) })
     }
 
     /// The harness a thread is routed to.
@@ -194,12 +194,16 @@ impl Routes {
     }
 
     pub fn assignment(&self, id: &ThreadId) -> (Option<ThreadId>, bool) {
-        self.held.lock().unwrap().routes.get(id).map_or((None, false), |r| (r.assigned_by.clone(), r.closed))
+        let held = self.held.lock().unwrap();
+        match held.routes.get(id).map(|r| (r.assigned_by.clone(), r.closed)) {
+            Some((None, _)) | None => (held.recovered.get(id).cloned(), false),
+            Some(recorded) => recorded,
+        }
     }
 
     /// Whether the thread's assignment was found from its first message and its close is not yet read.
     pub fn unconfirmed(&self, id: &ThreadId) -> bool {
-        self.held.lock().unwrap().routes.get(id).is_some_and(|r| r.unconfirmed)
+        self.held.lock().unwrap().recovered.contains_key(id)
     }
 
     /// Each harness's threads in `project`, as recorded, newest first; at the
@@ -219,33 +223,37 @@ impl Routes {
         for change in changes {
             match change {
                 Change::Record(harness, thread) => {
-                    let kept = held.routes.get(&thread.id).map(|r| (r.assigned_by.clone(), r.closed, r.unconfirmed));
+                    let kept = held.routes.get(&thread.id).map(|r| (r.assigned_by.clone(), r.closed));
                     // An assignment is the engine's to record, never an adapter's to set or drop.
                     let route = Route::of(harness, &thread).map(|route| match kept {
-                        Some((assigned_by, closed, unconfirmed)) => Route { assigned_by, closed, unconfirmed, ..route },
+                        Some((assigned_by, closed)) => Route { assigned_by, closed, ..route },
                         None => route,
                     });
                     held.put(&thread.id, route);
                 }
                 Change::Forget(id) => {
+                    held.recovered.remove(&id);
                     if held.routes.remove(&id).is_some() {
                         held.pending.insert(id, None);
                     }
                 }
                 Change::Assigned(id, by, title) => {
+                    held.recovered.remove(&id);
                     let route = held.routes.get(&id).cloned().map(|route| Route { assigned_by: Some(by), closed: false, title: route.title.clone().or(title), ..route });
                     held.put(&id, route);
                 }
+                // A recovered assignment is recorded, as closed or not, once that is read.
                 Change::Closed(id) => {
-                    let route = held.routes.get(&id).cloned().map(|route| Route { closed: true, unconfirmed: false, ..route });
+                    let recovered = held.recovered.remove(&id);
+                    let route = held.routes.get(&id).cloned().map(|route| Route { assigned_by: route.assigned_by.clone().or(recovered), closed: true, ..route });
                     held.put(&id, route);
                 }
                 Change::Recovered(id, by) => {
-                    let route = held.routes.get(&id).cloned().map(|route| Route { assigned_by: Some(by), unconfirmed: true, ..route });
-                    held.put(&id, route);
+                    held.recovered.insert(id, by);
                 }
                 Change::Confirmed(id) => {
-                    let route = held.routes.get(&id).cloned().map(|route| Route { unconfirmed: false, ..route });
+                    let recovered = held.recovered.remove(&id);
+                    let route = held.routes.get(&id).cloned().map(|route| Route { assigned_by: route.assigned_by.clone().or(recovered), ..route });
                     held.put(&id, route);
                 }
             }

@@ -64,7 +64,8 @@ are refused.
   (a supplier's page too long to give back is left out, and the turn is found
   from the newest; the pages read to find it do not count against the pages one
   read looks through, so each answer with more goes further, though it may
-  show nothing); a `before` that is not one a read gave, or whose turn is
+  show nothing, and a turn far back is read up to, however many pages of the
+  thread's history that takes); a `before` that is not one a read gave, or whose turn is
   gone, is refused; `limit` bounds the items.
 - `close`: end an assignment this thread made; no more reports come from it.
 
@@ -99,9 +100,11 @@ parent thread's, as every call on that session is.
   routing index, and the snapshot shows it (`assignedBy`); the threads a thread
   assigned are those that name it there. A fork is not an assignment. A Codex
   thread assigned before the index kept assignments is recognised by its first
-  message, marked as from its assigner, and recorded then; before its first
+  message, marked as from its assigner, and held in memory: before its first
   report, its assigner's history is read for a completed `close` of it, and
-  if there is one the assignment is recorded closed and nothing is reported.
+  the assignment is recorded then, closed (nothing is reported) or not; so is
+  it when its assigner closes it. After a restart before then, it is
+  recognised again.
 - **Delivery.** A `message`, and a report, go through the turn-delivery queue:
   to an idle thread at once, starting a turn; to a running one once the engine
   has seen that turn end, never steering it, after what waits there before it.
@@ -176,9 +179,8 @@ at any time.
 
 Beyond its routing index of every thread (`DEL-02-02`), the engine keeps, per
 thread, only the thread that assigned it (`assignedBy`), the title the
-assignment gave it, whether that assignment is closed (`closed`), and, for
-one found from a thread's first message, whether its close is yet to be read
-(`unconfirmed`), in `routing.json` in its state folder. Briefs,
+assignment gave it, and whether that assignment is closed (`closed`), in
+`routing.json` in its state folder. Briefs,
 messages and reports are messages in each supplier's history, marked with
 their sender; the engine writes no copy of them. Deliveries waiting for a
 running turn are held in memory only.

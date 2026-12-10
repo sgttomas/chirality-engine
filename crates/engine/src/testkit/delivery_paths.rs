@@ -499,8 +499,8 @@ async fn an_assigned_threads_later_turns_keep_its_bounded_policy_and_a_saved_acc
 }
 
 /// An assignment made before the routing index kept them is read from the
-/// thread's first message, once Codex says the thread is no fork, and kept
-/// from then on; a fork of it stays its own.
+/// thread's first message, once Codex says the thread is no fork, and held in
+/// memory until its close is read; a fork of it stays its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_assignment_made_before_the_index_kept_them_is_recovered_and_its_fork_is_not() {
     let (engine, _wires, mut wire, codex, folder) = start_engine("deliver-legacy", None).await;
@@ -513,7 +513,7 @@ async fn an_assignment_made_before_the_index_kept_them_is_recovered_and_its_fork
     let relation = |t: &str| engine.snapshot().threads.into_iter().find(|s| s.id.0 == t).and_then(|s| s.assigned_by);
     assert_eq!((relation("b"), relation("c")), (Some(id("a")), None));
     let index = std::fs::read_to_string(folder.parent().unwrap().join("state/routing.json")).unwrap();
-    assert!(index.contains("\"assignedBy\": \"a\""), "kept from now on: {index}");
+    assert!(!index.contains("assignedBy") && !index.contains("closed") && !index.contains("unconfirmed"), "kept in memory until its close is read: {index}");
     engine.shutdown().await;
 }
 
