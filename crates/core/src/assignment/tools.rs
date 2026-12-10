@@ -197,7 +197,8 @@ async fn assign(engine: &Engine, caller: &ThreadSummary, args: AssignArgs) -> An
         let _ = engine.adapter(harness).rename(&thread, args.title).await;
         core.gate.flush().await;
     }
-    let access = core.store.summary(&thread).and_then(|s| s.settings).map(|s| s.access);
+    // The access the thread started at, as its harness's adapter knows it.
+    let access = engine.adapter(harness).access_ceiling(&thread).unwrap_or(Access::Unknown);
     Ok(json!({ "thread": thread.0, "harness": harness, "project": project.name, "access": access }))
 }
 

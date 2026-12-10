@@ -45,6 +45,8 @@ pub(super) struct Fake {
     pub unreadable: AtomicBool,
     /// History is never answered.
     pub hangs: AtomicBool,
+    /// A thread's summary says no access, though its ceiling is known.
+    pub summaries_unknown: AtomicBool,
     /// History says the supplier has not kept the thread.
     pub unkept: AtomicBool,
     /// A new thread's first turn ends as it is opened, before the open returns.
@@ -68,6 +70,7 @@ impl Fake {
             subagents: Mutex::default(),
             unreadable: AtomicBool::new(false),
             hangs: AtomicBool::new(false),
+            summaries_unknown: AtomicBool::new(false),
             unkept: AtomicBool::new(false),
             quick: Mutex::default(),
             refuses: Mutex::default(),
@@ -100,7 +103,9 @@ impl Fake {
         let body = ItemBody::UserMessage { text: text.into(), attachments: vec![], workflow: None, threads: vec![], from: None };
         let item = Item { id: ItemId(format!("{}-user", turn.0)), body, done: true };
         self.turns.lock().unwrap().push((thread.clone(), Turn { id: turn.clone(), items: vec![item.clone()], state: TurnState::Running }));
-        let settings = settings.clone();
+        // A summary that says no access, as Claude Code's and Antigravity's adapters' do.
+        let access = if self.summaries_unknown.load(Ordering::SeqCst) { Access::Unknown } else { settings.access };
+        let settings = TurnSettings { access, ..settings.clone() };
         let started = StreamEvent::TurnStarted { thread: thread.clone(), turn: turn.clone() };
         self.commit(thread, |s| (s.status, s.settings) = (ThreadStatus::Working, Some(settings)), vec![Update::Stream(started), Update::Stream(StreamEvent::Item { thread: thread.clone(), turn, item })]);
     }

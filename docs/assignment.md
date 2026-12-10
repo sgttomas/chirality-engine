@@ -29,8 +29,8 @@ are refused.
   unless the call names others; on another harness, that harness's own (its
   default model) unless named. The title is the new thread's title on every
   harness; the brief is its first message, never its title. Returns the new
-  thread's id, harness, project and the access it started at, as its harness
-  reports it (`unknown` where it reports none).
+  thread's id, harness, project and the access it started at, as its harness's
+  adapter knows it (`unknown` where it knows none, as on Antigravity).
 - `message`: send text to another thread, by id, to start or continue an
   exchange; not to the caller itself, nor to a subagent, which takes its
   messages from the agent that started it.
@@ -40,7 +40,9 @@ are refused.
   relation to this one (it assigned it, it was assigned by it, or none); and
   the projects, by name and path.
 - `read`: another thread (any the person has, in any project, a subagent's
-  too; not the caller's own), without waking it or queuing anything there, from
+  too; not the caller's own), starting no turn there and queuing nothing (a
+  Claude Code or Antigravity thread with no session open may have its supplier
+  started to read its history), from
   its supplier's history, read newest first a page at a time (Codex's
   `thread/turns/list`, a few turns to a page) only as far as the answer needs:
   its title, project, status and last error (the one the engine saw, or else
@@ -60,19 +62,22 @@ are refused.
   the answer gives `before`, naming the supplier's page, the turn and the item
   it stopped at, which goes on from there however many turns have come since
   (a supplier's page too long to give back is left out, and the turn is found
-  from the newest); a `before` that is not one a read gave, or whose turn is
+  from the newest; the pages read to find it do not count against the pages one
+  read looks through, so each answer with more goes further, though it may
+  show nothing); a `before` that is not one a read gave, or whose turn is
   gone, is refused; `limit` bounds the items.
 - `close`: end an assignment this thread made; no more reports come from it.
 
 A call is answered once its work is done (a thread started, a message started
-or queued), never after the turn it starts.
+or queued); it does not wait for the turn it starts, which may end first.
 
 **Approval.** Each of the five tools is pre-approved (the owner's decision,
 `DEL-02-04/TBD-001`). Codex runs it with no prompt (`approval_mode` per tool in
 the thread's `mcp_servers`); Claude Code runs it with no prompt
 (`--allowedTools`). Antigravity has no per-tool pre-approval at its Tested
-Version: it asks the person before each call, and the engine never answers for
-them.
+Version: in the preset the engine's recordings run it with, it asks the person
+before each call (a preset the person chooses may not), and the engine never
+answers for them.
 
 **Subagents.** A subagent has its parent's tools, these too. Where its supplier
 names it on the call (Codex, `_meta.threadId`), every call of these is refused:
@@ -94,8 +99,9 @@ parent thread's, as every call on that session is.
   routing index, and the snapshot shows it (`assignedBy`); the threads a thread
   assigned are those that name it there. A fork is not an assignment. A Codex
   thread assigned before the index kept assignments is recognised by its first
-  message, marked as from its assigner, and recorded then; whether such an
-  assignment was closed was never kept.
+  message, marked as from its assigner, and recorded then; before its first
+  report, its assigner's history is read for a completed `close` of it, and
+  if there is one the assignment is recorded closed and nothing is reported.
 - **Delivery.** A `message`, and a report, go through the turn-delivery queue:
   to an idle thread at once, starting a turn; to a running one once the engine
   has seen that turn end, never steering it, after what waits there before it.
@@ -117,14 +123,19 @@ parent thread's, as every call on that session is.
   reply goes back to that thread, marked as a report with how the turn ended. A
   turn of an assigned thread whose first message is marked as from its
   assigner reports to it too when the engine did not see it start (as after a
-  restart). A report's own turn reports nothing, so exchanges cannot go on by
-  themselves; turns the person starts report nothing. Reports to one thread
-  are delivered in the order the engine saw their turns end, each waiting for
-  the turns before it there. The read of history a report needs has a deadline
-  of 30 seconds; a report owed that cannot be made (the read failed or took
-  longer, or the turn is not in the history) is said in that turn as an error
-  item, and neither the turn nor the thread changes. A report not known to be
-  owed says nothing.
+  restart), whoever sent that message: a person's message carrying the
+  assigner's mark counts as the assigner's. A report's own turn reports
+  nothing, so exchanges cannot go on by themselves; other turns the person
+  starts report nothing. Reports to one thread are delivered in the order the
+  engine saw their turns end, each waiting for the turns before it there,
+  except the turn of a brief that ends before its assignment is recorded,
+  which takes its place when it is looked at. Looking at an ended turn for its
+  report, including waiting for an assignment still being made, has a deadline
+  of 30 seconds; a report owed by a turn another thread's message started that
+  cannot be made (the read failed or took longer, or the turn is not in the
+  history) is said in that turn as an error item, and neither the turn nor the
+  thread changes. A report found only from a turn's mark that cannot be made
+  says nothing.
 - **Close and archive.** `close` records the assignment closed in the routing
   index: reports waiting from that thread are dropped, and no more are made,
   across restarts. Archiving either thread drops what waits from or for it.
@@ -165,8 +176,9 @@ at any time.
 
 Beyond its routing index of every thread (`DEL-02-02`), the engine keeps, per
 thread, only the thread that assigned it (`assignedBy`), the title the
-assignment gave it, and whether that assignment is closed (`closed`), in
-`routing.json` in its state folder. Briefs,
+assignment gave it, whether that assignment is closed (`closed`), and, for
+one found from a thread's first message, whether its close is yet to be read
+(`unconfirmed`), in `routing.json` in its state folder. Briefs,
 messages and reports are messages in each supplier's history, marked with
 their sender; the engine writes no copy of them. Deliveries waiting for a
 running turn are held in memory only.
@@ -175,8 +187,8 @@ running turn are held in memory only.
 
 A turn whose start the engine did not see reports only if its thread is
 assigned and its first message is its assigner's. A delivery waiting when the
-engine stops is not made, and a turn that ends because its supplier stopped
-reports nothing. The sender's title in a mark is the one the engine knew when
+engine stops is not made; a turn that ends because its supplier stopped reports
+as failed where its history can still be read, and otherwise as not made. The sender's title in a mark is the one the engine knew when
 it sent it; the interface shows the sender's current title. A `read` cursor
 whose turn is gone (the thread reverted under it) is refused. A report not made
 is said in the turn only until the thread is read again (no supplier keeps it).

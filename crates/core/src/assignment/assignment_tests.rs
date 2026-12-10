@@ -118,7 +118,11 @@ async fn an_assigned_thread_starts_within_its_assigners_access_or_is_refused_wit
                 continue;
             }
             let worker = world.engine.snapshot().threads.into_iter().find(|t| t.assigned_by.as_ref() == Some(&lead)).unwrap();
-            assert!(worker.settings.unwrap().access.within(assigner), "{from:?} to {to:?} under {assigner:?}");
+            // The access it started at, as its harness's adapter knows it.
+            let ToolContent::Text(text) = &opened.content[0] else { panic!("text") };
+            let started: Access = serde_json::from_value(serde_json::from_str::<serde_json::Value>(text).unwrap()["access"].clone()).unwrap();
+            assert_eq!(Some(started), crate::ports::HarnessAdapter::access_ceiling(world.fake(to).as_ref(), &worker.id), "{from:?} to {to:?} under {assigner:?}");
+            assert!(started.within(assigner), "{from:?} to {to:?} under {assigner:?}");
         }
     }
 }
@@ -318,4 +322,15 @@ async fn a_read_going_on_from_a_suppliers_page_asks_the_supplier_for_it() {
     let rest = world.answer(&lead, "read", json!({"thread": other.0, "before": before.to_string()})).await;
     let kinds: Vec<&str> = rest["items"].as_array().unwrap().iter().filter_map(|i| i["kind"].as_str()).collect();
     assert_eq!((first["items"][0]["kind"].as_str(), kinds.as_slice()), (Some("reply"), ["person"].as_slice()));
+}
+
+#[tokio::test]
+async fn assign_says_the_access_the_new_thread_started_at_as_its_adapter_knows_it() {
+    let world = World::new(&root("started-at"));
+    let lead = world.thread(Harness::Codex, Access::Ask).await;
+    world.fake(Harness::ClaudeCode).summaries_unknown.store(true, std::sync::atomic::Ordering::SeqCst);
+    let made = world.answer(&lead, "assign", json!({"title": "T", "brief": "Go.", "harness": "claudeCode", "access": "readOnly"})).await;
+    let worker = ThreadId(made["thread"].as_str().unwrap().into());
+    assert_eq!(world.summary(&worker).settings.map(|s| s.access), Some(Access::Unknown), "its summary says none");
+    assert_eq!(made["access"], "readOnly");
 }
