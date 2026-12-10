@@ -415,6 +415,8 @@ mod tests {
         });
         use MessagePhase::*;
         assert_eq!(phases, [Some(Commentary), Some(PartialAnswer), Some(FinalAnswer), None]);
+        let plan = item(&serde_json::from_value(json!({"type": "plan", "id": "p", "text": "1. Look."})).unwrap(), true).unwrap().body;
+        assert_eq!(plan, ItemBody::AgentMessage { text: "1. Look.".into(), phase: None }, "a plan's text is said with no phase");
         let command = |status: &str| json!({"type": "commandExecution", "id": "c", "command": "ls", "cwd": "/p", "aggregatedOutput": null, "exitCode": null, "status": status});
         let change = |status: &str| json!({"type": "fileChange", "id": "f", "changes": [], "status": status});
         let status = |value: serde_json::Value| match item(&serde_json::from_value(value).unwrap(), true).unwrap().body {
