@@ -532,4 +532,3 @@ pub struct UserInputAnswers {
 pub struct AnswerList {
     pub answers: Vec<String>,
 }
-
