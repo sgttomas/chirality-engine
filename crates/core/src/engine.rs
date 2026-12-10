@@ -343,7 +343,14 @@ impl Engine {
         let queued = Queued { to: thread.clone(), harness, from: Sender::Thread(from.thread), kind, message, settings: self.core().receiving(thread) };
         let Some((entry, token)) = self.core().store.turns().offer(queued, self.core().working(thread)) else { return Ok(Posted::Later) };
         let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
-        let result = self.adapter(harness).prompt(thread, entry.message, self.core().receiving(thread)).await;
+        let after = self.core().store.turns().last_turn(thread);
+        let result = self.adapter(harness).prompt(thread, entry.message.clone(), self.core().receiving(thread)).await;
+        if result.as_ref().is_err_and(crate::redeliver::uncertain) {
+            // Its supplier stopped as it was sent: settled once it is back, the thread taken until then.
+            std::mem::forget(ending);
+            crate::redeliver::settle(self.inner.clone(), entry, token, after);
+            return Ok(Posted::Later);
+        }
         ending.accepted = result.is_ok();
         self.core().gate.flush().await;
         result.map(|()| Posted::Now)

@@ -64,6 +64,8 @@ struct State {
     /// Turns still running when a newer one of their thread started, as a
     /// Stop their supplier never settled leaves them, with their origins.
     older: HashMap<ThreadId, HashMap<TurnId, Option<Origin>>>,
+    /// Each thread's last turn told to start.
+    last: HashMap<ThreadId, TurnId>,
     tokens: u64,
 }
 
@@ -163,6 +165,7 @@ impl TurnQueue {
     /// first. One that starts while another still runs leaves that one older.
     pub fn started(&self, thread: &ThreadId, turn: &TurnId) {
         let mut state = self.lock();
+        state.last.insert(thread.clone(), turn.clone());
         let origin = match state.phases.remove(thread) {
             Some(Phase::Running(Some(running), origin)) if &running != turn => {
                 state.older.entry(thread.clone()).or_default().insert(running, origin);
@@ -229,6 +232,11 @@ impl TurnQueue {
         }
     }
 
+    /// The thread's last turn told to start.
+    pub fn last_turn(&self, thread: &ThreadId) -> Option<TurnId> {
+        self.lock().last.get(thread).cloned()
+    }
+
     /// The thread was closed: what waits for it is dropped.
     #[cfg(any(test, feature = "testkit"))]
     pub fn closed(&self, thread: &ThreadId) {
@@ -254,6 +262,7 @@ impl TurnQueue {
         state.waiting.remove(thread);
         state.phases.remove(thread);
         state.older.remove(thread);
+        state.last.remove(thread);
         let sender = Sender::Thread(thread.clone());
         state.waiting.retain(|_, waiting| {
             waiting.retain(|entry| entry.from != sender);
@@ -310,10 +319,17 @@ async fn make(core: Arc<Core>, entry: Queued, token: u64) {
     let adapter = core.adapter(entry.harness);
     let settings = match entry.from {
         Sender::Thread(_) => core.receiving(&entry.to),
-        Sender::Person => entry.settings,
+        Sender::Person => entry.settings.clone(),
     };
-    match adapter.prompt(&entry.to, entry.message, settings).await {
+    let after = core.store.turns().last_turn(&entry.to);
+    match adapter.prompt(&entry.to, entry.message.clone(), settings).await {
         Ok(()) => ending.accepted = true,
+        // Its supplier stopped as it was sent: it stays taken until that is settled.
+        Err(error) if entry.from != Sender::Person && crate::redeliver::uncertain(&error) => {
+            std::mem::forget(ending);
+            crate::redeliver::settle(core.clone(), entry, token, after);
+            return;
+        }
         Err(error) if entry.from != Sender::Person => core.not_delivered(entry.harness, &entry.to, &error),
         Err(_) => {}
     }

@@ -23,6 +23,7 @@ mod observe;
 pub mod ports;
 pub mod projects;
 pub mod queue;
+mod redeliver;
 mod routing;
 pub mod sink;
 mod store;

@@ -205,10 +205,10 @@ async fn a_project_added_back_loads_its_threads_afresh() {
 }
 
 /// Codex stops after a message's start is sent and before it answers: once
-/// back, the message is not sent again, and the thread says it was not
-/// delivered.
+/// back, the thread's history shows the turn began, so it is not sent again,
+/// and nothing says it was not delivered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_message_whose_start_codex_stopped_under_is_never_sent_twice_and_is_told() {
+async fn a_start_whose_answer_was_lost_is_not_sent_again_when_history_has_it() {
     let (engine, mut wires, mut wire, cwd) = engine_with("deliver-lost").await;
     let mut events = engine.subscribe();
     person_turn(&engine, &mut wire, "b", "t1", Access::Ask, Some(json!({"type": "workspaceWrite"}))).await;
@@ -218,26 +218,70 @@ async fn a_message_whose_start_codex_stopped_under_is_never_sent_twice_and_is_to
     assert_eq!(frame["method"], "turn/start", "{frame}");
     wire.kill();
     let mut wire = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
-    let kept = turn("t2", "completed", json!([{"type": "userMessage", "id": "u", "content": frame["params"]["input"].clone()}]));
+    let kept = kept("t2", "Go.", "Done.");
     assert_eq!(restarted(&mut wire, &cwd, &kept, Duration::from_secs(3)).await, None, "sent again, or more");
     assert_eq!(engine.waiting(Some(&id("b"))), 0);
-    assert!(told(&mut events), "the thread is told the message was not delivered");
+    assert!(!told(&mut events), "it was delivered");
     engine.shutdown().await;
 }
 
 /// Codex stops before a message's start is sent, as the engine resumes the
-/// thread for it: its sender is told it was not delivered, and once Codex is
-/// back it is not sent.
+/// thread for it: it is sent once Codex is back, though an earlier turn
+/// opened with the same words.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_message_codex_stopped_before_is_not_sent_later_and_its_sender_is_told() {
+async fn a_start_never_sent_is_sent_when_codex_is_back_though_its_text_repeats() {
     let (engine, mut wires, mut wire, cwd) = engine_with("deliver-unsent").await;
     let posting = from_a(&engine, "b", "Go.");
-    let frame = wire.next().await;
-    assert_eq!((frame["method"].as_str(), frame["params"]["threadId"].as_str()), (Some("thread/resume"), Some("b")), "{frame}");
+    delivered(&mut wire, "t1", "workspaceWrite").await;
+    posting.await.unwrap().expect("delivered");
+    wire.send(note("turn/started", "b", "t1", "inProgress"));
+    wire.send(note("turn/completed", "b", "t1", "completed"));
+    // Codex unloads the thread: the next message resumes it first, and Codex stops then.
+    wire.send(json!({"method": "thread/closed", "params": {"threadId": "b"}}));
+    until(&engine, "b", |s| *s == ThreadStatus::Idle).await;
+    let posting = from_a(&engine, "b", "Go.");
+    let first = kept("t1", "Go.", "Done.");
+    loop {
+        let frame = wire.next().await;
+        let answer = |result: Value| json!({"id": frame["id"], "result": result});
+        match (frame["method"].as_str(), frame["params"]["threadId"].as_str()) {
+            // The turn's look for its report to `a`.
+            (Some("thread/read"), Some(t)) => wire.send(answer(json!({"thread": thread(t, &cwd, "")}))),
+            (Some("thread/turns/list"), _) => wire.send(answer(json!({"data": [first.clone()], "nextCursor": null}))),
+            (Some("thread/resume"), Some("a")) => wire.send(answer(json!({"thread": {"id": "a", "status": {"type": "idle"}, "cwd": cwd}, "sandbox": {"type": "workspaceWrite"}}))),
+            (Some("turn/start"), Some("a")) => wire.send(answer(json!({"turn": turn("r1", "inProgress", json!([]))}))),
+            (Some("thread/resume"), Some("b")) => break,
+            _ => panic!("unexpected {frame}"),
+        }
+    }
     wire.kill();
-    assert!(posting.await.unwrap().is_err(), "the sender is told it was not delivered");
+    posting.await.unwrap().expect("taken to be sent once Codex is back");
     let mut wire = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
-    assert_eq!(restarted(&mut wire, &cwd, &turn("t0", "completed", json!([])), Duration::from_secs(3)).await, None, "sent later");
+    let end = tokio::time::Instant::now() + Duration::from_secs(8);
+    let started = loop {
+        assert!(tokio::time::Instant::now() < end, "the message was not sent");
+        let Ok(frame) = tokio::time::timeout(Duration::from_millis(600), wire.next()).await else { continue };
+        let answer = |result: Value| json!({"id": frame["id"], "result": result});
+        match (frame["method"].as_str(), frame["params"]["threadId"].as_str()) {
+            (Some("thread/list"), _) => {
+                let threads = if frame["params"]["ancestorThreadId"].is_string() { vec![] } else { listed(&cwd) };
+                wire.send(answer(json!({"data": threads, "nextCursor": null})));
+            }
+            (Some("thread/read"), Some(t)) => wire.send(answer(json!({"thread": thread(t, &cwd, "")}))),
+            (Some("thread/turns/list"), _) => wire.send(answer(json!({"data": [first.clone()], "nextCursor": null}))),
+            (Some("thread/resume"), Some(t)) => wire.send(answer(json!({"thread": {"id": t, "status": {"type": "idle"}, "cwd": cwd}, "sandbox": {"type": "workspaceWrite"}}))),
+            (Some("turn/start"), Some("b")) => {
+                wire.send(answer(json!({"turn": turn("t2", "inProgress", json!([]))})));
+                break frame;
+            }
+            // The first turn's report, cut off too, is delivered to `a` once Codex is back.
+            (Some("turn/start"), Some("a")) => wire.send(answer(json!({"turn": turn("r1", "inProgress", json!([]))}))),
+            _ => panic!("unexpected {frame}"),
+        }
+    };
+    assert!(marked_by_a(&started, "Go."), "{started}");
+    let taken = tokio::time::timeout(Duration::from_secs(5), async { while engine.waiting(Some(&id("b"))) > 0 { tokio::time::sleep(Duration::from_millis(20)).await } });
+    assert!(taken.await.is_ok());
     engine.shutdown().await;
 }
 
