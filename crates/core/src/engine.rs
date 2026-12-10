@@ -79,6 +79,11 @@ impl Core {
         TurnSettings { access, ..own }
     }
 
+    /// Whether the thread's supplier says a turn of it runs.
+    pub(crate) fn working(&self, thread: &ThreadId) -> bool {
+        self.store.summary(thread).is_some_and(|s| matches!(s.status, ThreadStatus::Working | ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer))
+    }
+
     /// A message from another thread its supplier refused, told on the receiving thread.
     pub(crate) fn not_delivered(&self, harness: Harness, thread: &ThreadId, error: &EngineError) {
         let Some(mut summary) = self.store.summary(thread) else { return };
@@ -336,7 +341,7 @@ impl Engine {
         self.core().admits(harness, &message)?;
         self.start_deliverer();
         let queued = Queued { to: thread.clone(), harness, from: Sender::Thread(from.thread), kind, message, settings: self.core().receiving(thread) };
-        let Some((entry, token)) = self.core().store.turns().offer(queued) else { return Ok(Posted::Later) };
+        let Some((entry, token)) = self.core().store.turns().offer(queued, self.core().working(thread)) else { return Ok(Posted::Later) };
         let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
         let result = self.adapter(harness).prompt(thread, entry.message, self.core().receiving(thread)).await;
         ending.accepted = result.is_ok();
@@ -366,7 +371,7 @@ impl Engine {
         }
         self.start_deliverer();
         let queued = Queued { to: thread.clone(), harness, from: Sender::Person, kind: Delivery::Message, message, settings };
-        let Some((entry, token)) = self.core().store.turns().offer(queued) else { return Ok(()) };
+        let Some((entry, token)) = self.core().store.turns().offer(queued, self.core().working(thread)) else { return Ok(()) };
         let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
         let result = adapter.prompt(thread, entry.message, entry.settings).await;
         ending.accepted = result.is_ok();

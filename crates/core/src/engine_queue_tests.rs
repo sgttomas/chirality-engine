@@ -296,7 +296,7 @@ async fn archiving_drops_what_waits_for_the_thread_and_what_it_sent() {
     send(&engine, &receiver, "from the person").await;
     let settings = any_settings;
     let from_sender = Queued { to: receiver.clone(), harness: Harness::ClaudeCode, from: Sender::Thread(sender.clone()), kind: Delivery::Message, message: message("from the sender"), settings: settings() };
-    engine.core().store.turns().offer(from_sender);
+    engine.core().store.turns().offer(from_sender, false);
     send(&engine, &sender, "for the sender").await;
     engine.archive(&sender).await.unwrap();
     assert_eq!(engine.core().store.turns().waiting(&receiver), vec![(Sender::Person, Delivery::Message)], "what the archived sender sent is dropped");
@@ -379,7 +379,7 @@ async fn a_message_dropped_after_its_turn_ended_is_never_delivered() {
     tokio::task::yield_now().await;
     let second = open("second").await.unwrap();
     let from_sender = Queued { to: second.clone(), harness: Harness::ClaudeCode, from: Sender::Thread(sender.clone()), kind: Delivery::Message, message: message("from the archived sender"), settings: any_settings() };
-    assert!(engine.core().store.turns().offer(from_sender).is_none());
+    assert!(engine.core().store.turns().offer(from_sender, false).is_none());
     turns.end(&second, "second");
     engine.archive(&sender).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;

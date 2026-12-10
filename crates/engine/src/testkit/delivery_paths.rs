@@ -311,3 +311,30 @@ async fn a_report_looked_at_across_a_removal_is_not_made() {
     assert!(engine.reports_settled(), "the look is over");
     engine.shutdown().await;
 }
+
+/// A turn the engine learned of only by reading the thread's history still
+/// runs: a message waits for it and steers nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_waits_for_a_turn_found_in_history() {
+    let (engine, _wires, mut wire, _) = engine_with("deliver-discovered").await;
+    let reading = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.read_thread(&id("b")).await }
+    });
+    wire.answer("thread/read", json!({"thread": thread("b", "/", "worker")})).await;
+    wire.answer("thread/turns/list", json!({"data": [turn("existing", "inProgress", json!([]))], "nextCursor": null})).await;
+    assert!(reading.await.unwrap().is_ok());
+    until(&engine, "b", |s| *s == ThreadStatus::Working).await;
+    let posting = from_a(&engine, "b", "Check the deck.");
+    tokio::select! {
+        sent = posting => {
+            sent.unwrap().expect("taken to wait");
+            assert_eq!(engine.waiting(Some(&id("b"))), 1);
+        }
+        request = wire.next() => panic!("sent while the found turn runs: {request}"),
+    }
+    wire.send(note("turn/completed", "b", "existing", "completed"));
+    let frame = delivered(&mut wire, "t1", "workspaceWrite").await;
+    assert!(marked_by_a(&frame, "Check the deck."), "{frame}");
+    engine.shutdown().await;
+}

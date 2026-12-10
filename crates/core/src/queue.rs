@@ -99,9 +99,14 @@ impl TurnQueue {
 
     /// Queues `entry` behind the thread's running turn and anything already
     /// waiting for it (`None`), or, on an idle thread, hands it back to
-    /// deliver now with the token that ends its delivery.
-    pub fn offer(&self, entry: Queued) -> Option<(Queued, u64)> {
+    /// deliver now with the token that ends its delivery. A thread its
+    /// supplier says is `working` runs a turn though no start was told (one
+    /// read from its history): the message waits for that turn's end.
+    pub fn offer(&self, entry: Queued, working: bool) -> Option<(Queued, u64)> {
         let mut state = self.lock();
+        if working && !state.phases.contains_key(&entry.to) {
+            state.phases.insert(entry.to.clone(), Phase::Running(None, None));
+        }
         if state.phases.contains_key(&entry.to) || state.waiting.contains_key(&entry.to) {
             state.waiting.entry(entry.to.clone()).or_default().push_back(entry);
             return None;
@@ -176,13 +181,26 @@ impl TurnQueue {
         let mut state = self.lock();
         let older = state.older.get_mut(thread).and_then(|older| older.remove(turn));
         state.older.retain(|_, older| !older.is_empty());
+        let still_older = state.older.contains_key(thread);
         let origin = match older {
+            // The last older turn ends after the newer one: the thread is free now.
+            Some(origin) if !still_older && state.phases.get(thread) == Some(&Phase::Running(None, None)) => {
+                state.phases.remove(thread);
+                self.due(&mut state, thread);
+                origin
+            }
             Some(origin) => origin,
             None => {
                 let Some(Phase::Running(_, origin)) = state.phases.get(thread).cloned() else { return None };
-                state.phases.remove(thread);
-                state.older.remove(thread);
-                self.due(&mut state, thread);
+                // An older turn still runs: the thread stays taken until it ends.
+                match still_older {
+                    true => state.phases.insert(thread.clone(), Phase::Running(None, None)),
+                    false => {
+                        state.phases.remove(thread);
+                        self.due(&mut state, thread);
+                        None
+                    }
+                };
                 origin
             }
         };
