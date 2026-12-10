@@ -110,12 +110,10 @@ async fn each_method_refuses_what_it_cannot_do_now() {
         let mut stop = std::pin::pin!(session.interrupt());
         let written = host.from_session.recv();
         tokio::pin!(written);
-        loop {
-            tokio::select! {
-                biased;
-                frame = &mut written => break serde_json::from_slice::<Value>(&frame.unwrap()).unwrap(),
-                _ = &mut stop => panic!("the interrupt was answered"),
-            }
+        tokio::select! {
+            biased;
+            frame = &mut written => serde_json::from_slice::<Value>(&frame.unwrap()).unwrap(),
+            _ = &mut stop => panic!("the interrupt was answered"),
         }
     };
     assert_eq!(interrupt["method"], "turn/interrupt");

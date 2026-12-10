@@ -107,9 +107,12 @@ pub struct Session {
     pub plane: Option<Plane>,
 }
 
+/// What the host answers a call with; `None` answers never.
+pub type Answer = Arc<dyn Fn(&RawToolCall) -> Option<String> + Send + Sync>;
+
 /// A catalog of `solve` and `observe` whose handler answers each call with
 /// `answer`'s text, made as the host.
-pub fn catalog(answer: Arc<dyn Fn(&RawToolCall) -> Option<String> + Send + Sync>, description: usize) -> Catalog {
+pub fn catalog(answer: Answer, description: usize) -> Catalog {
     host(|| {
         let tool = |name: &str| AppTool { name: name.into(), description: "d".repeat(description), input_schema: json!({"type": "object"}), approval: ToolApproval::PreApproved };
         let namespace = ToolNamespace { name: NAMESPACE.into(), description: "Contained tools.".into(), tools: vec![tool("solve"), tool("observe")] };
@@ -126,7 +129,7 @@ pub fn catalog(answer: Arc<dyn Fn(&RawToolCall) -> Option<String> + Send + Sync>
     })
 }
 
-pub fn answering() -> Arc<dyn Fn(&RawToolCall) -> Option<String> + Send + Sync> {
+pub fn answering() -> Answer {
     Arc::new(|call| Some(format!("{} answered", call.tool)))
 }
 
@@ -378,8 +381,7 @@ pub async fn replay(world_supplier: &Supplier, codex: &Codex, scenario: &str, ca
     let mut s = session(super::LIMITS, catalog, world_supplier);
     let mut driven = host(Vec::new);
     let mut requests = host(Vec::new);
-    for at in 1..entries.len() {
-        let entry = &entries[at];
+    for entry in &entries[1..] {
         let kind = host(|| entry["type"].as_str().unwrap().to_owned());
         match kind.as_str() {
             "outbound" => {
