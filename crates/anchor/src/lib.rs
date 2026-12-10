@@ -1,4 +1,4 @@
-//! Verified launch (`docs/embedding.md`, Step 3): an executable is opened once
+//! Verified launch (`docs/embedding.md`, Verified launch): an executable is opened once
 //! and hashed, what runs is the file that was hashed, and one supervisor owns
 //! the process it becomes. Nothing here is specific to a harness.
 //!
