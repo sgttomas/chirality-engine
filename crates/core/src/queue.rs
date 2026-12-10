@@ -215,7 +215,7 @@ impl TurnQueue {
     }
 
     /// The senders of what waits for the thread, in the order it will be delivered.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn waiting(&self, thread: &ThreadId) -> Vec<(Sender, Delivery)> {
         self.lock().waiting.get(thread).into_iter().flatten().map(|e| (e.from.clone(), e.kind)).collect()
     }

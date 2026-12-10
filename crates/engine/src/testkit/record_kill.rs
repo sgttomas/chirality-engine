@@ -66,7 +66,7 @@ async fn a_frame_sent_just_before_the_scenario_ends_codex_still_differs() {
     let replay = Replay::killed_by_scenario(vec![Entry::RuntimeExit], Places::new(vec![]));
     let (frames, stand_in) = super::super::frames::stand_in();
     let told = Told { differed: replay.differed.clone(), moved: replay.moved.clone() };
-    let ending = Ending { by_engine: false, kills: replay.kills.clone() };
+    let ending = Ending { by_engine: false, kills: replay.kills.clone(), ..Ending::default() };
     let playing = tokio::spawn(play(replay.cursor.clone(), replay.places.clone(), told, stand_in, ending));
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(replay.stands(), "its recording is being played");

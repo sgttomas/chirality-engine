@@ -1,8 +1,8 @@
 {"type":"transcript_start","protocol":"codex.app-server","version":"0.174.0","scenario":"text_turn"}
 {"type":"expect_outbound","label":"initialize","frame":{"id":1,"method":"initialize","params":{"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["turn/diff/updated"],"requestAttestation":false},"clientInfo":{"name":"chirality","title":"Chirality","version":"0.1.0"}}}}
 {"type":"emit_inbound","label":"initialize","frame":{"id":1,"result":{"codexHome":"<codex-home>","platformFamily":"unix","platformOs":"macos","userAgent":"chirality/0.174.0 (replay)"}}}
-{"type":"emit_inbound","label":"remoteControl/status/changed","frame":{"emittedAtMs":0,"method":"remoteControl/status/changed","params":{"environmentId":null,"installationId":"00000000-0000-0000-0000-000000000001","serverName":"replay-host","status":"disabled"}}}
 {"type":"expect_outbound","label":"initialized","frame":{"method":"initialized"}}
+{"type":"emit_inbound","label":"remoteControl/status/changed","frame":{"emittedAtMs":0,"method":"remoteControl/status/changed","params":{"environmentId":null,"installationId":"00000000-0000-0000-0000-000000000001","serverName":"replay-host","status":"disabled"}}}
 {"type":"expect_outbound","label":"account/read","frame":{"id":2,"method":"account/read","params":{}}}
 {"type":"emit_inbound","label":"account/read","frame":{"id":2,"result":{"account":null,"requiresOpenaiAuth":true,"userId":null,"workspaceRouting":null}}}
 {"type":"expect_outbound","label":"model/list","frame":{"id":3,"method":"model/list","params":{"cursor":null}}}

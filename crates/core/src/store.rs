@@ -41,6 +41,9 @@ pub(crate) struct Store {
     turns: TurnQueue,
     /// Each turn that ends, told to the assignments, which report it where it owes a report.
     ended: mpsc::UnboundedSender<Ended>,
+    /// How many turn ends have been told so, for tests to wait on.
+    #[cfg(any(test, feature = "testkit"))]
+    pub told_ends: std::sync::atomic::AtomicUsize,
     ended_receiver: Mutex<Option<mpsc::UnboundedReceiver<Ended>>>,
 }
 
@@ -78,7 +81,16 @@ impl Store {
     pub fn new() -> Store {
         let state = State { harnesses: Harness::ALL.into_iter().map(initial).collect(), ..State::default() };
         let (ended, receiver) = mpsc::unbounded_channel();
-        Store { state: Mutex::new(state), events: broadcast::channel(4096).0, routes: OnceLock::new(), turns: TurnQueue::new(), ended, ended_receiver: Mutex::new(Some(receiver)) }
+        Store {
+            state: Mutex::new(state),
+            events: broadcast::channel(4096).0,
+            routes: OnceLock::new(),
+            turns: TurnQueue::new(),
+            ended,
+            ended_receiver: Mutex::new(Some(receiver)),
+            #[cfg(any(test, feature = "testkit"))]
+            told_ends: Default::default(),
+        }
     }
 
     /// Each turn that ends from now on, once: for the one task that reports them.
@@ -238,6 +250,8 @@ impl Store {
                 state.owed.remove(thread);
                 state.owed.extend(owed.clone().map(|to| (thread.clone(), to)));
                 let _ = self.ended.send(Ended { thread: thread.clone(), turn: turn.clone(), state: ending.clone(), owed });
+                #[cfg(any(test, feature = "testkit"))]
+                self.told_ends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
             StreamEvent::Item { item, .. } => shape(item),
             StreamEvent::ItemDelta { .. } => {}

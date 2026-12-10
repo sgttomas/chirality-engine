@@ -24,6 +24,8 @@ pub struct StandIn {
     pub process: Double,
     /// Its supervisor's handle, which says whether it has ended.
     pub supervised: Stop,
+    /// How many frames it has said, and how many times the adapter has asked for the next.
+    counts: Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)>,
 }
 
 /// A stand-in that goes away has exited, as a supplier does at the end of its input.
@@ -35,7 +37,23 @@ impl Drop for StandIn {
 
 impl StandIn {
     pub fn say(&self, frame: &Value) {
+        self.counts.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let _ = self.says.send(frame.to_string().into_bytes());
+    }
+
+    /// Returns once the adapter has taken every frame said and asked for the
+    /// next (within a few seconds), and a moment more for what it took to be
+    /// handed on: a call the supplier makes beside its frames, as over MCP,
+    /// comes after what it said before it.
+    pub async fn taken(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        for _ in 0..250 {
+            if self.counts.1.load(SeqCst) > self.counts.0.load(SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(4)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
     }
 
     /// The adapter's next frame, within a few seconds; `None` once it has closed the supplier's input.
@@ -51,15 +69,17 @@ pub fn stand_in() -> (Frames, StandIn) {
     let (sent_tx, sent) = mpsc::unbounded_channel();
     let (says, said) = mpsc::unbounded_channel();
     let supervised = child.stop_handle();
-    let frames = Frames { source: Box::new(Said(said)), sink: Arc::new(Sent(Mutex::new(Some(sent_tx)))), supplier: Supplier::new(child.stop_handle(), None) };
-    (frames, StandIn { sent, says, process, supervised })
+    let counts: Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)> = Arc::default();
+    let frames = Frames { source: Box::new(Said(said, counts.clone())), sink: Arc::new(Sent(Mutex::new(Some(sent_tx)))), supplier: Supplier::new(child.stop_handle(), None) };
+    (frames, StandIn { sent, says, process, supervised, counts })
 }
 
-struct Said(mpsc::UnboundedReceiver<Vec<u8>>);
+struct Said(mpsc::UnboundedReceiver<Vec<u8>>, Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)>);
 
 #[async_trait::async_trait]
 impl FrameSource for Said {
     async fn next(&mut self) -> Result<Vec<u8>, FrameError> {
+        self.1.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.0.recv().await.ok_or(FrameError::Ended)
     }
 }
@@ -198,6 +218,9 @@ pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) ->
                 let frame = places.map_strings(frame, &|places, text| places.to_real(&ids.to_actual(text)));
                 plane.before(&frame).await?;
                 stand_in.say(&frame);
+                if super::native_plane::starts_call(&frame) {
+                    stand_in.taken().await;
+                }
                 plane.after(&frame, &said[at + 1..]).await?;
             }
             Entry::ExpectOutbound { label, frame: expected } => {

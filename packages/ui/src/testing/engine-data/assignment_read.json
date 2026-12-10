@@ -339,7 +339,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Maxwell",
+          "nickname": "Darwin",
           "parent": "00000000-0000-0000-0000-000000000009",
           "path": "/root/worker"
         },
@@ -1072,6 +1072,22 @@
       "type": "item"
     },
     {
+      "item": {
+        "body": {
+          "kind": "subagentTool",
+          "prompt": null,
+          "status": "running",
+          "threads": [],
+          "tool": "wait"
+        },
+        "done": false,
+        "id": "call_wait"
+      },
+      "thread": "00000000-0000-0000-0000-000000000009",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
+    },
+    {
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
@@ -1103,22 +1119,6 @@
       "thread": "00000000-0000-0000-0000-000000000012",
       "turn": "00000000-0000-0000-0000-000000000013",
       "type": "turnStarted"
-    },
-    {
-      "item": {
-        "body": {
-          "kind": "subagentTool",
-          "prompt": null,
-          "status": "running",
-          "threads": [],
-          "tool": "wait"
-        },
-        "done": false,
-        "id": "call_wait"
-      },
-      "thread": "00000000-0000-0000-0000-000000000009",
-      "turn": "00000000-0000-0000-0000-000000000010",
-      "type": "item"
     },
     {
       "item": {
@@ -1285,6 +1285,30 @@
       "type": "item"
     },
     {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[peer] Survey.",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
       "item": {
         "body": {
           "kind": "threadTool",
@@ -1315,6 +1339,34 @@
       "thread": "00000000-0000-0000-0000-000000000009",
       "turn": "00000000-0000-0000-0000-000000000010",
       "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000012",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": {
+          "nickname": "Darwin",
+          "parent": "00000000-0000-0000-0000-000000000009",
+          "path": "/root/worker"
+        },
+        "title": null,
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
     },
     {
       "item": {
@@ -1421,66 +1473,14 @@
         "updatedAt": 1795000000
       },
       "type": "thread"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "codex",
-        "id": "00000000-0000-0000-0000-000000000012",
-        "project": "project-1",
-        "settings": {
-          "access": "ask",
-          "values": {
-            "effort": "low",
-            "model": "gpt-6.2-sol"
-          }
-        },
-        "status": {
-          "state": "idle"
-        },
-        "subagent": {
-          "nickname": "Maxwell",
-          "parent": "00000000-0000-0000-0000-000000000009",
-          "path": "/root/worker"
-        },
-        "title": null,
-        "unread": false,
-        "updatedAt": 1795000000
-      },
-      "type": "thread"
-    },
-    {
-      "thread": {
-        "assignedBy": null,
-        "forkedFrom": null,
-        "harness": "codex",
-        "id": "00000000-0000-0000-0000-000000000002",
-        "project": "project-1",
-        "settings": {
-          "access": "ask",
-          "values": {
-            "effort": "low",
-            "model": "gpt-6.2-sol"
-          }
-        },
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "STUB[peer] Survey.",
-        "unread": false,
-        "updatedAt": 1795000000
-      },
-      "type": "thread"
     }
   ],
   "instructions": {},
   "reads": [
     {
-      "afterEvents": 52,
+      "afterEvents": 54,
       "view": {
-        "seq": 52,
+        "seq": 54,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
@@ -1588,9 +1588,9 @@
       }
     },
     {
-      "afterEvents": 53,
+      "afterEvents": 54,
       "view": {
-        "seq": 53,
+        "seq": 54,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
@@ -1608,7 +1608,7 @@
             "state": "idle"
           },
           "subagent": {
-            "nickname": "Maxwell",
+            "nickname": "Darwin",
             "parent": "00000000-0000-0000-0000-000000000009",
             "path": "/root/worker"
           },

@@ -34,6 +34,11 @@ pub(super) struct Plane {
     next: u64,
 }
 
+/// Whether `frame` says the supplier calls a tool.
+pub(super) fn starts_call(frame: &Value) -> bool {
+    !started(frame).is_empty()
+}
+
 /// A call the supplier says it makes: its id, namespace, tool and arguments.
 fn started(frame: &Value) -> Vec<(String, String, Value)> {
     let update = &frame["params"]["update"];

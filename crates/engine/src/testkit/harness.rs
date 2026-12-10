@@ -217,6 +217,15 @@ impl Ctx {
             Ok(engine) => engine,
             Err(e) => panic!("the engine did not start: {e}; {:?}", replay.failure()),
         };
+        let assembly = Arc::downgrade(engine.inner());
+        replay.settle_with(move || {
+            let session = assembly.upgrade().and_then(|a| a.live_session());
+            Box::pin(async move {
+                if let Some(session) = session {
+                    session.client.drained().await;
+                }
+            })
+        });
         let events = engine.subscribe();
         Ctx { engine, events, run, tape: None, tools, mode: Mode::Replay(replay), places }
     }

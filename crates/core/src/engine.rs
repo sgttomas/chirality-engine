@@ -329,6 +329,8 @@ impl Engine {
     /// a turn on an idle thread, or waits behind the running turn and what
     /// waits before it; it never steers.
     pub(crate) async fn deliver(&self, thread: &ThreadId, from: MessageFrom, kind: Delivery, text: &str) -> Result<Posted> {
+        // Whether the thread runs is as every adapter has told it so far.
+        self.core().gate.flush().await;
         let harness = self.adapter_for(thread)?.harness();
         let message = Message { text: mark::marked(&from, text), attachments: Vec::new(), workflow: None, threads: Vec::new() };
         self.core().admits(harness, &message)?;
@@ -369,6 +371,23 @@ impl Engine {
         let kind = report.map_or(Delivery::Message, Delivery::Report);
         let title = self.core().store.summary(&from).and_then(|s| s.title);
         self.deliver(thread, MessageFrom { thread: from, title, report }, kind, &message.text).await.map(|_| ())
+    }
+
+    /// How many messages wait for the thread's running turn to end, and for every thread's.
+    #[cfg(feature = "testkit")]
+    pub fn waiting(&self, thread: Option<&ThreadId>) -> usize {
+        let queue = self.core().store.turns();
+        match thread {
+            Some(thread) => queue.waiting(thread).len(),
+            None => self.snapshot().threads.iter().map(|t| queue.waiting(&t.id).len()).sum(),
+        }
+    }
+
+    /// Whether every turn that has ended has been looked at for a report, and what it reported posted.
+    #[cfg(feature = "testkit")]
+    pub fn reports_settled(&self) -> bool {
+        let ordering = std::sync::atomic::Ordering::SeqCst;
+        self.core().assignments.looked.load(ordering) >= self.core().store.told_ends.load(ordering)
     }
 
     /// `read` as `caller`'s agent calls it with `arguments`.

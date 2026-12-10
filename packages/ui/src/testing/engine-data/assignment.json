@@ -740,7 +740,7 @@
           "state": "working"
         },
         "subagent": null,
-        "title": "Piles",
+        "title": null,
         "unread": false,
         "updatedAt": 1795000000
       },
@@ -750,6 +750,30 @@
       "thread": "00000000-0000-0000-0000-000000000005",
       "turn": "00000000-0000-0000-0000-000000000006",
       "type": "turnStarted"
+    },
+    {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "medium",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
     },
     {
       "item": {
@@ -1108,48 +1132,6 @@
     {
       "item": {
         "body": {
-          "attachments": [],
-          "from": {
-            "report": null,
-            "thread": "00000000-0000-0000-0000-000000000002",
-            "title": null
-          },
-          "kind": "userMessage",
-          "text": "STUB[more] One more look at pile 4.",
-          "threads": [],
-          "workflow": null
-        },
-        "done": false,
-        "id": "00000000-0000-0000-0000-000000000013"
-      },
-      "thread": "00000000-0000-0000-0000-000000000005",
-      "turn": "00000000-0000-0000-0000-000000000012",
-      "type": "item"
-    },
-    {
-      "item": {
-        "body": {
-          "attachments": [],
-          "from": {
-            "report": null,
-            "thread": "00000000-0000-0000-0000-000000000002",
-            "title": null
-          },
-          "kind": "userMessage",
-          "text": "STUB[more] One more look at pile 4.",
-          "threads": [],
-          "workflow": null
-        },
-        "done": true,
-        "id": "00000000-0000-0000-0000-000000000013"
-      },
-      "thread": "00000000-0000-0000-0000-000000000005",
-      "turn": "00000000-0000-0000-0000-000000000012",
-      "type": "item"
-    },
-    {
-      "item": {
-        "body": {
           "kind": "agentMessage",
           "text": ""
         },
@@ -1171,6 +1153,27 @@
     {
       "item": {
         "body": {
+          "attachments": [],
+          "from": {
+            "report": null,
+            "thread": "00000000-0000-0000-0000-000000000002",
+            "title": null
+          },
+          "kind": "userMessage",
+          "text": "STUB[more] One more look at pile 4.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-000000000013"
+      },
+      "thread": "00000000-0000-0000-0000-000000000005",
+      "turn": "00000000-0000-0000-0000-000000000012",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
           "kind": "agentMessage",
           "text": "Closed."
         },
@@ -1184,23 +1187,23 @@
     {
       "item": {
         "body": {
-          "kind": "agentMessage",
-          "text": ""
+          "attachments": [],
+          "from": {
+            "report": null,
+            "thread": "00000000-0000-0000-0000-000000000002",
+            "title": null
+          },
+          "kind": "userMessage",
+          "text": "STUB[more] One more look at pile 4.",
+          "threads": [],
+          "workflow": null
         },
-        "done": false,
-        "id": "msg_more"
+        "done": true,
+        "id": "00000000-0000-0000-0000-000000000013"
       },
       "thread": "00000000-0000-0000-0000-000000000005",
       "turn": "00000000-0000-0000-0000-000000000012",
       "type": "item"
-    },
-    {
-      "item": "msg_more",
-      "kind": "agentMessage",
-      "text": "Pile 4 is fine.",
-      "thread": "00000000-0000-0000-0000-000000000005",
-      "turn": "00000000-0000-0000-0000-000000000012",
-      "type": "itemDelta"
     },
     {
       "thread": {
@@ -1233,6 +1236,27 @@
       "thread": "00000000-0000-0000-0000-000000000002",
       "turn": "00000000-0000-0000-0000-000000000010",
       "type": "turnEnded"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_more"
+      },
+      "thread": "00000000-0000-0000-0000-000000000005",
+      "turn": "00000000-0000-0000-0000-000000000012",
+      "type": "item"
+    },
+    {
+      "item": "msg_more",
+      "kind": "agentMessage",
+      "text": "Pile 4 is fine.",
+      "thread": "00000000-0000-0000-0000-000000000005",
+      "turn": "00000000-0000-0000-0000-000000000012",
+      "type": "itemDelta"
     },
     {
       "item": {
@@ -1327,7 +1351,7 @@
     },
     {
       "thread": {
-        "assignedBy": null,
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
         "forkedFrom": null,
         "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
@@ -1372,30 +1396,6 @@
         "updatedAt": 1795000000
       },
       "type": "thread"
-    },
-    {
-      "thread": {
-        "assignedBy": "00000000-0000-0000-0000-000000000002",
-        "forkedFrom": null,
-        "harness": "codex",
-        "id": "00000000-0000-0000-0000-000000000005",
-        "project": "project-1",
-        "settings": {
-          "access": "ask",
-          "values": {
-            "effort": "medium",
-            "model": "gpt-6.2-sol"
-          }
-        },
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "Piles",
-        "unread": false,
-        "updatedAt": 1795000000
-      },
-      "type": "thread"
     }
   ],
   "instructions": {
@@ -1403,9 +1403,9 @@
   },
   "reads": [
     {
-      "afterEvents": 46,
+      "afterEvents": 47,
       "view": {
-        "seq": 46,
+        "seq": 47,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
@@ -1536,9 +1536,9 @@
       }
     },
     {
-      "afterEvents": 46,
+      "afterEvents": 47,
       "view": {
-        "seq": 46,
+        "seq": 47,
         "summary": {
           "assignedBy": "00000000-0000-0000-0000-000000000002",
           "forkedFrom": null,
