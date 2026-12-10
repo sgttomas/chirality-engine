@@ -92,10 +92,9 @@ pub(super) fn namespace(asking: &[String]) -> ToolNamespace {
 pub(super) async fn answer(core: Option<Arc<Core>>, call: ToolCall) -> ToolOutput {
     let Some(core) = core else { return ToolOutput::failure("The engine has shut down.") };
     let work = tokio::spawn(async move { called(&Engine::of_core(core), call).await });
-    match work.await {
-        Ok(Ok(answer)) => ToolOutput::text(answer.to_string()),
-        Ok(Err(message)) => ToolOutput::failure(message),
-        Err(_) => ToolOutput::failure("The tool failed."),
+    match work.await.unwrap_or_else(|_| Err("The tool failed.".into())) {
+        Ok(answer) => ToolOutput::text(answer.to_string()),
+        Err(message) => ToolOutput::failure(message),
     }
 }
 

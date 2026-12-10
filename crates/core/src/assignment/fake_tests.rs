@@ -45,6 +45,8 @@ pub(super) struct Fake {
     pub unreadable: AtomicBool,
     /// History is never answered.
     pub hangs: AtomicBool,
+    /// History says the supplier has not kept the thread.
+    pub unkept: AtomicBool,
     /// A new thread's first turn ends as it is opened, before the open returns.
     pub quick: Mutex<Option<String>>,
     /// Messages it refuses.
@@ -66,6 +68,7 @@ impl Fake {
             subagents: Mutex::default(),
             unreadable: AtomicBool::new(false),
             hangs: AtomicBool::new(false),
+            unkept: AtomicBool::new(false),
             quick: Mutex::default(),
             refuses: Mutex::default(),
             ended: AtomicUsize::new(0),
@@ -200,6 +203,9 @@ impl HarnessAdapter for Fake {
         }
         if self.unreadable.load(Ordering::SeqCst) {
             return Err(EngineError::Supplier { harness: self.harness, message: "unreadable".into() });
+        }
+        if self.unkept.load(Ordering::SeqCst) {
+            return Ok(History::Unkept { since: None });
         }
         Ok(History::Turns(self.turns.lock().unwrap().iter().filter(|(t, _)| t == thread).map(|(_, turn)| turn.clone()).collect()))
     }

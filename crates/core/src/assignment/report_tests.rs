@@ -137,3 +137,73 @@ async fn after_a_restart_an_open_assignment_reports_a_closed_one_does_not_and_th
         drop(first);
     }
 }
+
+#[tokio::test]
+async fn a_stopped_or_failed_turn_reports_how_it_ended_and_one_not_ended_reports_nothing() {
+    let world = World::new(&root("ends"));
+    let lead = world.thread(Harness::Codex, Access::FullAccess).await;
+    let worker = assigned(&world, &lead, Harness::ClaudeCode, "W").await;
+    let fake = world.fake(Harness::ClaudeCode);
+    let heard = async |state: TurnState, reply: &str, end: TurnEnd| {
+        fake.end(&worker, reply, state);
+        world.engine.core().gate.flush().await;
+        world.settled().await;
+        assert_eq!(world.fake(Harness::Codex).sent(&lead).last(), Some(&marked(&worker, Some("W"), Some(end), reply)));
+        world.end(&lead, "Heard.").await;
+        world.settled().await;
+    };
+    heard(TurnState::Interrupted, "Stopped here.", TurnEnd::Stopped).await;
+    world.answer(&lead, "message", json!({"thread": worker.0, "text": "Again."})).await;
+    heard(TurnState::Failed { message: "boom".into() }, "Broke.", TurnEnd::Failed).await;
+    // A read says how the thread's latest turn failed.
+    assert_eq!(world.answer(&lead, "read", json!({"thread": worker.0})).await["error"], "boom");
+    world.answer(&lead, "message", json!({"thread": worker.0, "text": "Once more."})).await;
+    let heard = world.fake(Harness::Codex).sent(&lead).len();
+    fake.end(&worker, "Still going.", TurnState::Running);
+    world.engine.core().gate.flush().await;
+    world.settled().await;
+    assert_eq!(world.fake(Harness::Codex).sent(&lead).len(), heard, "a turn not ended reports nothing");
+}
+
+#[tokio::test]
+async fn a_report_refused_as_it_is_delivered_is_told_and_read() {
+    let world = World::new(&root("refused-now"));
+    let lead = world.thread(Harness::Antigravity, Access::FullAccess).await;
+    let worker = assigned(&world, &lead, Harness::Codex, "W").await;
+    world.fake(Harness::Antigravity).refuses.lock().unwrap().push("Done.".into());
+    world.end(&worker, "Done.").await;
+    world.until("the refusal to be told", || matches!(world.summary(&lead).status, ThreadStatus::Failed { .. })).await;
+    assert_eq!(world.answer(&worker, "read", json!({"thread": lead.0})).await["error"], "A message from another thread was not delivered: refused");
+}
+
+#[tokio::test]
+async fn a_report_owed_by_a_turn_its_supplier_has_not_kept_is_said() {
+    let world = World::new(&root("unkept"));
+    let (lead, other) = (world.thread(Harness::Codex, Access::Ask).await, world.thread(Harness::ClaudeCode, Access::Ask).await);
+    world.answer(&lead, "message", json!({"thread": other.0, "text": "Look."})).await;
+    world.fake(Harness::ClaudeCode).unkept.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut events = world.engine.subscribe();
+    world.end(&other, "Looked.").await;
+    world.settled().await;
+    let said: Vec<String> = std::iter::from_fn(|| events.try_recv().ok()).filter_map(|n| match n.event {
+        Event::Item { item: Item { body: ItemBody::Error { message }, .. }, .. } => Some(message),
+        _ => None,
+    }).collect();
+    assert_eq!(said, ["This turn's reply was not reported back: its turn is not in the thread's history."]);
+}
+
+#[tokio::test]
+async fn a_turn_opened_by_a_mark_not_its_assigners_reports_to_no_one() {
+    let world = World::new(&root("not-assigner"));
+    let (lead, other) = (world.thread(Harness::Codex, Access::FullAccess).await, world.thread(Harness::Antigravity, Access::Ask).await);
+    let worker = assigned(&world, &lead, Harness::ClaudeCode, "W").await;
+    world.end(&worker, "Brief done.").await;
+    world.settled().await;
+    world.end(&lead, "Heard.").await;
+    world.settled().await;
+    let before = (world.fake(Harness::Codex).sent(&lead).len(), world.fake(Harness::Antigravity).sent(&other).len());
+    started_unseen(&world, &worker, &marked(&other, None, None, "From elsewhere.")).await;
+    world.end(&worker, "Answered.").await;
+    world.settled().await;
+    assert_eq!((world.fake(Harness::Codex).sent(&lead).len(), world.fake(Harness::Antigravity).sent(&other).len()), before);
+}

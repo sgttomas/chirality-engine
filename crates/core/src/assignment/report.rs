@@ -100,10 +100,7 @@ async fn look(engine: &Engine, ended: &Ended) -> std::result::Result<Option<Foun
         History::Unkept { .. } => Vec::new(),
     };
     let turn = turns.into_iter().rev().find(|t| t.id == ended.turn).ok_or("its turn is not in the thread's history")?;
-    let opened_by = turn.items.iter().find_map(|item| match &item.body {
-        ItemBody::UserMessage { from, .. } => Some(from.clone()),
-        _ => None,
-    });
+    let opened_by = turn.items.iter().find_map(|item| if let ItemBody::UserMessage { from, .. } = &item.body { Some(from.clone()) } else { None });
     let recipient = match (&ended.owed, opened_by.flatten()) {
         (Some(owed), _) => owed.clone(),
         // A report's turn reports nothing; a mark from any other thread than the assigner's is not taken at its word.

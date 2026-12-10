@@ -233,3 +233,28 @@ async fn the_engines_tools_are_pre_approved_and_its_own_namespace_alone_is_serve
     assert_eq!(served.handler.call(call(NAMESPACE)).await, ToolOutput::failure("The engine has shut down."), "unbound");
     assert_eq!(Binding::new().served(None).handler.call(call("estimate")).await, ToolOutput::failure("Unsupported tool."));
 }
+
+#[tokio::test]
+async fn an_assigner_settles_once_every_thread_it_is_opening_is_open() {
+    let assignments = Assignments::default();
+    let lead = id("lead");
+    let (first, second) = (assignments.opening(&lead), assignments.opening(&lead));
+    let opening = &assignments;
+    let opened = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        drop(first);
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(opening.any_opening(), "the second is still opening");
+        drop(second);
+    };
+    let both = async { tokio::join!(assignments.settled(&lead), opened) };
+    tokio::time::timeout(std::time::Duration::from_secs(2), both).await.expect("settled once both are open");
+    assert!(!assignments.any_opening());
+}
+
+#[test]
+fn each_status_is_one_word_of_the_listing() {
+    let statuses = [ThreadStatus::NeedsApproval, ThreadStatus::NeedsAnswer, ThreadStatus::Working, ThreadStatus::Failed { message: "x".into() }, ThreadStatus::Idle];
+    let words: Vec<&str> = statuses.iter().map(tools::status_word).collect();
+    assert_eq!(words, ["waiting on the person", "waiting on the person", "running", "failed", "idle"]);
+}

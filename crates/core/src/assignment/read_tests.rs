@@ -169,3 +169,9 @@ fn a_cursor_not_given_or_too_long_is_refused_and_none_given_is_too_long() {
     let read = answer(header("Piles"), &args(View::Messages, None, None), &reported).unwrap();
     assert_eq!((read["items"][0]["kind"].as_str(), read["items"][0]["from"]["title"].as_str()), (Some("report"), Some("W")));
 }
+
+#[test]
+fn each_turn_is_said_in_one_word() {
+    let words: Vec<&str> = [TurnState::Running, TurnState::Completed, TurnState::Interrupted, failed()].iter().map(turn_word).collect();
+    assert_eq!(words, ["running", "completed", "stopped", "failed"]);
+}
