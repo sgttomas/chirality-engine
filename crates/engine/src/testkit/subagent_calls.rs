@@ -4,8 +4,9 @@
 //! lease of its thread's running turn, and the call sent with the `_meta` keys
 //! the harness's calls carry at its Tested Version, naming a subagent's own
 //! tool use or conversation and no thread of the engine's. It is answered as
-//! the parent thread's, in the parent's turn. Neither harness's subagent is
-//! driven live here: the stub models do not start one.
+//! the parent thread's, in the parent's turn. The recordings of a live
+//! subagent (`native_subagents`) see the turn only through an application
+//! tool; this sees the thread and turn the engine's own namespace is handed.
 
 use std::sync::Arc;
 
@@ -52,7 +53,7 @@ async fn an_unidentified_subagents_call_is_answered_as_its_parent_threads_in_its
     // The `_meta` keys each harness's calls carry at its Tested Version, with a subagent's ids.
     let subagents = [
         (Harness::ClaudeCode, "claudeCode", json!({"claudecode/toolUseId": "toolu_subagent", "progressToken": 7})),
-        (Harness::Antigravity, "antigravity", json!({"antigravity.google/conversation_id": "subagent-conversation", "antigravity.google/root_conversation_id": "parent-conversation", "progressToken": 7})),
+        (Harness::Antigravity, "antigravity", json!({"antigravity.google/conversation_id": "subagent-conversation", "antigravity.google/parent_conversation_id": "parent-conversation", "antigravity.google/root_conversation_id": "parent-conversation", "progressToken": 7})),
     ];
     for (n, (harness, key, meta)) in subagents.into_iter().enumerate() {
         let parent = ThreadId(format!("{key}:00000000-0000-0000-0000-00000000000{n}"));
