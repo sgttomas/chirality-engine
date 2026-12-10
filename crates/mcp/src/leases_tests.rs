@@ -4,7 +4,7 @@ use super::*;
 fn a_process_admits_a_bounded_number_of_tool_request_ids() {
     let mut leases = Leases::new(Attribution::SessionBound);
     let generation = leases.begin(ThreadId("t".into()), TurnId("1".into()), ProjectId("p".into())).unwrap();
-    leases.taken.extend((0..CALLS_PER_PROCESS as i64).map(|n| (ThreadId("t".into()), 0, Id::Number(-n - 1))));
+    leases.taken.extend((0..CALLS_PER_PROCESS as i64).map(|n| (None, 0, Id::Number(-n - 1))));
     let refused = leases.admit(None, 0, &Id::Number(1), generation, &Limits::default()).err().expect("refused");
     assert_eq!(serde_json::to_value(refused).unwrap()["code"], -32000);
 }
@@ -42,4 +42,26 @@ fn a_request_id_is_the_callers_own_on_each_server() {
     let again = leases.admit(Some("a"), 0, &Id::Number(1), generation, &Limits::default()).err().expect("refused");
     assert_eq!(serde_json::to_value(again).unwrap()["message"], "The tool request ID was already used.");
     leases.finish(&other.thread, other.generation, 1, &Id::Number(1));
+}
+
+/// A contained endpoint's record and lease are reserved when it starts: its
+/// calls and turns, up to its record, grow neither.
+#[test]
+fn a_reserved_record_holds_its_calls_without_growing() {
+    let mut leases = Leases::reserved(Attribution::SessionBound, 8);
+    let (record, active) = (leases.taken.capacity(), leases.active.capacity());
+    assert!(record >= 8 && active >= 1);
+    leases.hold(ThreadId("t".into())).unwrap();
+    for (turn, ids) in [("1", 0..4), ("2", 4..8)] {
+        let generation = leases.begin(ThreadId("t".into()), TurnId(turn.into()), ProjectId("p".into())).unwrap();
+        for id in ids {
+            let admitted = leases.admit(None, 0, &Id::Number(id), generation, &Limits::default()).ok().unwrap();
+            leases.finish(&admitted.thread, admitted.generation, 0, &Id::Number(id));
+        }
+        leases.withdraw(&ThreadId("t".into()), generation);
+    }
+    assert_eq!((leases.taken.len(), leases.taken.capacity(), leases.active.capacity()), (8, record, active));
+    assert!(leases.taken.iter().all(|(caller, _, _)| caller.is_none()), "a session-bound record names no caller");
+    let generation = leases.begin(ThreadId("t".into()), TurnId("3".into()), ProjectId("p".into())).unwrap();
+    assert!(leases.admit(None, 0, &Id::Number(8), generation, &Limits::default()).is_err(), "and admits no more than it holds");
 }

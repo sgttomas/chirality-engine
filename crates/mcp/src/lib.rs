@@ -27,6 +27,7 @@
 //! body dropped before its handler runs, and its response is measured before
 //! one buffer of exactly its length is filled.
 mod catalog;
+mod contained;
 mod dispatch;
 mod http;
 mod leases;
@@ -40,6 +41,8 @@ use serde_json::value::RawValue;
 use tokio::sync::watch;
 
 use dispatch::Session;
+
+pub use contained::{Contained, ENDPOINT_BYTES, REQUEST_ID_BYTES, Refusal, Reporter, record_bytes};
 
 /// How an endpoint names the caller of each call. Chosen when it starts, and
 /// never changed: neither kind falls back on the other.
@@ -275,7 +278,11 @@ impl Bridge {
     async fn bind(namespaces: &[ToolNamespace], attribution: Attribution, limits: Limits, handler: RawHandler) -> Result<Self> {
         limits.check()?;
         let catalog = catalog::Catalog::new(namespaces, handler)?;
-        let session = Arc::new(Session::new(catalog, limits, attribution));
+        Self::listen(namespaces, Arc::new(Session::new(catalog, limits, attribution))).await
+    }
+
+    /// Serves `session`'s catalog of `namespaces` on a loopback listener of its own.
+    async fn listen(namespaces: &[ToolNamespace], session: Arc<Session>) -> Result<Self> {
         let listener = http::listen((std::net::Ipv4Addr::LOCALHOST, 0).into()).await?;
         let addr = listener.local_addr().map_err(invalid)?;
         let endpoint = Endpoint {
