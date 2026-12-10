@@ -229,3 +229,16 @@ async fn an_assigned_threads_turn_opened_by_its_assigners_report_reports_nothing
         assert_eq!(world.fake(from).sent(&lead).len(), heard, "{from:?} to {to:?}: a report's turn reports nothing, to its assigner neither");
     }
 }
+
+#[tokio::test]
+async fn a_look_with_no_answer_holds_no_other_threads_reports() {
+    let world = World::new(&root("apart"));
+    let (held, other) = (world.thread(Harness::Codex, Access::FullAccess).await, world.thread(Harness::ClaudeCode, Access::Ask).await);
+    let (slow, quick) = (assigned(&world, &held, Harness::Antigravity, "Slow").await, assigned(&world, &other, Harness::Codex, "Quick").await);
+    world.fake(Harness::Antigravity).hangs.store(true, std::sync::atomic::Ordering::SeqCst);
+    world.end(&slow, "Slow done.").await;
+    world.end(&quick, "Quick done.").await;
+    world.until("the other assigner's report", || world.fake(Harness::ClaudeCode).sent(&other).len() == 2).await;
+    assert_eq!(world.fake(Harness::ClaudeCode).sent(&other)[1], marked(&quick, Some("Quick"), Some(TurnEnd::Completed), "Quick done."));
+    assert_eq!(world.fake(Harness::Codex).sent(&held).len(), 1, "the look at the slow turn has no answer yet");
+}
