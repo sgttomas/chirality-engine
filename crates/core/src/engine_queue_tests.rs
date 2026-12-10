@@ -19,6 +19,8 @@ struct Turns {
     calls: Mutex<Vec<String>>,
     /// Each turn begun, as the supplier's history holds it.
     turns: Mutex<Vec<(ThreadId, Turn)>>,
+    /// Errors to answer with, in order, each for a call of the kind it names (`prompt` or `history`).
+    failing: Mutex<Vec<(&'static str, EngineError)>>,
 }
 
 fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
@@ -40,6 +42,12 @@ fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
 impl Turns {
     fn call(&self, call: impl Into<String>) {
         self.calls.lock().unwrap().push(call.into());
+    }
+
+    /// The next error scripted for a call of `kind`, if the next scripted is one.
+    fn failure(&self, kind: &str) -> Option<EngineError> {
+        let mut failing = self.failing.lock().unwrap();
+        (failing.first().is_some_and(|(k, _)| *k == kind)).then(|| failing.remove(0).1)
     }
 
     fn calls(&self) -> Vec<String> {
@@ -82,6 +90,9 @@ impl HarnessAdapter for Turns {
 
     async fn prompt(&self, thread: &ThreadId, message: Message, _settings: TurnSettings) -> Result<()> {
         self.call(format!("prompt {}", message.text));
+        if let Some(error) = self.failure("prompt") {
+            return Err(error);
+        }
         if message.text == "refused" {
             return Err(EngineError::Invalid { message: "refused".into() });
         }
@@ -124,6 +135,9 @@ impl HarnessAdapter for Turns {
     }
 
     async fn history(&self, thread: &ThreadId) -> Result<History> {
+        if let Some(error) = self.failure("history") {
+            return Err(error);
+        }
         Ok(History::Turns(self.turns.lock().unwrap().iter().filter(|(t, _)| t == thread).map(|(_, turn)| turn.clone()).collect()))
     }
 
@@ -152,7 +166,7 @@ fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, 
     let (config, root) = config(name);
     let gate = Gate::empty();
     let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval: false, external_mcp_auth: false };
-    let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, calls: Mutex::default(), turns: Mutex::default() });
+    let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, calls: Mutex::default(), turns: Mutex::default(), failing: Mutex::default() });
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(Idle(Harness::Codex)), Arc::new(Idle(Harness::Antigravity)), turns.clone()];
     let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(&root)], &Default::default()).unwrap();
     (engine, turns, root)
@@ -473,4 +487,40 @@ async fn a_message_waiting_when_the_engine_stops_leaves_nothing_on_disk() {
     }
     assert!(read > 0, "the engine wrote its state");
     let _ = std::fs::remove_dir_all(root);
+}
+
+fn stopped() -> EngineError {
+    EngineError::Unavailable { harness: Harness::ClaudeCode, message: "stopped".into() }
+}
+
+/// A message whose supplier stopped as it was sent waits out the supplier's
+/// absence, and is told as not delivered when the supplier, back, refuses it,
+/// or cannot give the thread's history.
+#[tokio::test]
+async fn a_message_whose_supplier_stopped_is_told_when_the_supplier_back_refuses_it() {
+    let refused = || EngineError::Supplier { harness: Harness::ClaudeCode, message: "no".into() };
+    let scripts: [Vec<(&'static str, EngineError)>; 2] = [
+        vec![("prompt", stopped()), ("history", stopped()), ("prompt", stopped()), ("prompt", refused())],
+        vec![("prompt", stopped()), ("history", refused())],
+    ];
+    for (n, script) in scripts.into_iter().enumerate() {
+        let (engine, turns, root) = engine_over(&format!("unsettled-{n}"), vec![HarnessAction::Send]);
+        let receiver = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap();
+        turns.end(&receiver, "receiver");
+        engine.core().gate.flush().await;
+        *turns.failing.lock().unwrap() = script;
+        let from = MessageFrom { thread: ThreadId("claudeCode:lead".into()), title: None, report: None };
+        assert!(matches!(engine.deliver(&receiver, from, Delivery::Message, "Look.").await, Ok(Posted::Later)));
+        let told = tokio::time::timeout(Duration::from_secs(9), async {
+            loop {
+                if let Some(ThreadStatus::Failed { message }) = engine.core().store.summary(&receiver).map(|s| s.status) {
+                    return message;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        assert_eq!(told.await.expect("told"), "A message from another thread was not delivered: no", "script {n}");
+        assert!(turns.failing.lock().unwrap().is_empty(), "script {n}: every scripted answer was asked for");
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

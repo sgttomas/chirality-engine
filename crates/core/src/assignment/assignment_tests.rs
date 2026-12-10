@@ -306,3 +306,16 @@ fn a_recipients_last_report_once_done_is_not_held() {
     assert_eq!(assignments.last_report.lock().unwrap().keys().collect::<Vec<_>>(), [&second], "the first's, done, is dropped");
     drop(pending);
 }
+
+#[tokio::test]
+async fn a_read_going_on_from_a_suppliers_page_asks_the_supplier_for_it() {
+    let world = World::new(&root("read-page"));
+    let (lead, other) = (world.thread(Harness::Codex, Access::Ask).await, world.thread(Harness::ClaudeCode, Access::Ask).await);
+    let first = world.answer(&lead, "read", json!({"thread": other.0, "limit": 1})).await;
+    let mut before: serde_json::Value = serde_json::from_str(first["before"].as_str().unwrap()).unwrap();
+    // A supplier that reads its history whole gives the same page whichever is named.
+    before["page"] = json!("its-own-page");
+    let rest = world.answer(&lead, "read", json!({"thread": other.0, "before": before.to_string()})).await;
+    let kinds: Vec<&str> = rest["items"].as_array().unwrap().iter().filter_map(|i| i["kind"].as_str()).collect();
+    assert_eq!((first["items"][0]["kind"].as_str(), kinds.as_slice()), (Some("reply"), ["person"].as_slice()));
+}

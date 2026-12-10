@@ -430,6 +430,22 @@ mod tests {
     }
 
     #[test]
+    fn a_new_threads_events_wait_while_any_assignment_opens_on_its_harness() {
+        let store = Store::new();
+        let mut events = store.subscribe();
+        let (first, second) = (store.opening(Harness::Codex), store.opening(Harness::Codex));
+        let thread = ThreadSummary { id: ThreadId("w".into()), harness: Harness::Codex, project: ProjectId("p".into()), title: None, status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 1, settings: None };
+        store.apply(Harness::Codex, vec![Update::Thread(thread)]);
+        drop(first);
+        assert!(events.try_recv().is_err(), "held while the other assignment opens");
+        drop(second);
+        assert!(matches!(events.try_recv().map(|n| n.event), Ok(Event::Thread { thread }) if thread.id.0 == "w"));
+        // Events about no thread are never held.
+        let unheld = [Event::Projects { projects: vec![] }, Event::Resolved { request: RequestId("r".into()) }];
+        assert!(unheld.iter().all(|e| about(e).is_none()));
+    }
+
+    #[test]
     fn a_thread_is_born_before_its_first_event_and_requests_keep_their_owner() {
         let store = Store::new();
         store.apply(Harness::Codex, vec![Update::Stream(StreamEvent::TurnStarted { thread: ThreadId("other".into()), turn: TurnId("t".into()) })]);

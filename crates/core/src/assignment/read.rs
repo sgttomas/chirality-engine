@@ -349,10 +349,10 @@ where
     }
     // As many pages as one read looks through: the next goes on after the last turn read, or, its
     // turn not found yet, looks on from the next page.
-    let cursor = match (anchor, last) {
-        (Some((turn, item)), _) => Cursor { page, turn: Some(turn), item },
-        (None, Some((page, turn))) => Cursor { page, turn: Some(turn), item: 0 },
-        (None, None) => Cursor { page, turn: None, item: 0 },
+    // Every page read held a turn, so one was read whole where none is still sought.
+    let cursor = match anchor {
+        Some((turn, item)) => Cursor { page, turn: Some(turn), item },
+        None => Cursor { page: last.as_ref().and_then(|(page, _)| page.clone()), turn: last.map(|(_, turn)| turn), item: 0 },
     };
     Ok(finish(answer, shown, Some(cursor)))
 }

@@ -407,6 +407,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_messages_phase_and_works_status_are_as_codex_says() {
+        let message = |phase: &str| item(&serde_json::from_value(json!({"type": "agentMessage", "id": "m", "text": "x", "phase": phase})).unwrap(), true).unwrap().body;
+        let phases = ["commentary", "partial_answer", "final_answer", "other"].map(|p| match message(p) {
+            ItemBody::AgentMessage { phase, .. } => phase,
+            other => panic!("{other:?}"),
+        });
+        use MessagePhase::*;
+        assert_eq!(phases, [Some(Commentary), Some(PartialAnswer), Some(FinalAnswer), None]);
+        let command = |status: &str| json!({"type": "commandExecution", "id": "c", "command": "ls", "cwd": "/p", "aggregatedOutput": null, "exitCode": null, "status": status});
+        let change = |status: &str| json!({"type": "fileChange", "id": "f", "changes": [], "status": status});
+        let status = |value: serde_json::Value| match item(&serde_json::from_value(value).unwrap(), true).unwrap().body {
+            ItemBody::Command { status, .. } | ItemBody::FileChange { status, .. } => status,
+            other => panic!("{other:?}"),
+        };
+        use WorkStatus::*;
+        assert_eq!(["inProgress", "completed", "failed", "declined", "other"].map(|s| status(command(s))), [Some(Running), Some(Completed), Some(Failed), Some(Declined), None]);
+        assert_eq!(status(change("declined")), Some(Declined));
+    }
+
+    #[test]
     fn each_of_codexs_subagent_tools_is_what_it_does() {
         let named = ["spawnAgent", "sendInput", "sendMessage", "followupTask", "wait", "interruptAgent", "closeAgent", "resumeAgent", "listAgents", "other"].map(subagent_tool);
         use SubagentTool::*;

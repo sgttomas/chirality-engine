@@ -253,6 +253,32 @@ async fn a_supplier_that_cannot_give_the_turns_says_so() {
     assert_eq!(answer(header("Piles"), &args(View::Messages, None, None), fetch).await, Err("Codex is not running.".into()));
 }
 
+#[tokio::test]
+async fn a_read_looks_through_so_many_pages_and_goes_on_from_where_it_stopped() {
+    // Thirty turns of work alone, one to a page: the messages view shows none of them.
+    let quiet: Vec<Turn> = (0..30).map(|n| turn(&n.to_string(), TurnState::Completed, vec![ItemBody::Reasoning { summary: "hmm".into() }])).collect();
+    let asked = Cell::new(0);
+    let read = read_paged(header("Piles"), &args(View::Messages, None, None), &quiet, 1, &asked).await.unwrap();
+    assert_eq!((kinds(&read).len(), asked.get(), &read["more"]), (0, MOST_PAGES, &json!(true)));
+    let cursor: Cursor = serde_json::from_str(read["before"].as_str().unwrap()).unwrap();
+    assert_eq!(cursor, Cursor { page: Some("c19".into()), turn: Some("10".into()), item: 0 }, "after the last turn read");
+    let rest = read_paged(header("Piles"), &args(View::Messages, read["before"].as_str().map(String::from), None), &quiet, 1, &Cell::new(0)).await.unwrap();
+    assert_eq!(rest["more"], false, "the rest within one more read");
+    // A turn not yet found among so many pages: the next read looks on from the page after.
+    let far = serde_json::to_string(&Cursor { page: None, turn: Some("0".into()), item: 0 }).unwrap();
+    let read = read_paged(header("Piles"), &args(View::Messages, Some(far), None), &quiet, 1, &Cell::new(0)).await.unwrap();
+    let cursor: Cursor = serde_json::from_str(read["before"].as_str().unwrap()).unwrap();
+    assert_eq!(cursor, Cursor { page: Some("c20".into()), turn: Some("0".into()), item: 0 });
+}
+
+#[tokio::test]
+async fn going_on_from_a_suppliers_page_asks_it_for_that_page() {
+    let turns: Vec<Turn> = (0..3).map(|n| turn(&n.to_string(), TurnState::Completed, vec![user("Go."), said(&format!("Reply {n}."))])).collect();
+    let before = serde_json::to_string(&Cursor { page: Some("c1".into()), turn: Some("1".into()), item: 1 }).unwrap();
+    let read = read_paged(header("Piles"), &args(View::Messages, Some(before), None), &turns, 1, &Cell::new(0)).await.unwrap();
+    assert_eq!(texts(&read), ["Go.", "Reply 0.", "Go."]);
+}
+
 #[test]
 fn each_turn_is_said_in_one_word() {
     let words: Vec<&str> = [TurnState::Running, TurnState::Completed, TurnState::Interrupted, failed()].iter().map(turn_word).collect();
