@@ -7,7 +7,7 @@ fn msg(id: &str, parent: Option<&str>, kind: &str, content: Value) -> Value {
 
 fn project(rows: &[Value]) -> Result<Vec<Turn>> {
     let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
-    project_rows(text.as_bytes(), "/p", "native").map(|(turns, _)| turns)
+    project_rows(text.as_bytes(), "/p", "native", &|_| None).map(|(turns, _)| turns)
 }
 
 #[test]
@@ -81,9 +81,9 @@ fn symlinked_transcripts_and_directories_are_never_followed() {
     fs::create_dir_all(base.join("profile/projects/key")).unwrap();
     fs::write(base.join("outside"), "unrelated data").unwrap();
     symlink(base.join("outside"), base.join("profile/projects/key/session.jsonl")).unwrap();
-    assert!(open_file(&base.join("profile"), "key", "session.jsonl").is_err());
+    assert!(open_in(&base.join("profile"), &["projects", "key", "session.jsonl"]).is_err());
     symlink(base.join("profile/projects/key"), base.join("profile/projects/link")).unwrap();
-    assert!(open_file(&base.join("profile"), "link", "session.jsonl").is_err());
+    assert!(open_in(&base.join("profile"), &["projects", "link", "session.jsonl"]).is_err());
     fs::remove_dir_all(base).unwrap();
 }
 
@@ -111,7 +111,7 @@ fn a_fork_through_a_turn_is_cut_at_the_last_message_of_its_reply_on_the_resumed_
     let second = msg("second", Some("synthetic"), "user", json!("Two"));
     let rows = [first, call, sibling, result, reply, beside, synthetic, second];
     let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
-    let (turns, cuts) = project_rows(text.as_bytes(), "/p", "native").unwrap();
+    let (turns, cuts) = project_rows(text.as_bytes(), "/p", "native", &|_| None).unwrap();
     assert_eq!(turns.len(), 2);
     assert_eq!(cuts.get(&TurnId("first".into())).map(String::as_str), Some("reply"), "the reply's last message, not a sibling block or a synthetic one");
     assert_eq!(cuts.get(&TurnId("second".into())), None, "a turn with no reply has nowhere to cut");

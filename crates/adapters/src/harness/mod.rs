@@ -32,7 +32,7 @@ use crate::mcp::{Attribution, Bridge};
 use crate::ports::owner;
 use crate::sink::Fence;
 use chirality_engine_core::now;
-use adapter::NativeSession;
+use adapter::{NativeSession, NativeThread};
 use crate::installed::{Installed, Launcher, unusable};
 use output::{Live, Replies, TurnOutput};
 
@@ -453,6 +453,7 @@ impl Harnesses {
         }
         self.seen.record(&id, &open.session);
         let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
+        open.session.hosted(NativeThread { host: out.host(), tools: open.tools.clone(), project: project.clone() });
         let session = open.session.clone();
         let mut completion = completion::Completion::new(out.clone(), session.clone(), id.clone());
         if let Some(tools) = &open.tools && let Err(error) = completion.admit_tools(tools, out.turn_id(), project) {

@@ -45,6 +45,44 @@ pub struct Frame {
     pub is_error: Option<bool>,
     #[serde(default)]
     pub errors: Vec<String>,
+    /// Where a message stands in Claude Code's queue (`command_lifecycle`), and the messages a turn answers.
+    pub command_uuid: Option<String>,
+    #[serde(default)]
+    pub state: Value,
+    #[serde(default)]
+    pub user_message_uuids: Vec<String>,
+    /// A task's frames (`system/task_*`): the task, the tool call that started it, and what they tell.
+    pub task_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    #[serde(default)]
+    pub status: Value,
+    #[serde(default)]
+    pub patch: Value,
+    #[serde(default)]
+    pub prompt: Value,
+    #[serde(default)]
+    pub summary: Value,
+    #[serde(default)]
+    pub summary_is_report: Value,
+    /// A tool's result as Claude Code itself gives it, beside its text.
+    #[serde(default)]
+    pub tool_use_result: Value,
+}
+
+impl Frame {
+    /// The frame tells that the message `prompt` has begun its turn.
+    fn begins(&self, prompt: &str) -> bool {
+        let started = self.kind == "command_lifecycle" && self.command_uuid.as_deref() == Some(prompt) && self.state == "started";
+        started || self.user_message_uuids.iter().any(|u| u == prompt) || (self.kind == "user" && self.uuid.as_deref() == Some(prompt))
+    }
+}
+
+/// What Claude Code says while the engine runs no turn of its: a frame, or a
+/// turn Claude Code began by itself, whose frames follow on their own channel.
+#[allow(clippy::large_enum_variant, reason = "frames pass one at a time; boxing each would allocate for nothing")]
+pub enum Between {
+    Frame(Frame),
+    Turn(mpsc::Receiver<Result<TurnFrame>>),
 }
 
 #[derive(Deserialize)]
@@ -95,6 +133,8 @@ pub enum TurnFrame {
 pub struct ActiveTurn {
     prompt: String,
     channel: mpsc::Sender<Result<TurnFrame>>,
+    /// Set once Claude Code has begun this turn; until then a result is another turn's.
+    begun: bool,
 }
 
 #[derive(Default)]
@@ -102,6 +142,15 @@ pub struct Dispatch {
     controls: HashMap<String, Control>,
     pub turn: Option<ActiveTurn>,
     ended: Option<EngineError>,
+    /// Where what Claude Code says while no turn of the engine's runs goes; refused, without it.
+    between: Option<mpsc::UnboundedSender<Between>>,
+}
+
+/// Where the reader sends a frame.
+enum Route {
+    Turn(mpsc::Sender<Result<TurnFrame>>),
+    Between(mpsc::UnboundedSender<Between>),
+    Nowhere,
 }
 pub struct Connection {
     pub state: Arc<Mutex<Dispatch>>,
@@ -190,6 +239,13 @@ impl Connection {
         Self { state, supplier, stopped: AtomicBool::new(false), writer }
     }
 
+    /// What Claude Code says while the engine runs no turn of its, from now on.
+    pub fn between(&self) -> mpsc::UnboundedReceiver<Between> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.state.lock().unwrap().between = Some(tx);
+        rx
+    }
+
     /// Resolves once the child has been reaped.
     pub fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
         self.supplier.reaped()
@@ -215,6 +271,7 @@ impl Connection {
         state.turn = Some(ActiveTurn {
             prompt: prompt.to_owned(),
             channel: tx,
+            begun: false,
         });
         Ok(rx)
     }
@@ -265,6 +322,29 @@ impl Drop for Pending<'_> {
     }
 }
 
+/// Where `frame` goes: to the engine's turn, which a result of its own ends;
+/// else between turns, where an `init` begins a turn of Claude Code's own,
+/// whose frames from this one on go to it, its receiver sent between turns first.
+fn routed(state: &mut Dispatch, frame: &Frame) -> Route {
+    if let Some(turn) = &mut state.turn {
+        turn.begun |= frame.begins(&turn.prompt);
+        if frame.kind != "result" {
+            return Route::Turn(turn.channel.clone());
+        }
+        if turn.begun {
+            return Route::Turn(state.turn.take().unwrap().channel);
+        }
+    }
+    let Some(between) = state.between.clone() else { return Route::Nowhere };
+    if state.turn.is_some() || frame.kind != "system" || frame.subtype.as_deref() != Some("init") {
+        return Route::Between(between);
+    }
+    let (tx, rx) = mpsc::channel(32);
+    state.turn = Some(ActiveTurn { prompt: String::new(), channel: tx.clone(), begun: true });
+    let _ = between.send(Between::Turn(rx));
+    Route::Turn(tx)
+}
+
 async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mutex<Dispatch>>, writer: Writer) {
     let error = loop {
         let line = match source.next().await {
@@ -312,20 +392,17 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
             }
             continue;
         }
-        let tx = {
-            let mut state = state.lock().unwrap();
-            if frame.kind == "result" {
-                state.turn.take().map(|turn| turn.channel)
-            } else {
-                state.turn.as_ref().map(|turn| turn.channel.clone())
-            }
-        };
-        let orphan = match tx {
-            Some(tx) => tx.send(Ok(TurnFrame::Message(frame))).await.err().and_then(|e| match e.0 {
+        let route = routed(&mut state.lock().unwrap(), &frame);
+        let orphan = match route {
+            Route::Turn(tx) => tx.send(Ok(TurnFrame::Message(frame))).await.err().and_then(|e| match e.0 {
                 Ok(TurnFrame::Message(frame)) => Some(frame),
                 _ => None,
             }),
-            None => Some(frame),
+            Route::Between(between) => between.send(Between::Frame(frame)).err().and_then(|e| match e.0 {
+                Between::Frame(frame) => Some(frame),
+                Between::Turn(_) => None,
+            }),
+            Route::Nowhere => Some(frame),
         };
         if let Some(frame) = orphan
             && frame.kind == "control_request"

@@ -1,4 +1,5 @@
-//! A thread forked at a message, through its supplier's own session fork.
+//! A thread forked at a message, through its supplier's own session fork, and
+//! one of a thread's subagents stopped.
 //! Claude Code keeps a fork only once it is sent a message, so until then
 //! the fork is held here: its first session launches as Claude Code's fork,
 //! and an engine that shuts down before it has begun lets it go.
@@ -76,6 +77,16 @@ impl Harnesses {
             settings: record.settings,
         });
         Ok(id)
+    }
+
+    /// Stops the subagent `task` in the thread's open session; the turn it is in goes on.
+    pub async fn stop_subagent(&self, thread: &ThreadId, task: &str) -> Result<()> {
+        let record = self.record(thread)?;
+        let key = self.key(&record.project, owner(thread), Some(thread))?;
+        let slot = self.slot(&key)?;
+        let session = slot.open.lock().await.as_ref().map(|open| open.session.clone());
+        let session = session.ok_or_else(|| invalid("That subagent is not running."))?;
+        slot.during(session.stop_subagent(task)).await
     }
 
     /// The forks Claude Code has not kept leave the snapshot, and the routing

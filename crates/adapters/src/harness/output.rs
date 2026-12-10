@@ -17,7 +17,9 @@ pub fn next_id(prefix: &str) -> String {
     format!("{prefix}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-type Reply = (ThreadId, Request, oneshot::Sender<Answer>);
+/// A request asked of the person: its thread, the turn whose end withdraws it
+/// (none for one asked between turns), and where the answer goes.
+type Reply = (ThreadId, Option<TurnId>, Request, oneshot::Sender<Answer>);
 
 #[derive(Default)]
 pub struct Replies(Mutex<HashMap<RequestId, Reply>>);
@@ -25,7 +27,7 @@ pub struct Replies(Mutex<HashMap<RequestId, Reply>>);
 impl Replies {
     pub fn answer(&self, id: &RequestId, answer: Answer) -> Result<()> {
         let mut replies = self.0.lock().unwrap();
-        let (_, request, _) = replies.get(id).ok_or_else(|| invalid("This request has ended."))?;
+        let (_, _, request, _) = replies.get(id).ok_or_else(|| invalid("This request has ended."))?;
         let fits = match (request, &answer) {
             (Request::Form { fields, .. }, Answer::Form { values }) => valid_form(fields, values),
             (Request::Form { .. }, Answer::Decline | Answer::Cancel) => true,
@@ -42,7 +44,7 @@ impl Replies {
         if !fits {
             return Err(invalid("That answer does not fit this request."));
         }
-        let (_, _, tx) = replies.remove(id).unwrap();
+        let (_, _, _, tx) = replies.remove(id).unwrap();
         tx.send(answer).map_err(|_| invalid("This request has ended."))
     }
 }
@@ -110,17 +112,6 @@ impl TurnOutput {
     }
 
     pub fn begin(store: Arc<NativeStore>, live: Arc<Mutex<Live>>, replies: Arc<Replies>, thread: ThreadId, message: Message) -> Result<Self> {
-        let mut view = live.lock().unwrap();
-        if view.running() {
-            return Err(invalid("A turn is already running."));
-        }
-        // A resumed history may use different turn identifiers or have come from a prior engine.
-        let turn = loop {
-            let candidate = TurnId(next_id("turn"));
-            if !view.turns.iter().any(|t| t.id == candidate) {
-                break candidate;
-            }
-        };
         let item = Item {
             id: ItemId(next_id("user")),
             done: true,
@@ -132,10 +123,27 @@ impl TurnOutput {
                 from: None,
             },
         };
+        Self::begin_with(Host { store, live, replies, thread }, Some(item))
+    }
+
+    /// A turn that begins with `first`, or, one its supplier began, with nothing the person sent.
+    fn begin_with(host: Host, first: Option<Item>) -> Result<Self> {
+        let Host { store, live, replies, thread } = host;
+        let mut view = live.lock().unwrap();
+        if view.running() {
+            return Err(invalid("A turn is already running."));
+        }
+        // A resumed history may use different turn identifiers or have come from a prior engine.
+        let turn = loop {
+            let candidate = TurnId(next_id("turn"));
+            if !view.turns.iter().any(|t| t.id == candidate) {
+                break candidate;
+            }
+        };
         view.ready.send_replace(false);
         view.turns.push(Turn {
             id: turn.clone(),
-            items: vec![item.clone()],
+            items: first.iter().cloned().collect(),
             state: TurnState::Running,
         });
         store.change_native(&thread, |t| {
@@ -146,11 +154,13 @@ impl TurnOutput {
             thread: thread.clone(),
             turn: turn.clone(),
         });
-        store.emit(StreamEvent::Item {
-            thread: thread.clone(),
-            turn: turn.clone(),
-            item,
-        });
+        if let Some(item) = first {
+            store.emit(StreamEvent::Item {
+                thread: thread.clone(),
+                turn: turn.clone(),
+                item,
+            });
+        }
         drop(view);
         Ok(Self {
             store,
@@ -186,6 +196,23 @@ impl TurnOutput {
             turn: self.turn.clone(),
             item,
         });
+    }
+
+    /// `item` as it is now, in this turn whether or not it still runs: a
+    /// supplier tells of work a turn started after that turn has ended.
+    pub fn revise(&self, item: Item) {
+        let mut view = self.live.lock().unwrap();
+        let Some(turn) = view.turns.iter_mut().find(|t| t.id == self.turn) else { return };
+        match turn.items.iter_mut().find(|i| i.id == item.id) {
+            Some(old) => *old = item.clone(),
+            None => turn.items.push(item.clone()),
+        }
+        self.store.emit(StreamEvent::Item { thread: self.thread.clone(), turn: self.turn.clone(), item });
+    }
+
+    /// What a session needs to begin turns and ask the person outside this turn.
+    pub fn host(&self) -> Host {
+        Host { store: self.store.clone(), live: self.live.clone(), replies: self.replies.clone(), thread: self.thread.clone() }
     }
 
     pub fn delta(&self, id: ItemId, kind: TextKind, text: String) {
@@ -227,34 +254,7 @@ impl TurnOutput {
     }
 
     pub async fn ask(&self, request: Request) -> Result<Answer> {
-        let id = RequestId(next_id("harness-request"));
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut view = self.live.lock().unwrap();
-            if self.current(&mut view).is_none() {
-                return Err(invalid("This turn has ended."));
-            }
-            self.replies
-                .0
-                .lock()
-                .unwrap()
-                .insert(id.clone(), (self.thread.clone(), request.clone(), tx));
-            let question = matches!(request, Request::Form { .. } | Request::Question { .. });
-            self.store.native_request(PendingRequest {
-                id: id.clone(),
-                thread: self.thread.clone(),
-                request,
-            });
-            self.store.change_native(&self.thread, |t| {
-                t.status = if question {
-                    ThreadStatus::NeedsAnswer
-                } else {
-                    ThreadStatus::NeedsApproval
-                }
-            });
-        }
-        let _remove = OpenRequest { out: self, id };
-        rx.await.map_err(|_| invalid("This request has ended."))
+        self.host().asked(request, Some(self.turn.clone())).await
     }
 
     pub fn finish(&self, state: TurnState, settings: TurnSettings) {
@@ -270,9 +270,9 @@ impl TurnOutput {
             });
         }
         view.ready.send_replace(true);
-        // A process may exit before answering or withdrawing a request.
-        self.replies.0.lock().unwrap().retain(|id, (thread, _, _)| {
-            if *thread == self.thread {
+        // A process may exit before answering or withdrawing a request; one asked between turns is not this turn's.
+        self.replies.0.lock().unwrap().retain(|id, (thread, turn, _, _)| {
+            if *thread == self.thread && turn.as_ref() == Some(&self.turn) {
                 self.store.resolve_native(thread, id);
                 false
             } else {
@@ -296,32 +296,89 @@ impl TurnOutput {
     }
 }
 
+/// A session's thread: where it begins turns and asks the person, in a turn or between turns.
+#[derive(Clone)]
+pub struct Host {
+    store: Arc<NativeStore>,
+    live: Arc<Mutex<Live>>,
+    replies: Arc<Replies>,
+    thread: ThreadId,
+}
+
+/// Who asks the person: a running turn, or its thread between turns.
+#[derive(Clone)]
+pub enum Asker {
+    Turn(TurnOutput),
+    Between(Host),
+}
+
+impl Asker {
+    pub async fn ask(&self, request: Request) -> Result<Answer> {
+        match self {
+            Asker::Turn(out) => out.ask(request).await,
+            Asker::Between(host) => host.ask(request).await,
+        }
+    }
+}
+
+impl Host {
+    pub fn thread(&self) -> &ThreadId {
+        &self.thread
+    }
+
+    /// A turn its supplier began by itself; none while another runs.
+    pub fn begin_own(&self) -> Result<TurnOutput> {
+        TurnOutput::begin_with(self.clone(), None)
+    }
+
+    /// `request` asked of the person, withdrawn when `turn` ends, or, asked
+    /// between turns, only when it is answered or its supplier withdraws it.
+    pub async fn ask(&self, request: Request) -> Result<Answer> {
+        self.asked(request, None).await
+    }
+
+    async fn asked(&self, request: Request, turn: Option<TurnId>) -> Result<Answer> {
+        let id = RequestId(next_id("harness-request"));
+        let (tx, rx) = oneshot::channel();
+        {
+            let view = self.live.lock().unwrap();
+            if turn.as_ref().is_some_and(|turn| view.turns.last().is_none_or(|t| &t.id != turn || t.state != TurnState::Running)) {
+                return Err(invalid("This turn has ended."));
+            }
+            self.replies.0.lock().unwrap().insert(id.clone(), (self.thread.clone(), turn, request.clone(), tx));
+            let question = matches!(request, Request::Form { .. } | Request::Question { .. });
+            self.store.native_request(PendingRequest { id: id.clone(), thread: self.thread.clone(), request });
+            self.store.change_native(&self.thread, |t| t.status = if question { ThreadStatus::NeedsAnswer } else { ThreadStatus::NeedsApproval });
+        }
+        let _remove = OpenRequest { host: self, id };
+        rx.await.map_err(|_| invalid("This request has ended."))
+    }
+}
+
 /// Dropping a supplier request (Stop, session close, or a withdrawn request) also withdraws it in the UI.
 struct OpenRequest<'a> {
-    out: &'a TurnOutput,
+    host: &'a Host,
     id: RequestId,
 }
 impl Drop for OpenRequest<'_> {
     fn drop(&mut self) {
-        let mut view = self.out.live.lock().unwrap();
-        let mut replies = self.out.replies.0.lock().unwrap();
+        let host = self.host;
+        let view = host.live.lock().unwrap();
+        let mut replies = host.replies.0.lock().unwrap();
         replies.remove(&self.id);
-        self.out.store.resolve_native(&self.out.thread, &self.id);
-        if self.out.current(&mut view).is_some() {
-            let status = replies
-                .values()
-                .filter(|(thread, _, _)| *thread == self.out.thread)
-                .map(|(_, r, _)| {
-                    if matches!(r, Request::Form { .. } | Request::Question { .. }) {
-                        ThreadStatus::NeedsAnswer
-                    } else {
-                        ThreadStatus::NeedsApproval
-                    }
-                })
-                .next()
-                .unwrap_or(ThreadStatus::Working);
-            self.out.store.change_native(&self.out.thread, |t| t.status = status);
-        }
+        host.store.resolve_native(&host.thread, &self.id);
+        let waiting = replies.values().filter(|(thread, _, _, _)| *thread == host.thread).map(|(_, _, r, _)| {
+            if matches!(r, Request::Form { .. } | Request::Question { .. }) { ThreadStatus::NeedsAnswer } else { ThreadStatus::NeedsApproval }
+        });
+        let status = waiting.min_by_key(|s| matches!(s, ThreadStatus::NeedsAnswer)).or_else(|| view.running().then_some(ThreadStatus::Working));
+        // A turn that has ended told its own status; one asked between turns leaves its thread as it found it.
+        host.store.change_native(&host.thread, |t| {
+            if let Some(status) = status {
+                t.status = status;
+            } else if matches!(t.status, ThreadStatus::NeedsAnswer | ThreadStatus::NeedsApproval) {
+                t.status = ThreadStatus::Idle;
+            }
+        });
     }
 }
 

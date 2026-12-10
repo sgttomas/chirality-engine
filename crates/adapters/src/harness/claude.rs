@@ -5,20 +5,21 @@ mod mcp;
 mod options;
 mod permissions;
 mod projection;
+mod subagents;
+mod turns;
 reached! {
     mod access;
     mod wire;
 }
 
 use serde_json::json;
-use std::collections::HashMap;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::task::{AbortHandle, JoinSet};
 use uuid::Uuid;
 
-use super::{NativeSession, Selections, TurnOutput, invalid};
+use super::{NativeSession, NativeThread, Selections, TurnOutput, invalid};
+use subagents::Subagents;
 use history::Cuts;
 use crate::api::*;
 use crate::frames::Frames;
@@ -26,9 +27,9 @@ use super::start::{Servers, Start};
 use crate::external::Wired;
 use crate::mcp::Endpoint;
 use options::Options;
-use projection::{CatalogNames, Projection};
+use projection::CatalogNames;
 pub use wire::Begin;
-use wire::{Connection, Frame, TurnFrame};
+use wire::{Connection, Frame};
 
 struct Session {
     id: String,
@@ -42,6 +43,10 @@ struct Session {
     /// For a fork, set once Claude Code has begun its first turn, and so keeps it.
     kept: Option<Arc<AtomicBool>>,
     interrupted: Arc<AtomicBool>,
+    /// Its turns' subagents, which go on after the turn that started them.
+    subagents: Arc<Mutex<Subagents>>,
+    /// The thread it last ran a turn for, which a turn Claude Code begins by itself is told in.
+    thread: Mutex<Option<NativeThread>>,
 }
 
 /// A session forked from another at a message, which Claude Code keeps only
@@ -156,6 +161,7 @@ async fn session(
 ) -> Result<Arc<dyn NativeSession>> {
     let Held { mut history, cuts, kept } = held;
     let conn = Connection::over(frames, &id);
+    let between = conn.between();
     let reply = match mcp::initialize(&conn, endpoint, external, policy).await {
         Ok(reply) => reply,
         Err(error) => {
@@ -169,7 +175,7 @@ async fn session(
             names.apply(item);
         }
     }
-    Ok(Arc::new(Session {
+    let session = Arc::new(Session {
         id,
         options: Mutex::new(Options::new(reply)?),
         conn,
@@ -179,7 +185,11 @@ async fn session(
         awaiting_first_init: AtomicBool::new(fresh),
         kept,
         interrupted: Arc::new(AtomicBool::new(false)),
-    }))
+        subagents: Arc::default(),
+        thread: Mutex::default(),
+    });
+    tokio::spawn(turns::between(Arc::downgrade(&session), between));
+    Ok(session)
 }
 
 #[async_trait::async_trait]
@@ -219,7 +229,7 @@ impl NativeSession for Session {
     async fn prompt(&self, input: String, settings: Selections, out: TurnOutput) -> Result<TurnState> {
         self.configure(settings).await?;
         let prompt_id = Uuid::new_v4().to_string();
-        let mut rx = self.conn.turn(&prompt_id)?;
+        let rx = self.conn.turn(&prompt_id)?;
         self.interrupted.store(false, Ordering::Release);
         let frame = json!({"type":"user","uuid":prompt_id,"session_id":self.id,"message":{"role":"user","content":input},"parent_tool_use_id":null});
         if let Err(error) = self.conn.writer.send(frame).await {
@@ -232,83 +242,17 @@ impl NativeSession for Session {
         if !self.awaiting_first_init.load(Ordering::Acquire) {
             out.started();
         }
-        let mut projection = Projection::default();
-        let mut requests = JoinSet::new();
-        let mut handlers = HashMap::<String, AbortHandle>::new();
-        loop {
-            let frame = tokio::select! {
-                frame = rx.recv() => frame.ok_or_else(|| invalid("Claude Code stopped before completing the turn."))??,
-                reply = requests.join_next(), if !requests.is_empty() => {
-                    match reply {
-                        Some(Ok((id, sent))) => {
-                            handlers.remove(&id);
-                            if let Err(error) = sent {
-                                self.conn.close().await;
-                                return Err(error);
-                            }
-                        }
-                        Some(Err(error)) if !error.is_cancelled() => {
-                            self.conn.close().await;
-                            return Err(invalid("Could not answer the Claude Code request."));
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
-            };
-            out.ready().await;
-            let TurnFrame::Message(frame) = frame else {
-                return Ok(TurnState::Interrupted);
-            };
-            // The agent's own message, which a fork through this turn ends with if it is the last.
-            if frame.kind == "assistant" && frame.parent_tool_use_id.is_none() && let Some(uuid) = &frame.uuid {
-                self.cuts.lock().unwrap().insert(out.turn_id().clone(), uuid.clone());
-            }
-            match frame.kind.as_str() {
-                "control_request" => {
-                    let Some(id) = frame.request_id else { continue };
-                    if handlers.contains_key(&id) {
-                        self.conn.close().await;
-                        return Err(invalid("Claude Code reused a pending request ID."));
-                    }
-                    let sender = self.conn.writer.clone();
-                    let out = out.clone();
-                    let key = id.clone();
-                    let task = requests.spawn(async move {
-                        let result = if frame.request["subtype"] == "can_use_tool" {
-                            // Refuse an unsupported or withdrawn request at the supplier boundary.
-                            let answer = permissions::reply(&frame.request, out)
-                                .await
-                                .unwrap_or_else(|e| json!({"behavior":"deny","message":e.to_string()}));
-                            Ok(answer)
-                        } else {
-                            Err(invalid("Unsupported Claude Code control request."))
-                        };
-                        let sent = sender.reply(&id, result).await;
-                        (id, sent)
-                    });
-                    handlers.insert(key, task);
-                }
-                "control_cancel_request" => {
-                    if let Some(id) = frame.request_id
-                        && let Some(task) = handlers.remove(&id)
-                    {
-                        task.abort();
-                    }
-                }
-                "system" if matches!(frame.subtype.as_deref(), Some("init" | "status")) => {
-                    if frame.subtype.as_deref() == Some("init") && self.awaiting_first_init.swap(false, Ordering::AcqRel) {
-                        out.started();
-                        if let Some(kept) = &self.kept {
-                            kept.store(true, Ordering::Release);
-                        }
-                    }
-                    self.options.lock().unwrap().observe(&frame);
-                }
-                "result" => return self.end(frame),
-                _ => projection.update(&frame, &out, self.catalog_names.as_ref()),
-            }
+        self.run(rx, &out).await
+    }
+    fn hosted(&self, thread: NativeThread) {
+        *self.thread.lock().unwrap() = Some(thread);
+    }
+    async fn stop_subagent(&self, task: &str) -> Result<()> {
+        if !self.subagents.lock().unwrap().running(task) {
+            return Err(invalid("That subagent is not running."));
         }
+        self.conn.control(json!({"subtype":"stop_task","task_id":task}), None).await?;
+        Ok(())
     }
     async fn interrupt(&self) -> Result<()> {
         self.conn

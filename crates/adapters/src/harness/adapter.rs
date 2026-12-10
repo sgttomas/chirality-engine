@@ -1,7 +1,20 @@
 //! Supplier implementations own their child, prompts, native history and wire messages.
+use std::sync::Arc;
+
 use super::Selections;
-use super::output::TurnOutput;
+use super::output::{Host, TurnOutput};
 use crate::api::*;
+use crate::mcp::Bridge;
+
+/// The thread a session runs for, as a turn its supplier begins by itself
+/// and a request it makes between turns need it.
+#[derive(Clone)]
+pub struct NativeThread {
+    pub host: Host,
+    /// Its session's tool endpoint, and the project its calls are made in.
+    pub tools: Option<Arc<Bridge>>,
+    pub project: ProjectId,
+}
 
 #[async_trait::async_trait]
 pub trait NativeSession: Send + Sync {
@@ -24,5 +37,11 @@ pub trait NativeSession: Send + Sync {
     async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>>;
     async fn prompt(&self, input: String, settings: Selections, events: TurnOutput) -> Result<TurnState>;
     async fn interrupt(&self) -> Result<()>;
+    /// The thread the session's next turn runs for.
+    fn hosted(&self, _thread: NativeThread) {}
+    /// Stops the supplier's own subagent `task`; its turn goes on.
+    async fn stop_subagent(&self, _task: &str) -> Result<()> {
+        Err(crate::ports::unavailable())
+    }
     async fn close(&self);
 }
