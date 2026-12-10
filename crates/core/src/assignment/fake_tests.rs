@@ -107,10 +107,18 @@ impl Fake {
 
     /// The thread's running turn ends with `reply`, as `state` says.
     pub fn end(&self, thread: &ThreadId, reply: &str, state: TurnState) {
+        self.end_saying(thread, vec![(reply, None)], state)
+    }
+
+    /// The thread's running turn ends with these messages, as `state` says.
+    pub fn end_saying(&self, thread: &ThreadId, said: Vec<(&str, Option<MessagePhase>)>, state: TurnState) {
         let turn = {
             let mut turns = self.turns.lock().unwrap();
             let (_, turn) = turns.iter_mut().rev().find(|(t, turn)| t == thread && turn.state == TurnState::Running).expect("a running turn");
-            turn.items.push(Item { id: ItemId(format!("{}-reply", turn.id.0)), body: ItemBody::AgentMessage { text: reply.into(), phase: None }, done: true });
+            for (n, (text, phase)) in said.into_iter().enumerate() {
+                let id = if n == 0 { format!("{}-reply", turn.id.0) } else { format!("{}-reply-{n}", turn.id.0) };
+                turn.items.push(Item { id: ItemId(id), body: ItemBody::AgentMessage { text: text.into(), phase }, done: true });
+            }
             turn.state = state.clone();
             turn.clone()
         };

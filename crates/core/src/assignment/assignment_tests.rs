@@ -292,3 +292,17 @@ async fn every_event_of_an_assigned_thread_names_its_assigner_and_title() {
         }
     }
 }
+
+#[test]
+fn a_recipients_last_report_once_done_is_not_held() {
+    let assignments = Assignments::default();
+    let (first, second) = (ThreadId("first".into()), ThreadId("second".into()));
+    let (none, done) = assignments.reserve_report(&first);
+    assert!(none.is_none());
+    let (_, pending) = assignments.reserve_report(&second);
+    done.send(()).unwrap();
+    let (waits, _) = assignments.reserve_report(&second);
+    assert!(waits.is_some(), "the second's earlier report is still waited on");
+    assert_eq!(assignments.last_report.lock().unwrap().keys().collect::<Vec<_>>(), [&second], "the first's, done, is dropped");
+    drop(pending);
+}

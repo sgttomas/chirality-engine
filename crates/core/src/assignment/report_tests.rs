@@ -130,6 +130,43 @@ async fn closing_an_assignment_drops_its_waiting_report_and_no_other() {
 }
 
 #[tokio::test]
+async fn a_report_on_an_assignment_closed_as_it_is_queued_is_withdrawn() {
+    for busy in [false, true] {
+        let world = World::new(&root(&format!("closed-queued-{busy}")));
+        let lead = world.thread(Harness::Codex, Access::Ask).await;
+        let worker = assigned(&world, &lead, Harness::ClaudeCode, "W").await;
+        world.end(&worker, "Done.").await;
+        world.until("the report", || world.fake(Harness::Codex).sent(&lead).len() == 2).await;
+        world.end(&lead, "Heard.").await;
+        if busy {
+            world.engine.send(&lead, message("Wait."), at(Access::Ask)).await.unwrap();
+        }
+        world.answer(&lead, "close", json!({"thread": worker.0})).await;
+        let sent = world.fake(Harness::Codex).sent(&lead).len();
+        let from = MessageFrom { thread: worker.clone(), title: Some("W".into()), report: Some(TurnEnd::Completed) };
+        let posted = world.engine.deliver(&lead, from, crate::queue::Delivery::Report(TurnEnd::Completed), "Late.").await;
+        assert!(matches!(posted, Ok(crate::engine::Posted::Later)), "{posted:?}");
+        if busy {
+            world.end(&lead, "Waited.").await;
+        }
+        world.settled().await;
+        assert_eq!(world.fake(Harness::Codex).sent(&lead).len(), sent, "busy: {busy}: nothing more was sent");
+        assert!(world.engine.core().store.turns().waiting(&lead).is_empty(), "busy: {busy}: nothing waits");
+    }
+}
+
+#[tokio::test]
+async fn a_report_is_the_turns_final_answer_not_commentary_after_it() {
+    let world = World::new(&root("final-answer"));
+    let lead = world.thread(Harness::Codex, Access::Ask).await;
+    let worker = assigned(&world, &lead, Harness::Codex, "W").await;
+    world.fake(Harness::Codex).end_saying(&worker, vec![("Fine.", Some(MessagePhase::FinalAnswer)), ("Noted.", Some(MessagePhase::Commentary))], TurnState::Completed);
+    world.engine.core().gate.flush().await;
+    world.until("the report", || world.fake(Harness::Codex).sent(&lead).len() == 2).await;
+    assert_eq!(world.fake(Harness::Codex).sent(&lead)[1], marked(&worker, Some("W"), Some(TurnEnd::Completed), "Fine."));
+}
+
+#[tokio::test]
 async fn after_a_restart_an_open_assignment_reports_a_closed_one_does_not_and_the_index_holds_no_word_of_either() {
     for (from, to) in pairs() {
         let root = root(&format!("restart-{from:?}-{to:?}"));

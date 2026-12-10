@@ -113,10 +113,12 @@ async fn look(engine: &Engine, ended: &Ended) -> std::result::Result<Option<Foun
         }
         _ => return Ok(None),
     };
-    let reply = turn.items.iter().rev().find_map(|item| match &item.body {
-        ItemBody::AgentMessage { text, .. } => Some(text.clone()),
+    // Its last message that is not commentary, as a read takes its reply; else its last.
+    let said = |commentary: bool| turn.items.iter().rev().find_map(|item| match &item.body {
+        ItemBody::AgentMessage { text, phase } if commentary || *phase != Some(MessagePhase::Commentary) => Some(text.clone()),
         _ => None,
     });
+    let reply = said(false).or_else(|| said(true));
     Ok(Some(Found { recipient, end, reply: reply.unwrap_or_default() }))
 }
 

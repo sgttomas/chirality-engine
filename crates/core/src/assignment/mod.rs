@@ -148,10 +148,14 @@ impl Assignments {
         }
     }
 
-    /// A place for a report to `recipient` after its earlier ones: what to wait for, and what to tell when done.
+    /// A place for a report to `recipient` after its earlier ones: what to
+    /// wait for, and what to tell when done. Another recipient's last report,
+    /// done, is no longer held.
     fn reserve_report(&self, recipient: &ThreadId) -> (Option<oneshot::Receiver<()>>, oneshot::Sender<()>) {
         let (done, next) = oneshot::channel();
-        (self.last_report.lock().unwrap().insert(recipient.clone(), next), done)
+        let mut last = self.last_report.lock().unwrap();
+        last.retain(|to, waiting| to == recipient || matches!(waiting.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        (last.insert(recipient.clone(), next), done)
     }
 }
 

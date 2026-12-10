@@ -340,9 +340,19 @@ impl Engine {
         let message = Message { text: mark::marked(&from, text), attachments: Vec::new(), workflow: None, threads: Vec::new() };
         self.core().admits(harness, &message)?;
         self.start_deliverer();
+        let sender = from.thread.clone();
         let queued = Queued { to: thread.clone(), harness, from: Sender::Thread(from.thread), kind, message, settings: self.core().receiving(thread) };
-        let Some((entry, token)) = self.core().store.turns().offer(queued, self.core().working(thread)) else { return Ok(Posted::Later) };
+        let offered = self.core().store.turns().offer(queued, self.core().working(thread));
+        // A report on an assignment closed as it was queued is withdrawn: the close found nothing to drop.
+        let closed = matches!(kind, Delivery::Report(_)) && matches!(self.core().store.assignment(&sender), (Some(by), true) if &by == thread);
+        if closed {
+            self.core().store.turns().drop_reports(thread, &sender);
+        }
+        let Some((entry, token)) = offered else { return Ok(Posted::Later) };
         let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
+        if closed {
+            return Ok(Posted::Later);
+        }
         let after = self.core().store.turns().last_turn(thread);
         let result = self.adapter(harness).prompt(thread, entry.message.clone(), self.core().receiving(thread)).await;
         if result.as_ref().is_err_and(crate::redeliver::uncertain) {
