@@ -46,7 +46,8 @@ const REFUSED: &str = "refused-";
 
 /// Whether a thread on `from` is refused an assignment to `to`: Antigravity
 /// reports no mode's grants, so only a ceiling of full access holds one of
-/// its threads, and neither an Antigravity nor a Claude Code thread reports full access.
+/// its threads, and neither an Antigravity thread nor a Claude Code thread in
+/// the modes the adapter offers reports full access.
 pub fn refused(from: Harness, to: Harness) -> bool {
     to == Harness::Antigravity && from != Harness::Codex
 }
