@@ -115,6 +115,11 @@ impl HarnessAdapter for Turns {
         Ok(())
     }
 
+    async fn stop_subagent(&self, _thread: &ThreadId, subagent: &str) -> Result<()> {
+        self.call(format!("stop-subagent {subagent}"));
+        Ok(())
+    }
+
     async fn fork(&self, thread: &ThreadId, _through: &TurnId) -> Result<ThreadId> {
         self.call("fork");
         Ok(thread.clone())
@@ -205,6 +210,7 @@ async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_r
     let refused = [
         (Stop, engine.interrupt(&thread).await.map(|_| ())),
         (Fork, engine.fork(&thread, &turn).await.map(|_| ())),
+        (StopSubagent, engine.stop_subagent(&thread, "task").await),
         (Revert, engine.revert(&thread, &turn).await),
         (Rename, engine.rename(&thread, "t".into()).await),
         (Archive, engine.archive(&thread).await),
@@ -221,22 +227,23 @@ async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_r
     assert_eq!(shown, "Claude Code does not offer fork.");
     let _ = std::fs::remove_dir_all(root);
 
-    let (engine, turns, root) = engine_over("declared-all", vec![Send, Stop, Fork, Revert, Rename, Archive]);
+    let (engine, turns, root) = engine_over("declared-all", vec![Send, Stop, Fork, StopSubagent, Revert, Rename, Archive]);
     let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("go"), any_settings()).await.unwrap();
     engine.interrupt(&thread).await.unwrap();
     engine.fork(&thread, &turn).await.unwrap();
+    engine.stop_subagent(&thread, "task").await.unwrap();
     engine.revert(&thread, &turn).await.unwrap();
     engine.rename(&thread, "t".into()).await.unwrap();
     engine.archive(&thread).await.unwrap();
-    assert_eq!(turns.calls(), ["open go", "interrupt", "fork", "revert", "rename", "archive"]);
+    assert_eq!(turns.calls(), ["open go", "interrupt", "fork", "stop-subagent task", "revert", "rename", "archive"]);
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 fn every_action_has_its_name() {
     use HarnessAction::*;
-    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn].map(HarnessAction::name).into();
-    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive", "sign-in"]);
+    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, StopSubagent, Revert, Rename, Archive, SignIn].map(HarnessAction::name).into();
+    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "stop-subagent", "revert", "rename", "archive", "sign-in"]);
 }
 
 #[tokio::test]

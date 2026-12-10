@@ -462,6 +462,12 @@ impl Engine {
         self.flushed(self.offering(thread, HarnessAction::Stop)?.interrupt(thread).await).await
     }
 
+    /// Stops one of the harness's own subagents in the thread, by its supplier's
+    /// id ([`ItemBody::NativeSubagent`]); the thread's turn goes on.
+    pub async fn stop_subagent(&self, thread: &ThreadId, subagent: &str) -> Result<()> {
+        self.flushed(self.offering(thread, HarnessAction::StopSubagent)?.stop_subagent(thread, subagent).await).await
+    }
+
     /// A new thread holding this one's history up to and including `through`.
     pub async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
         self.flushed(self.offering(thread, HarnessAction::Fork)?.fork(thread, through).await).await

@@ -5,4 +5,4 @@
  * message waits for the turn to end and starts a turn of its own. `SignIn`:
  * the engine signs the person in and out with the supplier's own account flow.
  */
-export type HarnessAction = "send" | "stop" | "approve" | "question" | "resume" | "steer" | "attach" | "mention" | "fork" | "revert" | "rename" | "archive" | "signIn";
+export type HarnessAction = "send" | "stop" | "approve" | "question" | "resume" | "steer" | "attach" | "mention" | "fork" | "stopSubagent" | "revert" | "rename" | "archive" | "signIn";

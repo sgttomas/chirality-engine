@@ -23,6 +23,7 @@ pub(crate) fn handle<R: Runtime>(invoke: Invoke<R>) -> bool {
         harness_options,
         send,
         interrupt,
+        stop_subagent,
         fork,
         revert,
         rename,
@@ -94,6 +95,11 @@ async fn send(s: S<'_>, thread: ThreadId, message: Message, settings: TurnSettin
 async fn interrupt(s: S<'_>, thread: ThreadId) -> Result<()> {
     started(&s).await?.interrupt(&thread).await
 }
+#[tauri::command(rename = "engine:stop_subagent")]
+async fn stop_subagent(s: S<'_>, thread: ThreadId, subagent: String) -> Result<()> {
+    started(&s).await?.stop_subagent(&thread, &subagent).await
+}
+
 #[tauri::command(rename = "engine:fork")]
 async fn fork(s: S<'_>, thread: ThreadId, through: TurnId) -> Result<ThreadId> {
     started(&s).await?.fork(&thread, &through).await

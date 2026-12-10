@@ -83,6 +83,12 @@ pub trait HarnessAdapter: Send + Sync {
 
     async fn interrupt(&self, thread: &ThreadId) -> Result<()>;
 
+    /// Stops `subagent`, one of the harness's own subagents in `thread`, by its
+    /// supplier's id; the turn it is in goes on.
+    async fn stop_subagent(&self, _thread: &ThreadId, _subagent: &str) -> Result<()> {
+        Err(unavailable())
+    }
+
     async fn fork(&self, _thread: &ThreadId, _through: &TurnId) -> Result<ThreadId> {
         Err(unavailable())
     }

@@ -50,6 +50,7 @@ pub const COMMANDS: [&str; 26] = [
     "harness_options",
     "send",
     "interrupt",
+    "stop_subagent",
     "fork",
     "revert",
     "rename",

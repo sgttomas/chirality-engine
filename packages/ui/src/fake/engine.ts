@@ -254,6 +254,9 @@ export class FakeEngine implements EngineClient {
     running.release?.();
     for (const [id, w] of this.waiting) if (w.thread === thread) this.resolve(id, { kind: "cancel" });
   }
+  async stopSubagent() {
+    return fail({ kind: "invalid", message: "This action is unavailable for this harness." });
+  }
   async fork(thread: ThreadId, through: TurnId) {
     const view = this.views.get(thread);
     const at = view?.turns.findIndex((t) => t.id === through) ?? -1;
