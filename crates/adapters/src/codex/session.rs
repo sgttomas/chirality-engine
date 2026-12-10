@@ -15,7 +15,6 @@ use tokio::sync::mpsc;
 
 use crate::api::*;
 use crate::installed::{Installed, Launchable, unusable};
-use crate::hooks::EngineHooks;
 use crate::once::Once;
 use crate::restart::Handled;
 use crate::protocol as p;
@@ -141,11 +140,7 @@ pub struct Inner {
     pub(crate) verifying: tokio::sync::Mutex<()>,
     /// The ChatGPT sign-in under way, to cancel it.
     pub login: Mutex<Option<String>>,
-    /// The application's tool calls being answered.
-    pub tool_calls: crate::calls::Calls,
     pub admission: crate::turns::Admission,
-    /// Built-in engine hooks wired from the crate root.
-    pub hooks: Arc<dyn EngineHooks>,
     /// The application's tools, served to the running Codex's threads.
     pub plane: Arc<crate::plane::Plane>,
 }
@@ -154,17 +149,17 @@ impl Inner {
     /// The Codex adapter with the assembly's harnesses and installs, before any
     /// harness is checked: the assembly checks them, and [`Inner::checked`]
     /// starts Codex when it is due.
-    pub fn new(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
-        Self::made(config, harnesses, installs, store, connector, None, hooks)
+    pub fn new(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>) -> Arc<Inner> {
+        Self::made(config, harnesses, installs, store, connector, None)
     }
 
     /// [`Inner::new`], every frame its connections carry told to `tap` (tests record them).
     #[cfg(feature = "testkit")]
-    pub fn tapped(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
-        Self::made(config, harnesses, installs, store, connector, tap, hooks)
+    pub fn tapped(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>) -> Arc<Inner> {
+        Self::made(config, harnesses, installs, store, connector, tap)
     }
 
-    fn made(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>, hooks: Arc<dyn EngineHooks>) -> Arc<Inner> {
+    fn made(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>) -> Arc<Inner> {
         Arc::new(Inner {
             store, harnesses, installs,
             plane: Arc::new(crate::plane::Plane::new(config.tools.clone())),
@@ -185,9 +180,7 @@ impl Inner {
             confirm: Mutex::new(None),
             verifying: Default::default(),
             login: Mutex::new(None),
-            tool_calls: Default::default(),
             admission: Default::default(),
-            hooks,
         })
     }
 
@@ -304,8 +297,6 @@ impl Inner {
                 opening.stop();
                 reaped.push(opening.reaped());
             }
-            self.tool_calls.close();
-            self.hooks.codex_stopped();
             // Every check and install stops, and nothing they find is published from here on.
             self.installs.shut();
             reaped
@@ -321,7 +312,6 @@ impl Inner {
         // A restart or recovery under way sees the shutdown and ends, once the Codex it stopped is reaped.
         drop(self.restarting.lock().await);
         let _ = self.attempts.subscribe().wait_for(|n| *n == 0).await;
-        self.tool_calls.idle().await;
         for reaped in reaped {
             let _ = tokio::time::timeout(REAP_TIMEOUT, reaped).await;
         }
@@ -365,12 +355,9 @@ impl Inner {
         let connection = self.connector.connect(prepared).await.map_err(failed)?;
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.plane.open(generation).await.map_err(|e| failed(e.to_string()))?;
-        // Requests the connection delivered before ending are taken from no more, nor tool calls admitted.
-        let (calls, plane) = (self.tool_calls.clone(), self.plane.clone());
-        let on_end: Box<dyn FnOnce() + Send> = Box::new(move || {
-            calls.close_session(generation);
-            plane.close(generation);
-        });
+        // Tool calls the connection's threads make are admitted no more once it ends.
+        let plane = self.plane.clone();
+        let on_end: Box<dyn FnOnce() + Send> = Box::new(move || plane.close(generation));
         let (client, incoming, stopper) = RpcClient::start(connection, self.tap.clone(), Some(on_end));
         let stopper: Arc<dyn Stopper> = Arc::from(stopper);
         let refused = {
@@ -415,7 +402,6 @@ impl Inner {
             } else {
                 let session = Arc::new(Session { client, generation, stopper, retired: AtomicBool::new(false), done: tokio::sync::watch::channel(false).0, loaded: Mutex::default(), unkept: Mutex::default(), loading: Mutex::default() });
                 *current = Some(session.clone());
-                self.tool_calls.open(generation);
                 let running = version(&response.user_agent);
                 self.store.change_harness(Harness::Codex, |s| {
                     s.runtime = HarnessRuntime::Running;

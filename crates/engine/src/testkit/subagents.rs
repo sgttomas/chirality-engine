@@ -131,7 +131,7 @@ pub async fn subagent_tools(ctx: &mut Ctx) {
     let tools = ctx.app_tools();
     ctx.script("lead", steps("lead", vec![spawn("call_spawn", "worker", "STUB[worker] check and hand on"), wait("call_wait")], "Lead done."));
     let check = tool_call("call_check", SERVED, CHECK, json!({"total": 9}));
-    let assign = tool_call("call_assign", crate::assignment::NAMESPACE, "assign", json!({"title": "Piles", "brief": "Check the piles."}));
+    let assign = tool_call("call_assign", &format!("mcp__{}", crate::assignment::NAMESPACE), "assign", json!({"title": "Piles", "brief": "Check the piles."}));
     ctx.script("worker", Arc::new(move |request| match (request.outputs.get("call_check"), request.outputs.get("call_assign")) {
         (None, _) => Reply::Items(vec![check.clone()]),
         (Some(_), None) => Reply::Items(vec![assign.clone()]),
@@ -160,7 +160,7 @@ pub async fn subagent_tools(ctx: &mut Ctx) {
     let refused = ItemBody::ThreadTool { tool: ThreadTool::Assign, thread: None, text: Some("Check the piles.".into()), status: ToolCallStatus::Failed };
     assert!(items.contains(&refused), "{items:?}");
     let Some(ItemBody::AgentMessage { text: heard }) = items.last() else { panic!("{items:?}") };
-    assert!(heard.contains("checks out") && heard.contains(crate::assignment::tools::SUBAGENT_REFUSED), "{heard}");
+    assert!(heard.contains("checks out") && heard.contains(crate::assignment::SUBAGENT_REFUSED), "{heard}");
     // Nothing was assigned, and the parent went on.
     assert_eq!(ctx.engine.snapshot().threads.len(), 2);
     assert_eq!(bodies(&ctx.read_thread(&lead).await).last(), Some(&ItemBody::AgentMessage { text: "Lead done.".into() }));

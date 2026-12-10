@@ -61,7 +61,6 @@ fn entry(project: &str) -> ThreadEntry {
         failed: None,
         unread: false,
         subagent: None,
-        assigned_by: None,
     }
 }
 

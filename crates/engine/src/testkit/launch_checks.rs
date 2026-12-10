@@ -124,8 +124,9 @@ async fn adding_a_project_never_waits_on_codex_while_another_harness_is_ready() 
     engine.shutdown().await;
 }
 
-/// A native process that ends on its own after its handshake: its runtime
-/// returns to `Idle` with no call to notice it.
+/// A native process that ends on its own after its handshake (listing the
+/// engine's tools as a supplier does): its runtime returns to `Idle` with no
+/// call to notice it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_native_process_that_ends_on_its_own_leaves_its_harness_idle() {
     let root = Root::new("native-exit");
@@ -139,6 +140,9 @@ IFS= read -r init
 printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1}}}}'
 IFS= read -r new
 printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"s-1"}}}}'
+url=$(printf '%s' "$new" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+auth=$(printf '%s' "$new" | sed -n 's/.*"value":"\([^"]*\)".*/\1/p')
+/usr/bin/curl -s -o /dev/null -X POST -H "Authorization: $auth" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{{"jsonrpc":"2.0","id":0,"method":"tools/list"}}' "$url"
 while test ! -f '{}'; do sleep 0.01; done"#,
             go.display()
         ),

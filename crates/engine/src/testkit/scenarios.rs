@@ -9,9 +9,8 @@ use super::stub::{calls, hangs, patch_call, question_call, says, shell_call, too
 use crate::Reach;
 use crate::api::*;
 
-pub use super::assignments::{assignment, assignment_access, assignment_exchange, assignment_person, assignment_projects, assignment_waits};
 pub use super::history::unkept_thread;
-pub use super::peers::{assignment_read, assignment_untooled, thread_refs};
+pub use super::peers::thread_refs;
 pub use super::subagents::{subagent, subagent_message, subagent_stop, subagent_tools};
 
 async fn project(ctx: &Ctx) -> Project {
@@ -414,7 +413,6 @@ pub async fn app_tool_cancelled(ctx: &mut Ctx) {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(tools.dropped.load(std::sync::atomic::Ordering::SeqCst), 1, "the call's future is dropped");
-    assert_eq!(ctx.engine.inner().tool_calls.running(), 0);
     // A call after Stop, as Codex would make it, is refused.
     let endpoint = ctx.engine.inner().plane.endpoint().expect("the running Codex's endpoint");
     let late = json!({"jsonrpc": "2.0", "id": 9001, "method": "tools/call", "params": {"name": CHECK, "arguments": {"total": 1}, "_meta": {"threadId": thread.0}}});

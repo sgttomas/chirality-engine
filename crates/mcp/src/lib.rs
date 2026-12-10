@@ -257,7 +257,7 @@ impl Bridge {
 
     async fn bind(namespaces: &[ToolNamespace], attribution: Attribution, limits: Limits, handler: RawHandler) -> Result<Self> {
         limits.check()?;
-        check_namespaces(namespaces)?;
+        check_served(namespaces)?;
         let catalog = catalog::Catalog::new(namespaces, handler)?;
         let session = Arc::new(Session::new(catalog, limits, attribution));
         let listener = http::listen((std::net::Ipv4Addr::LOCALHOST, 0).into()).await?;

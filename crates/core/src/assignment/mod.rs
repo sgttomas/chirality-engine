@@ -86,6 +86,12 @@ impl Binding {
     }
 }
 
+/// `read` as `caller`'s agent calls it with `arguments`, for the engine's tests.
+#[cfg(feature = "testkit")]
+pub async fn read_as(engine: &crate::Engine, caller: &ThreadId, arguments: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
+    read::read(engine, caller, serde_json::from_value(arguments).map_err(|e| e.to_string())?).await
+}
+
 /// Whether `namespace` is the engine's own, exactly as the engine serves it:
 /// its name, and each tool's name, description and arguments.
 pub fn is_own(namespace: &ToolNamespace) -> bool {

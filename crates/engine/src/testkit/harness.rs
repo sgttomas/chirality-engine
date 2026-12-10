@@ -254,15 +254,6 @@ impl Ctx {
         }
     }
 
-    /// Returns once the engine has sent everything the recording has before its `nth` (from 1)
-    /// frame like `frame`; live, after `live`, as nothing can be known of Codex's progress.
-    pub async fn sent_before(&self, nth: usize, frame: serde_json::Value, live: Duration) {
-        match &self.mode {
-            Mode::Replay(replay) => replay.reached(nth, &frame).await,
-            Mode::Live { .. } => tokio::time::sleep(live).await,
-        }
-    }
-
     /// The next event `pick` accepts, skipping others.
     pub async fn wait<T>(&mut self, what: &str, mut pick: impl FnMut(&Event) -> Option<T>) -> T {
         let limit = if self.is_live() { Duration::from_secs(60) } else { Duration::from_secs(10) };

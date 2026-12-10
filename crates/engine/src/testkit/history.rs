@@ -7,7 +7,6 @@ use super::harness::{Ctx, settings, text};
 use super::stub::says;
 use crate::Reach;
 use crate::api::*;
-use crate::assignment::read::{ReadArgs, View};
 use crate::protocol as p;
 
 /// A thread started without its first message, as the engine starts one.
@@ -36,8 +35,7 @@ pub async fn unkept_thread(ctx: &mut Ctx) {
     let early = ctx.read_thread(&thread).await;
     assert!(early.turns.is_empty() && early.seq == before, "{early:?}");
     // Another thread's agent reads it: its header, and no history.
-    let args = ReadArgs { thread: thread.0.clone(), view: View::Messages, before: None, limit: None };
-    let read = ctx.engine.inner().read_for(&ThreadId("reader".into()), args).await.expect("a new thread is read");
+    let read = ctx.engine.read_as(&ThreadId("reader".into()), json!({ "thread": thread.0 })).await.expect("a new thread is read");
     assert_eq!((&read["thread"], &read["status"], &read["error"], &read["items"], &read["more"]), (&json!(thread.0), &json!("idle"), &json!(null), &json!([]), &json!(false)));
     reply(ctx, &thread, "one").await;
     assert_eq!(ctx.read_thread(&thread).await.turns.len(), 1);

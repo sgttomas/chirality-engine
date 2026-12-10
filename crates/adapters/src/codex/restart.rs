@@ -290,7 +290,6 @@ impl Inner {
             session.stopper.stop();
             let _ = tokio::time::timeout(REAP, session.stopper.reaped()).await;
             self.store.resolve(|p| p.generation == session.generation);
-            self.tool_calls.close_session(session.generation);
             self.plane.close(session.generation);
             self.work.reset();
             // No Codex runs if this fails: the next connection starts one, on whatever is active then.
@@ -457,8 +456,6 @@ impl Inner {
     /// its running turns have ended.
     pub(crate) fn after_death(&self, generation: u64) {
         self.store.resolve(|p| p.generation == generation);
-        self.tool_calls.close();
-        self.hooks.codex_stopped();
         let message = "Codex stopped during this turn".to_string();
         for id in self.store.thread_ids() {
             let ended = self.store.update_thread(&id, |entry| {

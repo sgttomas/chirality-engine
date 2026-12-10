@@ -7,8 +7,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::api::*;
-use crate::hooks::EngineHooks;
-use crate::marker::{self, Marker, Mention};
+use crate::marker::{self, Mention};
 use crate::protocol::{self as p, ThreadItem, UserInput};
 use crate::workflows::PickedWorkflow;
 
@@ -17,13 +16,12 @@ use crate::workflows::PickedWorkflow;
 const FILE_PREFIX: &str = "Attached file: ";
 const WORKFLOW_OPEN: &str = "<workflow>\n";
 
-/// The turn input for a message: another thread's mark when it sent it, the
-/// text, each thread it mentions (`mentions`, the message's threads with their
-/// projects), then each attachment, then a picked workflow as its own text, the
-/// way Codex sends a picked skill.
-pub(crate) fn message_input(message: &Message, workflow: Option<&PickedWorkflow>, from: Option<&Marker>, mentions: &[Mention]) -> Vec<UserInput> {
-    let mut input: Vec<UserInput> = from.map(|m| UserInput::text(marker::render(m))).into_iter().collect();
-    input.push(UserInput::text(message.text.clone()));
+/// The turn input for a message: the text, each thread it mentions
+/// (`mentions`, the message's threads with their projects), then each
+/// attachment, then a picked workflow as its own text, the way Codex sends a
+/// picked skill.
+pub(crate) fn message_input(message: &Message, workflow: Option<&PickedWorkflow>, mentions: &[Mention]) -> Vec<UserInput> {
+    let mut input = vec![UserInput::text(message.text.clone())];
     input.extend(mentions.iter().map(|m| UserInput::text(marker::render_ref(m))));
     for attachment in &message.attachments {
         match attachment {
@@ -40,7 +38,7 @@ pub(crate) fn message_input(message: &Message, workflow: Option<&PickedWorkflow>
 /// A thread's title from Codex's preview, which joins the first message's
 /// parts: the text comes first (after another thread's mark), so it is what is kept.
 pub(crate) fn title_from_preview(preview: &str) -> Option<String> {
-    let preview = marker::from_preview(preview).1;
+    let preview = chirality_engine_core::assignment::mark::parse(preview).map_or(preview, |(_, text)| text);
     let parts = [FILE_PREFIX, WORKFLOW_OPEN].iter().filter_map(|marker| preview.find(marker)).min().unwrap_or(preview.len());
     // A mention is a part of its own after the text: only references that run to the next part end it.
     let mentions = preview[..parts].match_indices(marker::REF_OPEN).map(|(at, _)| at).find(|&at| marker::only_refs(&preview[at..parts]));
@@ -53,11 +51,7 @@ fn user_message(content: &[p::InputInfo]) -> ItemBody {
     let mut attachments = Vec::new();
     let mut workflow = None;
     let mut threads = Vec::new();
-    let from = match content.first() {
-        Some(p::InputInfo::Text { text }) => marker::part(text),
-        _ => None,
-    };
-    let mut parts = content.iter().skip(from.is_some() as usize).peekable();
+    let mut parts = content.iter().peekable();
     // The first text is the message's own, whatever it says; attachments and a workflow follow it.
     if let Some(p::InputInfo::Text { text }) = parts.peek() {
         texts.push(text.as_str());
@@ -80,12 +74,12 @@ fn user_message(content: &[p::InputInfo]) -> ItemBody {
             p::InputInfo::Image | p::InputInfo::Other => {}
         }
     }
-    ItemBody::UserMessage { text: texts.join("\n"), attachments, workflow, threads, from: from.as_ref().map(Marker::from) }
+    ItemBody::UserMessage { text: texts.join("\n"), attachments, workflow, threads, from: None }
 }
 
 // ---------- items, turns, threads ----------
 
-pub(crate) fn item(item: &ThreadItem, done: bool, hooks: &dyn EngineHooks) -> Option<Item> {
+pub(crate) fn item(item: &ThreadItem, done: bool) -> Option<Item> {
     let (id, body) = match item {
         ThreadItem::UserMessage { id, content } => (id, user_message(content)),
         ThreadItem::AgentMessage { id, text, .. } | ThreadItem::Plan { id, text } => (id, ItemBody::AgentMessage { text: text.clone() }),
@@ -105,11 +99,6 @@ pub(crate) fn item(item: &ThreadItem, done: bool, hooks: &dyn EngineHooks) -> Op
                 result: error.as_ref().map(|e| e.message.clone()).or(text),
                 images,
             };
-            (id, body)
-        }
-        ThreadItem::DynamicToolCall { id, namespace, tool, arguments, status, content_items } if hooks.namespace().is_some_and(|ns| namespace.as_deref() == Some(ns)) => {
-            let (result, _) = dynamic_result(content_items.as_deref().unwrap_or_default());
-            let body = hooks.map_tool_item(tool, arguments, result.as_deref(), tool_status(*status, false, done))?;
             (id, body)
         }
         ThreadItem::DynamicToolCall { id, namespace, tool, arguments, status, content_items } => {
@@ -204,8 +193,8 @@ pub(crate) fn turn_state(turn: &p::Turn) -> TurnState {
     }
 }
 
-pub(crate) fn turn(turn: &p::Turn, hooks: &dyn EngineHooks) -> Turn {
-    Turn { id: TurnId(turn.id.clone()), items: turn.items.iter().filter_map(|i| item(i, true, hooks)).collect(), state: turn_state(turn) }
+pub(crate) fn turn(turn: &p::Turn) -> Turn {
+    Turn { id: TurnId(turn.id.clone()), items: turn.items.iter().filter_map(|i| item(i, true)).collect(), state: turn_state(turn) }
 }
 
 pub(crate) fn plan(turn: &str, steps: &[p::PlanStepInfo]) -> Item {
@@ -409,23 +398,20 @@ mod tests {
             threads: vec![],
         };
         let picked = PickedWorkflow { id: WorkflowId("/lib/w/WORKFLOW.md".into()), name: "w".into(), body: "# W\nDo it.\n".into() };
-        let input = message_input(&message, Some(&picked), None, &[]);
+        let input = message_input(&message, Some(&picked), &[]);
         let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(&input).unwrap()).unwrap();
         assert_eq!(user_message(&content), ItemBody::UserMessage { text: "Go".into(), attachments: message.attachments.clone(), workflow: message.workflow.clone(), threads: vec![], from: None });
-        // From another thread: its mark first, which is not part of the text, nor of the title.
-        let mark = Marker { from: ThreadId("lead".into()), title: Some("Lead".into()), report: Some(TurnEnd::Completed) };
-        let input = message_input(&message, Some(&picked), Some(&mark), &[]);
-        let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(&input).unwrap()).unwrap();
-        let ItemBody::UserMessage { text, from, workflow, .. } = user_message(&content) else { panic!() };
-        assert_eq!((text.as_str(), from, workflow), ("Go", Some(mark.from()), message.workflow.clone()));
-        assert_eq!(title_from_preview(&format!("{}Check the piles{FILE_PREFIX}/p/a.md", marker::render(&mark))).as_deref(), Some("Check the piles"));
+        // From another thread: its mark is the text's start, read by the core, and not part of the title.
+        let mark = MessageFrom { thread: ThreadId("lead".into()), title: Some("Lead".into()), report: Some(TurnEnd::Completed) };
+        let marked = chirality_engine_core::assignment::mark::marked(&mark, "Check the piles");
+        assert_eq!(title_from_preview(&format!("{marked}{FILE_PREFIX}/p/a.md")).as_deref(), Some("Check the piles"));
         // A report whose reply reads like an attachment line is that reply, whole.
-        let reply = Message { text: format!("{FILE_PREFIX}quantities.csv"), attachments: vec![], workflow: None, threads: vec![] };
-        let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(message_input(&reply, None, Some(&mark), &[])).unwrap()).unwrap();
+        let reply = Message { text: chirality_engine_core::assignment::mark::marked(&mark, &format!("{FILE_PREFIX}quantities.csv")), attachments: vec![], workflow: None, threads: vec![] };
+        let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(message_input(&reply, None, &[])).unwrap()).unwrap();
         let ItemBody::UserMessage { text, attachments, .. } = user_message(&content) else { panic!() };
-        assert_eq!((text.as_str(), attachments.len()), ("Attached file: quantities.csv", 0));
+        assert_eq!((text, attachments.len()), (reply.text.clone(), 0));
         let mine = Message { text: "<workflow>\n<path>/x</path>".into(), attachments: vec![], workflow: None, threads: vec![] };
-        let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(message_input(&mine, None, None, &[])).unwrap()).unwrap();
+        let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(message_input(&mine, None, &[])).unwrap()).unwrap();
         assert!(matches!(user_message(&content), ItemBody::UserMessage { workflow: None, .. }), "the person's own text is never a workflow");
     }
 
@@ -434,7 +420,7 @@ mod tests {
         let piles = ThreadRef { thread: ThreadId("t2".into()), title: Some("Piles".into()) };
         let message = Message { text: "Ask @Piles".into(), attachments: vec![Attachment::File { path: "/p/a.md".into() }], workflow: None, threads: vec![piles.clone()] };
         let mentions = [Mention { thread: piles.clone(), project: Some("Bridge".into()) }];
-        let input = message_input(&message, None, None, &mentions);
+        let input = message_input(&message, None, &mentions);
         let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(&input).unwrap()).unwrap();
         let ItemBody::UserMessage { text, threads, attachments, .. } = user_message(&content) else { panic!() };
         assert_eq!((text.as_str(), threads, attachments), ("Ask @Piles", vec![piles], message.attachments.clone()));
@@ -447,7 +433,7 @@ mod tests {
         assert_eq!(title_from_preview(&both).as_deref(), Some(quoted));
         // The person's own text is the text, whatever it says.
         let mine = Message { text: marker::render_ref(&mentions[0]), attachments: vec![], workflow: None, threads: vec![] };
-        let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(message_input(&mine, None, None, &[])).unwrap()).unwrap();
+        let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(message_input(&mine, None, &[])).unwrap()).unwrap();
         assert!(matches!(user_message(&content), ItemBody::UserMessage { threads, .. } if threads.is_empty()));
     }
 
@@ -480,15 +466,15 @@ mod tests {
         let wait = json!({"type": "collabAgentToolCall", "id": "call_wait", "tool": "wait", "status": "inProgress", "senderThreadId": "p", "receiverThreadIds": [], "prompt": null, "agentsStates": {}});
         assert_eq!(item_body(wait), ItemBody::SubagentTool { tool: SubagentTool::Wait, status: ToolCallStatus::Running, threads: vec![], prompt: None });
         let unknown = json!({"type": "subAgentActivity", "id": "x", "kind": "renamed", "agentThreadId": "c", "agentPath": "/root/worker"});
-        assert!(item(&serde_json::from_value(unknown).unwrap(), true, &crate::hooks::NoHooks).is_none());
+        assert!(item(&serde_json::from_value(unknown).unwrap(), true).is_none());
     }
 
     fn item_body(value: Value) -> ItemBody {
-        item(&serde_json::from_value(value).unwrap(), false, &crate::hooks::NoHooks).unwrap().body
+        item(&serde_json::from_value(value).unwrap(), false).unwrap().body
     }
 
     fn done_body(value: Value) -> ItemBody {
-        item(&serde_json::from_value(value).unwrap(), true, &crate::hooks::NoHooks).unwrap().body
+        item(&serde_json::from_value(value).unwrap(), true).unwrap().body
     }
 
     #[test]

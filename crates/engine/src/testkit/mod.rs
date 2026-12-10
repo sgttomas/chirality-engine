@@ -57,10 +57,6 @@ mod releases;
 #[cfg(unix)]
 mod shared_folder_v040;
 mod gemini;
-mod assignment_paths;
-mod read_paths;
-mod report_order;
-mod assignments;
 mod apptools;
 pub(crate) mod catalog;
 mod export;
@@ -73,7 +69,6 @@ mod peers;
 #[cfg(unix)]
 pub(crate) mod processes;
 mod unkept;
-mod tool_calls;
 mod tool_plane;
 mod tool_frames;
 mod codex_bearer;
@@ -125,7 +120,7 @@ macro_rules! scenarios {
     };
 }
 
-scenarios!(start_and_models, text_turn, workflow_turn, command_approved, command_declined, file_change, question, interrupt, fork, revert, restart, app_tool, app_tool_kept, app_tool_cancelled, app_tool_approval, app_tool_full_access, unkept_thread, subagent, subagent_stop, subagent_message, subagent_tools, assignment, assignment_waits, assignment_exchange, assignment_projects, assignment_person, assignment_access, assignment_untooled, assignment_read, thread_refs);
+scenarios!(start_and_models, text_turn, workflow_turn, command_approved, command_declined, file_change, question, interrupt, fork, revert, restart, app_tool, app_tool_kept, app_tool_cancelled, app_tool_approval, app_tool_full_access, unkept_thread, subagent, subagent_stop, subagent_message, subagent_tools, thread_refs);
 
 #[tokio::test]
 async fn protocol_schema_matches_codex_at_its_tested_version() {

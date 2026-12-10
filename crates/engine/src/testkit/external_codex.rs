@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use super::assignment_paths::{add_listing, thread, turn};
+use super::fake::{add_listing, thread, turn};
 use super::fake::{FakeCodex, Wire};
 use super::harness::{settings, text};
 use crate::Reach;
@@ -65,7 +65,8 @@ fn named(frame: &Value, header: &str, others: &[String]) {
     let servers = &frame["params"]["config"]["mcp_servers"];
     assert_eq!(servers["ledger"], json!({"url": "http://127.0.0.1:9/ledger/mcp", "http_headers": {"Authorization": header}}), "{frame}");
     assert_eq!(servers["survey"], json!({"url": "https://survey.example/mcp"}), "{frame}");
-    assert_eq!(servers.as_object().unwrap().len(), 2, "no endpoint of the engine's: the application has no in-process tools");
+    assert_eq!(servers.as_object().unwrap().len(), 3, "the external servers, and the engine's own namespace alone of its endpoint: the application has no in-process tools");
+    assert!(servers["chirality"]["url"].as_str().is_some_and(|url| url.starts_with("http://127.0.0.1:") && url.ends_with("/mcp/chirality")), "{frame}");
     for other in others.iter().filter(|o| o.as_str() != header) {
         assert!(!frame.to_string().contains(other.as_str()), "another session's header in {frame}");
     }
@@ -107,7 +108,8 @@ async fn each_codex_session_names_the_external_servers_with_a_header_issued_for_
     let root = super::harness::Run::new(&super::harness::scratch(), "external-codex").root;
     let issued = Arc::new(Issued::default());
     let (engine, _wires, mut wire) = engine(&root, servers(&issued)).await;
-    assert!(engine.inner().plane.endpoint().is_none(), "the engine serves no endpoint for an external server");
+    let endpoint = engine.inner().plane.endpoint().expect("the engine's own namespace");
+    assert_eq!(endpoint.servers().iter().map(|s| s.name()).collect::<Vec<_>>(), ["chirality"], "and none for an external server");
     let folder = root.join("project");
     let project = add_listing(&engine, &mut wire, &folder, vec![thread("lead", "", "Lead."), thread("other", "", "Other.")]).await;
     let cwd = folder.display().to_string();

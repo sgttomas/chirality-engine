@@ -210,6 +210,12 @@ async fn one_endpoint_serves_several_namespaces_or_none_and_never_the_engines() 
         assert!(matches!(refused, Err(EngineError::Invalid { .. })), "{reserved}");
         assert!(!started.load(Ordering::SeqCst));
     }
+    // The engine's own namespace, exactly as the engine serves it, beside an application's.
+    let served = chirality_engine_core::assignment::Binding::new().served(None);
+    let bridge = Bridge::start(std::sync::Arc::new(served), Attribution::SessionBound).await.expect("the engine's own namespace is served");
+    let names: Vec<&str> = bridge.endpoint().servers().iter().map(|s| s.name()).collect();
+    assert_eq!(names, ["chirality"]);
+    bridge.close().await;
 }
 
 #[tokio::test]

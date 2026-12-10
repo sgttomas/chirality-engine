@@ -369,6 +369,12 @@ impl Engine {
         self.deliver(thread, MessageFrom { thread: from, title, report }, kind, &message.text).await.map(|_| ())
     }
 
+    /// `read` as `caller`'s agent calls it with `arguments`.
+    #[cfg(feature = "testkit")]
+    pub async fn read_as(&self, caller: &ThreadId, arguments: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
+        crate::assignment::read_as(self, caller, arguments).await
+    }
+
     /// What the core does when a thread that sent queued messages is archived.
     #[cfg(feature = "testkit")]
     pub fn sender_archived(&self, thread: &ThreadId) {

@@ -7,8 +7,6 @@ use serde_json::json;
 
 use crate::api::*;
 use crate::codex_settings::CodexSettings;
-use crate::hooks::EngineHooks;
-use crate::marker::Marker;
 use crate::ports::History;
 use crate::protocol as p;
 use crate::rpc::RpcError;
@@ -17,14 +15,14 @@ use crate::turns::Sending;
 
 const PAGE: u32 = 100;
 
-pub(crate) async fn list_turns(session: &Session, thread: &ThreadId, hooks: &dyn EngineHooks) -> std::result::Result<Vec<Turn>, RpcError> {
+pub(crate) async fn list_turns(session: &Session, thread: &ThreadId) -> std::result::Result<Vec<Turn>, RpcError> {
     let mut turns = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
         let params = json!({ "threadId": thread.0, "cursor": cursor, "limit": PAGE, "sortDirection": "asc", "itemsView": "full" });
         let page: p::TurnsListResponse = session.client.request("thread/turns/list", params).await?;
         let empty = page.data.is_empty();
-        turns.extend(page.data.iter().map(|t| crate::mapping::turn(t, hooks)));
+        turns.extend(page.data.iter().map(crate::mapping::turn));
         match page.next_cursor {
             Some(next) if !empty => cursor = Some(next),
             _ => return Ok(turns),
@@ -82,13 +80,6 @@ impl Inner {
                     continue;
                 }
                 let Some(id) = self.adopt_listed(thread, read_at) else { continue };
-                if self.needs_confirming(thread) {
-                    // Whether it is a fork, which the listing leaves out; a thread that cannot be read is not taken as assigned.
-                    let read_at = self.store.renames();
-                    if let Ok(read) = session.call::<p::ThreadResponse>("thread/read", json!({ "threadId": id.0 })).await {
-                        self.refresh_thread(&read.thread, read_at);
-                    }
-                }
                 let unknown_turn = matches!(thread.status, p::ThreadStatus::Active) && self.store.thread(&id).is_some_and(|e| e.active_turn.is_none());
                 if unknown_turn && let Some(turn) = running_turn(&session, &id).await {
                     self.take_running(&id, turn);
@@ -151,7 +142,6 @@ impl Inner {
         let config = self.thread_config(session.generation, &entry.project, Some(thread), None).await?;
         let params = p::ThreadResumeParams { thread_id: thread.0.clone(), cwd: entry.cwd, exclude_turns: true, config };
         let resumed: p::LoadResponse = session.call("thread/resume", params).await?;
-        self.tool_calls.reopen_thread(&thread.0);
         let access = resumed.access();
         session.mark_loaded(thread, Some(access));
         Ok(Some(access))
@@ -167,7 +157,7 @@ impl Inner {
         let history = async {
             let read: p::ThreadResponse = session.client.request("thread/read", json!({ "threadId": thread.0 })).await?;
             self.refresh_thread(&read.thread, read_at);
-            list_turns(&session, thread, &*self.hooks).await
+            list_turns(&session, thread).await
         };
         match history.await {
             Ok(turns) => {
@@ -188,30 +178,17 @@ impl Inner {
     }
 
     pub(crate) async fn start_thread(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings) -> Result<ThreadId> {
-        self.start_thread_from(project, message, settings, None, None).await
+        self.start_thread_from(project, message, settings, None).await
     }
 
     /// Starts a thread at `settings`' access, which is within `ceiling`, and
     /// runs its first turn only once Codex reports it started within it.
     pub(crate) async fn start_bounded(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, ceiling: Access) -> Result<ThreadId> {
-        self.start_thread_from(project, message, settings, None, Some(ceiling)).await
+        self.start_thread_from(project, message, settings, Some(ceiling)).await
     }
 
-    /// Starts a thread another thread assigned, with its brief marked as from that thread, and
-    /// gives it its title once its first turn has started.
-    pub(crate) async fn start_assigned(self: &Arc<Self>, project: &ProjectId, brief: Message, settings: CodexSettings, from: Marker, title: String) -> Result<ThreadId> {
-        let id = self.start_thread_from(project, brief, settings, Some((from, title.clone())), None).await?;
-        // Codex keeps the title once the thread has its first turn; one it does not take leaves the brief's own when listed.
-        self.store.renamed();
-        if let Ok(session) = self.session() {
-            let _ = session.call_value("thread/name/set", json!({ "threadId": id.0, "name": title })).await;
-        }
-        Ok(id)
-    }
-
-    /// `assigned`: the assigning thread's mark and the title it gave, which the thread has from the start.
     /// `ceiling`: the access Codex must report the thread started within.
-    async fn start_thread_from(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, assigned: Option<(Marker, String)>, ceiling: Option<Access>) -> Result<ThreadId> {
+    async fn start_thread_from(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, ceiling: Option<Access>) -> Result<ThreadId> {
         let project = self.project(project)?;
         // Counted as Codex work until Codex answers; waits while Codex moves to another version.
         let _work = self.work.request().await;
@@ -224,7 +201,6 @@ impl Inner {
         let params = p::ThreadStartParams {
             cwd: project.path.display().to_string(),
             model: settings.model.clone(),
-            dynamic_tools: Some(self.hooks.tool_spec().into_iter().collect()),
             config: self.thread_config(session.generation, &project.id, None, None).await?,
             bound: ceiling.map(|_| crate::codex::access::Bound::at(settings.access)),
         };
@@ -238,18 +214,12 @@ impl Inner {
         session.mark_unborn(&ThreadId(started.thread.id.clone()));
         let id = self.adopt_thread(&started.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex started the thread in another folder".into() })?;
         session.mark_loaded(&id, None);
-        if let Some((from, title)) = &assigned {
-            self.store.update_thread(&id, |e| {
-                e.assigned_by = Some(from.from.clone());
-                e.title = Some(title.clone());
-            });
-        }
         // Started lower than asked, its first turn runs there: higher only through Codex's own request.
         let (settings, sending) = match ceiling {
             Some(_) => (CodexSettings { access: settings.access.at_most(started.access()), ..settings }, Sending::Bounded),
             None => (settings, Sending::MaySteer),
         };
-        if let Err(e) = self.send_from(&id, message, settings, assigned.map(|(from, _)| from), sending).await {
+        if let Err(e) = self.send_as(&id, message, settings, sending).await {
             self.unlist(&session, &id);
             return Err(e);
         }
@@ -258,7 +228,6 @@ impl Inner {
 
     /// No turn started: the thread the engine just made is not listed.
     fn unlist(&self, session: &crate::session::Session, id: &ThreadId) {
-        self.hooks.forget_thread(id);
         self.store.remove_thread(id);
         session.forget_loaded(id);
     }
@@ -276,8 +245,6 @@ impl Inner {
         let parent = self.store.thread(thread);
         self.store.update_thread(&id, |e| {
             e.forked_from = Some(thread.clone());
-            // A fork is not an assignment, though it has the same first message.
-            e.assigned_by = None;
             if let Some(parent) = &parent {
                 e.settings = parent.settings.clone();
                 e.access_known = parent.access_known;
@@ -311,9 +278,7 @@ impl Inner {
         let session = self.session()?;
         self.known_thread(thread)?;
         session.call_value("thread/archive", json!({ "threadId": thread.0 })).await?;
-        self.hooks.forget_thread(thread);
         self.store.remove_thread(thread);
-        self.tool_calls.close_thread(&thread.0, false);
         self.plane.end(thread);
         session.forget_loaded(thread);
         Ok(())

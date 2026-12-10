@@ -40,12 +40,6 @@ impl Ended {
     }
 }
 
-/// Gives a new subagent its parent's tools, the engine's and the application's
-/// (Codex 0.171.0 gives a new subagent all of its parent's or none, and all
-/// only with this feature, which is off unless a Codex home turns it on). The
-/// engine refuses its own tools to a subagent.
-pub const SUBAGENT_TOOLS: &str = "features.multi_agent_v2_dynamic_tools=true";
-
 /// Subagents run at most eight threads at once to a session, the parent's included, and are
 /// told not to start their own. Codex 0.171.0's multi-agent v2 has no depth limit
 /// (`agent_max_depth` is multi-agent v1's): a subagent has the tools to start subagents
@@ -58,11 +52,10 @@ pub(crate) const SUBAGENT_LIMITS: [&str; 3] = [
 ];
 
 /// [`SUBAGENT_LIMITS`], then the application's `-c` settings (a later one wins, so the
-/// application can set its own), then [`SUBAGENT_TOOLS`].
+/// application can set its own).
 pub fn settings(config: &crate::api::EngineConfig) -> Vec<String> {
     let mut settings: Vec<String> = SUBAGENT_LIMITS.iter().map(|s| s.to_string()).collect();
     settings.extend(config.harnesses.get(Harness::Codex).settings.iter().cloned());
-    settings.push(SUBAGENT_TOOLS.into());
     settings
 }
 

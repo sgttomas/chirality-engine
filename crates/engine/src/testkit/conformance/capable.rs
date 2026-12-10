@@ -128,8 +128,8 @@ impl Runner {
     }
 
     pub(super) async fn send_from(&mut self, from: &str, text: &str, report: Option<TurnEnd>) {
-        let (engine, thread, settings) = (self.engine().clone(), self.thread(), self.settings_now().sent());
-        engine.send_from(&thread, sender(from), report, self.message(text, None), settings).await.expect("the message is sent");
+        let (engine, thread) = (self.engine().clone(), self.thread());
+        engine.send_from(&thread, sender(from), report, self.message(text, None)).await.expect("the message is sent");
     }
 
     pub(super) fn sender_archived(&self, from: &str) {

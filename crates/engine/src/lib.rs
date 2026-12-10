@@ -36,20 +36,19 @@ mod transport_tests;
 
 use std::sync::Arc;
 
-use chirality_engine_adapters::assignment::Assignments;
 use chirality_engine_adapters::codex::{self, CodexAdapter, CodexStore, Inner, Launch, ProcessConnector};
 use chirality_engine_adapters::harness::{Harnesses, NativeAdapter, NativeStore};
-use chirality_engine_adapters::hooks::EngineHooks;
 use chirality_engine_adapters::installed::Installed;
+use chirality_engine_core::assignment::Binding;
 use chirality_engine_install::{Installs, InstallsPort};
 use managed::Managed;
 
 #[cfg(test)]
 use assembly::{Assembly, Reach};
 #[cfg(test)]
-use chirality_engine_adapters::codex::{marker, protocol, rpc, session, transport};
+use chirality_engine_adapters::codex::{protocol, rpc, session, transport};
 #[cfg(test)]
-use chirality_engine_adapters::{assignment, frames};
+use chirality_engine_adapters::frames;
 
 /// Settings that choose nothing: the supplier's own selections, at an access the engine does not know.
 #[cfg(test)]
@@ -96,35 +95,39 @@ async fn connected(engine: Engine) -> Result<Engine> {
 /// yet, it starts when one is added, the person signs in, or one of its
 /// threads is started.
 pub fn new(config: EngineConfig) -> Result<Engine> {
+    made(config, &Binding::new())
+}
+
+/// [`new`], the engine's own tools answered through `tools`.
+fn made(config: EngineConfig, tools: &Binding) -> Result<Engine> {
     in_runtime()?;
     let gate = Gate::empty();
     let installs = Arc::new(Installs::new(&config.harnesses, gate.clone()));
     let launch = Launch { home: config.harnesses.get(Harness::Codex).home.clone(), settings: codex::settings(&config), env: None, cwd: None };
     let connector = ProcessConnector { launch, installs: Managed::over(&installs) };
-    let make_codex = move |config, harnesses, installed, store, hooks| Inner::new(config, harnesses, installed, store, Arc::new(connector), hooks);
-    let (engine, codex) = assemble(config, gate, installs.clone(), make_codex)?;
+    let make_codex = move |config, harnesses, installed, store| Inner::new(config, harnesses, installed, store, Arc::new(connector));
+    let (engine, codex) = assemble(config, gate, installs.clone(), make_codex, tools)?;
     checks::check_harnesses(&installs, &codex);
     Ok(engine)
 }
 
-/// The core, each harness's adapter beneath it, and the one wiring of thread
-/// assignment into the Codex adapter.
-fn assemble(config: EngineConfig, gate: Arc<Gate>, installs: Arc<Installs>, make_codex: impl FnOnce(EngineConfig, Arc<Harnesses>, Arc<dyn Installed>, Arc<CodexStore>, Arc<dyn EngineHooks>) -> Arc<Inner>) -> Result<(Engine, Arc<Inner>)> {
+/// The core and each harness's adapter beneath it, every standard session
+/// served the engine's own tools (answered through `tools`) before the application's.
+fn assemble(config: EngineConfig, gate: Arc<Gate>, installs: Arc<Installs>, make_codex: impl FnOnce(EngineConfig, Arc<Harnesses>, Arc<dyn Installed>, Arc<CodexStore>) -> Arc<Inner>, tools: &Binding) -> Result<(Engine, Arc<Inner>)> {
     chirality_engine_adapters::launch::check(&config.harnesses)?;
-    let hooks: Arc<dyn EngineHooks> = Arc::new(Assignments::default());
     if let Some(tools) = &config.tools {
         tools.check()?;
     }
     check_external(&config.external, config.tools.as_ref(), &config.harnesses)?;
-    // No namespace is no tools: no supplier is given an endpoint or tool specs for them.
-    let config = EngineConfig { tools: config.tools.filter(|t| !t.namespaces.is_empty()), ..config };
+    let served = tools.served(config.tools.filter(|t| !t.namespaces.is_empty()));
+    let config = EngineConfig { tools: Some(served), ..config };
     let projects = projects::load(&config.state_dir)?;
     let managed = Managed::over(&installs);
     let installed: Arc<dyn Installed> = managed.clone();
     let native = Arc::new(NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec()));
     let harnesses = Arc::new(Harnesses::new(installed.clone(), managed, config.harnesses.clone(), config.tools.clone().map(Arc::new), native).with_external(config.external.clone()));
     let store = Arc::new(CodexStore::new(gate.sink(Harness::Codex, SinkMode::Standard), Arc::new(InstallsPort(installs.clone()))));
-    let inner = make_codex(config.clone(), harnesses.clone(), installed, store, hooks);
+    let inner = make_codex(config.clone(), harnesses.clone(), installed, store);
     checks::follow_promotions(&installs, &inner);
     let roots = config.workflow_roots.clone();
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![
@@ -132,7 +135,7 @@ fn assemble(config: EngineConfig, gate: Arc<Gate>, installs: Arc<Installs>, make
         Arc::new(NativeAdapter::new(Harness::Antigravity, harnesses.clone(), roots.clone())),
         Arc::new(NativeAdapter::new(Harness::ClaudeCode, harnesses.clone(), roots)),
     ];
-    let engine = Engine::assemble(config, gate, adapters, Arc::new(InstallsPort(installs.clone())), &projects)?;
+    let engine = Engine::assemble(config, gate, adapters, Arc::new(InstallsPort(installs.clone())), &projects, tools)?;
     #[cfg(test)]
     let engine = engine.with_reach(Arc::new(Arc::new(Assembly { codex: inner.clone(), installs })));
     Ok((engine, inner))

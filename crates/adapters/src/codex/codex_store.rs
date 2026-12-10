@@ -42,8 +42,6 @@ pub struct ThreadEntry {
     pub failed: Option<String>,
     pub unread: bool,
     pub subagent: Option<Subagent>,
-    /// The thread that assigned this one, read from its first message.
-    pub assigned_by: Option<ThreadId>,
 }
 
 /// A request Codex waits on, with what is needed to answer it.
@@ -93,12 +91,6 @@ pub struct CodexStore {
     sink: EventSink,
     installs: Arc<dyn HarnessInstalls>,
     changes: watch::Sender<()>,
-}
-
-/// No turn runs or is being started, as far as the engine has seen: a turn a
-/// Stop could not settle runs until Codex ends it.
-pub(crate) fn is_idle(entry: &ThreadEntry) -> bool {
-    entry.starting.is_none() && entry.active_turn.is_none()
 }
 
 impl CodexStore {
@@ -392,7 +384,7 @@ fn summary(state: &State, id: &ThreadId) -> ThreadSummary {
         unread: entry.unread,
         forked_from: entry.forked_from.clone(),
         subagent: entry.subagent.clone(),
-        assigned_by: entry.assigned_by.clone(),
+        assigned_by: None,
         updated_at: entry.updated_at,
         settings: entry.starting.as_ref().or(entry.settings.as_ref()).map(CodexSettings::told),
     }
