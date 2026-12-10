@@ -533,7 +533,7 @@ async fn an_assignment_closed_before_the_index_kept_them_reports_nothing_and_an_
     assert_eq!((relation("b"), relation("c"), relation("d")), (Some(id("a")), Some(id("a")), None));
     // The assigner's own calls, as the engine before this one recorded them: one closed b; one to close c failed.
     let closed = json!({"id": "tclose", "status": "completed", "error": null, "items": [{"type": "dynamicToolCall", "id": "call_close", "namespace": "chirality", "tool": "close", "arguments": {"thread": "b"}, "status": "completed", "success": true, "contentItems": [{"type": "inputText", "text": "{\"closed\":true,\"thread\":\"b\"}"}]}, {"type": "dynamicToolCall", "id": "call_refused", "namespace": "chirality", "tool": "close", "arguments": {"thread": "c"}, "status": "failed", "success": false, "contentItems": [{"type": "inputText", "text": "This thread did not assign that thread."}]}]});
-    let mut answer_until_start = async |wire: &mut Wire, limit: Duration| -> Option<Value> {
+    let answer_until_start = async |wire: &mut Wire, limit: Duration| -> Option<Value> {
         let end = tokio::time::Instant::now() + limit;
         while tokio::time::Instant::now() < end {
             let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), wire.next()).await else { continue };
