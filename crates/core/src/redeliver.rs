@@ -2,8 +2,9 @@
 //! may or may not have reached it. Its thread stays taken until the supplier
 //! is back and its history says which: where a turn after the last one known
 //! when it was sent opened with this message, it was delivered and is not
-//! sent again; otherwise it is sent then, once. Past [`BACK`] it is told on
-//! the receiving thread as not delivered.
+//! sent again; otherwise it is sent then, once, unless it was dropped
+//! meanwhile. Past [`BACK`], however long its supplier takes to answer, it is
+//! told on the receiving thread as not delivered.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use crate::api::*;
 use crate::assignment::{mark, shaped};
 use crate::engine::Core;
 use crate::ports::History;
-use crate::queue::Queued;
+use crate::queue::{Delivery, Queued, Sender};
 
 /// How long a delivery waits for its supplier to come back.
 #[cfg(not(any(test, feature = "testkit")))]
@@ -46,23 +47,33 @@ pub(crate) fn settle(core: Arc<Core>, entry: Queued, token: u64, after: Option<T
 async fn settled(core: &Core, entry: &Queued, after: Option<&TurnId>) -> Result<bool> {
     let adapter = core.adapter(entry.harness);
     let deadline = tokio::time::Instant::now() + BACK;
-    let waiting = |error: &EngineError| uncertain(error) && tokio::time::Instant::now() < deadline;
+    let late = |_| EngineError::Unavailable { harness: entry.harness, message: "it was not back in time".into() };
     loop {
         tokio::time::sleep(STEP).await;
-        let found = match adapter.history(&entry.to).await {
+        let found = match tokio::time::timeout_at(deadline, adapter.history(&entry.to)).await.map_err(late)? {
             Ok(history) => opened(history, after, &entry.message.text),
-            Err(error) if waiting(&error) => continue,
+            Err(error) if uncertain(&error) => continue,
             Err(error) => return Err(error),
         };
         if let Some(running) = found {
             return Ok(running);
         }
-        match adapter.prompt(&entry.to, entry.message.clone(), core.receiving(&entry.to)).await {
+        if !wanted(core, entry) {
+            return Ok(false);
+        }
+        match tokio::time::timeout_at(deadline, adapter.prompt(&entry.to, entry.message.clone(), core.receiving(&entry.to))).await.map_err(late)? {
             Ok(()) => return Ok(true),
-            Err(error) if waiting(&error) => continue,
+            Err(error) if uncertain(&error) => continue,
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Whether the delivery still stands: neither thread archived, nor a report's assignment closed.
+fn wanted(core: &Core, entry: &Queued) -> bool {
+    let Sender::Thread(from) = &entry.from else { return core.store.summary(&entry.to).is_some() };
+    let closed = matches!(entry.kind, Delivery::Report(_)) && matches!(core.store.assignment(from), (Some(by), true) if by == entry.to);
+    core.store.summary(&entry.to).is_some() && core.store.summary(from).is_some() && !closed
 }
 
 /// The turn after `after` that the marked message `text` opened, if any: whether it still runs.
@@ -73,7 +84,14 @@ fn opened(history: History, after: Option<&TurnId>, text: &str) -> Option<bool> 
     };
     let (from, said) = mark::parse(text)?;
     let start = after.and_then(|after| turns.iter().position(|t| &t.id == after)).map_or(0, |at| at + 1);
-    let opens = |turn: &Turn| turn.items.iter().find_map(|item| if let ItemBody::UserMessage { from: Some(sender), text, .. } = &item.body { Some(sender.thread == from.thread && text == said) } else { None });
+    // The turn's first message, as it was sent: from the same thread, of the same kind, in the same words.
+    let opens = |turn: &Turn| {
+        turn.items.iter().find_map(|item| match &item.body {
+            ItemBody::UserMessage { from: Some(sender), text, .. } => Some(sender.thread == from.thread && sender.report == from.report && text == said),
+            ItemBody::UserMessage { .. } => Some(false),
+            _ => None,
+        })
+    };
     turns[start..].iter().find(|turn| opens(turn) == Some(true)).map(|turn| turn.state == TurnState::Running)
 }
 
@@ -99,5 +117,19 @@ mod tests {
         let other = mark::marked(&MessageFrom { thread: ThreadId("b".into()), title: None, report: None }, "Go.");
         assert_eq!(opened(history(vec![turn("t2", &other, TurnState::Running)]), None, &sent), None, "another sender's are not it");
         assert_eq!(opened(History::Unkept { since: None }, None, &sent), None);
+    }
+
+    #[test]
+    fn a_report_in_the_same_words_is_not_the_message_and_a_later_item_opens_no_turn() {
+        let sender = MessageFrom { thread: ThreadId("a".into()), title: None, report: None };
+        let message = mark::marked(&sender, "Done.");
+        let report = mark::marked(&MessageFrom { report: Some(TurnEnd::Completed), ..sender.clone() }, "Done.");
+        let seen = History::Turns(vec![turn("old", "Other.", TurnState::Completed), turn("new", &report, TurnState::Completed)]);
+        assert_eq!(opened(seen, Some(&TurnId("old".into())), &message), None, "a report did not deliver this message");
+        let seen = History::Turns(vec![turn("new", &report, TurnState::Running)]);
+        assert_eq!(opened(seen, None, &report), Some(true), "the report itself is found");
+        let mut persons = turn("new", "The person's first message.", TurnState::Completed);
+        persons.items.extend(turn("later", &message, TurnState::Completed).items);
+        assert_eq!(opened(History::Turns(vec![persons]), None, &message), None, "a later item did not open this turn");
     }
 }

@@ -91,9 +91,10 @@ async fn quiet_for(wire: &mut Wire, times: usize) {
 }
 
 /// Answers a restarted Codex's listings and reads of `b`'s turns (`kept`) for
-/// `limit`; the first other request it sends, if any.
-async fn restarted(wire: &mut Wire, cwd: &str, kept: &Value, limit: Duration) -> Option<Value> {
+/// `limit`; the first other request it sends, if any, and whether `b`'s turns were read.
+async fn restarted(wire: &mut Wire, cwd: &str, kept: &Value, limit: Duration) -> (Option<Value>, bool) {
     let end = tokio::time::Instant::now() + limit;
+    let mut looked = false;
     while tokio::time::Instant::now() < end {
         let Ok(frame) = tokio::time::timeout(Duration::from_millis(600), wire.next()).await else { continue };
         let answer = |result: Value| json!({"id": frame["id"], "result": result});
@@ -103,11 +104,14 @@ async fn restarted(wire: &mut Wire, cwd: &str, kept: &Value, limit: Duration) ->
                 wire.send(answer(json!({"data": threads, "nextCursor": null})));
             }
             Some("thread/read") => wire.send(answer(json!({"thread": {"id": frame["params"]["threadId"], "status": {"type": "idle"}, "cwd": cwd}}))),
-            Some("thread/turns/list") => wire.send(answer(json!({"data": [kept.clone()], "nextCursor": null}))),
-            _ => return Some(frame),
+            Some("thread/turns/list") => {
+                looked |= frame["params"]["threadId"] == "b";
+                wire.send(answer(json!({"data": [kept.clone()], "nextCursor": null})));
+            }
+            _ => return (Some(frame), looked),
         }
     }
-    None
+    (None, looked)
 }
 
 /// Whether `b` was told, among `events` so far, that a message was not delivered to it.
@@ -279,7 +283,7 @@ async fn a_start_whose_answer_was_lost_is_not_sent_again_when_history_has_it() {
     wire.kill();
     let mut wire = tokio::time::timeout(Duration::from_secs(5), wires.recv()).await.unwrap().expect("Codex is started again");
     let kept = kept("t2", "Go.", "Done.");
-    assert_eq!(restarted(&mut wire, &cwd, &kept, Duration::from_secs(3)).await, None, "sent again, or more");
+    assert_eq!(restarted(&mut wire, &cwd, &kept, Duration::from_secs(3)).await, (None, true), "its history read, and not sent again");
     assert_eq!(engine.waiting(Some(&id("b"))), 0);
     assert!(!told(&mut events), "it was delivered");
     engine.shutdown().await;

@@ -21,6 +21,8 @@ struct Turns {
     turns: Mutex<Vec<(ThreadId, Turn)>>,
     /// Errors to answer with, in order, each for a call of the kind it names (`prompt` or `history`).
     failing: Mutex<Vec<(&'static str, EngineError)>>,
+    /// How long a read of history takes.
+    slow: Mutex<Duration>,
 }
 
 fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
@@ -135,6 +137,8 @@ impl HarnessAdapter for Turns {
     }
 
     async fn history(&self, thread: &ThreadId) -> Result<History> {
+        let slow = *self.slow.lock().unwrap();
+        tokio::time::sleep(slow).await;
         if let Some(error) = self.failure("history") {
             return Err(error);
         }
@@ -166,7 +170,7 @@ fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, 
     let (config, root) = config(name);
     let gate = Gate::empty();
     let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval: false, external_mcp_auth: false };
-    let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, calls: Mutex::default(), turns: Mutex::default(), failing: Mutex::default() });
+    let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, calls: Mutex::default(), turns: Mutex::default(), failing: Mutex::default(), slow: Mutex::default() });
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(Idle(Harness::Codex)), Arc::new(Idle(Harness::Antigravity)), turns.clone()];
     let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(&root)], &Default::default()).unwrap();
     (engine, turns, root)
@@ -506,10 +510,12 @@ async fn a_message_whose_supplier_stopped_is_told_when_the_supplier_back_refuses
     for (n, script) in scripts.into_iter().enumerate() {
         let (engine, turns, root) = engine_over(&format!("unsettled-{n}"), vec![HarnessAction::Send]);
         let receiver = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap();
+        let lead = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("lead"), any_settings()).await.unwrap();
         turns.end(&receiver, "receiver");
+        turns.end(&lead, "lead");
         engine.core().gate.flush().await;
         *turns.failing.lock().unwrap() = script;
-        let from = MessageFrom { thread: ThreadId("claudeCode:lead".into()), title: None, report: None };
+        let from = MessageFrom { thread: lead, title: None, report: None };
         assert!(matches!(engine.deliver(&receiver, from, Delivery::Message, "Look.").await, Ok(Posted::Later)));
         let told = tokio::time::timeout(Duration::from_secs(9), async {
             loop {
@@ -558,5 +564,86 @@ async fn a_read_after_a_turn_was_told_ended_does_not_take_the_thread() {
     assert_eq!(view.turns.last().map(|t| t.id.0.as_str()), Some("unseen"), "the history is behind");
     let from = MessageFrom { thread: ThreadId("claudeCode:lead".into()), title: None, report: None };
     assert!(matches!(engine.deliver(&thread, from, Delivery::Message, "Now.").await, Ok(Posted::Now)));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A message whose supplier stopped as it was sent is not sent again once
+/// its sender is archived, nor its receiver.
+#[tokio::test]
+async fn a_message_whose_supplier_stopped_is_not_sent_once_either_thread_is_archived() {
+    for receiver_archived in [false, true] {
+        let (engine, turns, root) = engine_over(&format!("unsettled-archived-{receiver_archived}"), vec![HarnessAction::Send, HarnessAction::Archive]);
+        let p = ProjectId("p".into());
+        let receiver = engine.start_thread(&p, Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap();
+        let sender = engine.start_thread(&p, Harness::ClaudeCode, message("sender"), any_settings()).await.unwrap();
+        turns.end(&receiver, "receiver");
+        turns.end(&sender, "sender");
+        engine.core().gate.flush().await;
+        *turns.failing.lock().unwrap() = vec![("prompt", stopped())];
+        let from = MessageFrom { thread: sender.clone(), title: None, report: None };
+        assert!(matches!(engine.deliver(&receiver, from, Delivery::Message, "Once.").await, Ok(Posted::Later)));
+        engine.archive(if receiver_archived { &receiver } else { &sender }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        let tries = turns.calls().into_iter().filter(|c| c.starts_with("prompt ") && c.ends_with("Once.")).count();
+        assert_eq!(tries, 1, "receiver archived: {receiver_archived}: not sent again");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// The wait for a supplier to come back ends at its deadline, though a read
+/// of history is still unanswered then: the message is told as not delivered.
+#[tokio::test]
+async fn a_message_whose_supplier_stopped_is_told_at_its_deadline_though_its_history_is_unanswered() {
+    let (engine, turns, root) = engine_over("unsettled-deadline", vec![HarnessAction::Send]);
+    let receiver = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap();
+    turns.end(&receiver, "receiver");
+    engine.core().gate.flush().await;
+    *turns.failing.lock().unwrap() = vec![("prompt", stopped())];
+    *turns.slow.lock().unwrap() = Duration::from_secs(30);
+    let from = MessageFrom { thread: ThreadId("claudeCode:lead".into()), title: None, report: None };
+    assert!(matches!(engine.deliver(&receiver, from, Delivery::Message, "Late.").await, Ok(Posted::Later)));
+    let told = tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if let Some(ThreadStatus::Failed { message }) = engine.core().store.summary(&receiver).map(|s| s.status) {
+                return message;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    assert_eq!(told.await.expect("told by the deadline"), "A message from another thread was not delivered: Claude Code is not running: it was not back in time");
+    assert_eq!(turns.calls().into_iter().filter(|c| c.ends_with("Late.")).count(), 1, "not sent again");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A report whose supplier stopped as it was sent is not sent once its
+/// assignment is closed; nor is a send that never answers waited on past the deadline.
+#[tokio::test]
+async fn a_report_whose_supplier_stopped_is_not_sent_once_closed_and_a_silent_send_meets_the_deadline() {
+    let (engine, turns, root) = engine_over("unsettled-closed", vec![HarnessAction::Send]);
+    let p = ProjectId("p".into());
+    let (lead, worker) = (engine.start_thread(&p, Harness::ClaudeCode, message("lead"), any_settings()).await.unwrap(), engine.start_thread(&p, Harness::ClaudeCode, message("worker"), any_settings()).await.unwrap());
+    turns.end(&lead, "lead");
+    turns.end(&worker, "worker");
+    engine.core().gate.flush().await;
+    engine.core().store.assigned(&worker, &lead, None);
+    *turns.failing.lock().unwrap() = vec![("prompt", stopped())];
+    let from = MessageFrom { thread: worker.clone(), title: None, report: Some(TurnEnd::Completed) };
+    assert!(matches!(engine.deliver(&lead, from, Delivery::Report(TurnEnd::Completed), "Reported.").await, Ok(Posted::Later)));
+    engine.core().store.closed(&worker);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(turns.calls().into_iter().filter(|c| c.ends_with("Reported.")).count(), 1, "not sent after the close");
+    // Sent again once back, and that send never answers: told at the deadline.
+    *turns.failing.lock().unwrap() = vec![("prompt", stopped())];
+    let from = MessageFrom { thread: worker.clone(), title: None, report: None };
+    assert!(matches!(engine.deliver(&lead, from, Delivery::Message, "Never answered, pends").await, Ok(Posted::Later)));
+    let told = tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if let Some(ThreadStatus::Failed { message }) = engine.core().store.summary(&lead).map(|s| s.status) {
+                return message;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    assert!(told.await.expect("told by the deadline").ends_with("it was not back in time"));
     let _ = std::fs::remove_dir_all(root);
 }
