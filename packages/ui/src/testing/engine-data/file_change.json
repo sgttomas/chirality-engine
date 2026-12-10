@@ -662,7 +662,8 @@
               "path": "/work/run/project/hello.txt"
             }
           ],
-          "kind": "fileChange"
+          "kind": "fileChange",
+          "status": "running"
         },
         "done": false,
         "id": "call_patch"
@@ -749,7 +750,8 @@
               "path": "/work/run/project/hello.txt"
             }
           ],
-          "kind": "fileChange"
+          "kind": "fileChange",
+          "status": "completed"
         },
         "done": true,
         "id": "call_patch"
@@ -900,7 +902,8 @@
                       "path": "/work/run/project/hello.txt"
                     }
                   ],
-                  "kind": "fileChange"
+                  "kind": "fileChange",
+                  "status": "completed"
                 },
                 "done": true,
                 "id": "call_patch"

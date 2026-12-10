@@ -80,7 +80,7 @@ describe("an application's view of items", () => {
   });
 
   it("keeps work in one fold across an unseen item between", async () => {
-    // assignment_read: the reader's thread first shows at event 23; its first read is done by 45, its second by 48.
+    // assignment_read: the reader's thread first shows at event 23; its first read is done by 44, its second by 46.
     const follow = async (data: EngineData) => {
       const engine = signedIn(data);
       const mounted = await mount(engine.client, <StandardLayout />);
@@ -91,9 +91,9 @@ describe("an application's view of items", () => {
     };
     const data = engineData("assignment_read");
     const plain = await follow(data);
-    const unseen = await follow(withInvisible(data, 45, true));
-    await play(plain.engine, 48 - 23);
-    await play(unseen.engine, 49 - 23);
+    const unseen = await follow(withInvisible(data, 44, true));
+    await play(plain.engine, 46 - 23);
+    await play(unseen.engine, 47 - 23);
     const reads = folds(unseen.container).at(-1)!;
     expect([...reads.querySelectorAll("li")].map((li) => li.textContent)).toEqual([expect.stringMatching(/^Read /), expect.stringMatching(/^Read /)]);
     expect(reads).toHaveClass("work--live");
