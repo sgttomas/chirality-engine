@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::api::*;
-use crate::assignment::{mark, shaped};
+use crate::assignment::mark;
 use crate::engine::Core;
 use crate::ports::History;
 use crate::queue::{Delivery, Queued, Sender};
@@ -78,21 +78,13 @@ fn wanted(core: &Core, entry: &Queued) -> bool {
 
 /// The turn after `after` that the marked message `text` opened, if any: whether it still runs.
 fn opened(history: History, after: Option<&TurnId>, text: &str) -> Option<bool> {
-    let turns = match history {
-        History::Turns(turns) | History::Fenced { turns, .. } => shaped(turns),
-        History::Unkept { .. } => Vec::new(),
-    };
+    let turns = crate::assignment::kept(history);
     let (from, said) = mark::parse(text)?;
     let start = after.and_then(|after| turns.iter().position(|t| &t.id == after)).map_or(0, |at| at + 1);
     // The turn's first message, as it was sent: from the same thread, of the same kind, in the same words.
-    let opens = |turn: &Turn| {
-        turn.items.iter().find_map(|item| match &item.body {
-            ItemBody::UserMessage { from: Some(sender), text, .. } => Some(sender.thread == from.thread && sender.report == from.report && text == said),
-            ItemBody::UserMessage { .. } => Some(false),
-            _ => None,
-        })
-    };
-    turns[start..].iter().find(|turn| opens(turn) == Some(true)).map(|turn| turn.state == TurnState::Running)
+    let first = |turn: &Turn| turn.items.iter().find_map(|item| if let ItemBody::UserMessage { from, text, .. } = &item.body { Some((from.clone(), text.clone())) } else { None });
+    let opens = |turn: &Turn| first(turn).is_some_and(|(sender, text)| sender.is_some_and(|s| s.thread == from.thread && s.report == from.report) && text == said);
+    turns[start..].iter().find(|turn| opens(turn)).map(|turn| turn.state == TurnState::Running)
 }
 
 #[cfg(test)]

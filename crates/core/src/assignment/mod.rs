@@ -28,6 +28,7 @@ use crate::api::*;
 use crate::engine::Core;
 
 pub use items::{shape, shaped};
+pub(crate) use items::kept;
 pub use tools::SUBAGENT_REFUSED;
 pub(crate) use report::report_ends;
 

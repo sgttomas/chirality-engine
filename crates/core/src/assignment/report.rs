@@ -20,7 +20,6 @@ use super::Ended;
 use crate::Engine;
 use crate::api::*;
 use crate::engine::Core;
-use crate::ports::History;
 use crate::queue::Delivery;
 use crate::sink::{SinkMode, StreamEvent, Update};
 
@@ -94,11 +93,7 @@ async fn report(engine: &Engine, ended: &Ended) {
 async fn look(engine: &Engine, ended: &Ended) -> std::result::Result<Option<Found>, String> {
     let core = engine.core();
     let (Some(summary), Some(end)) = (core.store.summary(&ended.thread), end_of(&ended.state)) else { return Ok(None) };
-    let history = engine.adapter(summary.harness).history(&ended.thread).await.map_err(|e| e.to_string())?;
-    let turns = match history {
-        History::Turns(turns) | History::Fenced { turns, .. } => super::shaped(turns),
-        History::Unkept { .. } => Vec::new(),
-    };
+    let turns = super::kept(engine.adapter(summary.harness).history(&ended.thread).await.map_err(|e| e.to_string())?);
     let turn = turns.into_iter().rev().find(|t| t.id == ended.turn).ok_or("its turn is not in the thread's history")?;
     let opened_by = turn.items.iter().find_map(|item| if let ItemBody::UserMessage { from, .. } = &item.body { Some(from.clone()) } else { None });
     let recipient = match (&ended.owed, opened_by.flatten()) {
@@ -133,10 +128,7 @@ async fn look(engine: &Engine, ended: &Ended) -> std::result::Result<Option<Foun
 /// Whether `assigner` closed its assignment of `thread` by its own completed call.
 async fn closed_by(engine: &Engine, assigner: &ThreadId, thread: &ThreadId) -> std::result::Result<bool, String> {
     let Some(summary) = engine.core().store.summary(assigner) else { return Ok(false) };
-    let turns = match engine.adapter(summary.harness).history(assigner).await.map_err(|e| e.to_string())? {
-        History::Turns(turns) | History::Fenced { turns, .. } => super::shaped(turns),
-        History::Unkept { .. } => Vec::new(),
-    };
+    let turns = super::kept(engine.adapter(summary.harness).history(assigner).await.map_err(|e| e.to_string())?);
     let close = |body: &ItemBody| matches!(body, ItemBody::ThreadTool { tool: ThreadTool::Close, thread: Some(t), status: ToolCallStatus::Completed, .. } if t == thread);
     Ok(turns.iter().flat_map(|t| &t.items).any(|item| close(&item.body)))
 }

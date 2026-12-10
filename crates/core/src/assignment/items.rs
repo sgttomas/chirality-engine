@@ -55,6 +55,14 @@ pub fn shaped(mut turns: Vec<Turn>) -> Vec<Turn> {
     turns
 }
 
+/// The turns `history` holds, shaped: none of a thread its supplier has not kept.
+pub(crate) fn kept(history: crate::ports::History) -> Vec<Turn> {
+    match history {
+        crate::ports::History::Turns(turns) | crate::ports::History::Fenced { turns, .. } => shaped(turns),
+        crate::ports::History::Unkept { .. } => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
