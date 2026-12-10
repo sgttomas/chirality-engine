@@ -325,9 +325,8 @@ pub(crate) async fn write(shared: Arc<Shared>, task: Task) {
     if let Some(sink) = sink {
         sink.close().await;
     }
-    if let Some(plane) = plane {
-        plane.close().await;
-    }
+    // Spawned once the plane is held, so closing has handed it over.
+    if let Some(plane) = plane { plane.close().await }
     drop(task);
 }
 

@@ -118,19 +118,21 @@ impl ContainedCodex {
             }),
         };
         let handler = catalog.handler.clone();
+        // The plane's task, from its start until a task closes it.
+        let task = self.shared.ledger.task();
         let plane = Bridge::start_contained(&catalog.namespace, limits.plane(), contained, move |call: RawToolCall| handler(call)).await;
         drop(catalog);
         let plane = plane.map_err(|_| invalid("the tool plane did not start"))?;
-        // The writer task closes the plane however the session ends.
-        tokio::spawn(shared::write(self.shared.clone(), self.shared.ledger.task()));
         let wait = {
-            let (mut out, mut st) = self.shared.lock();
+            let (out, mut st) = self.shared.lock();
+            // Closed while the plane started: no writer task will close it.
             if st.closed {
-                out.plane = Some(plane);
-                self.shared.queued.notify_one();
+                tokio::spawn(async move { plane.close().await; drop(task) });
                 return Err(closed(&st));
             }
             st.plane = Some(plane);
+            // The writer task closes the plane however the session ends.
+            tokio::spawn(shared::write(self.shared.clone(), task));
             let source = st.source.take().ok_or(invalid("no transport"))?;
             st.reading = Some(Shared::read(source));
             st.consumer = Some(tokio::spawn(consumer::consume(self.shared.clone(), self.shared.ledger.task())));

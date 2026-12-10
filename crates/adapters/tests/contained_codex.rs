@@ -525,3 +525,15 @@ async fn a_turn_or_turn_status_that_does_not_decode_is_unmapped() {
     ends(json!({"method": "item/agentMessage/delta", "params": {"threadId": THREAD, "turnId": 5, "itemId": "m"}}), unmapped).await;
     ends(json!({"method": "turn/started", "params": {"threadId": THREAD, "turn": {"id": "turn-1", "status": 5}}}), unmapped).await;
 }
+
+#[tokio::test]
+async fn a_turn_start_answered_with_another_turn_than_codex_told_is_a_fault() {
+    let (session, _events, mut host, _) = opened(catalog()).await;
+    let early = async {
+        let start = host.written().await;
+        host.note("turn/started", json!({"threadId": THREAD, "turn": {"id": "t", "status": "inProgress", "items": []}})).await;
+        host.feed(json!({"id": start["id"], "result": {"turn": {"id": "u", "status": "inProgress", "items": []}}}).to_string()).await;
+    };
+    let (started, ()) = tokio::join!(session.send_text("go"), early);
+    assert_eq!(cause_of(started), TerminationCause::Protocol(Fault::WrongTurn));
+}

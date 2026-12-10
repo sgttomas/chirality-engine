@@ -4,7 +4,7 @@ use chirality_engine_anchor::SupervisedChild;
 
 use super::*;
 use crate::api::{AppTool, ToolApproval, ToolNamespace, ToolOutput};
-use crate::contained::{Catalog, TerminationCause};
+use crate::contained::{Catalog, ContainedError, TerminationCause};
 use crate::frames::{FrameError, FrameSink, FrameSource, Supplier};
 use crate::mcp::Refusal;
 
@@ -26,10 +26,7 @@ impl FrameSink for Silent {
     async fn close(&self) {}
 }
 
-/// A refusal the tool plane reports in the moment after the host's close
-/// raises nothing: the host's close stays the cause.
-#[tokio::test]
-async fn a_refusal_reported_after_close_raises_nothing() {
+fn session() -> (ContainedCodex, ContainedEvents) {
     let (child, _process) = SupervisedChild::double().unwrap();
     let frames = Frames { source: Box::new(Silent), sink: Arc::new(Silent), supplier: Supplier::new(child.stop_handle(), None) };
     let tool = AppTool { name: "solve".into(), description: String::new(), input_schema: serde_json::json!({"type": "object"}), approval: ToolApproval::PreApproved };
@@ -37,8 +34,59 @@ async fn a_refusal_reported_after_close_raises_nothing() {
     let catalog = Catalog { namespace, handler: Arc::new(|_: RawToolCall| Box::pin(async { ToolOutput::text("") })) };
     assert!(format!("{catalog:?}").starts_with("Catalog { namespace: ToolNamespace { name: \"contained\""), "the handler is not shown");
     let limits = ContainedLimits { pending_calls: 1, calls_per_turn: 1, calls: 1, argument_bytes: 1024, response_bytes: 1024, event_bytes: 256 * 1024, catalog_bytes: 4096, connections: 1 };
-    let (session, _events) = ContainedCodex::new(ContainedConfig { frames, work_dir: "/w".into(), catalog, limits }).unwrap();
+    ContainedCodex::new(ContainedConfig { frames, work_dir: "/w".into(), catalog, limits }).unwrap()
+}
+
+fn closed_by_host(result: Result<(), ContainedError>) {
+    assert!(matches!(result, Err(ContainedError::Closed { cause: TerminationCause::HostClosed })), "{result:?}");
+}
+
+/// A refusal the tool plane reports in the moment after the host's close
+/// raises nothing: the host's close stays the cause.
+#[tokio::test]
+async fn a_refusal_reported_after_close_raises_nothing() {
+    let (session, _events) = session();
     session.close();
     session.shared.refused(Refusal::NoActiveTurn);
     assert_eq!(session.terminal_cause(), Some(TerminationCause::HostClosed));
+}
+
+/// Closed while `connect` starts the tool plane: `connect` closes the plane
+/// itself, since no writer task was started to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_close_while_the_tool_plane_starts_closes_the_plane() {
+    let (session, _events) = session();
+    let session = Arc::new(session);
+    // Held, `connect` waits for it once the plane has started.
+    let mut out = session.shared.output.lock().unwrap();
+    let connect = tokio::spawn({
+        let session = session.clone();
+        async move { session.connect().await }
+    });
+    while !session.shared.lock_state().connect_called {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let mut st = session.shared.lock_state();
+    session.shared.close_step(&mut out, &mut st, TerminationCause::HostClosed);
+    drop((out, st));
+    closed_by_host(connect.await.unwrap());
+    assert!(session.shared.output.lock().unwrap().plane.is_none() && session.shared.lock_state().plane.is_none(), "no plane left open");
+    tokio::time::timeout(std::time::Duration::from_secs(5), session.finished()).await.expect("finished");
+}
+
+/// Closed before the writer task first runs: it has no sink to close, and
+/// closes the plane.
+#[tokio::test]
+async fn a_close_before_the_writer_first_runs_still_closes_the_plane() {
+    let (session, _events) = session();
+    let mut connect = std::pin::pin!(session.connect());
+    // One poll: the plane starts and `initialize` waits for the writer, which has not run.
+    tokio::select! {
+        biased;
+        _ = &mut connect => panic!("connect waits for the writer"),
+        () = std::future::ready(()) => {}
+    }
+    session.close();
+    closed_by_host(connect.await);
+    tokio::time::timeout(std::time::Duration::from_secs(5), session.finished()).await.expect("finished");
 }
