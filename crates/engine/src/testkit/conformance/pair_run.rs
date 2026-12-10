@@ -288,9 +288,9 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     // Antigravity reports no mode's grants: its own threads assign none of its threads.
     let worker = match assigned {
         Some(worker) => {
-            // The title the call gave where its harness renames a thread; else its brief's, as any thread's first message.
-            let renames = engine.snapshot().harnesses.into_iter().find(|h| h.harness == to).unwrap().capabilities.offers(HarnessAction::Rename);
-            assert_eq!((worker.harness, worker.title.as_deref()), (to, Some(if renames { "Piles" } else { "STUB[brief] Check the piles." })));
+            // The title the call gave, on every harness; its brief is never kept.
+            assert_eq!((worker.harness, worker.title.as_deref()), (to, Some("Piles")));
+            index_holds_title_alone(root, "as the thread is made");
             // As each harness reports its own thread's access.
             let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
             let started = engine.harness_adapter(to).access_ceiling(&worker.id).unwrap_or(Access::Unknown);
@@ -336,6 +336,7 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
 
     // Closed: a message's turn reports no more.
     person.send(&lead, "STUB[close] Close it and ask once more.", &settings).await;
+    let assigned = person.summary(&worker).assigned_by.is_some();
     assert_eq!(person.ended(&lead).await, TurnState::Completed);
     let closing = thread_tools(&person.turns(&lead).await);
     let closed = person.summary(&worker).assigned_by.is_some();
@@ -359,7 +360,17 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     }
     assert_eq!(*person.unanswered.lock().unwrap(), Vec::<RequestId>::new(), "only the person answers");
     let scenario = format!("{}-{}", super::super::child::key(from), super::super::child::key(to));
+    if assigned {
+        index_holds_title_alone(root, "after the close");
+    }
     finish(root, engine, supplies, &scenario).await;
+}
+
+/// The routing index's bytes hold the assigned thread's title and none of its brief.
+fn index_holds_title_alone(root: &Path, when: &str) {
+    let index = std::fs::read(root.join("state/routing.json")).unwrap();
+    let has = |word: &[u8]| index.windows(word.len()).any(|w| w == word);
+    assert!(has(b"\"title\": \"Piles\"") && !has(b"Check the piles"), "{when}: {}", String::from_utf8_lossy(&index));
 }
 
 /// Shuts the engine down; live, writes the recording of every supplier, scrubbed together.

@@ -187,11 +187,11 @@ async fn assign(engine: &Engine, caller: &ThreadSummary, args: AssignArgs) -> An
     let from = MessageFrom { thread: caller.id.clone(), title: caller.title.clone(), report: None };
     let brief = Message { text: mark::marked(&from, &args.brief), attachments: Vec::new(), workflow, threads: Vec::new() };
     core.admits(harness, &brief).map_err(|e| e.to_string())?;
-    let opening = core.assignments.opening(&caller.id);
+    let (opening, held) = (core.assignments.opening(&caller.id), core.store.opening(harness));
     let thread = engine.adapter(harness).open_bounded(&project.id, brief, settings, ceiling).await.map_err(|e| e.to_string())?;
     core.gate.flush().await;
-    core.store.assigned(&thread, &caller.id);
-    drop(opening);
+    core.store.assigned(&thread, &caller.id, Some(args.title.clone()));
+    drop((opening, held));
     if core.declares(harness, HarnessAction::Rename).is_ok() {
         let _ = engine.adapter(harness).rename(&thread, args.title).await;
         core.gate.flush().await;

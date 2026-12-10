@@ -99,13 +99,13 @@ fn an_assignment_and_its_close_are_recorded_and_kept_with_nothing_said_in_them()
     store.apply(Harness::Antigravity, vec![Update::Thread(ThreadSummary { harness: Harness::Antigravity, ..thread(&other.0, "p", 3) })]);
     assert_eq!(store.assignment(&worker), (None, false), "an adapter's word is not an assignment");
     assert_eq!(store.summary(&worker).unwrap().assigned_by, None);
-    store.assigned(&worker, &lead);
-    store.assigned(&other, &lead);
+    store.assigned(&worker, &lead, None);
+    store.assigned(&other, &lead, None);
     store.closed(&other);
     assert_eq!(store.summary(&worker).unwrap().assigned_by.as_ref(), Some(&lead), "told at once");
     store.apply(Harness::Codex, vec![Update::Thread(thread(&worker.0, "p", 4))]);
     assert_eq!(store.summary(&worker).unwrap().assigned_by.as_ref(), Some(&lead), "kept through the adapter's next word");
-    store.assigned(&ThreadId("unrouted".into()), &lead);
+    store.assigned(&ThreadId("unrouted".into()), &lead, None);
     store.closed(&ThreadId("unrouted".into()));
     let reopened = Routes::load(&dir.0).unwrap();
     assert_eq!((reopened.assignment(&worker), reopened.assignment(&other)), ((Some(lead.clone()), false), (Some(lead.clone()), true)));

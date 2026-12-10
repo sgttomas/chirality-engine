@@ -272,3 +272,22 @@ async fn a_message_runs_at_its_receivers_own_access_and_one_not_known_runs_read_
         }
     }
 }
+
+#[tokio::test]
+async fn every_event_of_an_assigned_thread_names_its_assigner_and_title() {
+    for (from, to) in pairs() {
+        let world = World::new(&root(&format!("told-{from:?}-{to:?}")));
+        let lead = world.thread(from, Access::FullAccess).await;
+        let mut events = world.engine.subscribe();
+        let made = world.answer(&lead, "assign", json!({"title": "Piles", "brief": "Check the piles.", "harness": to})).await;
+        let worker = ThreadId(made["thread"].as_str().unwrap().into());
+        let told: Vec<ThreadSummary> = std::iter::from_fn(|| events.try_recv().ok()).filter_map(|n| match n.event {
+            Event::Thread { thread } if thread.id == worker => Some(thread),
+            _ => None,
+        }).collect();
+        assert!(!told.is_empty(), "{from:?} to {to:?}");
+        for thread in told {
+            assert_eq!((thread.assigned_by.as_ref(), thread.title.as_deref()), (Some(&lead), Some("Piles")), "{from:?} to {to:?}");
+        }
+    }
+}

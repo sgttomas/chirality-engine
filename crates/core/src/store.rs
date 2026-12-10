@@ -5,7 +5,7 @@
 
 #![deny(clippy::await_holding_lock)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use tokio::sync::{broadcast, mpsc};
@@ -30,6 +30,44 @@ struct State {
     seq: u64,
     /// The thread each thread's last ended turn owes a report.
     owed: HashMap<ThreadId, ThreadId>,
+    /// How many `assign` calls are opening a thread on each harness.
+    opening: HashMap<Harness, usize>,
+    /// Threads first told while an `assign` opened one on their harness: what
+    /// is told of them waits, in order, until it is known whether one is the
+    /// assigned thread, so no event of it is told without its assigner.
+    holding: HashMap<ThreadId, Harness>,
+    held: Vec<Event>,
+}
+
+/// The thread an event tells of, if any.
+fn about(event: &Event) -> Option<&ThreadId> {
+    match event {
+        Event::Thread { thread } => Some(&thread.id),
+        Event::ThreadRemoved { thread } | Event::TurnStarted { thread, .. } | Event::TurnEnded { thread, .. } | Event::Item { thread, .. } | Event::ItemDelta { thread, .. } => Some(thread),
+        Event::Pending { request } => Some(&request.thread),
+        Event::Harness { .. } | Event::Projects { .. } | Event::Resolved { .. } => None,
+    }
+}
+
+/// While it lives, threads first told on its harness have their events held ([`Store::opening`]).
+pub(crate) struct Opening<'a> {
+    store: &'a Store,
+    harness: Harness,
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        let mut state = self.store.state.lock().unwrap();
+        let left = state.opening.remove(&self.harness).unwrap_or(1) - 1;
+        if left > 0 {
+            state.opening.insert(self.harness, left);
+            return;
+        }
+        let harness = self.harness;
+        let released: HashSet<ThreadId> = state.holding.iter().filter(|(_, h)| **h == harness).map(|(t, _)| t.clone()).collect();
+        state.holding.retain(|t, _| !released.contains(t));
+        self.store.release(&mut state, |thread| released.contains(thread), |_| {});
+    }
 }
 
 pub(crate) struct Store {
@@ -124,13 +162,49 @@ impl Store {
     }
 
     /// Records that `by` assigned the thread, and tells the thread so.
-    pub fn assigned(&self, id: &ThreadId, by: &ThreadId) {
-        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Assigned(id.clone(), by.clone())]);
+    /// Records that `by` assigned the thread, under `title` where it has none,
+    /// and tells the thread so: what was held of it is told now, with both.
+    pub fn assigned(&self, id: &ThreadId, by: &ThreadId, title: Option<String>) {
+        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Assigned(id.clone(), by.clone(), title.clone())]);
         let mut state = self.state.lock().unwrap();
         let Some((_, thread)) = state.threads.get_mut(id) else { return };
         thread.assigned_by = Some(by.clone());
+        thread.title = thread.title.take().or(title.clone());
         let thread = thread.clone();
-        self.send(&mut state, Event::Thread { thread });
+        let patch = |event: &mut Event| {
+            if let Event::Thread { thread } = event {
+                thread.assigned_by = Some(by.clone());
+                thread.title = thread.title.take().or(title.clone());
+            }
+        };
+        match state.holding.remove(id) {
+            Some(_) => self.release(&mut state, |thread| thread == id, patch),
+            None => self.send(&mut state, Event::Thread { thread }),
+        }
+    }
+
+    /// Holds what is told of threads first told on `harness` until the guard is dropped, or one is [`Store::assigned`].
+    pub(crate) fn opening(&self, harness: Harness) -> Opening<'_> {
+        *self.state.lock().unwrap().opening.entry(harness).or_default() += 1;
+        Opening { store: self, harness }
+    }
+
+    /// Tells, in the order they came, the held events of the threads `of` picks, each as `patch` leaves it.
+    fn release(&self, state: &mut State, of: impl Fn(&ThreadId) -> bool, patch: impl Fn(&mut Event)) {
+        let (mut now, kept): (Vec<Event>, Vec<Event>) = std::mem::take(&mut state.held).into_iter().partition(|e| about(e).is_some_and(&of));
+        state.held = kept;
+        for mut event in now.drain(..) {
+            patch(&mut event);
+            self.send(state, event);
+        }
+    }
+
+    /// Tells `event`, or holds it with what is held of its thread.
+    fn publish(&self, state: &mut State, event: Event) {
+        match about(&event).is_some_and(|thread| state.holding.contains_key(thread)) {
+            true => state.held.push(event),
+            false => self.send(state, event),
+        }
     }
 
     /// Records that the thread's assignment is closed.
@@ -270,15 +344,19 @@ impl Store {
         for update in updates {
             match update {
                 Update::Thread(mut thread) => {
-                    // Who assigned a thread is the engine's to know, not its supplier's.
+                    // Who assigned a thread is the engine's to know, not its supplier's; and a title it gave stays.
                     thread.assigned_by = self.routes.get().and_then(|r| r.assignment(&thread.id).0);
+                    thread.title = thread.title.take().or_else(|| self.routes.get().and_then(|r| r.title(&thread.id)));
                     if has(&state, &thread.project) {
                         routing.push(Change::Record(owner, Box::new(thread.clone())));
                     }
                     let at = state.seq;
                     state.born.entry(thread.id.clone()).or_insert(at);
+                    if !state.threads.contains_key(&thread.id) && state.opening.get(&owner).is_some_and(|n| *n > 0) {
+                        state.holding.insert(thread.id.clone(), owner);
+                    }
                     state.threads.insert(thread.id.clone(), (owner, thread.clone()));
-                    self.send(&mut state, Event::Thread { thread });
+                    self.publish(&mut state, Event::Thread { thread });
                 }
                 Update::ThreadRemoved(thread) => {
                     if state.threads.get(&thread).is_some_and(|(_, t)| has(&state, &t.project)) {
@@ -288,11 +366,11 @@ impl Store {
                     state.born.remove(&thread);
                     state.owed.remove(&thread);
                     self.turns.archived(&thread);
-                    self.send(&mut state, Event::ThreadRemoved { thread });
+                    self.publish(&mut state, Event::ThreadRemoved { thread });
                 }
                 Update::Pending(request) => {
                     state.requests.push((owner, request.clone()));
-                    self.send(&mut state, Event::Pending { request });
+                    self.publish(&mut state, Event::Pending { request });
                 }
                 Update::Resolved(request) => {
                     state.requests.retain(|(_, r)| r.id != request);
@@ -300,7 +378,7 @@ impl Store {
                 }
                 Update::Stream(mut event) => {
                     self.turned(&mut state, &mut event);
-                    self.send(&mut state, event.into());
+                    self.publish(&mut state, event.into());
                 }
                 Update::Account(account) => self.change_harness_in(&mut state, owner, |s| s.account = account),
                 Update::Models(models) => self.change_harness_in(&mut state, owner, |s| s.models = models),

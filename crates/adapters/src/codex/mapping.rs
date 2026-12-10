@@ -36,9 +36,13 @@ pub(crate) fn message_input(message: &Message, workflow: Option<&PickedWorkflow>
 }
 
 /// A thread's title from Codex's preview, which joins the first message's
-/// parts: the text comes first (after another thread's mark), so it is what is kept.
+/// parts: the text comes first, so it is what is kept. A first message from
+/// another thread (a brief) gives none: its words are the sender's, and the
+/// thread's title is the one its assignment gave.
 pub(crate) fn title_from_preview(preview: &str) -> Option<String> {
-    let preview = chirality_engine_core::assignment::mark::parse(preview).map_or(preview, |(_, text)| text);
+    if chirality_engine_core::assignment::mark::parse(preview).is_some() {
+        return None;
+    }
     let parts = [FILE_PREFIX, WORKFLOW_OPEN].iter().filter_map(|marker| preview.find(marker)).min().unwrap_or(preview.len());
     // A mention is a part of its own after the text: only references that run to the next part end it.
     let mentions = preview[..parts].match_indices(marker::REF_OPEN).map(|(at, _)| at).find(|&at| marker::only_refs(&preview[at..parts]));
@@ -401,10 +405,10 @@ mod tests {
         let input = message_input(&message, Some(&picked), &[]);
         let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(&input).unwrap()).unwrap();
         assert_eq!(user_message(&content), ItemBody::UserMessage { text: "Go".into(), attachments: message.attachments.clone(), workflow: message.workflow.clone(), threads: vec![], from: None });
-        // From another thread: its mark is the text's start, read by the core, and not part of the title.
+        // From another thread: its mark is the text's start, read by the core; its words give the thread no title.
         let mark = MessageFrom { thread: ThreadId("lead".into()), title: Some("Lead".into()), report: Some(TurnEnd::Completed) };
         let marked = chirality_engine_core::assignment::mark::marked(&mark, "Check the piles");
-        assert_eq!(title_from_preview(&format!("{marked}{FILE_PREFIX}/p/a.md")).as_deref(), Some("Check the piles"));
+        assert_eq!(title_from_preview(&format!("{marked}{FILE_PREFIX}/p/a.md")), None);
         // A report whose reply reads like an attachment line is that reply, whole.
         let reply = Message { text: chirality_engine_core::assignment::mark::marked(&mark, &format!("{FILE_PREFIX}quantities.csv")), attachments: vec![], workflow: None, threads: vec![] };
         let content: Vec<p::InputInfo> = serde_json::from_value(serde_json::to_value(message_input(&reply, None, &[])).unwrap()).unwrap();

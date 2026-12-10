@@ -11,8 +11,18 @@ use crate::api::Harness;
 use crate::ports::HarnessAdapter;
 
 async fn assigned(world: &World, lead: &ThreadId, to: Harness, title: &str) -> ThreadId {
-    let made = world.answer(lead, "assign", json!({"title": title, "brief": "Go.", "harness": to})).await;
+    let made = world.answer(lead, "assign", json!({"title": title, "brief": "BRIEF-SENTINEL Go.", "harness": to})).await;
     ThreadId(made["thread"].as_str().unwrap().into())
+}
+
+/// The routing index's bytes: they hold each title an assignment gave, and nothing any thread said.
+fn index_holds_titles_alone(root: &std::path::Path, titles: &[&str], when: &str) {
+    let index = std::fs::read(root.join("state/routing.json")).unwrap();
+    let has = |word: &[u8]| index.windows(word.len()).any(|w| w == word);
+    assert!(!has(b"SENTINEL"), "{when}: {}", String::from_utf8_lossy(&index));
+    for title in titles {
+        assert!(has(format!("\"title\": \"{title}\"").as_bytes()), "{when}: {title} in {}", String::from_utf8_lossy(&index));
+    }
 }
 
 #[tokio::test]
@@ -103,15 +113,17 @@ async fn archiving_either_thread_drops_its_waiting_report_and_a_refused_one_is_t
 
 #[tokio::test]
 async fn after_a_restart_an_open_assignment_reports_a_closed_one_does_not_and_the_index_holds_no_word_of_either() {
-    for (from, to) in pairs().into_iter().filter(|(_, to)| *to != Harness::Antigravity) {
+    for (from, to) in pairs() {
         let root = root(&format!("restart-{from:?}-{to:?}"));
         let first = World::new(&root);
         let lead = first.thread(from, Access::FullAccess).await;
         let (open, closed) = (assigned(&first, &lead, to, "Open").await, assigned(&first, &lead, to, "Closed").await);
+        index_holds_titles_alone(&root, &["Open", "Closed"], "as they are made");
         first.end(&open, "OPEN-REPLY-SENTINEL").await;
         first.end(&closed, "CLOSED-REPLY-SENTINEL").await;
         first.settled().await;
         first.answer(&lead, "close", json!({"thread": closed.0})).await;
+        index_holds_titles_alone(&root, &["Open", "Closed"], "after the close");
         first.engine.shutdown().await;
 
         let again = World::again(&root);
@@ -131,8 +143,8 @@ async fn after_a_restart_an_open_assignment_reports_a_closed_one_does_not_and_th
         again.end(&lead, "Heard.").await;
         again.until("the unseen turn's report", || again.fake(from).sent(&lead).len() == 2).await;
         assert_eq!(again.fake(from).sent(&lead)[1], marked(&open, Some("Open"), Some(TurnEnd::Completed), "UNSEEN-REPLY-SENTINEL"));
-        let index = std::fs::read(root.join("state/routing.json")).unwrap();
-        assert!(!index.windows(9).any(|w| w == b"SENTINEL") && !index.windows(3).any(|w| w == b"Go."), "{}", String::from_utf8_lossy(&index));
+        assert_eq!((again.summary(&open).title.as_deref(), again.summary(&closed).title.as_deref()), (Some("Open"), Some("Closed")), "{from:?} to {to:?}");
+        index_holds_titles_alone(&root, &["Open", "Closed"], "after the restart");
         again.settled().await;
         drop(first);
     }

@@ -138,8 +138,9 @@ pub(crate) enum Change {
     Record(Harness, Box<ThreadSummary>),
     /// A thread that has ended, in a project the engine still has.
     Forget(ThreadId),
-    /// The first thread was assigned by the second.
-    Assigned(ThreadId, ThreadId),
+    /// The first thread was assigned by the second, under the title the
+    /// assignment gave it where the thread has none.
+    Assigned(ThreadId, ThreadId, Option<String>),
     /// The assignment of the thread was closed.
     Closed(ThreadId),
 }
@@ -178,6 +179,11 @@ impl Routes {
     }
 
     /// The thread that assigned this one, and whether it has closed the assignment.
+    /// The title recorded for the thread.
+    pub fn title(&self, id: &ThreadId) -> Option<String> {
+        self.held.lock().unwrap().routes.get(id).and_then(|r| r.title.clone())
+    }
+
     pub fn assignment(&self, id: &ThreadId) -> (Option<ThreadId>, bool) {
         self.held.lock().unwrap().routes.get(id).map_or((None, false), |r| (r.assigned_by.clone(), r.closed))
     }
@@ -212,8 +218,8 @@ impl Routes {
                         held.pending.insert(id, None);
                     }
                 }
-                Change::Assigned(id, by) => {
-                    let route = held.routes.get(&id).cloned().map(|route| Route { assigned_by: Some(by), closed: false, ..route });
+                Change::Assigned(id, by, title) => {
+                    let route = held.routes.get(&id).cloned().map(|route| Route { assigned_by: Some(by), closed: false, title: route.title.clone().or(title), ..route });
                     held.put(&id, route);
                 }
                 Change::Closed(id) => {

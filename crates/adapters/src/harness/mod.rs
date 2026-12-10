@@ -433,8 +433,8 @@ impl Harnesses {
                     harness,
                     id: id.clone(),
                     project: project.clone(),
-                    // Another thread's mark is the sender's, not the thread's title.
-                    title: Some(chirality_engine_core::assignment::mark::parse(&message.text).map_or(message.text.as_str(), |(_, text)| text).chars().take(100).collect()),
+                    // A first message from another thread (a brief) gives no title: its assignment gives one.
+                    title: chirality_engine_core::assignment::mark::parse(&message.text).is_none().then(|| message.text.chars().take(100).collect()),
                     status: ThreadStatus::Idle,
                     unread: false,
                     forked_from: None,
