@@ -122,7 +122,7 @@ async fn forked(root: &Path, server: &Stub, external: &ExternalServer, project: 
         }
     }
     let (turns, _) = hub.history(&id).await.unwrap();
-    assert!(turns.iter().flat_map(|t| &t.items).any(|i| matches!(&i.body, ItemBody::AgentMessage { text } if text.contains(ECHOED))), "the server's answer reached the forked session's model");
+    assert!(turns.iter().flat_map(|t| &t.items).any(|i| matches!(&i.body, ItemBody::AgentMessage { text, .. } if text.contains(ECHOED))), "the server's answer reached the forked session's model");
     (hub, exited, header, before)
 }
 

@@ -146,7 +146,7 @@ async fn isolated_app_tools() {
         old.turns
             .iter()
             .flat_map(|t| &t.items)
-            .any(|i| matches!(&i.body, ItemBody::AgentMessage { text } if text.contains(&first_value)))
+            .any(|i| matches!(&i.body, ItemBody::AgentMessage { text, .. } if text.contains(&first_value)))
     );
     let mut events = reopened.subscribe();
     reopened

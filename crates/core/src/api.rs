@@ -242,12 +242,31 @@ pub struct Item {
 pub enum ItemBody {
     /// `from` is set when another thread's agent sent it, not the person; `threads` are the threads it mentions.
     UserMessage { text: String, attachments: Vec<Attachment>, workflow: Option<WorkflowId>, threads: Vec<ThreadRef>, from: Option<MessageFrom> },
-    /// Markdown.
-    AgentMessage { text: String },
+    /// Markdown. `phase` is set when the supplier says what the message is.
+    AgentMessage {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        phase: Option<MessagePhase>,
+    },
     Reasoning { summary: String },
     Plan { steps: Vec<PlanStep> },
-    Command { command: String, cwd: PathBuf, output: String, exit_code: Option<i32> },
-    FileChange { files: Vec<FileDiff> },
+    /// `status` is set when the supplier says how the work went.
+    Command {
+        command: String,
+        cwd: PathBuf,
+        output: String,
+        exit_code: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        status: Option<WorkStatus>,
+    },
+    FileChange {
+        files: Vec<FileDiff>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        status: Option<WorkStatus>,
+    },
     /// An MCP tool (`server` names it) or an application's tool (`server` is
     /// its namespace). `result` is its text; `images` are `data:` URLs.
     ToolCall { server: Option<String>, tool: String, arguments: String, status: ToolCallStatus, result: Option<String>, images: Vec<String> },
@@ -262,6 +281,29 @@ pub enum ItemBody {
     /// thread once known, `text` the brief or message sent.
     ThreadTool { tool: ThreadTool, thread: Option<ThreadId>, text: Option<String>, status: ToolCallStatus },
     Error { message: String },
+}
+
+/// What an agent's message is, as its supplier says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub enum MessagePhase {
+    /// Said along the way; never the turn's reply.
+    Commentary,
+    PartialAnswer,
+    FinalAnswer,
+}
+
+/// How a command or file change went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkStatus {
+    Running,
+    Completed,
+    Failed,
+    /// Not run: its approval was declined.
+    Declined,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -363,7 +363,7 @@ async fn isolated_workflow() {
         harness
     );
     let history = reopened.read_thread(&id).await.unwrap();
-    assert!(history.turns.iter().flat_map(|t| &t.items).any(|i| matches!(&i.body,ItemBody::AgentMessage{text} if text.contains("Approved command completed."))));
+    assert!(history.turns.iter().flat_map(|t| &t.items).any(|i| matches!(&i.body,ItemBody::AgentMessage { text, .. } if text.contains("Approved command completed."))));
     let restored = reopened
         .harness_options(&project.id, harness, Some(&id), None)
         .await

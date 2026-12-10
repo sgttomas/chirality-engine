@@ -88,7 +88,7 @@ pub async fn assignment_read(ctx: &mut Ctx) {
     let worker_view = ctx.read_thread(&worker).await;
     let items = bodies(&worker_view.turns[0]);
     assert!(items.contains(&read(&peer, ToolCallStatus::Failed)), "{items:?}");
-    assert!(matches!(items.last(), Some(ItemBody::AgentMessage { text }) if text.contains(SUBAGENT_REFUSED)), "{items:?}");
+    assert!(matches!(items.last(), Some(ItemBody::AgentMessage { text, .. }) if text.contains(SUBAGENT_REFUSED)), "{items:?}");
     // Nothing was started or queued on the threads read, and the peer is not marked as having news.
     assert_eq!(ctx.read_thread(&peer).await.turns.len(), 2);
     assert!(!summary(ctx, &peer).unread && summary(ctx, &peer).status == ThreadStatus::Idle);
@@ -163,6 +163,6 @@ pub async fn thread_refs(ctx: &mut Ctx) {
     let view = ctx.read_thread(&deck).await;
     let ItemBody::UserMessage { text, threads, .. } = &view.turns[1].items[0].body else { panic!("{:?}", view.turns[1].items[0]) };
     assert_eq!((text.as_str(), threads), ("STUB[refs] Compare @Pile plan with @Steel estimate", &refs));
-    assert_eq!(bodies(&view.turns[1]).last(), Some(&ItemBody::AgentMessage { text: "Both threads are referenced.".into() }));
+    assert_eq!(bodies(&view.turns[1]).last(), Some(&ItemBody::AgentMessage { text: "Both threads are referenced.".into(), phase: None }));
     ctx.engine.mark_read(&piles);
 }

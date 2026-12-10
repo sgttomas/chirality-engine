@@ -166,7 +166,7 @@ fn config(codex: PathBuf, root: &Path) -> EngineConfig {
 
 fn agent_text(view: &ThreadView) -> String {
     view.turns.iter().flat_map(|t| &t.items).filter_map(|i| match &i.body {
-        ItemBody::AgentMessage { text } => Some(text.as_str()),
+        ItemBody::AgentMessage { text, .. } => Some(text.as_str()),
         _ => None,
     }).collect()
 }
@@ -241,7 +241,7 @@ fn the_thin_path() {
     assert_eq!(ended, Some(TurnState::Completed), "mod02-engine: the turn did not complete");
     let replies: Vec<&str> = numbered.iter().filter_map(|n| match &n.event {
         Event::Item { thread: t, item, .. } if t == &thread && item.done => match &item.body {
-            ItemBody::AgentMessage { text } => Some(text.as_str()),
+            ItemBody::AgentMessage { text, .. } => Some(text.as_str()),
             _ => None,
         },
         _ => None,

@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use super::*;
 use crate::assignment::{mark, shaped};
 
@@ -11,7 +13,11 @@ fn user(text: &str) -> ItemBody {
 }
 
 fn said(text: &str) -> ItemBody {
-    ItemBody::AgentMessage { text: text.into() }
+    ItemBody::AgentMessage { text: text.into(), phase: None }
+}
+
+fn said_as(text: &str, phase: MessagePhase) -> ItemBody {
+    ItemBody::AgentMessage { text: text.into(), phase: Some(phase) }
 }
 
 fn failed() -> TurnState {
@@ -26,6 +32,25 @@ fn args(view: View, before: Option<String>, limit: Option<usize>) -> ReadArgs {
     ReadArgs { thread: "t".into(), view, before, limit }
 }
 
+/// Reads over `turns` (oldest first), which the supplier gives `per` at a
+/// time newest first from an offset; counts the pages asked for.
+async fn read_paged(header: Header, args: &ReadArgs, turns: &[Turn], per: usize, asked: &Cell<usize>) -> std::result::Result<Value, String> {
+    let newest: Vec<Turn> = turns.iter().rev().cloned().collect();
+    let fetch = |page: Option<String>| {
+        asked.set(asked.get() + 1);
+        let at: usize = page.map_or(0, |c| c.trim_start_matches('c').parse().unwrap());
+        let turns = newest.iter().skip(at).take(per).cloned().collect();
+        let next = (at + per < newest.len()).then(|| format!("c{}", at + per));
+        async move { Ok(TurnsPage { turns, next }) }
+    };
+    answer(header, args, fetch).await
+}
+
+/// Reads over `turns` (oldest first), given whole in one page.
+async fn read_all(header: Header, args: &ReadArgs, turns: &[Turn]) -> std::result::Result<Value, String> {
+    read_paged(header, args, turns, usize::MAX / 2, &Cell::new(0)).await
+}
+
 fn kinds(answer: &Value) -> Vec<String> {
     answer["items"].as_array().unwrap().iter().map(|i| i["kind"].as_str().unwrap().to_string()).collect()
 }
@@ -34,27 +59,30 @@ fn texts(answer: &Value) -> Vec<String> {
     answer["items"].as_array().unwrap().iter().map(|i| i["text"].as_str().unwrap().to_string()).collect()
 }
 
-#[test]
-fn only_a_completed_turns_last_word_is_its_final_reply() {
+#[tokio::test]
+async fn only_a_completed_turns_last_word_is_its_final_reply() {
     let turns = vec![
-        turn("1", TurnState::Completed, vec![user("Check."), said("Looking."), said("Fine.")]),
+        // Commentary after the final answer is not the reply.
+        turn("1", TurnState::Completed, vec![user("Check."), said_as("Looking.", MessagePhase::Commentary), said_as("Fine.", MessagePhase::FinalAnswer), said_as("Noted.", MessagePhase::Commentary)]),
         turn("2", TurnState::Running, vec![user("Go on."), said("Halfway.")]),
-        turn("3", TurnState::Interrupted, vec![user("Stop."), said("Let me look first.")]),
+        turn("3", TurnState::Interrupted, vec![user("Stop."), said_as("Let me look first.", MessagePhase::Commentary)]),
         turn("4", failed(), vec![user("Fail."), said("Trying.")]),
     ];
-    let read = answer(header("Piles"), &args(View::Messages, None, None), &turns).unwrap();
+    let read = read_all(header("Piles"), &args(View::Messages, None, None), &turns).await.unwrap();
     assert_eq!(kinds(&read), ["turnFailed", "update", "person", "update", "person", "update", "person", "reply", "person"]);
     let items = read["items"].as_array().unwrap();
     assert_eq!((items[1]["turn"].as_str(), items[3]["turn"].as_str(), items[5]["turn"].as_str()), (Some("failed"), Some("stopped"), Some("running")));
+    assert_eq!((items[3]["phase"].as_str(), items[5]["phase"].as_str()), (Some("commentary"), None));
     assert_eq!(items[7]["text"], "Fine.");
-    let activity = answer(header("Piles"), &args(View::Activity, None, None), &turns).unwrap();
-    assert_eq!(kinds(&activity)[7..], ["reply", "message", "person"], "the activity view shows the turn's other messages");
+    let activity = read_all(header("Piles"), &args(View::Activity, None, None), &turns).await.unwrap();
+    assert_eq!(kinds(&activity)[7..], ["message", "reply", "message", "person"], "the activity view shows the turn's other messages");
+    assert_eq!(texts(&activity)[7..9], ["Noted.", "Fine."]);
 }
 
-#[test]
-fn activity_says_what_each_piece_of_work_was() {
-    let command = ItemBody::Command { command: "ls".into(), cwd: "/p".into(), output: "a.md".into(), exit_code: Some(0) };
-    let change = ItemBody::FileChange { files: vec![FileDiff { path: "/p/a.md".into(), diff: String::new() }] };
+#[tokio::test]
+async fn activity_says_what_each_piece_of_work_was() {
+    let command = ItemBody::Command { command: "ls".into(), cwd: "/p".into(), output: "a.md".into(), exit_code: Some(0), status: Some(WorkStatus::Completed) };
+    let change = ItemBody::FileChange { files: vec![FileDiff { path: "/p/a.md".into(), diff: String::new() }], status: None };
     let tool = ItemBody::ToolCall { server: Some("estimate".into()), tool: "plot".into(), arguments: "{}".into(), status: ToolCallStatus::Failed, result: Some("no".into()), images: vec![] };
     let assign = ItemBody::ToolCall { server: Some("chirality".into()), tool: "assign".into(), arguments: r#"{"brief": "Go."}"#.into(), status: ToolCallStatus::Running, result: None, images: vec![] };
     let others = vec![
@@ -67,23 +95,34 @@ fn activity_says_what_each_piece_of_work_was() {
     let mut items = vec![user("Do it."), command, change, tool, assign];
     items.extend(others);
     let turns = shaped(vec![turn("1", TurnState::Completed, items)]);
-    let read = answer(header("Piles"), &args(View::Activity, None, None), &turns).unwrap();
+    let read = read_all(header("Piles"), &args(View::Activity, None, None), &turns).await.unwrap();
     assert_eq!(kinds(&read), ["tool", "subagent", "error", "webSearch", "tool", "tool", "fileChange", "command", "person"]);
     let items = read["items"].as_array().unwrap();
     assert_eq!((items[4]["name"].as_str(), items[4]["status"].as_str(), items[4]["text"].as_str()), (Some("chirality.assign"), Some("inProgress"), Some("Go.")));
     assert_eq!((items[5]["name"].as_str(), items[5]["status"].as_str(), items[5]["result"].as_str()), (Some("estimate.plot"), Some("failed"), Some("no")));
     assert_eq!((items[7]["command"].as_str(), items[7]["exitCode"].as_i64(), items[7]["output"].as_str()), (Some("ls"), Some(0), Some("a.md")));
-    assert_eq!(kinds(&answer(header("Piles"), &args(View::Messages, None, None), &turns).unwrap()), ["person"], "the messages view leaves the work out");
+    assert_eq!((items[7]["status"].as_str(), &items[6]["status"]), (Some("completed"), &Value::Null), "a status the supplier did not give is not made up");
+    assert_eq!(kinds(&read_all(header("Piles"), &args(View::Messages, None, None), &turns).await.unwrap()), ["person"], "the messages view leaves the work out");
 }
 
-#[test]
-fn every_field_is_cut_the_header_too() {
+#[tokio::test]
+async fn activity_says_how_each_piece_of_work_went() {
+    let command = |status| ItemBody::Command { command: "ls".into(), cwd: "/p".into(), output: String::new(), exit_code: None, status: Some(status) };
+    let change = |status| ItemBody::FileChange { files: vec![FileDiff { path: "/p/a.md".into(), diff: String::new() }], status: Some(status) };
+    let work = vec![user("Do it."), command(WorkStatus::Declined), command(WorkStatus::Running), change(WorkStatus::Failed), change(WorkStatus::Completed), said("Done.")];
+    let read = read_all(header("Piles"), &args(View::Activity, None, None), &[turn("1", TurnState::Completed, work)]).await.unwrap();
+    let statuses: Vec<(&str, &str)> = read["items"].as_array().unwrap().iter().filter_map(|i| Some((i["kind"].as_str()?, i["status"].as_str()?))).collect();
+    assert_eq!(statuses, [("fileChange", "completed"), ("fileChange", "failed"), ("command", "inProgress"), ("command", "declined")]);
+}
+
+#[tokio::test]
+async fn every_field_is_cut_the_header_too() {
     let title = "t".repeat(30_000);
     let files = (0..600).map(|n| FileDiff { path: format!("/p/{}{n}.md", "d".repeat(300)).into(), diff: String::new() }).collect();
-    let turns = vec![turn("1", TurnState::Completed, vec![ItemBody::FileChange { files }])];
+    let turns = vec![turn("1", TurnState::Completed, vec![ItemBody::FileChange { files, status: None }])];
     let mut h = header(&title);
     h.error = Some("e".repeat(30_000));
-    let read = answer(h, &args(View::Activity, None, None), &turns).unwrap();
+    let read = read_all(h, &args(View::Activity, None, None), &turns).await.unwrap();
     assert!(read.to_string().len() <= ANSWER_LIMIT, "{}", read.to_string().len());
     assert!(read["title"].as_str().unwrap().ends_with("[cut: 29800 more characters]"));
     assert!(read["error"].as_str().unwrap().ends_with("[cut: 29400 more characters]"));
@@ -92,26 +131,26 @@ fn every_field_is_cut_the_header_too() {
     assert!(change["files"][0].as_str().unwrap().contains("[cut:"));
 }
 
-#[test]
-fn a_first_item_too_big_is_cut_until_it_fits() {
+#[tokio::test]
+async fn a_first_item_too_big_is_cut_until_it_fits() {
     // Each of these characters takes six bytes in JSON.
     let heavy = "\u{1}".repeat(20_000);
     let turns = vec![turn("1", TurnState::Completed, vec![user("First.")]), turn("2", TurnState::Completed, vec![user(&heavy), said(&heavy)])];
     let mut h = header(&heavy);
     h.error = Some(heavy.clone());
-    let read = answer(h, &args(View::Messages, None, None), &turns).unwrap();
+    let read = read_all(h, &args(View::Messages, None, None), &turns).await.unwrap();
     assert!(read.to_string().len() <= ANSWER_LIMIT, "{}", read.to_string().len());
     assert_eq!(read["items"].as_array().unwrap().len(), 1, "the first item, cut to fit");
     assert_eq!(read["more"], true);
 }
 
-#[test]
-fn paging_back_shows_every_item_once_and_ends() {
+#[tokio::test]
+async fn paging_back_shows_every_item_once_and_ends() {
     let long = "x".repeat(5000);
     let turns: Vec<Turn> = (0..20).map(|n| turn(&n.to_string(), TurnState::Completed, vec![user(&long), said(&format!("Reply {n}."))])).collect();
     let (mut before, mut seen) = (None, Vec::new());
     for _ in 0..100 {
-        let read = answer(header("Piles"), &args(View::Messages, before.clone(), Some(7)), &turns).unwrap();
+        let read = read_paged(header("Piles"), &args(View::Messages, before.clone(), Some(7)), &turns, 5, &Cell::new(0)).await.unwrap();
         assert!(read.to_string().len() <= ANSWER_LIMIT);
         let items = read["items"].as_array().unwrap();
         assert!(!items.is_empty(), "every answer shows something");
@@ -126,25 +165,26 @@ fn paging_back_shows_every_item_once_and_ends() {
     assert_eq!((replies.first().map(|s| s.as_str()), replies.last().map(|s| s.as_str())), (Some("Reply 19."), Some("Reply 0.")));
 }
 
-#[test]
-fn going_on_after_new_turns_came_starts_where_the_last_answer_stopped() {
+#[tokio::test]
+async fn going_on_after_new_turns_came_starts_where_the_last_answer_stopped() {
     let numbered = |range: std::ops::Range<usize>| range.map(|n| turn(&n.to_string(), TurnState::Completed, vec![user(&format!("Ask {n}.")), said(&format!("Reply {n}."))])).collect::<Vec<_>>();
     let older = numbered(0..12);
-    let first = answer(header("Piles"), &args(View::Messages, None, Some(7)), &older).unwrap();
+    let first = read_paged(header("Piles"), &args(View::Messages, None, Some(7)), &older, 5, &Cell::new(0)).await.unwrap();
     assert_eq!(texts(&first).last().map(String::as_str), Some("Reply 8."));
     let grown: Vec<Turn> = older.into_iter().chain(numbered(12..18)).collect();
     let before = first["before"].as_str().map(str::to_string);
-    let next = answer(header("Piles"), &args(View::Messages, before, Some(3)), &grown).unwrap();
+    // Six turns more, which move every older one on by more than a page.
+    let next = read_paged(header("Piles"), &args(View::Messages, before, Some(3)), &grown, 5, &Cell::new(0)).await.unwrap();
     assert_eq!(texts(&next), ["Ask 8.", "Reply 7.", "Ask 7."]);
-    let gone = serde_json::to_string(&Cursor { turn: "99".into(), item: 0 }).unwrap();
-    assert_eq!(answer(header("Piles"), &args(View::Messages, Some(gone), None), &grown), Err("The turn `before` names is no longer in the thread.".into()));
+    let gone = serde_json::to_string(&Cursor { page: None, turn: Some("99".into()), item: 0 }).unwrap();
+    assert_eq!(read_paged(header("Piles"), &args(View::Messages, Some(gone), None), &grown, 5, &Cell::new(0)).await, Err("The turn `before` names is no longer in the thread.".into()));
 }
 
-#[test]
-fn ids_are_cut_and_an_item_that_cannot_fit_is_not_shown() {
+#[tokio::test]
+async fn ids_are_cut_and_an_item_that_cannot_fit_is_not_shown() {
     let from = MessageFrom { thread: ThreadId("i".repeat(30_000)), title: None, report: None };
     let turns = shaped(vec![turn("1", TurnState::Completed, vec![user(&mark::marked(&from, "Go."))])]);
-    let read = answer(header("Piles"), &args(View::Messages, None, None), &turns).unwrap();
+    let read = read_all(header("Piles"), &args(View::Messages, None, None), &turns).await.unwrap();
     assert!(read["items"][0]["from"]["thread"].as_str().unwrap().ends_with("[cut: 29800 more characters]"), "{}", read["items"][0]);
     assert_eq!((read["items"][0]["kind"].as_str(), read["items"][0]["text"].as_str()), (Some("message"), Some("Go.")));
     let one = turn("1", TurnState::Completed, vec![said(&"x".repeat(5000))]);
@@ -153,21 +193,64 @@ fn ids_are_cut_and_an_item_that_cannot_fit_is_not_shown() {
     assert_eq!(fit(&items, 0, value, 40), json!({"kind": "reply", "text": "[too large to show]"}));
 }
 
-#[test]
-fn a_cursor_not_given_or_too_long_is_refused_and_none_given_is_too_long() {
+#[tokio::test]
+async fn a_cursor_not_given_or_too_long_is_refused_and_none_given_is_too_long() {
     let turns: Vec<Turn> = (0..3).map(|n| turn(&n.to_string(), TurnState::Completed, vec![user("Go."), said("Done.")])).collect();
     let refused = Err("`before` is not one a read gave.".to_string());
-    let long = serde_json::to_string(&Cursor { turn: "1".repeat(40_000), item: 0 }).unwrap();
-    assert_eq!(answer(header("Piles"), &args(View::Messages, Some(long), None), &turns), refused);
-    assert_eq!(answer(header("Piles"), &args(View::Messages, Some("7".into()), None), &turns), refused);
+    let long = serde_json::to_string(&Cursor { page: None, turn: Some("1".repeat(40_000)), item: 0 }).unwrap();
+    assert_eq!(read_all(header("Piles"), &args(View::Messages, Some(long), None), &turns).await, refused);
+    assert_eq!(read_all(header("Piles"), &args(View::Messages, Some("7".into()), None), &turns).await, refused);
     // A turn id too long to give back ends the answer where it stops.
     let named = vec![turn(&"n".repeat(2000), TurnState::Completed, vec![user("Go."), said("Done.")])];
-    let read = answer(header("Piles"), &args(View::Messages, None, Some(1)), &named).unwrap();
+    let read = read_all(header("Piles"), &args(View::Messages, None, Some(1)), &named).await.unwrap();
     assert_eq!((kinds(&read), &read["more"], read.get("before")), (vec!["reply".to_string()], &json!(false), None));
     let report = MessageFrom { thread: ThreadId("w".into()), title: Some("W".into()), report: Some(TurnEnd::Stopped) };
     let reported = shaped(vec![turn("1", TurnState::Completed, vec![user(&mark::marked(&report, "Halted."))])]);
-    let read = answer(header("Piles"), &args(View::Messages, None, None), &reported).unwrap();
+    let read = read_all(header("Piles"), &args(View::Messages, None, None), &reported).await.unwrap();
     assert_eq!((read["items"][0]["kind"].as_str(), read["items"][0]["from"]["title"].as_str()), (Some("report"), Some("W")));
+}
+
+#[tokio::test]
+async fn a_read_asks_the_supplier_for_no_more_pages_than_its_answer_needs() {
+    let turns: Vec<Turn> = (0..20).map(|n| turn(&n.to_string(), TurnState::Completed, vec![user("Go."), said(&format!("Reply {n}."))])).collect();
+    let asked = Cell::new(0);
+    let read = read_paged(header("Piles"), &args(View::Messages, None, Some(1)), &turns, 5, &asked).await.unwrap();
+    assert_eq!((texts(&read), asked.get(), &read["more"]), (vec!["Reply 19.".to_string()], 1, &json!(true)), "one item of a thread of four pages reads one");
+    // Going on reads from the page it stopped on, not from the newest.
+    let (mut before, mut seen) = (read["before"].as_str().map(str::to_string), texts(&read));
+    while let Some(next) = before {
+        asked.set(0);
+        let read = read_paged(header("Piles"), &args(View::Messages, Some(next), Some(9)), &turns, 5, &asked).await.unwrap();
+        assert!(asked.get() <= 2, "{} pages for nine items", asked.get());
+        seen.extend(texts(&read));
+        before = read["before"].as_str().map(str::to_string);
+    }
+    assert_eq!((seen.len(), seen.last().map(String::as_str)), (40, Some("Go.")));
+}
+
+#[tokio::test]
+async fn a_supplier_page_too_long_to_give_back_goes_on_from_the_turn_alone() {
+    let turns: Vec<Turn> = (0..3).map(|n| turn(&n.to_string(), TurnState::Completed, vec![user(&format!("Ask {n}.")), said(&format!("Reply {n}."))])).collect();
+    let newest: Vec<Turn> = turns.iter().rev().cloned().collect();
+    let fetch = |page: Option<String>| {
+        let given = match page {
+            None => Ok(TurnsPage { turns: newest[..2].to_vec(), next: Some("c".repeat(5000)) }),
+            Some(_) => Err("not this page".to_string()),
+        };
+        async move { given }
+    };
+    let read = answer(header("Piles"), &args(View::Messages, None, Some(3)), fetch).await.unwrap();
+    assert_eq!(texts(&read), ["Reply 2.", "Ask 2.", "Reply 1."]);
+    let before = read["before"].as_str().unwrap();
+    assert!(before.len() <= MOST_CURSOR, "{before}");
+    let next = read_paged(header("Piles"), &args(View::Messages, Some(before.to_string()), Some(3)), &turns, 2, &Cell::new(0)).await.unwrap();
+    assert_eq!((texts(&next), &next["more"]), (vec!["Ask 1.".to_string(), "Reply 0.".into(), "Ask 0.".into()], &json!(false)));
+}
+
+#[tokio::test]
+async fn a_supplier_that_cannot_give_the_turns_says_so() {
+    let fetch = |_| async { Err::<TurnsPage, _>("Codex is not running.".to_string()) };
+    assert_eq!(answer(header("Piles"), &args(View::Messages, None, None), fetch).await, Err("Codex is not running.".into()));
 }
 
 #[test]

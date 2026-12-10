@@ -83,16 +83,36 @@ fn user_message(content: &[p::InputInfo]) -> ItemBody {
 
 // ---------- items, turns, threads ----------
 
+fn message_phase(phase: &str) -> Option<MessagePhase> {
+    match phase {
+        "commentary" => Some(MessagePhase::Commentary),
+        "partial_answer" => Some(MessagePhase::PartialAnswer),
+        "final_answer" => Some(MessagePhase::FinalAnswer),
+        _ => None,
+    }
+}
+
+fn work_status(status: &str) -> Option<WorkStatus> {
+    match status {
+        "inProgress" => Some(WorkStatus::Running),
+        "completed" => Some(WorkStatus::Completed),
+        "failed" => Some(WorkStatus::Failed),
+        "declined" => Some(WorkStatus::Declined),
+        _ => None,
+    }
+}
+
 pub(crate) fn item(item: &ThreadItem, done: bool) -> Option<Item> {
     let (id, body) = match item {
         ThreadItem::UserMessage { id, content } => (id, user_message(content)),
-        ThreadItem::AgentMessage { id, text, .. } | ThreadItem::Plan { id, text } => (id, ItemBody::AgentMessage { text: text.clone() }),
+        ThreadItem::AgentMessage { id, text, phase } => (id, ItemBody::AgentMessage { text: text.clone(), phase: phase.as_deref().and_then(message_phase) }),
+        ThreadItem::Plan { id, text } => (id, ItemBody::AgentMessage { text: text.clone(), phase: None }),
         ThreadItem::Reasoning { id, summary } => (id, ItemBody::Reasoning { summary: summary.join("\n\n") }),
-        ThreadItem::CommandExecution { id, command, cwd, aggregated_output, exit_code, .. } => (
-            id,
-            ItemBody::Command { command: command.clone(), cwd: cwd.into(), output: aggregated_output.clone().unwrap_or_default(), exit_code: *exit_code },
-        ),
-        ThreadItem::FileChange { id, changes, .. } => (id, ItemBody::FileChange { files: file_diffs(changes) }),
+        ThreadItem::CommandExecution { id, command, cwd, aggregated_output, exit_code, status } => {
+            let output = aggregated_output.clone().unwrap_or_default();
+            (id, ItemBody::Command { command: command.clone(), cwd: cwd.into(), output, exit_code: *exit_code, status: status.as_deref().and_then(work_status) })
+        }
+        ThreadItem::FileChange { id, changes, status } => (id, ItemBody::FileChange { files: file_diffs(changes), status: status.as_deref().and_then(work_status) }),
         ThreadItem::McpToolCall { id, server, tool, arguments, result, error, status } => {
             let (text, images) = result.as_ref().map(mcp_result).unwrap_or_default();
             let body = ItemBody::ToolCall {

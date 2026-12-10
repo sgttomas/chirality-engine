@@ -7,13 +7,15 @@ use serde_json::json;
 
 use crate::api::*;
 use crate::codex_settings::CodexSettings;
-use crate::ports::History;
+use crate::ports::{History, TurnsPage};
 use crate::protocol as p;
 use crate::rpc::RpcError;
 use crate::session::{Inner, Session, engine_error};
 use crate::turns::Sending;
 
 const PAGE: u32 = 100;
+/// Turns asked of Codex at a time by a reader who wants only the latest.
+const READ_PAGE: u32 = 5;
 
 pub(crate) async fn list_turns(session: &Session, thread: &ThreadId) -> std::result::Result<Vec<Turn>, RpcError> {
     let mut turns = Vec::new();
@@ -181,6 +183,21 @@ impl Inner {
                 }),
                 _ => Err(engine_error(e)),
             },
+        }
+    }
+
+    /// The thread's turns newest first, a few at a time with their items
+    /// whole, from Codex's own `page`.
+    pub(crate) async fn turns_page(&self, thread: &ThreadId, page: Option<String>) -> Result<TurnsPage> {
+        let session = self.session()?;
+        let entry = self.known_thread(thread)?;
+        let newest = page.is_none();
+        let params = json!({ "threadId": thread.0, "cursor": page, "limit": READ_PAGE, "sortDirection": "desc", "itemsView": "full" });
+        match session.client.request::<p::TurnsListResponse>("thread/turns/list", params).await {
+            Ok(listed) => Ok(TurnsPage { turns: listed.data.iter().map(crate::mapping::turn).collect(), next: listed.next_cursor }),
+            // Not kept yet: it has no turns.
+            Err(_) if newest && entry.last_ended.is_none() && session.unkept_since(thread).is_some() => Ok(TurnsPage::default()),
+            Err(e) => Err(engine_error(e)),
         }
     }
 

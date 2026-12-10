@@ -114,7 +114,7 @@ async fn look(engine: &Engine, ended: &Ended) -> std::result::Result<Option<Foun
         _ => return Ok(None),
     };
     let reply = turn.items.iter().rev().find_map(|item| match &item.body {
-        ItemBody::AgentMessage { text } => Some(text.clone()),
+        ItemBody::AgentMessage { text, .. } => Some(text.clone()),
         _ => None,
     });
     Ok(Some(Found { recipient, end, reply: reply.unwrap_or_default() }))

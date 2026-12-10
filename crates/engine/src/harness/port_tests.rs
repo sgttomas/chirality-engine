@@ -157,7 +157,7 @@ async fn a_read_made_while_text_streams_is_numbered_after_the_text_it_holds() {
     let seq = gate.resolve(fence).unwrap();
     assert!(seq > before, "numbered after the text it holds");
     let mut text = match &turns.last().unwrap().items.last().unwrap().body {
-        ItemBody::AgentMessage { text } => text.clone(),
+        ItemBody::AgentMessage { text, .. } => text.clone(),
         other => panic!("{other:?}"),
     };
     // What an interface does with the read: each delta numbered after it is added.

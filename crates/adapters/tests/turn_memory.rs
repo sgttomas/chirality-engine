@@ -121,7 +121,7 @@ async fn one_turn() {
     let state = session.prompt("STUB[hello] go".into(), Selections::new(), out).await.unwrap();
     assert_eq!(state, TurnState::Completed);
     let turn = live.lock().unwrap().turns.pop().unwrap();
-    assert!(turn.items.iter().any(|i| matches!(&i.body, ItemBody::AgentMessage { text } if text == "Hello from the stub.")), "{turn:?}");
+    assert!(turn.items.iter().any(|i| matches!(&i.body, ItemBody::AgentMessage { text, .. } if text == "Hello from the stub.")), "{turn:?}");
     session.close().await;
     process.exit(0);
     let _ = supplier.await;

@@ -24,7 +24,7 @@ async fn turns(ctx: &Ctx, thread: &ThreadId) -> Vec<Turn> {
 
 fn agent_text(turn: &Turn) -> String {
     turn.items.iter().filter_map(|i| match &i.body {
-        ItemBody::AgentMessage { text } => Some(text.clone()),
+        ItemBody::AgentMessage { text, .. } => Some(text.clone()),
         _ => None,
     }).collect::<Vec<_>>().join("\n")
 }
@@ -190,7 +190,7 @@ pub async fn file_change(ctx: &mut Ctx) {
     assert_eq!(ctx.turn_ended(&thread).await.1, TurnState::Completed);
     let turn = turns(ctx, &thread).await.remove(0);
     let diff = turn.items.iter().find_map(|i| match &i.body {
-        ItemBody::FileChange { files } => Some(files[0].diff.clone()),
+        ItemBody::FileChange { files, .. } => Some(files[0].diff.clone()),
         _ => None,
     });
     assert!(diff.is_some_and(|d| d.contains("hello")));

@@ -67,7 +67,7 @@ async fn isolated_external_servers() {
     let calls = server.calls();
     assert_eq!(calls.len(), 1, "the model's call reached the server");
     assert!(server.heard().iter().all(|h| h.authorization.is_none()), "with no header");
-    assert!(engine.read_thread(&thread).await.unwrap().turns.iter().flat_map(|t| &t.items).any(|i| matches!(&i.body, ItemBody::AgentMessage { text } if text.contains(ECHOED))));
+    assert!(engine.read_thread(&thread).await.unwrap().turns.iter().flat_map(|t| &t.items).any(|i| matches!(&i.body, ItemBody::AgentMessage { text, .. } if text.contains(ECHOED))));
     engine.shutdown().await;
 
     // What sets `external_mcp_auth: false`: a header a session is given is kept on disk.

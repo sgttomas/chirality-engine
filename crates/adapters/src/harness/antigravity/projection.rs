@@ -126,14 +126,14 @@ impl<'a> Projection<'a> {
                                 threads: vec![],
                                 from: None,
                             },
-                            _ => ItemBody::AgentMessage { text: String::new() },
+                            _ => ItemBody::AgentMessage { text: String::new(), phase: None },
                         };
                         items.push(Item { id, body, done: true });
                         items.last_mut().unwrap()
                     };
                     match &mut item.body {
                         ItemBody::UserMessage { text: buf, .. }
-                        | ItemBody::AgentMessage { text: buf }
+                        | ItemBody::AgentMessage { text: buf, .. }
                         | ItemBody::Reasoning { summary: buf } => buf.push_str(text),
                         _ => unreachable!(),
                     }
@@ -259,6 +259,7 @@ fn tool_item(key: &str, tool: &Value, catalog: Option<&Catalog>) -> Item {
             cwd: input["Cwd"].as_str().or_else(|| input["cwd"].as_str()).unwrap_or_default().into(),
             output: text.unwrap_or_default(),
             exit_code: output["exit_code"].as_i64().and_then(|c| i32::try_from(c).ok()),
+            status: None,
         }
     } else {
         // ACP diffs carry oldText/newText, not a unified patch. The tool card

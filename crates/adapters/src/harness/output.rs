@@ -193,13 +193,14 @@ impl TurnOutput {
         let Some(turn) = self.current(&mut view) else { return };
         let pos = turn.items.iter().position(|i| i.id == id).unwrap_or_else(|| {
             let body = match kind {
-                TextKind::AgentMessage => ItemBody::AgentMessage { text: String::new() },
+                TextKind::AgentMessage => ItemBody::AgentMessage { text: String::new(), phase: None },
                 TextKind::Reasoning => ItemBody::Reasoning { summary: String::new() },
                 TextKind::Command => ItemBody::Command {
                     command: String::new(),
                     cwd: Default::default(),
                     output: String::new(),
                     exit_code: None,
+                    status: None,
                 },
                 TextKind::Plan => ItemBody::Plan { steps: vec![] },
             };
@@ -211,7 +212,7 @@ impl TurnOutput {
             turn.items.len() - 1
         });
         match &mut turn.items[pos].body {
-            ItemBody::AgentMessage { text: current } | ItemBody::Reasoning { summary: current } | ItemBody::Command { output: current, .. } => {
+            ItemBody::AgentMessage { text: current, .. } | ItemBody::Reasoning { summary: current } | ItemBody::Command { output: current, .. } => {
                 current.push_str(&text)
             }
             _ => {}

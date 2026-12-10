@@ -33,7 +33,7 @@ pub use api::*;
 pub use board::HarnessBoard;
 #[cfg(feature = "testkit")]
 pub use observe::Observed;
-pub use ports::{HarnessAdapter, HarnessInstalls, History, owner, unavailable};
+pub use ports::{HarnessAdapter, HarnessInstalls, History, TurnsPage, owner, unavailable};
 pub use sink::{CAPACITY, EventSink, Exhausted, Fence, Gate, InstallChange, RuntimePatch, SinkMode, StreamEvent, Update};
 pub use store::{now, pending_restart};
 

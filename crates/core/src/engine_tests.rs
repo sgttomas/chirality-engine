@@ -172,7 +172,7 @@ impl HarnessAdapter for Synthetic {
 
     /// Something streams while the history is read: it is after the read's number.
     async fn history(&self, thread: &ThreadId) -> Result<History> {
-        let item = Item { id: ItemId("late".into()), body: ItemBody::AgentMessage { text: "late".into() }, done: true };
+        let item = Item { id: ItemId("late".into()), body: ItemBody::AgentMessage { text: "late".into(), phase: None }, done: true };
         self.sink.commit(vec![Update::Stream(StreamEvent::Item { thread: thread.clone(), turn: TurnId("u".into()), item })]).expect("taken");
         Ok(History::Unkept { since: None })
     }

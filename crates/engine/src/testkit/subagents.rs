@@ -81,13 +81,13 @@ pub async fn subagent(ctx: &mut Ctx) {
     let items = bodies(&lead_view);
     assert!(items.contains(&named(SubagentActivity::Started)) && items.contains(&named(SubagentActivity::Finished)), "{items:?}");
     assert!(items.contains(&ItemBody::SubagentTool { tool: SubagentTool::Wait, status: ToolCallStatus::Completed, threads: vec![], prompt: None }), "{items:?}");
-    assert_eq!(items.last(), Some(&ItemBody::AgentMessage { text: "Lead done.".into() }));
+    assert_eq!(items.last(), Some(&ItemBody::AgentMessage { text: "Lead done.".into(), phase: None }));
     // The subagent reads like any thread: its own work, and its own subagent.
     let worker_view = ctx.read_thread(&worker.id).await;
     let items = bodies(&worker_view);
     assert!(items.iter().any(|b| matches!(b, ItemBody::Command { exit_code: Some(0), .. })), "{items:?}");
     assert!(items.contains(&ItemBody::Subagent { thread: inner.id.clone(), path: "/root/worker/inner".into(), activity: SubagentActivity::Finished }), "{items:?}");
-    assert_eq!(items.last(), Some(&ItemBody::AgentMessage { text: "Worker done.".into() }));
+    assert_eq!(items.last(), Some(&ItemBody::AgentMessage { text: "Worker done.".into(), phase: None }));
     if ctx.is_live() {
         assert_eq!(std::fs::read_to_string(ctx.run.project().join("piles.txt")).unwrap(), "ok");
     }
@@ -159,11 +159,11 @@ pub async fn subagent_tools(ctx: &mut Ctx) {
     assert!(items.contains(&checked), "{items:?}");
     let refused = ItemBody::ThreadTool { tool: ThreadTool::Assign, thread: None, text: Some("Check the piles.".into()), status: ToolCallStatus::Failed };
     assert!(items.contains(&refused), "{items:?}");
-    let Some(ItemBody::AgentMessage { text: heard }) = items.last() else { panic!("{items:?}") };
+    let Some(ItemBody::AgentMessage { text: heard, .. }) = items.last() else { panic!("{items:?}") };
     assert!(heard.contains("checks out") && heard.contains(crate::assignment::SUBAGENT_REFUSED), "{heard}");
     // Nothing was assigned, and the parent went on.
     assert_eq!(ctx.engine.snapshot().threads.len(), 2);
-    assert_eq!(bodies(&ctx.read_thread(&lead).await).last(), Some(&ItemBody::AgentMessage { text: "Lead done.".into() }));
+    assert_eq!(bodies(&ctx.read_thread(&lead).await).last(), Some(&ItemBody::AgentMessage { text: "Lead done.".into(), phase: None }));
 }
 
 pub async fn subagent_stop(ctx: &mut Ctx) {

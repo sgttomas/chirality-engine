@@ -110,7 +110,7 @@ impl Fake {
         let turn = {
             let mut turns = self.turns.lock().unwrap();
             let (_, turn) = turns.iter_mut().rev().find(|(t, turn)| t == thread && turn.state == TurnState::Running).expect("a running turn");
-            turn.items.push(Item { id: ItemId(format!("{}-reply", turn.id.0)), body: ItemBody::AgentMessage { text: reply.into() }, done: true });
+            turn.items.push(Item { id: ItemId(format!("{}-reply", turn.id.0)), body: ItemBody::AgentMessage { text: reply.into(), phase: None }, done: true });
             turn.state = state.clone();
             turn.clone()
         };

@@ -327,7 +327,7 @@ fn existing_codex_conversation_continues_with_an_unavailable_harness() {
         loop {
             let view: ThreadView = serde_json::from_value(call(webview, "engine:read_thread", json!({"thread":thread})).unwrap()).unwrap();
             if view.turns.len() == count && view.turns.iter().all(|turn| turn.state == TurnState::Completed) {
-                assert!(view.turns.last().unwrap().items.iter().any(|item| matches!(&item.body, ItemBody::AgentMessage { text } if text == "Deck surveyed.")));
+                assert!(view.turns.last().unwrap().items.iter().any(|item| matches!(&item.body, ItemBody::AgentMessage { text, .. } if text == "Deck surveyed.")));
                 break;
             }
             assert!(Instant::now() < deadline, "Codex did not complete turn {count}");
