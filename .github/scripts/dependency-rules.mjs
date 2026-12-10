@@ -170,7 +170,7 @@ function rustPathOwner(segments, crate, fileSet, structure) {
 }
 
 // Rust module paths (from the crate root) of each Module's Locations inside
-// `crate`'s src, e.g. MOD-03 -> [['assignment']].
+// `crate`'s src, e.g. a Module located at `crates/core/src/assignment` -> [['assignment']].
 function moduleRustHeads(structure, crate) {
   const heads = new Map();
   for (const m of structure.modules) {

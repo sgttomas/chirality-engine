@@ -112,6 +112,24 @@ async fn archiving_either_thread_drops_its_waiting_report_and_a_refused_one_is_t
 }
 
 #[tokio::test]
+async fn closing_an_assignment_drops_its_waiting_report_and_no_other() {
+    let world = World::new(&root("close-drops"));
+    let lead = world.thread(Harness::Codex, Access::Ask).await;
+    let (a, b) = (assigned(&world, &lead, Harness::ClaudeCode, "A").await, assigned(&world, &lead, Harness::Codex, "B").await);
+    world.engine.send(&lead, message("Wait."), at(Access::Ask)).await.unwrap();
+    world.end(&a, "From A.").await;
+    world.end(&b, "From B.").await;
+    world.settled().await;
+    assert_eq!(world.answer(&lead, "close", json!({"thread": a.0})).await, json!({"thread": a.0, "closed": true}));
+    world.end(&lead, "Waited.").await;
+    world.until("B's report", || world.fake(Harness::Codex).sent(&lead).len() == 3).await;
+    world.end(&lead, "Heard B.").await;
+    world.settled().await;
+    let sent = world.fake(Harness::Codex).sent(&lead);
+    assert_eq!(sent[2..], [marked(&b, Some("B"), Some(TurnEnd::Completed), "From B.")], "A's report, waiting when A was closed, is not delivered");
+}
+
+#[tokio::test]
 async fn after_a_restart_an_open_assignment_reports_a_closed_one_does_not_and_the_index_holds_no_word_of_either() {
     for (from, to) in pairs() {
         let root = root(&format!("restart-{from:?}-{to:?}"));

@@ -275,6 +275,29 @@ async fn with_steer_the_persons_message_waits_for_no_delivery_under_way() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The person's message starting a turn on an idle thread takes it before
+/// its supplier tells of the turn: another thread's message waits.
+#[tokio::test]
+async fn with_steer_a_message_from_another_thread_waits_for_the_persons_turn_being_started() {
+    let (engine, turns, root) = engine_over("starting", vec![HarnessAction::Send, HarnessAction::Steer]);
+    let project = ProjectId("p".into());
+    let (lead, receiver) = (engine.start_thread(&project, Harness::ClaudeCode, message("lead"), any_settings()).await.unwrap(), engine.start_thread(&project, Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap());
+    turns.end(&receiver, "receiver");
+    engine.core().gate.flush().await;
+    let person = tokio::spawn({
+        let (engine, receiver) = (engine.clone(), receiver.clone());
+        async move { send(&engine, &receiver, "mine pends").await }
+    });
+    given(&turns, &["open lead", "open receiver", "prompt mine pends"]).await;
+    let from = MessageFrom { thread: lead.clone(), title: None, report: None };
+    let posted = tokio::time::timeout(Duration::from_secs(5), engine.deliver(&receiver, from, Delivery::Message, "waits")).await.expect("delivery answered");
+    assert!(matches!(posted, Ok(Posted::Later)), "{posted:?}");
+    assert_eq!(turns.calls(), ["open lead", "open receiver", "prompt mine pends"], "nothing else was sent");
+    assert_eq!(engine.core().store.turns().waiting(&receiver), vec![(Sender::Thread(lead), Delivery::Message)]);
+    person.abort();
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn with_steer_a_message_sent_while_a_turn_runs_steers_it() {
     let (engine, turns, root) = engine_over("steered", vec![HarnessAction::Send, HarnessAction::Steer]);
