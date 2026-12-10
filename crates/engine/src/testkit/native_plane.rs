@@ -8,8 +8,8 @@
 //!   `mcp__<namespace>__<tool>`, Antigravity's `tool_call` of
 //!   `mcp_<namespace>_<tool>`), once the person allows it where the supplier
 //!   asked them first;
-//! - the answer it reports (its `tool_result`, or its completed
-//!   `tool_call_update`) must be the one the endpoint gives.
+//! - the answer it reports (its `tool_result`, or its completed or failed
+//!   `tool_call_update`) must be the one the endpoint gives, a failure too.
 //!
 //! The URL and header are the ones the adapter gave in that frame.
 
@@ -57,19 +57,29 @@ fn started(frame: &Value) -> Vec<(String, String, Value)> {
     uses.map(|block| (block["id"].as_str().unwrap_or_default().to_owned(), block["name"].as_str().unwrap_or_default().to_owned(), block["input"].clone())).collect()
 }
 
-/// The answers the supplier reports, by call: the text it heard, or none for a call that did not finish.
-fn finished(frame: &Value) -> Vec<(String, Option<Vec<String>>)> {
+/// What the supplier reports a call answered: whether it failed, and its text.
+#[derive(Debug, PartialEq)]
+struct Heard {
+    failed: bool,
+    texts: Vec<String>,
+}
+
+/// The answers the supplier reports, by call.
+fn finished(frame: &Value) -> Vec<(String, Heard)> {
     let update = &frame["params"]["update"];
-    let texts = |content: &Value, pointer: &str| content.as_array().into_iter().flatten().filter_map(|c| c.pointer(pointer)?.as_str().map(String::from)).collect::<Vec<_>>();
+    let texts = |content: &Value, pointer: &str| match content.as_str() {
+        Some(text) => vec![text.to_owned()],
+        None => content.as_array().into_iter().flatten().filter_map(|c| c.pointer(pointer)?.as_str().map(String::from)).collect::<Vec<_>>(),
+    };
     if update["sessionUpdate"] == "tool_call_update" && ["completed", "failed"].contains(&update["status"].as_str().unwrap_or_default()) {
-        let heard = (update["status"] == "completed").then(|| texts(&update["content"], "/content/text"));
+        let heard = Heard { failed: update["status"] == "failed", texts: texts(&update["content"], "/content/text") };
         return [(update["toolCallId"].as_str().unwrap_or_default().to_owned(), heard)].into();
     }
     if frame["type"] != "user" {
         return Vec::new();
     }
     let results = frame["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_result");
-    results.map(|r| (r["tool_use_id"].as_str().unwrap_or_default().to_owned(), (r["is_error"] != true).then(|| texts(&r["content"], "/text")))).collect()
+    results.map(|r| (r["tool_use_id"].as_str().unwrap_or_default().to_owned(), Heard { failed: r["is_error"] == true, texts: texts(&r["content"], "/text") })).collect()
 }
 
 /// The id of the supplier's request that the person allow call `id`, among the frames it sends next.
@@ -111,15 +121,12 @@ impl Plane {
     pub async fn before(&mut self, frame: &Value) -> Result<(), String> {
         for (id, heard) in finished(frame) {
             let Some(call) = self.calls.remove(&id) else { continue };
-            let Some(heard) = heard else {
-                call.abort();
-                continue;
-            };
             let answered = match tokio::time::timeout(Duration::from_secs(15), call).await {
                 Ok(Ok(answered)) => answered?,
                 _ => return Err(format!("the endpoint did not answer the call {id}")),
             };
-            let given: Vec<String> = answered["result"]["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str().map(String::from)).collect();
+            let texts = answered["result"]["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str().map(String::from)).collect();
+            let given = Heard { failed: answered["result"]["isError"] == true, texts };
             if given != heard {
                 return Err(format!("the call {id} was answered {answered}, recorded {heard:?}"));
             }
