@@ -2,7 +2,7 @@
 //! (taped) or from their recording; the person's steps on the assigning
 //! thread, and what each must show.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,6 +16,7 @@ use super::super::supply::{Native, Recording};
 use crate::Engine;
 use crate::Reach;
 use crate::api::*;
+use chirality_engine_core::assignment::Binding;
 use crate::testkit::record::{Recorder, Replay};
 use crate::testkit::transcript::{Entry, Scrubber};
 use crate::transport::{Launch, ProcessConnector};
@@ -54,7 +55,7 @@ fn config(root: &Path, pair: &[Harness]) -> EngineConfig {
 }
 
 /// The engine over both suppliers, connected, with what records or replays them.
-async fn engine(root: &Path, pair: &[Harness]) -> (Engine, Supplies) {
+async fn engine(root: &Path, pair: &[Harness], tools: &Binding) -> (Engine, Supplies) {
     let places = places(root);
     let recording = (!pair.iter().any(|h| live(*h).is_some())).then(|| Recording::read(&root.join("recording.ndjson")));
     let config = config(root, pair);
@@ -71,7 +72,7 @@ async fn engine(root: &Path, pair: &[Harness]) -> (Engine, Supplies) {
             let recorder = Recorder::new();
             let installs = crate::harness::install::Installs::alone(&config.harnesses);
             let connector = recorder.connector(Arc::new(ProcessConnector { launch, installs: crate::managed::Managed::over(&installs) }));
-            let engine = Engine::made_with(config, connector, Some(recorder.tap())).expect("the engine is made over Codex");
+            let engine = Engine::made_with_tools(config, connector, Some(recorder.tap()), tools).expect("the engine is made over Codex");
             supplies.recorder = Some(recorder);
             engine
         }
@@ -79,9 +80,19 @@ async fn engine(root: &Path, pair: &[Harness]) -> (Engine, Supplies) {
             let codex: Vec<Entry> = recording.sessions.iter().filter(|s| protocol(s) == CODEX).flatten().cloned().collect();
             let replay = Replay::ending(codex, places.clone(), true);
             supplies.replay = Some(replay.clone());
-            Engine::made_with(config, replay, None).expect("the engine is made over the recording")
+            let engine = Engine::made_with_tools(config, replay.clone(), None, tools).expect("the engine is made over the recording");
+            let assembly = Arc::downgrade(engine.inner());
+            replay.settle_with(move || {
+                let session = assembly.upgrade().and_then(|a| a.live_session());
+                Box::pin(async move {
+                    if let Some(session) = session {
+                        session.client.drained().await;
+                    }
+                })
+            });
+            engine
         }
-        (false, _) => Engine::new(config).expect("the engine is made"),
+        (false, _) => Engine::new_with_tools(config, tools).expect("the engine is made"),
     };
     if pair.iter().any(|h| *h != Harness::Codex) {
         let native = match &recording {
@@ -134,6 +145,9 @@ fn codex_environment(root: &Path) -> Vec<(String, String)> {
     env
 }
 
+/// How long the person takes to answer a request: anything else answering it would do so first.
+const ANSWERING: Duration = Duration::from_millis(200);
+
 /// What the person sees and does: each thread's turns as they end, and each
 /// request answered as the person allowing it (a harness asking before a
 /// pre-approved tool asks the person, never the engine).
@@ -144,20 +158,29 @@ struct Person {
     seen: HashMap<ThreadId, usize>,
     /// Requests the person was asked, by thread.
     asked: Arc<Mutex<HashMap<ThreadId, usize>>>,
+    /// Requests resolved before the person answered them.
+    unanswered: Arc<Mutex<Vec<RequestId>>>,
 }
 
 impl Person {
     fn new(engine: &Engine) -> Person {
         let (asked, ends): (Arc<Mutex<HashMap<ThreadId, usize>>>, Arc<Mutex<HashMap<ThreadId, Vec<TurnState>>>>) = Default::default();
-        let (mut events, answering, counted, ended) = (engine.subscribe(), engine.clone(), asked.clone(), ends.clone());
+        let unanswered: Arc<Mutex<Vec<RequestId>>> = Arc::default();
+        let answered: Arc<Mutex<HashSet<RequestId>>> = Arc::default();
+        let (mut events, answering, counted, ended, early) = (engine.subscribe(), engine.clone(), asked.clone(), ends.clone(), unanswered.clone());
         tokio::spawn(async move {
             loop {
                 match events.recv().await {
                     Ok(Numbered { event: Event::Pending { request }, .. }) => {
                         *counted.lock().unwrap().entry(request.thread.clone()).or_default() += 1;
-                        let answering = answering.clone();
-                        tokio::spawn(async move { answering.answer(&request.id, drive::allow(&request.request)).await });
+                        let (answering, answered) = (answering.clone(), answered.clone());
+                        tokio::spawn(async move {
+                            tokio::time::sleep(ANSWERING).await;
+                            answered.lock().unwrap().insert(request.id.clone());
+                            answering.answer(&request.id, drive::allow(&request.request)).await
+                        });
                     }
+                    Ok(Numbered { event: Event::Resolved { request }, .. }) if !answered.lock().unwrap().contains(&request) => early.lock().unwrap().push(request),
                     Ok(Numbered { event: Event::TurnEnded { thread, state, .. }, .. }) => ended.lock().unwrap().entry(thread).or_default().push(state),
                     Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(missed)) => panic!("{missed} events were missed"),
@@ -165,7 +188,7 @@ impl Person {
                 }
             }
         });
-        Person { engine: engine.clone(), ends, seen: HashMap::new(), asked }
+        Person { engine: engine.clone(), ends, seen: HashMap::new(), asked, unanswered }
     }
 
     /// How the thread's next turn not yet looked at ended, once it has.
@@ -225,9 +248,27 @@ fn assigner_settings(harness: Harness, engine: &Engine) -> TurnSettings {
     TurnSettings { access: Access::FullAccess, ..settings }
 }
 
+/// A tool of the engine's that asks before each call (the namespace's
+/// `threads`, here): the harness asks the person, who allows it, and the call
+/// goes on; nothing else answers for them.
+pub async fn asked(root: &Path, harness: Harness) {
+    let (engine, supplies) = engine(root, &[harness], &Binding::asking(&["threads"])).await;
+    let project = engine.snapshot().projects[0].id.clone();
+    let mut person = Person::new(&engine);
+    let settings = match drive::default_settings(harness, &engine) {
+        drive::Settings::Codex(settings) | drive::Settings::Native(settings) => settings,
+    };
+    let thread = engine.start_thread(&project, harness, message("STUB[look] Look at the threads."), settings).await.expect("the thread starts");
+    assert_eq!(person.ended(&thread).await, TurnState::Completed);
+    assert_eq!(thread_tools(&person.turns(&thread).await), [(ThreadTool::Threads, None, ToolCallStatus::Completed)]);
+    assert_eq!(person.asked.lock().unwrap().get(&thread).copied(), Some(1), "the person is asked before the call");
+    assert_eq!(*person.unanswered.lock().unwrap(), Vec::<RequestId>::new(), "only the person answers");
+    finish(root, engine, supplies, &format!("asked-{}", super::super::child::key(harness))).await;
+}
+
 pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     let pair = harnesses_from_env();
-    let (engine, supplies) = engine(root, &pair).await;
+    let (engine, supplies) = engine(root, &pair, &Binding::new()).await;
     let project = engine.snapshot().projects[0].id.clone();
     let mut person = Person::new(&engine);
     let settings = assigner_settings(from, &engine);
@@ -310,11 +351,13 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
         true => assert_eq!(asked, 0, "the engine's tools are pre-approved"),
         false => assert_eq!(asked, calls, "Antigravity asks the person before each call"),
     }
-    finish(root, engine, supplies, from, to).await;
+    assert_eq!(*person.unanswered.lock().unwrap(), Vec::<RequestId>::new(), "only the person answers");
+    let scenario = format!("{}-{}", super::super::child::key(from), super::super::child::key(to));
+    finish(root, engine, supplies, &scenario).await;
 }
 
 /// Shuts the engine down; live, writes the recording of every supplier, scrubbed together.
-async fn finish(root: &Path, engine: Engine, supplies: Supplies, from: Harness, to: Harness) {
+async fn finish(root: &Path, engine: Engine, supplies: Supplies, scenario: &str) {
     let versions: BTreeMap<Harness, String> = engine.snapshot().harnesses.into_iter().filter_map(|h| Some((h.harness, h.running_version.or(match h.install {
         InstallState::Ready { version, .. } => Some(version),
         _ => None,
@@ -325,7 +368,6 @@ async fn finish(root: &Path, engine: Engine, supplies: Supplies, from: Harness, 
     engine.shutdown().await;
     drop(engine);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let scenario = format!("{}-{}", super::super::child::key(from), super::super::child::key(to));
     if !supplies.live {
         if let Some(native) = &supplies.native {
             if let Some(failure) = native.failure() {
@@ -338,11 +380,11 @@ async fn finish(root: &Path, engine: Engine, supplies: Supplies, from: Harness, 
     let mut scrubber = Scrubber::new(places(root));
     let mut recording = Recording::default();
     if let Some(recorder) = &supplies.recorder {
-        recording.sessions.push(recorder.finish_with(&scenario, &mut scrubber));
+        recording.sessions.push(recorder.finish_with(scenario, &mut scrubber));
     }
     if let Some(native) = &supplies.native {
         let version = |h: Harness| (protocol_of(h).to_string(), versions.get(&h).cloned().expect("the harness reported its version"));
-        recording.sessions.extend(native.sessions(&mut scrubber, version, &scenario).sessions);
+        recording.sessions.extend(native.sessions(&mut scrubber, version, scenario).sessions);
     }
     std::fs::write(root.join("recorded.ndjson"), recording.text()).unwrap();
 }
