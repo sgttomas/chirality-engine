@@ -219,6 +219,32 @@ async fn a_fork_runs_at_the_access_codex_reports_for_it_not_its_parents() {
     engine.shutdown().await;
 }
 
+/// A turn found running in history and a newer one told to start: whichever
+/// ends first, a waiting message is delivered once, after the last ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_waits_for_both_a_turn_found_in_history_and_a_newer_one_in_either_end_order() {
+    for (first, last) in [("existing", "newer"), ("newer", "existing")] {
+        let (engine, _wires, mut wire, _) = engine_with(&format!("deliver-history-{first}")).await;
+        let reading = tokio::spawn({
+            let engine = engine.clone();
+            async move { engine.read_thread(&id("b")).await }
+        });
+        wire.answer("thread/read", json!({"thread": thread("b", "/", "worker")})).await;
+        wire.answer("thread/turns/list", json!({"data": [turn("existing", "inProgress", json!([]))], "nextCursor": null})).await;
+        reading.await.unwrap().unwrap();
+        until(&engine, "b", |s| *s == ThreadStatus::Working).await;
+        from_a(&engine, "b", "Hold.").await.unwrap().unwrap();
+        wire.send(note("turn/started", "b", "newer", "inProgress"));
+        wire.send(note("turn/completed", "b", first, "completed"));
+        let early = tokio::time::timeout(Duration::from_millis(400), wire.next()).await;
+        assert!(early.is_err(), "delivered after {first} ended while {last} ran: {:?}", early.ok().map(|f| f["method"].clone()));
+        wire.send(note("turn/completed", "b", last, "completed"));
+        let frame = delivered(&mut wire, "after", "readOnly").await;
+        assert!(marked_by_a(&frame, "Hold."), "{frame}");
+        engine.shutdown().await;
+    }
+}
+
 /// A project removed and added back is taken in afresh: its threads are
 /// resumed again, and a message does not raise a read-only one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -543,3 +543,20 @@ async fn the_persons_waiting_message_refused_or_lost_is_not_told_or_sent_again()
         let _ = std::fs::remove_dir_all(root);
     }
 }
+
+/// A read whose history still shows a turn running that its supplier has
+/// told ended does not take the thread: a message after it starts at once.
+#[tokio::test]
+async fn a_read_after_a_turn_was_told_ended_does_not_take_the_thread() {
+    let (engine, turns, root) = engine_over("read-ended", vec![HarnessAction::Send]);
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), any_settings()).await.unwrap();
+    turns.end(&thread, "first");
+    engine.core().gate.flush().await;
+    // A turn whose start was never told, in a history that is behind: the thread is idle by its supplier's word.
+    turns.turns.lock().unwrap().push((thread.clone(), Turn { id: TurnId("unseen".into()), items: vec![], state: TurnState::Running }));
+    let view = engine.read_thread(&thread).await.unwrap();
+    assert_eq!(view.turns.last().map(|t| t.id.0.as_str()), Some("unseen"), "the history is behind");
+    let from = MessageFrom { thread: ThreadId("claudeCode:lead".into()), title: None, report: None };
+    assert!(matches!(engine.deliver(&thread, from, Delivery::Message, "Now.").await, Ok(Posted::Now)));
+    let _ = std::fs::remove_dir_all(root);
+}

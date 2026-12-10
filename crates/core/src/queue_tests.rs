@@ -277,3 +277,46 @@ fn a_turn_told_started_again_keeps_the_sender_it_owes() {
     queue.started(&id("r"), &turn());
     assert_eq!(queue.ended(&id("r"), &turn()), Some(id("a")), "the same turn told twice is one turn");
 }
+
+#[test]
+fn a_turn_found_running_and_a_newer_one_both_hold_the_thread_in_either_end_order() {
+    for (first, last) in [("existing", "newer"), ("newer", "existing")] {
+        let queue = TurnQueue::new();
+        let mut rx = queue.deliveries().unwrap();
+        queue.found(&id("r"), &TurnId("existing".into()));
+        assert!(queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "waits"), true).is_none());
+        queue.started(&id("r"), &TurnId("newer".into()));
+        queue.ended(&id("r"), &TurnId(first.into()));
+        assert_eq!(claimed(&queue, &mut rx), None, "{first} ended while {last} runs");
+        queue.ended(&id("r"), &TurnId(last.into()));
+        assert_eq!(claimed(&queue, &mut rx).map(|(text, _, _)| text).as_deref(), Some("waits"), "after {last}");
+    }
+    // A turn found running that was already told to start is not taken again.
+    let (queue, _rx) = running("r");
+    queue.ended(&id("r"), &turn());
+    queue.found(&id("r"), &turn());
+    assert!(queue.offer(queued("r", Sender::Person, Delivery::Message, "now"), false).is_some());
+}
+
+#[test]
+fn an_unknown_turn_ending_frees_nothing_while_another_is_known_to_run() {
+    let queue = TurnQueue::new();
+    let mut rx = queue.deliveries().unwrap();
+    // Working by its supplier's word alone, then a newer turn told to start.
+    assert!(queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "waits"), true).is_none());
+    queue.started(&id("r"), &TurnId("newer".into()));
+    queue.ended(&id("r"), &TurnId("unknown".into()));
+    assert_eq!(claimed(&queue, &mut rx), None, "the newer turn still runs");
+    queue.ended(&id("r"), &TurnId("newer".into()));
+    assert!(claimed(&queue, &mut rx).is_some());
+}
+
+#[test]
+fn a_turn_found_running_leaves_a_delivery_under_way_as_it_is() {
+    let queue = TurnQueue::new();
+    let _rx = queue.deliveries().unwrap();
+    let Some((_, token)) = queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "first"), false) else { panic!("idle") };
+    queue.found(&id("r"), &TurnId("seen".into()));
+    queue.delivered(&id("r"), token, false);
+    assert!(queue.offer(queued("r", Sender::Person, Delivery::Message, "next"), false).is_some(), "the refused delivery freed the thread");
+}

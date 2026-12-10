@@ -300,6 +300,10 @@ impl Engine {
             History::Unkept { .. } => (Vec::new(), named.or_else(|| self.core().store.born(thread)).unwrap_or(seq)),
         };
         let turns = crate::assignment::shaped(turns);
+        // A turn the history shows running, still running as far as its supplier has told.
+        if let Some(turn) = turns.last().filter(|t| t.state == TurnState::Running && self.core().working(thread)) {
+            self.core().store.turns().found(thread, &turn.id);
+        }
         let summary = self.core().store.summary(thread).ok_or_else(|| EngineError::NotFound { what: format!("thread {}", thread.0) })?;
         Ok(ThreadView { summary, turns, seq })
     }

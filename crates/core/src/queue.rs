@@ -117,6 +117,15 @@ impl TurnQueue {
         Some((entry, token))
     }
 
+    /// A turn its supplier's history shows running, its start never told: the
+    /// thread is taken until it ends, and a newer one leaves it older.
+    pub fn found(&self, thread: &ThreadId, turn: &TurnId) {
+        let mut state = self.lock();
+        if matches!(state.phases.get(thread), None | Some(Phase::Running(None, None))) && state.last.get(thread) != Some(turn) {
+            state.phases.insert(thread.clone(), Phase::Running(Some(turn.clone()), None));
+        }
+    }
+
     /// The person's message starts a turn on an idle thread now: the thread
     /// is taken as it is by a delivery, so a message from another thread
     /// waits for that turn though its supplier has not told of its start.
@@ -194,7 +203,11 @@ impl TurnQueue {
             }
             Some(origin) => origin,
             None => {
-                let Some(Phase::Running(_, origin)) = state.phases.get(thread).cloned() else { return None };
+                let Some(Phase::Running(running, origin)) = state.phases.get(thread).cloned() else { return None };
+                // A turn the queue does not know of ends while it knows another runs: nothing is freed.
+                if running.as_ref().is_some_and(|running| running != turn) {
+                    return None;
+                }
                 // An older turn still runs: the thread stays taken until it ends.
                 match still_older {
                     true => state.phases.insert(thread.clone(), Phase::Running(None, None)),
