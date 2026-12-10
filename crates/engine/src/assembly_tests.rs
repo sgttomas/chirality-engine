@@ -41,9 +41,10 @@ async fn a_session_harness_refuses_what_its_supplier_does_not_offer() {
     let message = || Message { text: "go".into(), attachments: vec![], workflow: None, threads: vec![] };
     let refused = unavailable().to_string();
     let turn = TurnId("t".into());
-    // The core refuses what Claude Code does not declare before its adapter is asked.
+    // The core refuses what Claude Code does not declare before its adapter is asked; fork it declares.
+    let forked = engine.fork(&thread, &turn).await;
+    assert_eq!(forked, Err(EngineError::Invalid { message: "Unknown harness thread.".into() }), "asked of the adapter, which keeps no such thread");
     let undeclared = [
-        (HarnessAction::Fork, engine.fork(&thread, &turn).await.map(|_| ())),
         (HarnessAction::Revert, engine.revert(&thread, &turn).await),
         (HarnessAction::Rename, engine.rename(&thread, "x".into()).await),
         (HarnessAction::Archive, engine.archive(&thread).await),

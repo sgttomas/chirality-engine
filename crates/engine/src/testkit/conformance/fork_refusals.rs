@@ -129,3 +129,36 @@ async fn a_running_claude_code_turn_is_not_forked() {
     assert_eq!(native.failure(), None, "the refused fork sent Claude Code nothing");
     native.finish();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_claude_code_keeps_is_forked_again_and_outlasts_the_engine() {
+    let scratch = Scratch::new();
+    let root = scratch.0.clone();
+    let mut recording = Recording::read(&super::recorded(Harness::ClaudeCode, "fork"));
+    // The thread forked and its fork, sent one message; no restart.
+    recording.sessions.truncate(2);
+    recording.files.clear();
+    let (engine, native) = engine(&root, Some(&recording)).await;
+    let native = native.unwrap();
+    let project = engine.add_project(root.join("project")).await.unwrap();
+    let mut events = engine.subscribe();
+    let thread = drive::start(Harness::ClaudeCode, &engine, &project.id, message("STUB[one] First."), &settings(&engine)).await.unwrap();
+    assert_eq!(ended(&mut events, &thread).await, TurnState::Completed);
+    drive::send(&engine, &thread, message("STUB[two] Second."), &settings(&engine)).await.unwrap();
+    assert_eq!(ended(&mut events, &thread).await, TurnState::Completed);
+    let first = engine.read_thread(&thread).await.unwrap().turns[0].id.clone();
+    let fork = engine.fork(&thread, &first).await.unwrap();
+    drive::send(&engine, &fork, message("STUB[forked] Go on from the first."), &settings(&engine)).await.unwrap();
+    assert_eq!(ended(&mut events, &fork).await, TurnState::Completed);
+
+    // Claude Code keeps the fork now: it forks again, through a turn it was forked with.
+    let again = engine.fork(&fork, &first).await.unwrap();
+    let listed = engine.snapshot().threads.into_iter().find(|t| t.id == again).expect("the fork's fork is listed");
+    assert_eq!(listed.forked_from.as_ref(), Some(&fork));
+    engine.shutdown().await;
+    assert_eq!(native.failure(), None);
+    native.finish();
+    let native_id = |t: &ThreadId| t.0.split_once(':').unwrap().1.to_owned();
+    let index = std::fs::read_to_string(root.join("state/routing.json")).unwrap();
+    assert!(index.contains(&native_id(&fork)) && !index.contains(&native_id(&again)), "the fork Claude Code keeps stays, its unsent fork goes: {index}");
+}

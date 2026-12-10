@@ -102,11 +102,14 @@ fn a_fork_through_a_turn_is_cut_at_the_last_message_of_its_reply_on_the_resumed_
     let mut sibling = msg("side", Some("first"), "assistant", json!([{"type":"text","text":"Beside"}]));
     sibling["message"]["id"] = json!("response");
     let result = msg("result", Some("call"), "user", json!([{"type":"tool_result","tool_use_id":"tool-1","content":"ok"}]));
-    let reply = msg("reply", Some("result"), "assistant", json!([{"type":"text","text":"Done"}]));
+    let mut reply = msg("reply", Some("result"), "assistant", json!([{"type":"text","text":"Done"}]));
+    reply["message"]["id"] = json!("final");
+    let mut beside = msg("beside", Some("result"), "assistant", json!([{"type":"text","text":"And more"}]));
+    beside["message"]["id"] = json!("final");
     let mut synthetic = msg("synthetic", Some("reply"), "assistant", json!([{"type":"text","text":"No response requested."}]));
     synthetic["message"]["model"] = json!("<synthetic>");
     let second = msg("second", Some("synthetic"), "user", json!("Two"));
-    let rows = [first, call, sibling, result, reply, synthetic, second];
+    let rows = [first, call, sibling, result, reply, beside, synthetic, second];
     let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
     let (turns, cuts) = project_rows(text.as_bytes(), "/p", "native").unwrap();
     assert_eq!(turns.len(), 2);
