@@ -125,11 +125,9 @@ struct Opening<'a> {
 impl Drop for Opening<'_> {
     fn drop(&mut self) {
         let mut opening = self.assignments.opening.lock().unwrap();
-        if let Some(count) = opening.get_mut(&self.assigner) {
-            *count -= 1;
-            if *count == 0 {
-                opening.remove(&self.assigner);
-            }
+        let left = opening.remove(&self.assigner).unwrap_or(1) - 1;
+        if left > 0 {
+            opening.insert(self.assigner.clone(), left);
         }
         drop(opening);
         self.assignments.opened.notify_waiters();
