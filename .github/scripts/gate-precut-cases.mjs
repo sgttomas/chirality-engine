@@ -1,6 +1,6 @@
-// Cases for gate-del0102.test.mjs on the gate ahead of the core crate:
-// changed product lines of the Modules carved from the engine, and the crate
-// that writes the bindings. `ctx`
+// Cases for gate-del0102.test.mjs on the gate ahead of the core crate: the
+// shared Rust path parser, changed product lines of the Modules carved from
+// the engine, and the crate that writes the bindings. `ctx`
 // gives the scratch repository, its base commit and `change` (a commit on
 // the base).
 
@@ -14,6 +14,7 @@ import { changedProductLines, productKind, rustModules } from './changed-lines.m
 import { changedCoverage } from './changed-coverage.mjs';
 import { CORE_CRATE, ENGINE_CRATE, bindingsCrate, classify, workspaceAt } from './gate-route.mjs';
 import { parseStructure } from './product-structure.mjs';
+import { findModuleReferences } from './rust-paths.mjs';
 
 const made = [];
 // A scratch repository of `files` (path -> text), committed.
@@ -31,6 +32,14 @@ const PLAIN = 'pub fn probe() -> u32 {\n    1\n}\n';
 export function precutCases(ctx) {
   after(() => {
     for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  describe('the shared Rust path parser the dependency rule reads with', () => {
+    test('a use of the module alone is a reference to it; one of another path ending in it is not', () => {
+      const refs = (code) => findModuleReferences(code, ['assignment']).length;
+      for (const code of ['use assignment;', 'use assignment as jobs;', 'use r#assignment as jobs;', 'use {assignment, session};', 'use {session, assignment as jobs};']) assert.equal(refs(code), 1, code);
+      for (const code of ['use crate::other::assignment;', 'use other::assignment as jobs;', 'use assignment_count;', 'use crate::session as assignment;', 'use super;']) assert.equal(refs(code), 0, code);
+    });
   });
 
   describe('changed product lines include every crate Module, those carved from the engine among them', () => {
