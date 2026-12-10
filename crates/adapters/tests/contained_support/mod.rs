@@ -162,7 +162,6 @@ pub async fn turn(session: &ContainedCodex, host: &mut Host, turn: &str) {
     assert_eq!(started.unwrap().0, turn);
 }
 
-/// The cause the session closed with, read from its events.
 /// The cause `Closed` carries; a session that never closes fails, not hangs.
 pub async fn closed(events: &mut ContainedEvents) -> TerminationCause {
     let closed = async {

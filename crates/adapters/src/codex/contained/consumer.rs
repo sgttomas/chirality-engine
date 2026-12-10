@@ -123,10 +123,8 @@ impl Shared {
     fn poll_frames(&self, cx: &mut Context<'_>) -> Poll<()> {
         for _ in 0..FRAMES_PER_POLL {
             let (mut out, mut st) = self.lock();
-            if st.closed {
-                return Poll::Ready(());
-            }
-            let Some((read, _)) = st.reading.as_mut() else {
+            // Closing drops the read.
+            let Some(read) = st.reading.as_mut() else {
                 return Poll::Ready(());
             };
             let Poll::Ready((source, frame)) = read.as_mut().poll(cx) else {
@@ -136,10 +134,7 @@ impl Shared {
             let ended = match frame {
                 Err(FrameError::TooLong) => Err(Fault::OverBudget.into()),
                 Err(FrameError::Ended | FrameError::Io(_)) => Err(TransportEnd::InputEnded.into()),
-                Ok(frame) => self.handle(&mut out, &mut st, frame, false).and_then(|()| {
-                    st.reading = Some(self.read(source)?);
-                    Ok(())
-                }),
+                Ok(frame) => self.handle(&mut out, &mut st, frame, false).map(|()| st.reading = Some(Shared::read(source))),
             };
             if let Err(cause) = ended {
                 self.close_step(&mut out, &mut st, cause);

@@ -252,6 +252,19 @@ mod tests {
         assert_eq!(class(u64::MAX), u64::MAX);
     }
 
+    #[tokio::test]
+    async fn a_finished_clone_resolves_with_its_original() {
+        let ledger = Ledger::new(FIXED + 4096, 1024);
+        let charge = ledger.charge(16).unwrap();
+        let finished = Finished::new(Arc::new(()), ledger.clone());
+        let clone = finished.clone();
+        let waiting = tokio::spawn(async move { tokio::join!(finished, clone) });
+        tokio::task::yield_now().await;
+        ledger.mark_closed();
+        drop(charge);
+        tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.expect("both resolve").unwrap();
+    }
+
     #[test]
     fn charges_past_the_maximum_are_refused_and_released_on_drop() {
         let ledger = Ledger::new(FIXED + 4096, 1024);

@@ -205,6 +205,12 @@ mod tests {
     }
 
     #[test]
+    fn each_policy_is_sent_by_codex_s_name_for_it() {
+        assert_eq!([SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite, SandboxMode::DangerFullAccess].map(SandboxMode::wire), ["read-only", "workspace-write", "danger-full-access"]);
+        assert_eq!([ApprovalPolicy::Untrusted, ApprovalPolicy::OnRequest, ApprovalPolicy::Never].map(ApprovalPolicy::wire), ["untrusted", "on-request", "never"]);
+    }
+
+    #[test]
     fn a_catalog_codex_or_the_tool_plane_would_not_take_is_refused() {
         let tool = |name: &str| AppTool { name: name.into(), description: String::new(), input_schema: serde_json::json!({"type": "object"}), approval: ToolApproval::PreApproved };
         let namespace = |name: &str, tools: Vec<AppTool>| ToolNamespace { name: name.into(), description: String::new(), tools };

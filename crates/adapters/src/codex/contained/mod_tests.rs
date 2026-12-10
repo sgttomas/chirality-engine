@@ -35,6 +35,7 @@ async fn a_refusal_reported_after_close_raises_nothing() {
     let tool = AppTool { name: "solve".into(), description: String::new(), input_schema: serde_json::json!({"type": "object"}), approval: ToolApproval::PreApproved };
     let namespace = ToolNamespace { name: "contained".into(), description: String::new(), tools: vec![tool] };
     let catalog = Catalog { namespace, handler: Arc::new(|_: RawToolCall| Box::pin(async { ToolOutput::text("") })) };
+    assert!(format!("{catalog:?}").starts_with("Catalog { namespace: ToolNamespace { name: \"contained\""), "the handler is not shown");
     let limits = ContainedLimits { pending_calls: 1, calls_per_turn: 1, calls: 1, argument_bytes: 1024, response_bytes: 1024, event_bytes: 256 * 1024, catalog_bytes: 4096, connections: 1 };
     let (session, _events) = ContainedCodex::new(ContainedConfig { frames, work_dir: "/w".into(), catalog, limits }).unwrap();
     session.close();

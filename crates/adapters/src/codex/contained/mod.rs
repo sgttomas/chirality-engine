@@ -54,12 +54,14 @@ impl ContainedCodex {
         let ledger = Ledger::new(limits.session_bytes(), limits.event_bytes as u64);
         let over = |_| invalid("limits exceed the budget");
         let ring = crate::contained::budget::Ring::new(&ledger, limits.ring_slots() as usize).map_err(over)?;
+        let read_row = ledger.charge(crate::contained::budget::class(crate::contained::limits::READ)).map_err(over)?;
         let Frames { source, sink, supplier } = frames;
         let state = State {
             closed: false,
             cause: None,
             source: Some(source),
             reading: None,
+            read_row: Some(read_row),
             supplier: Some(supplier),
             catalog: Some(catalog),
             names,
@@ -130,13 +132,7 @@ impl ContainedCodex {
             }
             st.plane = Some(plane);
             let source = st.source.take().ok_or(invalid("no transport"))?;
-            match self.shared.read(source) {
-                Ok(read) => st.reading = Some(read),
-                Err(fault) => {
-                    self.shared.close_step(&mut out, &mut st, fault.into());
-                    return Err(closed(&st));
-                }
-            }
+            st.reading = Some(Shared::read(source));
             st.consumer = Some(tokio::spawn(consumer::consume(self.shared.clone(), self.shared.ledger.task())));
             drop((out, st));
             self.shared.call(INITIALIZE, |w, _, id| {
@@ -283,11 +279,10 @@ impl Shared {
     }
 }
 
+/// A slot holds its own reply or the supplier's error; any other is a fault.
 fn supplier(reply: Reply) -> ContainedError {
-    match reply {
-        Reply::Supplier { code, message } => ContainedError::Supplier { code, message },
-        _ => ContainedError::Closed { cause: TerminationCause::Protocol(crate::contained::Fault::InvalidFrame) },
-    }
+    let Reply::Supplier { code, message } = reply else { return ContainedError::Closed { cause: crate::contained::Fault::InvalidFrame.into() } };
+    ContainedError::Supplier { code, message }
 }
 
 #[cfg(test)]

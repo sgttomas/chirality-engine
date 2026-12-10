@@ -144,3 +144,9 @@ fn the_contained_reservation_is_each_connections_request_with_the_catalogs_list(
     assert_eq!(limits.contained_reservation(2, 1024), 2 * (CONNECTION_BYTES + 1000 + ENVELOPE_BYTES + 1000 + 3072));
     assert_eq!(limits.contained_reservation(1, 512), CONNECTION_BYTES + 1000 + ENVELOPE_BYTES + 1000 + 3000);
 }
+
+#[test]
+fn its_bounds_show_and_its_reporter_does_not() {
+    let shown = format!("{:?}", contained(&Told::default(), 3));
+    assert_eq!(shown, "Contained { connections: 2, calls: 3, catalog_bytes: 4096, .. }");
+}

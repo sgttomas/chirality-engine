@@ -389,3 +389,139 @@ async fn a_refusal_after_the_hosts_close_raises_nothing() {
     assert_eq!(closed(&mut events).await, TerminationCause::HostClosed);
     assert_eq!(session.terminal_cause(), Some(TerminationCause::HostClosed), "{answered} refused after close");
 }
+
+/// Connected, remote control `Disabled`, no thread yet.
+async fn connected() -> (ContainedCodex, ContainedEvents, Host) {
+    let (frames, mut host) = frames();
+    let (session, events) = ContainedCodex::new(config(frames, catalog())).unwrap();
+    let connect = async {
+        host.reply(json!({})).await;
+        host.written().await;
+    };
+    let (connected, ()) = tokio::join!(session.connect(), connect);
+    connected.unwrap();
+    host.note("remoteControl/status/changed", json!({"status": "disabled"})).await;
+    (session, events, host)
+}
+
+/// `open_thread`, answered with `answer` (a `result` or an `error`).
+async fn opened_with(session: &ContainedCodex, host: &mut Host, answer: Value) -> Result<OpenedThread, ContainedError> {
+    let reply = async {
+        let start = host.written().await;
+        let mut frame = answer;
+        frame["id"] = start["id"].clone();
+        host.feed(frame.to_string()).await;
+    };
+    let options = options();
+    tokio::join!(session.open_thread(&options), reply).0
+}
+
+#[tokio::test]
+async fn nothing_is_called_once_the_session_has_closed() {
+    let (frames, _host) = frames();
+    let (session, _events) = ContainedCodex::new(config(frames, catalog())).unwrap();
+    session.close();
+    assert_eq!(cause_of(session.connect().await), TerminationCause::HostClosed);
+    assert_eq!(cause_of(session.open_thread(&options()).await), TerminationCause::HostClosed);
+}
+
+#[tokio::test]
+async fn a_thread_codex_refuses_is_the_supplier_s_error_and_odd_facts_are_other() {
+    let (session, _events, mut host) = connected().await;
+    let refused = opened_with(&session, &mut host, json!({"error": {"code": -32600, "message": "no"}})).await;
+    assert!(matches!(refused, Err(ContainedError::Supplier { code: -32600, ref message }) if message == "no"), "{refused:?}");
+    let (session, _events, mut host) = connected().await;
+    let odd = json!({"result": {"thread": {"id": THREAD}, "approvalPolicy": "sometimes", "sandbox": 5}});
+    let opened = opened_with(&session, &mut host, odd).await.unwrap();
+    assert!(matches!(opened.approval_policy, Reported::Other), "an approval policy Codex does not report");
+    assert!(matches!(opened.sandbox_type, Reported::Other), "a sandbox that is not an object");
+    assert!(matches!(opened.network_access, Reported::Other));
+}
+
+#[tokio::test]
+async fn a_turn_started_reply_not_in_progress_is_a_fault() {
+    let (session, mut events, mut host, _) = opened(catalog()).await;
+    let reply = async {
+        let start = host.written().await;
+        host.feed(json!({"id": start["id"], "result": {"turn": {"id": "t", "status": "completed"}}}).to_string()).await;
+    };
+    let (started, ()) = tokio::join!(session.send_text("go"), reply);
+    assert_eq!(cause_of(started), TerminationCause::Protocol(Fault::InvalidFrame));
+    assert_eq!(closed(&mut events).await, TerminationCause::Protocol(Fault::InvalidFrame));
+}
+
+/// Codex may tell a turn, and even end it, before it answers `turn/start`:
+/// that turn alone is admitted, and it is not running once answered.
+#[tokio::test]
+async fn a_turn_told_before_its_start_is_answered_is_the_one_admitted() {
+    let (session, mut events, mut host, _) = opened(catalog()).await;
+    let early = async {
+        let start = host.written().await;
+        let turn = |status: &str| json!({"threadId": THREAD, "turn": {"id": "t", "status": status, "items": []}});
+        host.note("turn/started", turn("inProgress")).await;
+        host.note("item/agentMessage/delta", json!({"threadId": THREAD, "turnId": "t", "itemId": "m", "delta": "hi"})).await;
+        host.note("turn/completed", turn("completed")).await;
+        host.feed(json!({"id": start["id"], "result": {"turn": {"id": "t", "status": "inProgress", "items": []}}}).to_string()).await;
+    };
+    let (started, ()) = tokio::join!(session.send_text("go"), early);
+    assert_eq!(started.unwrap(), TurnId("t".into()));
+    let mut told = Vec::new();
+    for _ in 0..3 {
+        let Some(ContainedEvent::Notification { method, .. }) = events.recv().await else { panic!() };
+        told.push(method);
+    }
+    assert_eq!(told, [Method::TurnStarted, Method::AgentMessageDelta, Method::TurnCompleted]);
+    assert_eq!(invalid(session.interrupt().await), "no turn runs");
+    // A second new turn while one is being started is not admitted.
+    let second = async {
+        host.written().await;
+        host.note("turn/started", json!({"threadId": THREAD, "turn": {"id": "u", "status": "inProgress", "items": []}})).await;
+        host.note("turn/started", json!({"threadId": THREAD, "turn": {"id": "v", "status": "inProgress", "items": []}})).await;
+    };
+    let (started, ()) = tokio::join!(session.send_text("again"), second);
+    assert_eq!(cause_of(started), TerminationCause::Protocol(Fault::WrongTurn));
+}
+
+/// A call made while the writer is out waits for it to come back.
+#[tokio::test]
+async fn a_call_waits_for_the_writer_another_call_has_out() {
+    let (session, _events, mut host, _) = opened(catalog()).await;
+    let (started, ()) = tokio::join!(session.send_text("go"), async {
+        assert_eq!(invalid(session.interrupt().await), "no turn runs", "checked once the writer is back");
+        let start = host.written().await;
+        assert_eq!(start["method"], "turn/start");
+        host.feed(json!({"id": start["id"], "result": {"turn": {"id": "t", "status": "inProgress", "items": []}}}).to_string()).await;
+    });
+    assert_eq!(started.unwrap(), TurnId("t".into()));
+}
+
+/// Replies Codex sent before its pipe ended are classified, and fill no slot.
+#[tokio::test]
+async fn replies_codex_sent_before_its_pipe_ended_are_classified() {
+    let output = TerminationCause::Transport(TransportEnd::OutputClosed);
+    // `turn/start` is the session's third request.
+    let started = json!({"id": 3, "result": {"turn": {"id": "t", "status": "inProgress", "items": []}}}).to_string();
+    assert_eq!(drained(vec![started]).await, output);
+    // `thread/start` refused by the sink, its reply already queued.
+    let (frames, host) = scripted(2, false);
+    let (session, mut events) = ContainedCodex::new(config(frames, catalog())).unwrap();
+    let session = Arc::new(session);
+    let connect = tokio::spawn({
+        let session = session.clone();
+        async move { session.connect().await }
+    });
+    let initialize = host.sent(1).await;
+    host.feed(json!({"id": initialize["id"], "result": {}}).to_string()).await;
+    connect.await.unwrap().unwrap();
+    host.queue_behind(json!({"id": 2, "result": {"thread": {"id": THREAD}}}).to_string());
+    assert_eq!(cause_of(session.open_thread(&options()).await), output);
+    assert_eq!(closed(&mut events).await, output);
+    assert!(host.behind.lock().unwrap().is_empty(), "the reply was read");
+}
+
+#[tokio::test]
+async fn a_turn_or_turn_status_that_does_not_decode_is_unmapped() {
+    let unmapped = TerminationCause::StrictPolicy(PolicyViolation::Unmapped);
+    ends(json!({"method": "item/agentMessage/delta", "params": {"threadId": THREAD, "turnId": 5, "itemId": "m"}}), unmapped).await;
+    ends(json!({"method": "turn/started", "params": {"threadId": THREAD, "turn": {"id": "turn-1", "status": 5}}}), unmapped).await;
+}

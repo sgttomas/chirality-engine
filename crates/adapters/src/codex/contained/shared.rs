@@ -67,7 +67,9 @@ pub(crate) struct State {
     pub(crate) cause: Option<TerminationCause>,
     pub(crate) source: Option<Box<dyn FrameSource>>,
     /// The pending read of the next frame, from `connect` on.
-    pub(crate) reading: Option<(Read, Charge)>,
+    pub(crate) reading: Option<Read>,
+    /// The pending read's row, charged at `new` and released at close.
+    pub(crate) read_row: Option<Charge>,
     pub(crate) supplier: Option<Supplier>,
     /// The catalog until `connect` gives it to the tool plane.
     pub(crate) catalog: Option<Catalog>,
@@ -184,6 +186,7 @@ impl Shared {
         st.catalog = None;
         st.ring = None;
         st.reading = None;
+        st.read_row = None;
         st.source = None;
         st.supplier = None;
         if let Some(consumer) = st.consumer.take() {
@@ -220,14 +223,13 @@ impl Shared {
     }
 
     /// The next frame's read, charged; it owns `source` while it waits.
-    pub(crate) fn read(&self, mut source: Box<dyn FrameSource>) -> Result<(Read, Charge), Fault> {
+    pub(crate) fn read(mut source: Box<dyn FrameSource>) -> Read {
         let next = async move {
             let frame = source.next().await;
             (source, frame)
         };
         debug_assert!(std::mem::size_of_val(&next) as u64 <= crate::contained::limits::READ);
-        let charge = self.ledger.charge(class(std::mem::size_of_val(&next) as u64))?;
-        Ok((Box::pin(next), charge))
+        Box::pin(next)
     }
 
     /// Classifies, inside the close step, the frames the source has ready,
@@ -239,18 +241,15 @@ impl Shared {
     fn drain(&self, out: &mut Output, st: &mut State, latched: &mut Option<TerminationCause>) {
         let drained = pin!(tokio::task::coop::unconstrained(poll_fn(|cx| {
             for _ in 0..DRAIN_FRAMES {
-                let Some((mut read, charge)) = st.reading.take() else { break };
+                let Some(mut read) = st.reading.take() else { break };
                 let Poll::Ready((source, frame)) = read.as_mut().poll(cx) else {
-                    st.reading = Some((read, charge));
+                    st.reading = Some(read);
                     break;
                 };
-                drop((read, charge));
+                drop(read);
                 let Ok(frame) = frame else { break };
                 let handled = self.handle(out, st, frame, true);
-                match self.read(source) {
-                    Ok(next) => st.reading = Some(next),
-                    Err(fault) => raise(latched, fault.into()),
-                }
+                st.reading = Some(Shared::read(source));
                 if let Err(cause) = handled {
                     raise(latched, cause);
                     if cause.ends_drain() {
