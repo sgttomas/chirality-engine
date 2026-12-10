@@ -238,8 +238,7 @@ async fn shutdown_ends_a_call_waiting_on_a_first_check_without_another_probe() {
 }
 
 /// The host's launch settings reach the native harness: the restricted Claude
-/// Code launch, with no application tools, is restricted to the engine's own,
-/// each pre-approved.
+/// Code launch is refused without an application catalog, before anything runs.
 #[cfg(unix)]
 #[tokio::test]
 async fn native_options_are_kept_by_the_engine() {
@@ -247,18 +246,15 @@ async fn native_options_are_kept_by_the_engine() {
     let project = root.with_project();
     let claude = root.0.join("claude");
     let started = root.0.join("started");
-    script(&claude, &format!("test \"$1\" = --version && {{ echo '2.1.338 (Claude Code)'; exit 0; }}\nprintf '%s\\n' \"$@\" > '{}'", started.display()));
+    script(&claude, &format!("test \"$1\" = --version && {{ echo '2.1.338 (Claude Code)'; exit 0; }}\ntouch '{}'", started.display()));
     let mut harnesses = harnesses(&root.0, None, None, Some(claude));
     harnesses.each.entry(Harness::ClaudeCode).or_default().tools = ToolPolicy::ApplicationCatalog;
     let engine = Engine::new(root.config(harnesses)).unwrap();
     engine.checked().await;
     assert!(matches!(engine.snapshot().harnesses[Harness::ClaudeCode as usize].install, InstallState::Ready { .. }));
-    engine.harness_options(&project.id, Harness::ClaudeCode, None, None).await.unwrap_err();
-    let args = std::fs::read_to_string(&started).expect("launched");
-    let args: Vec<&str> = args.lines().collect();
-    assert!(args.contains(&"--strict-mcp-config") && args.contains(&"--restricted"), "{args:?}");
-    let allowed = args.iter().position(|a| *a == "--allowedTools").map(|at| args[at + 1]).unwrap_or_default();
-    assert_eq!(allowed.split(',').collect::<Vec<_>>(), ["mcp__chirality__assign", "mcp__chirality__message", "mcp__chirality__threads", "mcp__chirality__read", "mcp__chirality__close"]);
+    let error = engine.harness_options(&project.id, Harness::ClaudeCode, None, None).await.unwrap_err();
+    assert!(error.to_string().contains("requires application tools"), "{error}");
+    assert!(!started.exists(), "nothing was launched");
     engine.shutdown().await;
 }
 

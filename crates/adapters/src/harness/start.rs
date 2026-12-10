@@ -76,7 +76,9 @@ impl Harnesses {
     /// given `endpoint` and the application's own servers.
     pub(super) async fn connect(&self, harness: Harness, project: &Project, native: Option<&str>, endpoint: Option<&Endpoint>) -> Result<Arc<dyn NativeSession>> {
         let config = self.config.get(harness);
-        if config.tools == ToolPolicy::ApplicationCatalog && endpoint.is_none() {
+        // The engine's own namespace is served beside the catalog; it is not one.
+        let catalog = self.app_tools.as_deref().is_some_and(|tools| tools.namespaces.iter().any(|ns| !chirality_engine_core::assignment::is_own(ns)));
+        if config.tools == ToolPolicy::ApplicationCatalog && (endpoint.is_none() || !catalog) {
             return Err(invalid(format!("The restricted {} launch requires application tools.", harness.name())));
         }
         let start = self.start(harness).await?;
