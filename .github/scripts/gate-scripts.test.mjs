@@ -253,7 +253,13 @@ describe('REQ-004 Rust paths into a Module carved inside a crate', () => {
   const USER = 'crates/core/src/probe_user.rs';
   const carve = (d) => {
     replaceOnce(d, STRUCTURE, '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` |', '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` `!crates/core/src/probe` |');
-    const lines = read(d, STRUCTURE).split('\n');
+    // Every Module that depends on the core's crate depends on the probe too, so the fixture is valid whole.
+    const lines = read(d, STRUCTURE).split('\n').map((l) => {
+      const cells = /^\| MOD-(07|08|09|10) \|/.test(l) ? splitRow(l) : null;
+      if (!cells) return l;
+      cells[5] = `${cells[5]}, MOD-11`;
+      return `| ${cells.join(' | ')} |`;
+    });
     const at = lines.findIndex((l) => l.startsWith('| MOD-02 |'));
     lines.splice(at + 1, 0, '| MOD-11 | Probe | - | - | PKG-02 | - | Rust submodule (host process) | exists | no | `crates/core/src/probe` | - |');
     write(d, STRUCTURE, lines.join('\n'));
@@ -288,12 +294,52 @@ describe('REQ-004 Rust paths into a Module carved inside a crate', () => {
       });
       const crossing = check.problems.filter((p) => p.rule === 'REQ-004' && p.message.startsWith(c.file));
       assert.equal(crossing.length > 0, c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
+      assert.equal(check.ok, !c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
     });
   }
 
-  test('carved and untouched, no core Rust path crosses into it', () => {
+  test('carved and untouched, the fixture passes whole', () => {
     const check = broken(carve);
-    assert.deepEqual(check.problems.filter((p) => p.message.startsWith('crates/core/src/')), []);
+    assert.deepEqual(check.problems, []);
+    assert.equal(check.ok, true);
+  });
+});
+
+describe('REQ-004 a Module carved inside a crate with a root outside every Module', () => {
+  // A probe Module carved out of crates/engine, whose testkit is outside every Module.
+  const PROBE = 'crates/engine/src/probe/mod.rs';
+  const carve = (d) => {
+    replaceOnce(d, STRUCTURE, '`crates/engine` `!crates/engine/src/testkit` `!crates/engine/fixtures` |', '`crates/engine` `!crates/engine/src/testkit` `!crates/engine/fixtures` `!crates/engine/src/probe` |');
+    const lines = read(d, STRUCTURE).split('\n').map((l) => {
+      const cells = /^\| MOD-04 \|/.test(l) ? splitRow(l) : null;
+      if (!cells) return l;
+      cells[5] = `${cells[5]}, MOD-11`;
+      return `| ${cells.join(' | ')} |`;
+    });
+    const at = lines.findIndex((l) => l.startsWith('| MOD-10 |'));
+    lines.splice(at + 1, 0, '| MOD-11 | Probe | - | - | PKG-02 | - | Rust submodule (host process) | exists | no | `crates/engine/src/probe` | - |');
+    write(d, STRUCTURE, lines.join('\n'));
+    write(d, PROBE, 'pub struct Probe;\n');
+  };
+  const cases = [
+    { name: 'from the Module the probe was carved out of', file: 'crates/engine/src/managed.rs', fails: true },
+    { name: 'from the testkit, outside every Module', file: 'crates/engine/src/testkit/mod.rs', fails: false },
+  ];
+  for (const c of cases) {
+    test(`${c.name}: ${c.fails ? 'fails' : 'passes'}`, () => {
+      const check = broken((d) => {
+        carve(d);
+        append(d, c.file, '\nuse crate::probe::Probe;\n');
+      });
+      const crossing = check.problems.filter((p) => p.rule === 'REQ-004' && p.message.startsWith(c.file));
+      assert.equal(crossing.length > 0, c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
+      assert.equal(check.ok, !c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
+    });
+  }
+
+  test('carved and untouched, the fixture passes whole', () => {
+    const check = broken(carve);
+    assert.deepEqual(check.problems, []);
   });
 });
 
