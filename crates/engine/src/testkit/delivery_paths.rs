@@ -338,3 +338,54 @@ async fn a_message_waits_for_a_turn_found_in_history() {
     assert!(marked_by_a(&frame, "Check the deck."), "{frame}");
     engine.shutdown().await;
 }
+
+/// The engine with threads `a` and `b` recorded as an earlier run left them:
+/// `b` with `settings` and, where `assigned`, assigned by `a`.
+async fn recorded_with(name: &str, settings: Option<TurnSettings>, assigned: bool) -> (Engine, tokio::sync::mpsc::UnboundedReceiver<Wire>, Wire, String) {
+    let (engine, wires, mut wire, codex, folder) = start_engine(name, None).await;
+    codex.hold("thread/list");
+    let cwd = folder.display().to_string();
+    let project = crate::projects::project_for(&folder).unwrap().id;
+    for (named, settings) in [("a", None), ("b", settings)] {
+        engine.record_route(Harness::Codex, ThreadSummary { id: id(named), harness: Harness::Codex, project: project.clone(), title: None, status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 1, settings });
+    }
+    if assigned {
+        engine.record_assignment(&id("b"), &id("a"));
+    }
+    let mut adding = tokio::spawn({
+        let (engine, folder) = (engine.clone(), folder.clone());
+        async move { engine.add_project(folder).await }
+    });
+    wire.answer("thread/list", json!({"data": listed(&cwd), "nextCursor": null})).await;
+    loop {
+        tokio::select! {
+            added = &mut adding => break added.unwrap().expect("the project is added"),
+            // A thread's subagents, which these have none of.
+            frame = wire.next() => match frame["method"].as_str() {
+                Some("thread/list") => wire.send(json!({"id": frame["id"], "result": {"data": [], "nextCursor": null}})),
+                _ => panic!("unexpected {frame}"),
+            },
+        }
+    };
+    (engine, wires, wire, cwd)
+}
+
+/// An assigned thread keeps to the policy its first turn was bounded at,
+/// whoever's message starts a later turn and after a restart, and a saved
+/// access higher than Codex resumed the thread at is not used.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_assigned_threads_later_turns_keep_its_bounded_policy_and_a_saved_access_runs_no_higher_than_codex_resumed_it() {
+    let ask = || Some(TurnSettings { access: Access::Ask, values: [("model".to_string(), "gpt-6.2-sol".to_string())].into() });
+    for (assigned, resumed, expected) in [
+        (true, "workspaceWrite", json!({"excludeSlashTmp": true, "excludeTmpdirEnvVar": true, "networkAccess": false, "type": "workspaceWrite", "writableRoots": []})),
+        (false, "workspaceWrite", json!({"excludeSlashTmp": false, "excludeTmpdirEnvVar": false, "networkAccess": false, "type": "workspaceWrite", "writableRoots": []})),
+        (false, "readOnly", json!({"networkAccess": false, "type": "readOnly"})),
+    ] {
+        let (engine, _wires, mut wire, _) = recorded_with(&format!("deliver-bounded-{assigned}-{resumed}"), ask(), assigned).await;
+        let posting = from_a(&engine, "b", "Go.");
+        let frame = delivered(&mut wire, "t1", resumed).await;
+        posting.await.unwrap().expect("delivered");
+        assert_eq!(frame["params"]["sandboxPolicy"], expected, "assigned {assigned}, resumed at {resumed}");
+        engine.shutdown().await;
+    }
+}

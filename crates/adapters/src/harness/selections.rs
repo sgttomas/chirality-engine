@@ -77,11 +77,16 @@ pub fn admits(harness: Harness, session: &dyn NativeSession, ceiling: Access) ->
 }
 
 /// `settings`' selections with the level a thread starts at under
-/// `ceiling`: the one they select, or their access asks for, where it is
-/// within; else the most within it. `None` where no level is.
+/// `ceiling`. An access they ask for wins: its level, where it is within;
+/// else the most within that access. Asking none, the level they select,
+/// where it is within; else the most within `ceiling`. `None` where no
+/// level is.
 pub fn bounded(harness: Harness, settings: &TurnSettings, ceiling: Access) -> Option<Selections> {
     let levels = levels(harness);
-    let requested = settings.value(levels.option).or_else(|| (levels.at)(settings.access));
+    let (requested, ceiling) = match settings.access {
+        Access::Unknown => (settings.value(levels.option).or_else(|| (levels.at)(Access::Unknown)), ceiling),
+        asked => ((levels.at)(asked), asked.at_most(ceiling)),
+    };
     let level = ceiling::start(levels.offered, requested, ceiling)?;
     let mut values = settings.values.clone();
     values.insert(levels.option.into(), level.into());
@@ -107,5 +112,29 @@ impl Harnesses {
         self.store.native_summary(thread)?;
         let session = self.seen.0.lock().unwrap().get(thread).and_then(Weak::upgrade).filter(|s| s.alive());
         Some(session.and_then(|s| level(crate::ports::owner(thread), s.as_ref())).unwrap_or(Access::Unknown))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Access::*;
+
+    fn at(harness: Harness, access: Access, selected: Option<&str>, ceiling: Access) -> Option<String> {
+        let option = levels(harness).option;
+        let settings = TurnSettings { access, values: selected.map(|s| (option.to_string(), s.to_string())).into_iter().collect() };
+        bounded(harness, &settings, ceiling).map(|values| values[option].clone())
+    }
+
+    #[test]
+    fn an_access_asked_for_wins_within_the_ceiling_and_asking_none_keeps_the_assigners_selection() {
+        // A Claude Code assigner at acceptEdits (Ask) asking for read only starts its thread read only.
+        assert_eq!(at(Harness::ClaudeCode, ReadOnly, Some("acceptEdits"), Ask).as_deref(), Some("default"));
+        assert_eq!(at(Harness::ClaudeCode, Unknown, Some("acceptEdits"), Ask).as_deref(), Some("acceptEdits"));
+        assert_eq!(at(Harness::ClaudeCode, Unknown, None, Ask).as_deref(), Some("acceptEdits"));
+        assert_eq!(at(Harness::ClaudeCode, FullAccess, Some("acceptEdits"), Ask).as_deref(), Some("acceptEdits"), "no higher than the ceiling");
+        // Antigravity has no mode known to be read only: asked for one, nothing starts.
+        assert_eq!(at(Harness::Antigravity, ReadOnly, Some("default"), FullAccess), None);
+        assert_eq!(at(Harness::Antigravity, Unknown, Some("plan"), FullAccess).as_deref(), Some("plan"));
     }
 }

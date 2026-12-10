@@ -183,7 +183,8 @@ async fn assign(engine: &Engine, caller: &ThreadSummary, args: AssignArgs) -> An
         None => core.store.harness(harness).models.into_iter().filter(|m| m.is_default).map(|m| ("model".to_string(), m.id)).collect(),
     };
     values.extend([("model", args.model), ("effort", args.effort)].into_iter().filter_map(|(k, v)| Some((k.to_string(), v?))));
-    let settings = TurnSettings { access: args.access.unwrap_or(ceiling), values };
+    // Asking for none, the thread starts as the assigner's own selections and its harness allow under the ceiling.
+    let settings = TurnSettings { access: args.access.unwrap_or(Access::Unknown), values };
     let from = MessageFrom { thread: caller.id.clone(), title: caller.title.clone(), report: None };
     let brief = Message { text: mark::marked(&from, &args.brief), attachments: Vec::new(), workflow, threads: Vec::new() };
     core.admits(harness, &brief).map_err(|e| e.to_string())?;

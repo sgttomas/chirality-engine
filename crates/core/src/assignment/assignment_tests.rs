@@ -110,7 +110,8 @@ async fn an_assigned_thread_starts_within_its_assigners_access_or_is_refused_wit
             }
             let opened = world.call(&lead, "assign", args).await;
             let call = world.fake(to).calls().into_iter().rfind(|c| c.contains("within")).unwrap();
-            assert!(call.starts_with(&format!("open {:?} within {assigner:?}", asked.unwrap_or(assigner))), "{call}");
+            // The level asked for, or none: the adapter's to choose under the ceiling.
+            assert!(call.starts_with(&format!("open {:?} within {assigner:?}", asked.unwrap_or(Unknown))), "{call}");
             if to == Harness::Antigravity && assigner != FullAccess {
                 assert!(!opened.success, "Antigravity has no level below full access");
                 assert!(world.engine.snapshot().threads.iter().all(|t| t.assigned_by.is_none()) && world.engine.snapshot().threads.len() == 1, "nothing started");

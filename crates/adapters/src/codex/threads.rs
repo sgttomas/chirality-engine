@@ -214,6 +214,9 @@ impl Inner {
         session.mark_unborn(&ThreadId(started.thread.id.clone()));
         let id = self.adopt_thread(&started.thread, None).ok_or_else(|| EngineError::Supplier { harness: Harness::Codex, message: "Codex started the thread in another folder".into() })?;
         session.mark_loaded(&id, None);
+        if ceiling.is_some() {
+            self.store.bound(&id);
+        }
         // Started lower than asked, its first turn runs there: higher only through Codex's own request.
         let (settings, sending) = match ceiling {
             Some(_) => (CodexSettings { access: settings.access.at_most(started.access()), ..settings }, Sending::Bounded),

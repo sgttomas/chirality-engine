@@ -17,6 +17,10 @@ impl Inner {
     /// folder, under its parent if it is a subagent, with nothing running.
     fn take_as_recorded(&self, thread: ThreadSummary) {
         let Ok(project) = self.project(&thread.project) else { return };
+        // An assigned thread started bounded, and keeps to it across a restart.
+        if thread.assigned_by.is_some() {
+            self.store.bound(&thread.id);
+        }
         if let Some(subagent) = &thread.subagent {
             self.store.set_parent(thread.id.clone(), subagent.parent.clone());
         }

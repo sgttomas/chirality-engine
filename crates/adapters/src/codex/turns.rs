@@ -105,12 +105,19 @@ impl Inner {
             return Ok(());
         }
 
-        self.ensure_loaded(&session, thread).await?;
+        // Another thread's message (it opens with that thread's mark) runs at a saved access the
+        // engine has not seen confirmed no higher than Codex resumed the thread at; the person's at their own.
+        let resumed = self.load(&session, thread).await?;
+        let delivered = chirality_engine_core::assignment::mark::parse(&message.text).is_some();
+        let settings = match (delivered && !entry.access_known, resumed) {
+            (true, Some(at)) => CodexSettings { access: settings.access.at_most(at), ..settings },
+            _ => settings,
+        };
         // Another application's promotion is noticed before a turn starts.
         self.notice_codex().await;
-        let (approval_policy, sandbox_policy) = match sending {
-            Sending::Bounded => crate::codex::access::bounded_policy(settings.access),
-            _ => mapping::access_policy(settings.access),
+        let (approval_policy, sandbox_policy) = match sending == Sending::Bounded || self.store.is_bounded(thread) {
+            true => crate::codex::access::bounded_policy(settings.access),
+            false => mapping::access_policy(settings.access),
         };
         let params = p::TurnStartParams {
             thread_id: thread.0.clone(),

@@ -78,6 +78,9 @@ struct State {
     parents: HashMap<ThreadId, ThreadId>,
     /// Counts renames, so a read sent before one does not undo it.
     renames: u64,
+    /// Threads an assigner's ceiling bounds: every turn of them runs at the
+    /// policy their first turn was started at, whoever's message starts it.
+    bounded: std::collections::HashSet<ThreadId>,
 }
 
 /// What a snapshot shows of the Codex threads and the projects.
@@ -97,6 +100,15 @@ impl CodexStore {
     pub fn new(sink: EventSink, installs: Arc<dyn HarnessInstalls>) -> CodexStore {
         let runtime = RuntimePatch { runtime: Some(HarnessRuntime::Idle), running_version: Some(None) };
         CodexStore { state: Mutex::new(State { runtime, ..State::default() }), sink, installs, changes: watch::channel(()).0 }
+    }
+
+    /// The thread runs every turn bounded, as an assigned thread does.
+    pub fn bound(&self, thread: &ThreadId) {
+        self.state.lock().unwrap().bounded.insert(thread.clone());
+    }
+
+    pub fn is_bounded(&self, thread: &ThreadId) -> bool {
+        self.state.lock().unwrap().bounded.contains(thread)
     }
 
     /// Hands a step's changes to the core under the state's lock, so they keep the order of the state.

@@ -41,6 +41,11 @@ impl Engine {
     pub fn record_route(&self, harness: Harness, thread: ThreadSummary) {
         self.inner.store.record_route(harness, thread);
     }
+
+    /// Records that `by` assigned `thread`, as an earlier run would have.
+    pub fn record_assignment(&self, thread: &ThreadId, by: &ThreadId) {
+        self.inner.store.assigned(thread, by, None);
+    }
 }
 
 impl Gate {

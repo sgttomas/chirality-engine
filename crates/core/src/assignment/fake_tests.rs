@@ -171,7 +171,11 @@ impl HarnessAdapter for Fake {
         if self.harness == Harness::Antigravity && ceiling != Access::FullAccess {
             return Err(EngineError::access_ceiling(self.harness, ceiling));
         }
-        let access = if settings.access.within(ceiling) { settings.access } else { Access::ReadOnly };
+        let access = match settings.access {
+            Access::Unknown if ceiling != Access::Unknown => ceiling,
+            asked if asked != Access::Unknown && asked.within(ceiling) => asked,
+            _ => Access::ReadOnly,
+        };
         Ok(self.opened(project, message, TurnSettings { access, ..settings }))
     }
 
