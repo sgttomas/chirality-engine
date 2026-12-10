@@ -105,6 +105,8 @@ pub struct Session {
     pub events: chirality_engine_adapters::codex::contained::ContainedEvents,
     pub host: Host,
     pub plane: Option<Plane>,
+    /// `Closed`, when a drain read it.
+    ended: Option<TerminationCause>,
 }
 
 /// What the host answers a call with; `None` answers never.
@@ -148,7 +150,7 @@ pub fn config(limits: ContainedLimits, catalog: Catalog, supplier: &Supplier, wo
 pub fn session(limits: ContainedLimits, catalog: Catalog, supplier: &Supplier) -> Session {
     let (config, host_side) = config(limits, catalog, supplier, "/scratch/work");
     let (session, events) = meter::session(|| ContainedCodex::new(config)).unwrap();
-    Session { session: host(|| Arc::new(session)), events, host: host_side, plane: None }
+    Session { session: host(|| Arc::new(session)), events, host: host_side, plane: None, ended: None }
 }
 
 pub fn options() -> ThreadOptions {
@@ -234,7 +236,13 @@ impl Session {
 
     /// Starts turn `turn`; its calls are admitted until it ends.
     pub async fn turn(&mut self, turn: &'static str) {
-        let send = run(&self.session, |s| Box::pin(async move { s.send_text("go").await.map(drop) }));
+        self.turn_with(turn, 2).await;
+    }
+
+    /// Starts turn `turn` with a text of `length` bytes, made as the host.
+    pub async fn turn_with(&mut self, turn: &'static str, length: usize) {
+        let text = host(|| "x".repeat(length));
+        let send = run(&self.session, move |s| Box::pin(async move { s.send_text(&text).await.map(drop) }));
         self.host.reply(|| json!({"turn": {"id": turn, "status": "inProgress", "items": []}})).await;
         send.await.unwrap().unwrap();
     }
@@ -243,6 +251,10 @@ impl Session {
     pub fn drain(&mut self) -> usize {
         let mut n = 0;
         while let Ok(Some(event)) = self.events.try_recv() {
+            if let ContainedEvent::Closed { cause } = event {
+                self.ended = Some(cause);
+                break;
+            }
             host(|| drop(event));
             n += 1;
         }
@@ -250,6 +262,9 @@ impl Session {
     }
 
     pub async fn closed(&mut self) -> TerminationCause {
+        if let Some(cause) = self.ended {
+            return cause;
+        }
         loop {
             match self.events.recv().await {
                 Some(ContainedEvent::Closed { cause }) => return cause,
@@ -261,7 +276,7 @@ impl Session {
 
     /// The host closes, the session finishes, and every handle goes.
     pub async fn finish(self) {
-        let Session { session, events, host, plane } = self;
+        let Session { session, events, host, plane, .. } = self;
         session.close();
         let finished = host_finished(&session);
         tokio::time::timeout(std::time::Duration::from_secs(10), finished).await.expect("the session finishes");
@@ -313,7 +328,7 @@ impl Codex {
             runtime.block_on(async move {
                 while let Some((plane, body, answer)) = taken.recv().await {
                     tokio::spawn(async move {
-                        let _ = answer.send(post(&plane, &body).await.unwrap_or((0, Value::Null)));
+                        let _ = answer.send(post(&plane, &body).await.unwrap_or_else(|error| (0, Value::String(format!("{error} ({body})")))));
                     });
                 }
             });
@@ -420,7 +435,9 @@ pub async fn replay(world_supplier: &Supplier, codex: &Codex, scenario: &str, ca
                 let at = host(|| requests.iter().position(|(seq, _)| *seq == entry["seq"]).unwrap());
                 let (_, posted) = host(|| requests.remove(at));
                 let (status, answer) = posted.await;
-                assert_eq!(status as u64, host(|| entry["status"].as_u64().unwrap()), "{answer}");
+                // A cancellation's connection may be reset, as it was live: Codex reads no answer to it.
+                let cancel = host(|| answer.as_str().is_some_and(|a| a.contains("notifications/cancelled")));
+                assert!(status as u64 == host(|| entry["status"].as_u64().unwrap()) || cancel && status == 0, "{answer}");
                 host(|| drop(answer));
             }
             _ => {}

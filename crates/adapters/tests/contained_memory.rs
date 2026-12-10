@@ -118,7 +118,9 @@ async fn scenarios(world: &World) {
         let mut s = world.open(LIMITS).await;
         let startup = meter::settled().await;
         for turn in ["turn-1", "turn-2"] {
-            s.turn(turn).await;
+            // The second turn's text is the longest a frame carries, written after startup: the writer does not grow.
+            let text = if turn == "turn-2" { 130_900 } else { 2 };
+            s.turn_with(turn, text).await;
             for delta in ["Hello", " from", " the stub."] {
                 s.host.note("item/agentMessage/delta", || json!({"threadId": THREAD, "turnId": turn, "itemId": "m", "delta": delta})).await;
             }
@@ -174,7 +176,7 @@ async fn scenarios(world: &World) {
 
     scenario("close by dropping the session mid-connect", &LIMITS, || async {
         let s = world.session(LIMITS);
-        let Session { session, events, host: h, plane } = s;
+        let Session { session, events, host: h, plane, .. } = s;
         let finished = host(|| session.finished());
         let connect = run(&session, |s| Box::pin(async move { s.connect().await }));
         let mut h = h;

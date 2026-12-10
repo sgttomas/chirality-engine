@@ -138,7 +138,12 @@ pub async fn replay(scenario: &str, limits: ContainedLimits) -> Replayed {
                 let at = requests.iter().position(|(seq, _)| *seq == entry["seq"]).expect("its request");
                 let (_, answer) = requests.remove(at);
                 let (status, response) = answer.await.unwrap();
-                assert_eq!(status as u64, entry["status"].as_u64().unwrap(), "{scenario}: {response}");
+                // A cancellation's connection may be reset, as it was live: Codex reads no answer to it.
+                let cancel = entries.iter().any(|e| e["type"] == "mcp_request" && e["seq"] == entry["seq"] && e["request"]["method"] == "notifications/cancelled");
+                assert!(status as u64 == entry["status"].as_u64().unwrap() || cancel && status == 0, "{scenario}: {status} {response}");
+                if status == 0 {
+                    continue;
+                }
                 let field = |v: &Value| (v["error"]["code"].clone(), v["result"]["content"].clone(), v["result"]["tools"].clone());
                 assert_eq!(field(&response), field(&entry["response"]), "{scenario}");
             }

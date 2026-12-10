@@ -373,3 +373,19 @@ async fn the_drain_classifies_what_codex_sent_before_the_pipe_ended() {
     assert_eq!(drained(vec![r#"{"method":"x/unknown"}"#.into(), boundary.clone(), "{".into()]).await, TerminationCause::Boundary(BoundaryCause::SupplierRequest));
     assert_eq!(drained(vec!["{".into(), item("agentMessage")]).await, TerminationCause::Protocol(Fault::InvalidFrame), "the first of equal rank stays");
 }
+
+/// What the tool plane refuses once the host has closed the session raises
+/// nothing: the host's close stays the cause.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refusal_after_the_hosts_close_raises_nothing() {
+    let (session, mut events, _host, start) = opened(catalog()).await;
+    let plane = Plane::of(&start);
+    session.close();
+    let mut answered = 0;
+    for id in 0..20 {
+        let (status, _) = plane.post(&json!({"jsonrpc": "2.0", "id": id, "method": "resources/list"}).to_string()).await;
+        answered += usize::from(status == 200);
+    }
+    assert_eq!(closed(&mut events).await, TerminationCause::HostClosed);
+    assert_eq!(session.terminal_cause(), Some(TerminationCause::HostClosed), "{answered} refused after close");
+}
