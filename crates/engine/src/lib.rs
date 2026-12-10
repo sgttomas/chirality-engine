@@ -119,13 +119,12 @@ fn assemble(config: EngineConfig, gate: Arc<Gate>, installs: Arc<Installs>, make
         tools.check()?;
     }
     check_external(&config.external, config.tools.as_ref(), &config.harnesses)?;
-    let served = tools.served(config.tools.filter(|t| !t.namespaces.is_empty()));
-    let config = EngineConfig { tools: Some(served), ..config };
+    let served = Arc::new(tools.served(config.tools.clone().filter(|t| !t.namespaces.is_empty())));
     let projects = projects::load(&config.state_dir)?;
     let managed = Managed::over(&installs);
     let installed: Arc<dyn Installed> = managed.clone();
     let native = Arc::new(NativeStore::new([Harness::Antigravity, Harness::ClaudeCode].map(|h| gate.sink(h, SinkMode::Standard)).to_vec()));
-    let harnesses = Arc::new(Harnesses::new(installed.clone(), managed, config.harnesses.clone(), config.tools.clone().map(Arc::new), native).with_external(config.external.clone()));
+    let harnesses = Arc::new(Harnesses::new(installed.clone(), managed, config.harnesses.clone(), Some(served), native).with_external(config.external.clone()));
     let store = Arc::new(CodexStore::new(gate.sink(Harness::Codex, SinkMode::Standard), Arc::new(InstallsPort(installs.clone()))));
     let inner = make_codex(config.clone(), harnesses.clone(), installed, store);
     checks::follow_promotions(&installs, &inner);

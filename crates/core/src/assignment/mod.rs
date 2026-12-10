@@ -66,19 +66,19 @@ impl Binding {
     }
 
     /// What a standard session's tool endpoint serves: the engine's namespace,
-    /// then the application's, each call answered by its own.
-    pub fn served(&self, app: Option<AppTools>) -> AppTools {
+    /// answered by the engine, then the application's, answered by its handler.
+    pub fn served(&self, app: Option<AppTools>) -> Served {
         let mut namespaces = vec![tools::namespace(&self.asking)];
         namespaces.extend(app.iter().flat_map(|a| a.namespaces.iter().cloned()));
-        let (core, app) = (self.core.clone(), app.map(|a| a.handler));
-        let handler = move |call: ToolCall| -> ToolFuture {
-            match (call.namespace.as_deref() == Some(NAMESPACE), &app) {
+        let (core, handler) = (self.core.clone(), app.as_ref().map(|a| a.handler.clone()));
+        let answer = move |call: ToolCall| -> ToolFuture {
+            match (call.namespace.as_deref() == Some(NAMESPACE), &handler) {
                 (true, _) => Box::pin(tools::answer(core.get().and_then(Weak::upgrade), call)),
                 (false, Some(app)) => app.call(call),
                 (false, None) => Box::pin(async { ToolOutput::failure("Unsupported tool.") }),
             }
         };
-        AppTools { namespaces, handler: Arc::new(handler) }
+        Served { tools: AppTools { namespaces, handler: Arc::new(answer) }, application: app }
     }
 
     pub(crate) fn bind(&self, core: &Arc<Core>) {
@@ -90,14 +90,6 @@ impl Binding {
 #[cfg(feature = "testkit")]
 pub async fn read_as(engine: &crate::Engine, caller: &ThreadId, arguments: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
     read::read(engine, caller, serde_json::from_value(arguments).map_err(|e| e.to_string())?).await
-}
-
-/// Whether `namespace` is the engine's own, exactly as the engine serves it:
-/// its name, and each tool's name, description and arguments.
-pub fn is_own(namespace: &ToolNamespace) -> bool {
-    let own = tools::namespace(&[]);
-    let same = |a: &AppTool, b: &AppTool| a.name == b.name && a.description == b.description && a.input_schema == b.input_schema;
-    namespace.name == own.name && namespace.description == own.description && namespace.tools.len() == own.tools.len() && namespace.tools.iter().zip(&own.tools).all(|(a, b)| same(a, b))
 }
 
 /// What the engine holds of assignments while it runs, in memory.

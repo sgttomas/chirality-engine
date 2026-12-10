@@ -114,7 +114,8 @@ struct Registry {
 pub struct Harnesses {
     /// How each harness is launched.
     config: HarnessesConfig,
-    app_tools: Option<Arc<AppTools>>,
+    /// What each standard session is served: the engine's own namespace beside the application's.
+    served: Option<Arc<Served>>,
     /// The application's own servers, given to each session's supplier directly.
     external: Vec<ExternalServer>,
     installs: Arc<dyn Installed>,
@@ -134,12 +135,12 @@ impl Harnesses {
         installs: Arc<dyn Installed>,
         launcher: Arc<dyn Launcher>,
         config: HarnessesConfig,
-        app_tools: Option<Arc<AppTools>>,
+        served: Option<Arc<Served>>,
         store: Arc<NativeStore>,
     ) -> Self {
         Self {
             config,
-            app_tools,
+            served,
             external: Vec::new(),
             installs,
             launcher,
@@ -154,6 +155,11 @@ impl Harnesses {
     }
 
     /// With the application's own servers, which each session's supplier is given.
+    /// What each standard session is served, the engine's own namespace among it.
+    pub fn served(&self) -> Option<Arc<Served>> {
+        self.served.clone()
+    }
+
     pub fn with_external(self, external: Vec<ExternalServer>) -> Self {
         Self { external, ..self }
     }
@@ -277,9 +283,12 @@ impl Harnesses {
         let record = key.thread.as_ref().map(|id| self.record(id)).transpose()?;
         let native = key.thread.as_ref().and_then(|id| id.0.split_once(':')).map(|(_, native)| native);
         let project = self.project(&key.project)?;
-        let tools = match &self.app_tools {
-            Some(app) => Some(Arc::new(slot.during(Bridge::start(app.clone(), Attribution::SessionBound)).await?)),
-            None => None,
+        // The restricted launch is the application's catalog alone.
+        let catalog = (self.config.get(key.harness).tools == ToolPolicy::ApplicationCatalog).then(|| self.served.as_ref().and_then(|s| s.application_tools().cloned()));
+        let tools = match (&self.served, catalog) {
+            (Some(served), None) => Some(Arc::new(slot.during(Bridge::serve(served, Attribution::SessionBound)).await?)),
+            (_, Some(Some(app))) => Some(Arc::new(slot.during(Bridge::start(Arc::new(app), Attribution::SessionBound)).await?)),
+            (None, None) | (_, Some(None)) => None,
         };
         let connected = slot
             .during(self.connect(key.harness, &project, native, tools.as_deref().map(Bridge::endpoint)))

@@ -160,9 +160,10 @@ impl Inner {
     }
 
     fn made(config: EngineConfig, harnesses: Arc<Harnesses>, installs: Arc<dyn Installed>, store: Arc<CodexStore>, connector: Arc<dyn Connector>, tap: Option<Tap>) -> Arc<Inner> {
+        let plane = Arc::new(crate::plane::Plane::new(harnesses.served()));
         Arc::new(Inner {
             store, harnesses, installs,
-            plane: Arc::new(crate::plane::Plane::new(config.tools.clone())),
+            plane,
             config,
             connector,
             tap,

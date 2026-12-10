@@ -20,20 +20,20 @@ struct Current {
 }
 
 pub struct Plane {
-    tools: Option<Arc<AppTools>>,
+    tools: Option<Arc<Served>>,
     current: Mutex<Current>,
 }
 
 impl Plane {
-    pub fn new(tools: Option<AppTools>) -> Self {
-        Self { tools: tools.map(Arc::new), current: Mutex::default() }
+    pub fn new(tools: Option<Arc<Served>>) -> Self {
+        Self { tools, current: Mutex::default() }
     }
 
     /// Starts the endpoint for the Codex process `generation`, ending the one
     /// before. With no application tools there is none.
     pub async fn open(&self, generation: u64) -> Result<()> {
         let Some(tools) = &self.tools else { return Ok(()) };
-        let bridge = Bridge::start(tools.clone(), Attribution::SharedProcess).await?;
+        let bridge = Bridge::serve(tools, Attribution::SharedProcess).await?;
         let earlier = std::mem::replace(&mut *self.current.lock().unwrap(), Current { generation, leases: HashMap::new(), bridge: Some(bridge) });
         drop(earlier);
         Ok(())
@@ -90,7 +90,7 @@ impl Plane {
             let http_headers = [("Authorization".to_owned(), endpoint.authorization().to_owned())].into();
             (server.name().to_owned(), p::McpServer { url: server.url().to_owned(), http_headers, tools })
         };
-        Some(p::ThreadConfig { mcp_servers: endpoint.servers().iter().zip(&tools.namespaces).map(server).collect() })
+        Some(p::ThreadConfig { mcp_servers: endpoint.servers().iter().zip(&tools.tools().namespaces).map(server).collect() })
     }
 
     /// `thread`'s `turn` runs, in `project`: its calls are admitted until it ends.
@@ -121,7 +121,7 @@ mod tests {
     /// The running process's endpoint and bearer, with each pre-approved tool's own setting.
     #[tokio::test]
     async fn each_thread_request_names_the_running_processs_endpoint() {
-        let plane = Plane::new(Some(tools()));
+        let plane = Plane::new(Some(Arc::new(Served::application(tools()))));
         assert!(plane.config(1).is_none(), "no process yet");
         plane.open(1).await.unwrap();
         let endpoint = plane.endpoint().unwrap();
@@ -137,7 +137,7 @@ mod tests {
         assert!(plane.config(1).is_none(), "nor once it has ended");
         let mut asked = tools();
         asked.namespaces[0].tools[0].approval = ToolApproval::Ask;
-        let plane = Plane::new(Some(asked));
+        let plane = Plane::new(Some(Arc::new(Served::application(asked))));
         plane.open(3).await.unwrap();
         assert!(serde_json::to_value(plane.config(3).unwrap()).unwrap()["mcp_servers"]["estimate"].get("tools").is_none(), "no tool pre-approved");
         assert!(Plane::new(None).config(1).is_none(), "no application tools");

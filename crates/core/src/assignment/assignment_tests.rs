@@ -212,26 +212,23 @@ async fn the_engines_tools_are_pre_approved_and_its_own_namespace_alone_is_serve
     let own = tools::namespace(&[]);
     assert!(own.tools.iter().all(|t| t.approval == ToolApproval::PreApproved));
     assert_eq!(own.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["assign", "message", "threads", "read", "close"]);
-    assert!(own.check().is_ok() && is_own(&own));
+    assert!(own.check().is_ok());
     let asking = tools::namespace(&["read".into()]);
-    assert!(is_own(&asking), "approval is not what makes it the engine's");
     assert_eq!(asking.tools.iter().filter(|t| t.approval == ToolApproval::Ask).count(), 1);
     let mut changed = own.clone();
     changed.tools[0].description.push('.');
-    assert!(!is_own(&changed));
-    let named = ToolNamespace { name: NAMESPACE.into(), description: own.description.clone(), tools: own.tools[..1].to_vec() };
-    assert!(!is_own(&named));
     let handler = Arc::new(|_: ToolCall| async { ToolOutput::text("the application's") });
     let app = AppTools { namespaces: vec![ToolNamespace { name: "estimate".into(), description: "E.".into(), tools: own.tools[..1].to_vec() }], handler };
     let served = Binding::new().served(Some(app.clone()));
-    assert_eq!(served.namespaces.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["chirality", "estimate"]);
-    assert!(check_served(&served.namespaces).is_ok(), "the engine's own namespace is served");
-    assert!(check_namespaces(&served.namespaces).is_err() && AppTools { namespaces: vec![changed], ..app.clone() }.check().is_err(), "no application declares it");
-    assert!(check_served(&[named]).is_err(), "nor anything else under its name");
+    assert_eq!(served.tools().namespaces.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["chirality", "estimate"]);
+    assert_eq!(served.application_tools().map(|a| a.namespaces.clone()), Some(app.namespaces.clone()), "the application's alone, apart");
+    assert!(check_namespaces(&served.tools().namespaces).is_err() && AppTools { namespaces: vec![changed], ..app.clone() }.check().is_err(), "no application declares it");
     let call = |namespace: &str| ToolCall { thread: id("t"), project: ProjectId("p".into()), turn: TurnId("t".into()), item: ItemId("i".into()), namespace: Some(namespace.into()), tool: "assign".into(), arguments: "{}".into() };
-    assert_eq!(served.handler.call(call("estimate")).await, ToolOutput::text("the application's"));
-    assert_eq!(served.handler.call(call(NAMESPACE)).await, ToolOutput::failure("The engine has shut down."), "unbound");
-    assert_eq!(Binding::new().served(None).handler.call(call("estimate")).await, ToolOutput::failure("Unsupported tool."));
+    assert_eq!(served.tools().handler.call(call("estimate")).await, ToolOutput::text("the application's"));
+    assert_eq!(served.tools().handler.call(call(NAMESPACE)).await, ToolOutput::failure("The engine has shut down."), "unbound");
+    let alone = Binding::new().served(None);
+    assert!(alone.application_tools().is_none());
+    assert_eq!(alone.tools().handler.call(call("estimate")).await, ToolOutput::failure("Unsupported tool."));
 }
 
 #[tokio::test]

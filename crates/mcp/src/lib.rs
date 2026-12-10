@@ -221,9 +221,23 @@ impl std::fmt::Debug for Bridge {
 }
 
 impl Bridge {
-    /// Exposes a desktop engine's application handler and namespaces. Each
-    /// call's arguments reach it as the text the supplier sent, never parsed here.
+    /// Exposes an application's handler and namespaces, none of them the
+    /// engine's own. Each call's arguments reach it as the text the supplier
+    /// sent, never parsed here.
     pub async fn start(tools: Arc<AppTools>, attribution: Attribution) -> Result<Self> {
+        check_namespaces(&tools.namespaces)?;
+        Self::dispatching(&tools, attribution).await
+    }
+
+    /// Exposes what the engine serves a standard session: its own namespace,
+    /// which only it can give, beside the application's, checked as
+    /// [`Bridge::start`] checks them.
+    pub async fn serve(served: &Served, attribution: Attribution) -> Result<Self> {
+        served.application_tools().map_or(Ok(()), |app| check_namespaces(&app.namespaces))?;
+        Self::dispatching(served.tools(), attribution).await
+    }
+
+    async fn dispatching(tools: &AppTools, attribution: Attribution) -> Result<Self> {
         let handler = tools.handler.clone();
         let dispatch: RawHandler = Arc::new(move |raw| {
             handler.call(ToolCall {
@@ -252,12 +266,14 @@ impl Bridge {
         F: Fn(RawToolCall) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ToolOutput> + Send + 'static,
     {
+        check_namespaces(namespaces)?;
         Self::bind(namespaces, attribution, limits, Arc::new(move |call| Box::pin(handler(call)))).await
     }
 
+    /// Binds `namespaces`, checked by the caller: an application's refused the
+    /// engine's own, the engine's given only by it.
     async fn bind(namespaces: &[ToolNamespace], attribution: Attribution, limits: Limits, handler: RawHandler) -> Result<Self> {
         limits.check()?;
-        check_served(namespaces)?;
         let catalog = catalog::Catalog::new(namespaces, handler)?;
         let session = Arc::new(Session::new(catalog, limits, attribution));
         let listener = http::listen((std::net::Ipv4Addr::LOCALHOST, 0).into()).await?;

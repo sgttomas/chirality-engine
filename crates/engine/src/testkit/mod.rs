@@ -59,6 +59,8 @@ mod shared_folder_v040;
 mod gemini;
 mod assignments;
 mod delivery_paths;
+#[cfg(unix)]
+mod restricted_offer;
 mod apptools;
 pub(crate) mod catalog;
 mod export;

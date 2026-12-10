@@ -55,11 +55,31 @@ impl AppTools {
     }
 }
 
-/// [`check_namespaces`] on what a tool endpoint serves: the engine's own
-/// namespace exactly as the engine serves it, beside the application's.
-pub fn check_served(namespaces: &[ToolNamespace]) -> Result<()> {
-    let application: Vec<ToolNamespace> = namespaces.iter().filter(|ns| !crate::assignment::is_own(ns)).cloned().collect();
-    check_namespaces(&application)
+/// What a standard session's tool endpoint serves: the engine's own
+/// namespace where the engine gives it, then the application's, each call
+/// answered by its own. Only the engine adds its namespace
+/// ([`crate::assignment::Binding::served`]).
+#[derive(Clone, Debug)]
+pub struct Served {
+    pub(crate) tools: AppTools,
+    pub(crate) application: Option<AppTools>,
+}
+
+impl Served {
+    /// The application's tools alone.
+    pub fn application(tools: AppTools) -> Served {
+        Served { tools: tools.clone(), application: Some(tools) }
+    }
+
+    /// Every namespace served, and the handler that answers each.
+    pub fn tools(&self) -> &AppTools {
+        &self.tools
+    }
+
+    /// The application's own namespaces and handler, without the engine's.
+    pub fn application_tools(&self) -> Option<&AppTools> {
+        self.application.as_ref()
+    }
 }
 
 /// [`AppTools::check`] on the namespaces alone.

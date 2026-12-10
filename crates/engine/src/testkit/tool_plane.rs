@@ -200,7 +200,7 @@ async fn an_application_cannot_take_the_engines_own_namespace() {
     let config = |tools: Option<AppTools>, external: Vec<ExternalServer>| EngineConfig { harnesses: HarnessesConfig { managed_dir: Some(state.join("managed")), ..HarnessesConfig::default() }, state_dir: state.clone(), workflow_roots: Vec::new(), tools, external };
     // Even declared exactly as the engine serves it.
     let own = chirality_engine_core::assignment::Binding::new().served(None);
-    let as_served = AppTools { namespaces: own.namespaces.clone(), ..tools() };
+    let as_served = AppTools { namespaces: own.tools().namespaces.clone(), ..tools() };
     let renamed = AppTools { namespaces: vec![ToolNamespace { name: "Chirality".into(), ..tools().namespaces[0].clone() }], ..tools() };
     for refused in [config(Some(as_served), Vec::new()), config(Some(renamed), Vec::new()), config(None, vec![ExternalServer { namespace: "chirality".into(), url: "http://127.0.0.1:9/mcp".into(), auth: None }])] {
         let Err(EngineError::Invalid { message }) = crate::new(refused) else { panic!("the engine's own namespace was taken") };

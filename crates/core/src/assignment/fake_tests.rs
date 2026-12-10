@@ -297,7 +297,7 @@ impl World {
         let adapters = fakes.iter().map(|f| f.clone() as Arc<dyn HarnessAdapter>).collect();
         let projects: Vec<Project> = ["p", "q"].iter().map(|p| Project { id: ProjectId((*p).into()), name: p.to_uppercase(), path: root.join(p) }).collect();
         let binding = Binding::new();
-        let tools = binding.served(None);
+        let tools = binding.served(None).tools().clone();
         let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &projects, &binding).unwrap();
         World { engine, fakes, tools, root: root.to_path_buf(), projects }
     }
