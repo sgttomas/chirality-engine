@@ -178,6 +178,10 @@ async fn between_turns_a_request_reaches_the_person_once_the_session_runs_for_a_
     waiting(&replies, true).await;
     cli.say(&withdrawn("b3"));
     waiting(&replies, false).await;
+    cli.say(&asked("b4"));
+    waiting(&replies, true).await;
+    drop(session);
+    waiting(&replies, false).await;
 }
 
 /// A subagent's request asked before its parent's turn ends stays the

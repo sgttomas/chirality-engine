@@ -89,6 +89,20 @@ impl Observed {
         self.0.request_owner(id)
     }
 
+    /// Begins delivering the person's message to the idle thread `to`, as the
+    /// turn-delivery queue does; none when the queue holds the thread.
+    pub fn delivering(&self, to: &ThreadId) -> Option<u64> {
+        let message = Message { text: String::new(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        let settings = TurnSettings { access: Access::Unknown, values: Default::default() };
+        let queued = crate::queue::Queued { to: to.clone(), harness: crate::ports::owner(to), from: crate::queue::Sender::Person, kind: crate::queue::Delivery::Message, message, settings };
+        self.0.turns().offer(queued, false).map(|(_, token)| token)
+    }
+
+    /// Where the turn-delivery queue stands on the thread.
+    pub fn stands(&self, id: &ThreadId) -> String {
+        self.0.turns().stands(id)
+    }
+
     /// Holds the store as a long read would, until the guard is dropped.
     pub fn busy(&self) -> impl Drop + '_ {
         self.0.busy()

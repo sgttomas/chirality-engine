@@ -482,6 +482,19 @@ mod tests {
         assert!(view.running() && view.turns[1].items.is_empty(), "a turn no one sent a message to");
     }
 
+    /// A turn its supplier began by itself is told as one: a delivery under way stays the queue's.
+    #[test]
+    fn a_turn_its_supplier_began_leaves_a_delivery_under_way_as_it_was() {
+        let id = ThreadId("claudeCode:t".into());
+        let (core, store, live, replies) = opened(&id);
+        let message = Message { text: "Go.".into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        let out = TurnOutput::begin(store, live, replies, id.clone(), message).unwrap();
+        out.finish(TurnState::Completed, settled());
+        core.delivering(&id).expect("the thread is idle");
+        out.host().begin_own().unwrap();
+        assert!(core.stands(&id).starts_with("Delivering"), "{}", core.stands(&id));
+    }
+
     #[tokio::test]
     async fn a_request_between_turns_reaches_the_person_and_leaves_its_thread_as_it_was() {
         let id = ThreadId("claudeCode:t".into());
