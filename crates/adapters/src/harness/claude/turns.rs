@@ -150,9 +150,10 @@ impl Session {
 }
 
 /// The message `frame` is when it is the agent's own, which a fork through its
-/// turn ends with if it is the last; a subagent's message never is.
+/// turn ends with if it is the last; a subagent's message never is, nor one Claude Code made up.
 fn cut(frame: &Frame) -> Option<&str> {
-    frame.uuid.as_deref().filter(|_| frame.kind == "assistant" && frame.parent_tool_use_id.is_none())
+    let own = frame.kind == "assistant" && frame.parent_tool_use_id.is_none() && frame.message["model"] != "<synthetic>";
+    frame.uuid.as_deref().filter(|_| own)
 }
 
 /// A request handler's end: its request's id and whether its answer was sent.
@@ -206,5 +207,6 @@ mod tests {
         assert_eq!(cut(&frame(json!({"type":"assistant","uuid":"own","message":{}}))), Some("own"));
         assert_eq!(cut(&frame(json!({"type":"assistant","uuid":"sub","parent_tool_use_id":"toolu_agent","message":{}}))), None, "a subagent's message");
         assert_eq!(cut(&frame(json!({"type":"user","uuid":"result","message":{}}))), None);
+        assert_eq!(cut(&frame(json!({"type":"assistant","uuid":"made","message":{"model":"<synthetic>"}}))), None, "one Claude Code made up");
     }
 }

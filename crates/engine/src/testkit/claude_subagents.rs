@@ -178,6 +178,8 @@ fn check(case: Case, seen: &Seen) {
     let (_, first, _) = &seen.subagent[0];
     assert!(seen.subagent.iter().all(|(_, turn, item)| turn == first && item.id == seen.subagent[0].2.id), "one subagent item, in the turn that started it");
     assert!(seen.subagent.len() >= 3, "told as its frames came: {}", seen.subagent.len());
+    let finished_early = seen.subagent.iter().find(|(_, _, item)| item.done && parts(item).1 == NativeSubagentStatus::Running);
+    assert_eq!(finished_early, None, "a subagent still running is never told done");
     let (_, last) = seen.reads.last().unwrap();
     let shown = subagents_in(last);
     assert_eq!(shown.len(), 1, "{shown:?}");

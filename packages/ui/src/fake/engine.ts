@@ -28,6 +28,7 @@ import type {
   TurnSettings,
   WorkflowId,
 } from "../engine/types";
+import { harnessNames } from "../state/harness";
 import { subtreeOf } from "../state/selectors";
 import { FakeHarnessOps, harnessStates } from "./harnesses";
 import { files, libraryWorkflows, models, projectWorkflow, workflowText } from "./fixtures";
@@ -254,8 +255,11 @@ export class FakeEngine implements EngineClient {
     running.release?.();
     for (const [id, w] of this.waiting) if (w.thread === thread) this.resolve(id, { kind: "cancel" });
   }
-  async stopSubagent() {
-    return fail({ kind: "invalid", message: "This action is unavailable for this harness." });
+  async stopSubagent(thread: ThreadId) {
+    const summary = this.snap.threads.find((t) => t.id === thread);
+    if (!summary) return fail({ kind: "notFound", what: `thread ${thread}` });
+    const message = `${harnessNames[summary.harness]} does not offer stop-subagent.`;
+    return fail({ kind: "unsupported", harness: summary.harness, action: "stopSubagent", message });
   }
   async fork(thread: ThreadId, through: TurnId) {
     const view = this.views.get(thread);

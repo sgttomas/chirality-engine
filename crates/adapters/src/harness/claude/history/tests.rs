@@ -1,4 +1,5 @@
 use super::*;
+use crate::NativeSubagentStatus;
 
 fn none() -> Kept<'static> {
     Kept { agent_of: &|_| None, read: &|_| None }
@@ -119,4 +120,81 @@ fn a_fork_through_a_turn_is_cut_at_the_last_message_of_its_reply_on_the_resumed_
     assert_eq!(turns.len(), 2);
     assert_eq!(cuts.get(&TurnId("first".into())).map(String::as_str), Some("reply"), "the reply's last message, not a sibling block or a synthetic one");
     assert_eq!(cuts.get(&TurnId("second".into())), None, "a turn with no reply has nowhere to cut");
+}
+
+/// A background subagent's call, its launch, and its parent's reply ending the first turn.
+fn launched() -> Vec<Value> {
+    let first = msg("u1", None, "user", json!("Start it."));
+    let call = msg("call", Some("u1"), "assistant", json!([{"type":"tool_use","name":"Agent","id":"toolu_bg","input":{"prompt":"Work."}}]));
+    let mut result = msg("launch", Some("call"), "user", json!([{"type":"tool_result","tool_use_id":"toolu_bg","content":"Launched."}]));
+    result["toolUseResult"] = json!({"agentId":"abc","status":"async_launched"});
+    let mut waiting = msg("waiting", Some("launch"), "assistant", json!([{"type":"text","text":"Waiting."}]));
+    waiting["message"]["stop_reason"] = json!("end_turn");
+    vec![first, call, result, waiting]
+}
+
+fn told(ended: &str) -> String {
+    format!("<task-notification>\n<tool-use-id>toolu_bg</tool-use-id>\n<status>{ended}</status>\n<result>It is done.</result>\n</task-notification>")
+}
+
+fn subagent(turns: &[Turn]) -> (NativeSubagentStatus, Option<String>, usize) {
+    let found = turns.iter().flat_map(|t| &t.items).find_map(|i| match &i.body {
+        ItemBody::NativeSubagent { status, result, items, .. } => Some((*status, result.clone(), items.len())),
+        _ => None,
+    });
+    found.expect("its subagent's item")
+}
+
+/// A notification that comes as the person's next message begins its turn is
+/// told in that turn, which a fork through it is cut at, and makes no turn of its own.
+#[test]
+fn a_notification_before_a_turns_reply_is_told_in_that_turn() {
+    let mut rows = launched();
+    rows.push(msg("u2", Some("waiting"), "user", json!("And the second?")));
+    let mut notice = msg("notice", Some("u2"), "user", json!(told("completed")));
+    notice["origin"] = json!({"kind":"task-notification"});
+    rows.push(notice);
+    let mut answer = msg("answer", Some("notice"), "assistant", json!([{"type":"text","text":"The second."}]));
+    answer["message"]["stop_reason"] = json!("end_turn");
+    rows.push(answer);
+    let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let (turns, cuts) = project_rows(text.as_bytes(), "/p", "native", &none()).unwrap();
+    let ids: Vec<_> = turns.iter().map(|t| t.id.0.as_str()).collect();
+    assert_eq!(ids, ["u1", "u2"], "no turn of its own");
+    assert!(matches!(&turns[1].items[1].body, ItemBody::AgentMessage { text, .. } if text == "The second."));
+    assert_eq!(cuts.get(&TurnId("u2".into())).map(String::as_str), Some("answer"));
+}
+
+/// A subagent that ended while its parent's next turn ran, which Claude Code
+/// keeps as a queued command, is read as it ended.
+#[test]
+fn a_subagent_that_ended_in_a_later_turn_is_read_as_it_ended() {
+    let mut rows = launched();
+    rows.push(msg("u2", Some("waiting"), "user", json!("And the second?")));
+    rows.push(json!({"type":"attachment","uuid":"queued","parentUuid":"u2","sessionId":"native","cwd":"/p","attachment":{"type":"queued_command","prompt":told("completed")}}));
+    rows.push(json!({"type":"attachment","uuid":"other","parentUuid":"queued","sessionId":"native","cwd":"/p","attachment":{"type":"queued_command"}}));
+    let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let read = |_: &str| Some(sidechain::Sidechain { items: Vec::new(), stopped: false });
+    let (turns, _) = project_rows(text.as_bytes(), "/p", "native", &Kept { agent_of: &|_| None, read: &read }).unwrap();
+    assert_eq!(subagent(&turns), (NativeSubagentStatus::Completed, Some("It is done.".into()), 0));
+}
+
+/// A fork through a turn whose subagent ran holds that subagent's own conversation, which
+/// Claude Code keeps beside the session it was forked from.
+#[test]
+fn a_fork_reads_its_sources_subagents_beside_its_source() {
+    use std::fs;
+    let base = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let project = base.join("profile/projects/key");
+    fs::create_dir_all(project.join("source/subagents")).unwrap();
+    fs::write(project.join("source.jsonl"), "").unwrap();
+    let sub = json!({"type":"assistant","message":{"content":[{"type":"text","text":"Its own words."}]}});
+    fs::write(project.join("source/subagents/agent-abc.jsonl"), sub.to_string()).unwrap();
+    let mut rows = launched();
+    rows[2]["toolUseResult"] = json!({"agentId":"abc","status":"completed","content":[{"type":"text","text":"Done."}]});
+    let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    fs::write(project.join("native.jsonl"), text).unwrap();
+    let (turns, _) = read_in(&base.join("profile"), "key", "/p", "native").unwrap();
+    assert_eq!(subagent(&turns), (NativeSubagentStatus::Completed, Some("Done.".into()), 1));
+    fs::remove_dir_all(base).unwrap();
 }

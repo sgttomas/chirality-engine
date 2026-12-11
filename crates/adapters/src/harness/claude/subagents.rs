@@ -67,20 +67,29 @@ impl Subagents {
     }
 
     /// The `Agent` call `call`'s result: a subagent's own report when it ran
-    /// in the foreground; false when `call` started no subagent.
+    /// in the foreground, or its failure; false when `call` started no subagent.
     pub fn result(&mut self, call: &str, block: &Value, given: &Value) -> bool {
         let Some(tracked) = self.by_call.get_mut(call) else { return false };
-        match &mut tracked.item.body {
-            ItemBody::NativeSubagent { status, result, .. } => {
-                if given["status"] == "completed" {
-                    *status = NativeSubagentStatus::Completed;
-                    *result = texts(&given["content"]);
-                    tracked.item.done = true;
-                }
+        let changed = match &mut tracked.item.body {
+            ItemBody::NativeSubagent { status, result, .. } if given["status"] == "completed" => {
+                (*status, *result) = (NativeSubagentStatus::Completed, texts(&given["content"]));
+                true
             }
-            _ => finish_tool(&mut tracked.item, block),
+            // An end its supplier told first stands; one launched in the background goes on.
+            ItemBody::NativeSubagent { status: status @ NativeSubagentStatus::Running, result, .. } if block["is_error"] == true => {
+                (*status, *result) = (NativeSubagentStatus::Failed, texts(&block["content"]).or_else(|| block["content"].as_str().map(String::from)));
+                true
+            }
+            ItemBody::NativeSubagent { .. } => false,
+            _ => {
+                finish_tool(&mut tracked.item, block);
+                true
+            }
+        };
+        if changed {
+            tracked.item.done = true;
+            tracked.out.revise(tracked.item.clone());
         }
-        tracked.out.revise(tracked.item.clone());
         true
     }
 
@@ -202,5 +211,31 @@ mod tests {
 
         assert!(subagents.frame(&frame(json!({"type":"assistant","parent_tool_use_id":"toolu_elsewhere","message":{}}))), "an unknown subagent's message is still not the turn's");
         assert!(!subagents.frame(&frame(json!({"type":"assistant","message":{}}))));
+    }
+
+    #[test]
+    fn a_foreground_subagent_that_fails_says_so_an_end_told_first_stands_and_a_launch_changes_nothing() {
+        let (core, store) = crate::harness::native_store::detached();
+        let mut events = core.subscribe();
+        let live = Arc::new(Mutex::new(Live { turns: Vec::new(), ready: tokio::sync::watch::channel(false).0 }));
+        let message = Message { text: "Go.".into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        let out = TurnOutput::begin(store, live.clone(), Arc::default(), ThreadId("claudeCode:t".into()), message).unwrap();
+        let shown = |n: usize| live.lock().unwrap().turns[0].items[n].clone();
+        let mut subagents = Subagents::default();
+        for (n, call) in ["toolu_bg", "toolu_fails", "toolu_stopped"].into_iter().enumerate() {
+            subagents.called(call, &out, tool_item(&json!({"type":"tool_use","id":call,"name":"Agent","input":{"prompt":"Do it"}})).unwrap());
+            subagents.frame(&frame(json!({"type":"system","subtype":"task_started","task_id":format!("t{n}"),"tool_use_id":call})));
+        }
+        subagents.frame(&frame(json!({"type":"system","subtype":"task_updated","task_id":"t2","patch":{"status":"killed"}})));
+        while events.try_recv().is_ok() {}
+        assert!(subagents.result("toolu_bg", &json!({"tool_use_id":"toolu_bg","content":[{"type":"text","text":"Launched."}]}), &json!({"status":"async_launched"})));
+        assert!(events.try_recv().is_err(), "a subagent launched in the background is told again only when it changes");
+        assert!(matches!(shown(1).body, ItemBody::NativeSubagent { status: NativeSubagentStatus::Running, .. }) && !shown(1).done);
+        let failed = json!({"tool_use_id":"toolu_fails","content":"It broke.","is_error":true});
+        assert!(subagents.result("toolu_fails", &failed, &Value::Null));
+        assert!(matches!(shown(2).body, ItemBody::NativeSubagent { status: NativeSubagentStatus::Failed, result: Some(ref r), .. } if r == "It broke.") && shown(2).done);
+        let interrupted = json!({"tool_use_id":"toolu_stopped","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}],"is_error":true});
+        assert!(subagents.result("toolu_stopped", &interrupted, &Value::Null));
+        assert!(matches!(shown(3).body, ItemBody::NativeSubagent { status: NativeSubagentStatus::Stopped, .. }), "stopped as its supplier told first");
     }
 }

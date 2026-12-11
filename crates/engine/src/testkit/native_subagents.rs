@@ -272,7 +272,7 @@ fn parent_only(seen: &Seen) {
             _ => {}
         }
     }
-    let subagent = items(seen).into_iter().find(|i| matches!(i.body, ItemBody::Subagent { .. } | ItemBody::SubagentTool { .. }));
+    let subagent = items(seen).into_iter().find(|i| matches!(i.body, ItemBody::Subagent { .. } | ItemBody::SubagentTool { .. } | ItemBody::NativeSubagent { .. }));
     assert_eq!(subagent, None, "no subagent item its supplier's frames do not carry");
 }
 

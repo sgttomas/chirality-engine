@@ -31,12 +31,21 @@ pub(super) fn read(project: &Path, id: &str) -> Result<(Vec<Turn>, Cuts)> {
     let project_name = project.to_str().ok_or_else(|| invalid("Claude Code needs a UTF-8 project path."))?;
     let project_name = normalized(project_name);
     let key = custom_key.unwrap_or_else(|| project_key(&project_name));
-    let file = open_in(&profile, &["projects", &key, &format!("{id}.jsonl")]).map_err(|e| invalid(format!("Cannot read the Claude Code conversation: {e}")))?;
-    let folder = ["projects", key.as_str(), id, "subagents"];
-    let open = |name: &str| open_in(&profile, &[&folder[..], &[name]].concat());
-    let calls = sidechain::calls(list_in(&profile, &folder), open);
+    read_in(&profile, &key, &project_name, id)
+}
+
+/// The session `id` Claude Code keeps under `profile` for the project `key`,
+/// with its subagents' own files beside it; a fork keeps none of its own of
+/// those it holds from its source, so theirs are found beside another session's.
+fn read_in(profile: &Path, key: &str, project_name: &str, id: &str) -> Result<(Vec<Turn>, Cuts)> {
+    let file = open_in(profile, &["projects", key, &format!("{id}.jsonl")]).map_err(|e| invalid(format!("Cannot read the Claude Code conversation: {e}")))?;
+    let folder = ["projects", key, id, "subagents"];
+    let sessions = list_in(profile, &["projects", key]);
+    let elsewhere = |name: &str| sessions.iter().filter(|s| *s != id && !s.contains('.')).find_map(|s| open_in(profile, &["projects", key, s, "subagents", name]).ok());
+    let open = |name: &str| open_in(profile, &[&folder[..], &[name]].concat()).or_else(|missing| elsewhere(name).ok_or(missing));
+    let calls = sidechain::calls(list_in(profile, &folder), open);
     let (agent_of, read) = (|call: &str| calls.get(call).cloned(), |agent: &str| sidechain::read(agent, open));
-    project_rows(BufReader::new(file), &project_name, id, &Kept { agent_of: &agent_of, read: &read })
+    project_rows(BufReader::new(file), project_name, id, &Kept { agent_of: &agent_of, read: &read })
 }
 
 #[cfg(target_os = "macos")]
@@ -163,6 +172,9 @@ struct Row {
     /// What a message the person did not send came from (`task-notification`).
     #[serde(default)]
     origin: Value,
+    /// What Claude Code attached to the conversation: a notification it took into a turn already running.
+    #[serde(default)]
+    attachment: Value,
     compact_metadata: Option<Compact>,
     message: Option<Message>,
 }
@@ -360,6 +372,10 @@ fn visible_turns(rows: &[Row], main: Vec<usize>) -> Projection {
             projection.finish_results(row, &tool_ids);
         }
     }
+    // A subagent that ended while its parent's turn ran is told in that turn, as a command Claude Code queued.
+    for row in rows.iter().filter(|r| r.attachment["type"] == "queued_command") {
+        sidechain::notified(&mut projection.agents, row.attachment["prompt"].as_str().unwrap_or_default());
+    }
     projection
 }
 
@@ -435,6 +451,8 @@ impl Projection {
                     body: user_message(&body),
                 }],
             });
+            // Its reply has not begun: a notification before it is told in it.
+            self.ended = false;
         } else if row.kind == "assistant" {
             let Some(turn) = self.turns.last_mut() else {
                 return;

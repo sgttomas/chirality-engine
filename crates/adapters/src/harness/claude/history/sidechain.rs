@@ -129,11 +129,12 @@ pub fn read(agent: &str, open: impl Fn(&str) -> std::io::Result<std::fs::File>) 
     if agent.is_empty() || !agent.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return None;
     }
-    let items = items(BufReader::new(open(&format!("agent-{agent}.jsonl")).ok()?));
+    let said = open(&format!("agent-{agent}.jsonl")).ok().map(|f| items(BufReader::new(f)));
     let mut meta = String::new();
     let stopped = open(&format!("agent-{agent}.meta.json")).is_ok_and(|mut f| f.read_to_string(&mut meta).is_ok())
         && serde_json::from_str::<Value>(&meta).is_ok_and(|m| m["stoppedByUser"] == true);
-    Some(Sidechain { items, stopped })
+    // One stopped before it said anything has no conversation of its own yet.
+    (said.is_some() || stopped).then(|| Sidechain { items: said.unwrap_or_default(), stopped })
 }
 
 #[cfg(test)]
@@ -152,6 +153,40 @@ mod tests {
             assert_eq!(agents["toolu_a"].status, Some(now), "{status}");
         }
         notified(&mut agents, "<task-notification><tool-use-id>toolu_other</tool-use-id></task-notification>");
+    }
+
+    fn file(text: &str) -> std::io::Result<std::fs::File> {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::write(&path, text)?;
+        let opened = std::fs::File::open(&path);
+        std::fs::remove_file(path)?;
+        opened
+    }
+
+    /// A subagent stopped before it said anything, its files say, is stopped;
+    /// with neither of its files there is nothing to read.
+    #[test]
+    fn a_subagent_stopped_before_it_said_anything_is_read_as_stopped() {
+        let stopped = read("abc", |name| if name.ends_with(".meta.json") { file(r#"{"stoppedByUser":true}"#) } else { Err(std::io::Error::other("none")) }).unwrap();
+        assert!(stopped.stopped && stopped.items.is_empty());
+        assert!(read("abc", |_| Err(std::io::Error::other("none"))).is_none());
+    }
+
+    /// A result for a call its conversation never made, a meta file that names
+    /// no call, and a call whose turn is not there change nothing.
+    #[test]
+    fn what_names_nothing_its_conversation_holds_changes_nothing() {
+        let said = json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_none","content":"ok"}]}});
+        assert!(items(said.to_string().as_bytes()).is_empty());
+        let calls = calls(vec!["agent-abc.meta.json".into(), "agent-def.meta.json".into(), "notes.txt".into()], |name| file(if name.contains("abc") { "not json" } else { "{}" }));
+        assert!(calls.is_empty());
+        let call = json!({"type":"tool_use","id":"toolu_a","name":"Agent","input":{"prompt":"Do it"}});
+        let mut agent = Agent::new(&call, (3, 1));
+        agent.task = Some("abc".into());
+        let kept = Kept { agent_of: &|_| None, read: &|_| None };
+        let mut turns: Vec<Turn> = Vec::new();
+        place(&mut turns, HashMap::from([("toolu_a".to_owned(), agent)]), &kept);
+        assert!(turns.is_empty());
     }
 
     #[test]

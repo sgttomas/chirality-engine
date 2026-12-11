@@ -199,6 +199,11 @@ describe("the client", () => {
     const transport: Transport = { invoke: async (command, args) => void calls.push([command, args]) as never, listen: async () => () => {} };
     await createEngineClient(transport).stopSubagent("t", "a7de76fa10f78a90c");
     expect(calls).toEqual([["stop_subagent", { thread: "t", subagent: "a7de76fa10f78a90c" }]]);
-    await expect(fakeEngine().stopSubagent()).rejects.toEqual({ kind: "invalid", message: "This action is unavailable for this harness." });
+    const engine = fakeEngine();
+    await expect(engine.stopSubagent("missing")).rejects.toEqual({ kind: "notFound", what: "thread missing" });
+    const project = (await engine.snapshot()).projects[0].id;
+    const thread = await engine.startThread(project, "codex", { text: "Go.", attachments: [], workflow: null, threads: [] }, { access: "ask", values: {} });
+    const refused = { kind: "unsupported", harness: "codex", action: "stopSubagent", message: "Codex does not offer stop-subagent." };
+    await expect(engine.stopSubagent(thread)).rejects.toEqual(refused);
   });
 });
