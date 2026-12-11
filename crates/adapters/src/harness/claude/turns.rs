@@ -29,19 +29,11 @@ impl Session {
             let frame = tokio::select! {
                 frame = rx.recv() => frame.ok_or_else(|| invalid("Claude Code stopped before completing the turn."))??,
                 reply = requests.join_next(), if !requests.is_empty() => {
-                    match reply {
-                        Some(Ok((id, sent))) => {
-                            handlers.remove(&id);
-                            if let Err(error) = sent {
-                                self.conn.close().await;
-                                return Err(error);
-                            }
-                        }
-                        Some(Err(error)) if !error.is_cancelled() => {
-                            self.conn.close().await;
-                            return Err(invalid("Could not answer the Claude Code request."));
-                        }
-                        _ => {}
+                    let Some((id, sent)) = answered(reply) else { continue };
+                    handlers.remove(&id);
+                    if let Err(error) = sent {
+                        self.conn.close().await;
+                        return Err(error);
                     }
                     continue;
                 }
@@ -140,6 +132,16 @@ fn cut(frame: &Frame) -> Option<&str> {
     frame.uuid.as_deref().filter(|_| frame.kind == "assistant" && frame.parent_tool_use_id.is_none())
 }
 
+/// A request handler's end: its request's id and whether its answer was sent.
+/// One withdrawn has none; one that panicked answered nothing, so its session cannot go on.
+fn answered(end: Option<std::result::Result<(String, Result<()>), tokio::task::JoinError>>) -> Option<(String, Result<()>)> {
+    match end? {
+        Ok(done) => Some(done),
+        Err(error) if error.is_cancelled() => None,
+        Err(_) => Some((String::new(), Err(invalid("Could not answer the Claude Code request.")))),
+    }
+}
+
 fn cancel(frame: &Frame, handlers: &mut HashMap<String, AbortHandle>) {
     if let Some(id) = &frame.request_id
         && let Some(task) = handlers.remove(id)
@@ -156,7 +158,7 @@ pub(super) async fn between(session: Weak<Session>, mut rx: mpsc::UnboundedRecei
         let next = tokio::select! {
             next = rx.recv() => next,
             done = requests.join_next(), if !requests.is_empty() => {
-                if let Some(Ok((id, _))) = done {
+                if let Some((id, _)) = answered(done) {
                     handlers.remove(&id);
                 }
                 continue;
@@ -178,6 +180,18 @@ pub(super) async fn between(session: Weak<Session>, mut rx: mpsc::UnboundedRecei
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_handler_withdrawn_answered_nothing_and_one_that_panicked_ends_its_session() {
+        let withdrawn = tokio::spawn(std::future::pending::<(String, Result<()>)>());
+        withdrawn.abort();
+        assert!(answered(Some(withdrawn.await)).is_none());
+        let panicked = tokio::spawn(async { panic!("a handler failed") }).await;
+        let (_, sent) = answered(Some(panicked.map(|()| (String::new(), Ok(()))))).unwrap();
+        assert_eq!(sent, Err(invalid("Could not answer the Claude Code request.")));
+        assert_eq!(answered(Some(Ok(("r".into(), Ok(()))))), Some(("r".into(), Ok(()))));
+        assert!(answered(None).is_none());
+    }
 
     #[test]
     fn only_the_agents_own_message_is_where_a_fork_is_cut() {

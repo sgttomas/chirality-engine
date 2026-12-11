@@ -129,6 +129,11 @@ async fn scenario(engine: &Engine, root: &Path, case: Case) -> Seen {
             _ => {}
         }
     }
+    if case == Case::Stop {
+        let (_, _, item) = seen.subagent.last().unwrap();
+        let again = engine.stop_subagent(&thread, parts(item).0).await;
+        assert_eq!(again, Err(EngineError::Invalid { message: "That subagent is not running.".into() }), "stopped once, refused before Claude Code is asked again");
+    }
     read(engine, &mut seen, &mut events, &mut running).await;
     seen.after = Some(engine.snapshot());
     seen
@@ -335,13 +340,15 @@ async fn replayed(case: Case) -> String {
     let name = format!("testkit::claude_subagents::replay_{}", case.name());
     let args: Vec<&std::ffi::OsStr> = ["--ignored", "--exact", &name, "--nocapture"].map(std::ffi::OsStr::new).into();
     let folder = |f: &str| root.join(f).into_os_string();
-    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
+    let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
         ("PATH".into(), "/usr/bin:/bin".into()),
         ("HOME".into(), folder("userhome")),
         ("TMPDIR".into(), folder("tmp")),
         ("CLAUDE_CONFIG_DIR".into(), folder("profile")),
         ("CHIRALITY_SUBAGENT_REPLAY".into(), root.clone().into_os_string()),
     ];
+    // A measured run measures the child too.
+    env.extend(std::env::var_os("LLVM_PROFILE_FILE").map(|profile| ("LLVM_PROFILE_FILE".into(), profile)));
     let env: Vec<(&std::ffi::OsStr, Option<&std::ffi::OsStr>)> = env.iter().map(|(k, v)| (k.as_os_str(), Some(v.as_os_str()))).collect();
     let spec = SpawnSpec { args: &args, env: &env, env_clear: true, current_dir: Some(&root), stdout: Pipe::Inherit, stderr: Pipe::Inherit, ..SpawnSpec::default() };
     let child = Anchor::open(&test, None).unwrap().spawn(&spec).unwrap().stop_handle();

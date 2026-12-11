@@ -25,6 +25,12 @@ type Reply = (ThreadId, Option<TurnId>, Request, oneshot::Sender<Answer>);
 pub struct Replies(Mutex<HashMap<RequestId, Reply>>);
 
 impl Replies {
+    /// A request waiting for the person's answer, if any.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn pending(&self) -> Option<RequestId> {
+        self.0.lock().unwrap().keys().next().cloned()
+    }
+
     pub fn answer(&self, id: &RequestId, answer: Answer) -> Result<()> {
         let mut replies = self.0.lock().unwrap();
         let (_, _, request, _) = replies.get(id).ok_or_else(|| invalid("This request has ended."))?;
@@ -330,11 +336,8 @@ impl Host {
     /// its supplier says after that turn is told after it.
     pub async fn idle(&self) {
         let mut changed = self.live.lock().unwrap().ready.subscribe();
-        while self.live.lock().unwrap().running() {
-            if changed.changed().await.is_err() {
-                return;
-            }
-        }
+        // The live view owns the sender, so while it is held here the wait can end only by a change.
+        while self.live.lock().unwrap().running() && changed.changed().await.is_ok() {}
     }
 
     /// A turn its supplier began by itself; none while another runs.
@@ -407,5 +410,87 @@ mod tests {
         out.delta(ItemId("c".into()), TextKind::Command, "ok".into());
         let body = live.lock().unwrap().turns[0].items.last().unwrap().body.clone();
         assert_eq!(body, ItemBody::Command { command: String::new(), cwd: Default::default(), output: "ok".into(), exit_code: None, status: None });
+    }
+
+    fn opened(id: &ThreadId) -> (chirality_engine_core::Observed, Arc<NativeStore>, Arc<Mutex<Live>>, Arc<Replies>) {
+        let (core, store) = super::super::native_store::detached();
+        store.publish_native(ThreadSummary {
+            harness: Harness::ClaudeCode,
+            id: id.clone(),
+            project: ProjectId("p".into()),
+            title: None,
+            status: ThreadStatus::Idle,
+            unread: false,
+            forked_from: None,
+            subagent: None,
+            assigned_by: None,
+            updated_at: 0,
+            settings: None,
+        });
+        let live = Arc::new(Mutex::new(Live { turns: Vec::new(), ready: tokio::sync::watch::channel(false).0 }));
+        (core, store, live, Arc::default())
+    }
+
+    fn said(id: &str, text: &str) -> Item {
+        Item { id: ItemId(id.into()), body: ItemBody::AgentMessage { text: text.into(), phase: None }, done: true }
+    }
+
+    fn settled() -> TurnSettings {
+        TurnSettings { access: Access::Unknown, values: Default::default() }
+    }
+
+    #[test]
+    fn an_item_of_an_ended_turn_is_told_again_and_a_turn_of_the_suppliers_own_begins_once_none_runs() {
+        let id = ThreadId("claudeCode:t".into());
+        let (_core, store, live, replies) = opened(&id);
+        let message = Message { text: "Go.".into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        let out = TurnOutput::begin(store, live.clone(), replies, id, message).unwrap();
+        let host = out.host();
+        assert_eq!(host.begin_own().err(), Some(invalid("A turn is already running.")));
+        out.finish(TurnState::Completed, settled());
+        out.revise(said("s", "one"));
+        out.revise(said("s", "two"));
+        assert_eq!(live.lock().unwrap().turns[0].items[1..], [said("s", "two")], "added, then changed in place");
+        host.begin_own().unwrap();
+        let view = live.lock().unwrap();
+        assert!(view.running() && view.turns[1].items.is_empty(), "a turn no one sent a message to");
+    }
+
+    #[tokio::test]
+    async fn a_request_between_turns_reaches_the_person_and_leaves_its_thread_as_it_was() {
+        let id = ThreadId("claudeCode:t".into());
+        let (core, store, live, replies) = opened(&id);
+        let message = Message { text: "Go.".into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        let out = TurnOutput::begin(store, live, replies.clone(), id.clone(), message).unwrap();
+        out.finish(TurnState::Completed, settled());
+        assert_eq!(out.ask(Request::Question { questions: Vec::new() }).await.err(), Some(invalid("This turn has ended.")));
+        let status = || core.summary(&id).unwrap().status;
+        let pending = || replies.0.lock().unwrap().keys().next().cloned();
+
+        let form = Request::Form { title: "Asked".into(), fields: Vec::new() };
+        let asked = tokio::spawn({
+            let host = out.host();
+            async move { host.ask(form).await }
+        });
+        while pending().is_none() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(status(), ThreadStatus::NeedsAnswer);
+        replies.answer(&pending().unwrap(), Answer::Form { values: Default::default() }).unwrap();
+        assert_eq!(asked.await.unwrap(), Ok(Answer::Form { values: Default::default() }));
+        assert_eq!(status(), ThreadStatus::Idle, "answered, with no turn running");
+
+        let choice = Request::Choice { title: "Allow?".into(), detail: None, options: Vec::new() };
+        let withdrawn = tokio::spawn({
+            let host = out.host();
+            async move { host.ask(choice).await }
+        });
+        while pending().is_none() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(status(), ThreadStatus::NeedsApproval);
+        withdrawn.abort();
+        let _ = withdrawn.await;
+        assert_eq!((status(), pending()), (ThreadStatus::Idle, None), "withdrawn by its supplier");
     }
 }

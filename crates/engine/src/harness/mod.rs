@@ -41,6 +41,9 @@ mod start_tests;
 #[cfg(unix)]
 #[path = "claude/wire_tests.rs"]
 mod claude_wire_tests;
+#[cfg(test)]
+#[path = "claude/turns_tests.rs"]
+mod claude_turns_tests;
 #[cfg(unix)]
 #[path = "claude/tool_servers_tests.rs"]
 mod claude_tool_servers_tests;

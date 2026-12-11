@@ -208,6 +208,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_messages_blocks_are_its_items_and_a_block_of_no_known_kind_none() {
+        let message = serde_json::json!({"id":"m","content":[{"type":"image"},{"type":"text","text":"Hi"},{"type":"thinking","thinking":"Hm"}]});
+        let ids: Vec<String> = message_items(&message).into_iter().map(|i| i.id.0).collect();
+        assert_eq!(ids, ["claude-m-1", "claude-m-2"]);
+    }
+
+    #[test]
     fn only_current_catalog_names_get_the_app_namespace_whatever_their_order() {
         let mut namespaces = vec![
             ("my__app".to_owned(), ["read__label".to_owned()].into_iter().collect::<HashSet<_>>()),

@@ -160,3 +160,47 @@ pub fn from_history(block: &Value, task: &str, own: Vec<Item>, status: NativeSub
     item.done = true;
     Some(item)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::harness::output::Live;
+    use crate::{Message, ThreadId, ToolCallStatus};
+
+    fn frame(value: Value) -> Frame {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_call_that_starts_no_subagent_stays_a_tool_call_and_a_subagent_ends_as_its_supplier_says() {
+        let (_core, store) = crate::harness::native_store::detached();
+        let live = Arc::new(Mutex::new(Live { turns: Vec::new(), ready: tokio::sync::watch::channel(false).0 }));
+        let message = Message { text: "Go.".into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        let out = TurnOutput::begin(store, live.clone(), Arc::default(), ThreadId("claudeCode:t".into()), message).unwrap();
+        let shown = |n: usize| live.lock().unwrap().turns[0].items[n].clone();
+        let mut subagents = Subagents::default();
+        let call = |id: &str| json!({"type":"tool_use","id":id,"name":"Agent","input":{"prompt":"Do it"}});
+
+        subagents.called("toolu_refused", &out, tool_item(&call("toolu_refused")).unwrap());
+        let refused = json!({"tool_use_id":"toolu_refused","content":"Not now.","is_error":true});
+        assert!(subagents.result("toolu_refused", &refused, &Value::Null));
+        assert!(matches!(shown(1).body, ItemBody::ToolCall { status: ToolCallStatus::Failed, .. }), "a refused call is the call it was");
+        assert!(!subagents.result("toolu_unknown", &refused, &Value::Null));
+
+        subagents.called("toolu_failing", &out, tool_item(&call("toolu_failing")).unwrap());
+        assert!(subagents.frame(&frame(json!({"type":"system","subtype":"task_started","task_id":"t1","tool_use_id":"toolu_failing","prompt":"Do it"}))));
+        assert!(subagents.running("t1"));
+        assert!(subagents.frame(&frame(json!({"type":"system","subtype":"task_notification","task_id":"t1","status":"pending"}))), "a task frame is the subagent's");
+        assert!(subagents.running("t1"), "an end it does not know is no end");
+        assert!(subagents.frame(&frame(json!({"type":"system","subtype":"task_updated","task_id":"t1","patch":{"status":"failed"}}))));
+        assert!(!subagents.running("t1"));
+        assert!(matches!(shown(2).body, ItemBody::NativeSubagent { status: NativeSubagentStatus::Failed, .. }) && shown(2).done);
+
+        assert!(subagents.frame(&frame(json!({"type":"assistant","parent_tool_use_id":"toolu_elsewhere","message":{}}))), "an unknown subagent's message is still not the turn's");
+        assert!(!subagents.frame(&frame(json!({"type":"assistant","message":{}}))));
+    }
+}

@@ -183,6 +183,8 @@ fn the_interface_reaches_the_real_engine_without_a_window() {
     }
     assert!(call(&webview, "engine:read_workflow", json!({ "project": "no-such-project", "workflow": own.id })).is_err());
     assert!(call(&webview, "engine:read_thread", json!({ "thread": "no-such-thread" })).is_err());
+    let unknown = call(&webview, "engine:stop_subagent", json!({ "thread": "claudeCode:no-such-thread", "subagent": "task" })).unwrap_err();
+    assert!(serde_json::from_value::<EngineError>(unknown).is_ok(), "the engine's own refusal, carried back");
     assert_eq!(call(&webview, "project_count", json!({})).unwrap(), json!(1), "the application's own command");
     assert_eq!(call(&webview, "snapshot", json!({})).unwrap(), json!("the application's snapshot"), "named like an engine method");
     assert!(call(&webview, "not_a_command", json!({})).is_err());

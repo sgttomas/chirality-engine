@@ -86,6 +86,7 @@ async fn a_fork_claude_code_was_never_sent_a_message_is_not_forked_and_ends_with
     let again = engine.fork(&fork, &first).await;
     assert_eq!(again, Err(EngineError::Invalid { message: "Send this thread a message before forking it.".into() }), "Claude Code keeps nothing of it to fork");
     assert_eq!(engine.harness_adapter(Harness::Antigravity).fork(&thread, &first).await, Err(crate::ports::unavailable()), "Antigravity declares no fork");
+    assert_eq!(engine.harness_adapter(Harness::Codex).stop_subagent(&thread, "task").await, Err(crate::ports::unavailable()), "Codex's own subagents are threads, stopped as threads");
     engine.shutdown().await;
     assert_eq!(native.failure(), None, "nothing of the fork reached Claude Code");
     native.finish();
