@@ -133,9 +133,19 @@ impl Run {
         for line in text.lines() {
             assert!(!line.contains("Bearer ") || line.contains("Bearer <bearer>"), "no bearer is recorded: {line}");
         }
+        let path = format!("{}/tests/fixtures/contained/{name}.ndjson", env!("CARGO_MANIFEST_DIR"));
         if std::env::var_os("CHIRALITY_RECORD_CONTAINED").is_some() {
-            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/contained");
-            std::fs::write(format!("{path}/{name}.ndjson"), text).unwrap();
+            std::fs::write(&path, text).unwrap();
+        } else {
+            // Each offer the model was given now is the whole offer recorded.
+            let offers = |text: &str| -> Vec<Value> {
+                text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).filter(|e| e["type"] == "model_request").map(|e| e["tools"].clone()).collect()
+            };
+            let (fresh, recorded) = (offers(&text), offers(&std::fs::read_to_string(&path).unwrap()));
+            assert!(!fresh.is_empty() && !recorded.is_empty(), "{name}: an offer");
+            for offer in &fresh {
+                assert_eq!(offer, &recorded[0], "{name}: the offer as recorded");
+            }
         }
         let _ = std::fs::remove_dir_all(&self.root);
         cause
@@ -180,7 +190,10 @@ async fn codex_runs_contained_at_its_tested_version() {
         ("contained_read_resource", "read_mcp_resource", json!({"server": NAMESPACE, "uri": "x://y"})),
     ] {
         let mut run = start(name, LIMITS, builtin(stub, arguments), Answer::Text).await;
-        assert_eq!(run.turn(name).await, Some(TerminationCause::Boundary(BoundaryCause::ForeignOrBuiltInTool)), "{name}");
+        let cause = run.turn(name).await;
+        // A read's item and its request to the tool plane race: either ends the session, at one rank.
+        let raced = name == "contained_read_resource" && cause == Some(TerminationCause::Boundary(BoundaryCause::BridgeRefusal(Refusal::UnknownMethod)));
+        assert!(cause == Some(TerminationCause::Boundary(BoundaryCause::ForeignOrBuiltInTool)) || raced, "{name}: {cause:?}");
         run.finish(name).await;
     }
 
