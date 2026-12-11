@@ -103,7 +103,7 @@ works. Where a requirement is part built, both are stated.
 | REQ-013 | Workflows are discovered in the folders the application names each time they are asked for, read for the person with their name, summary and source, and picked into a message so the agent follows them in that conversation. | Baseline | Goal 2 | Engine tests with a Library edition |
 | REQ-014 | Every engine event is numbered; the snapshot and each thread read carry the last number they hold, so a gap is detected and repaired by reading again. Conversation history is the supplier's: the engine writes no durable copy of transcripts. Native adapters load supplier history when a thread opens and hold the live conversation in memory; a Codex read takes its event number before requesting history, so the history it returns can overlap later events, and every event after that number is applied over it. | Baseline | Non-goals | Engine and interface tests |
 | REQ-015 | One thread can assign work to another, message it, list and read threads, and close the assignment, whichever harnesses the two threads run. An assigned thread never starts above its assigner's access level; a higher level is reached only through the harness's own permission request. | Baseline for seven of the nine harness pairs (`docs/assignment.md`, `IF-06`). An assignment to Antigravity needs an assigner at full access, because the engine knows no Antigravity mode that stays within a lower ceiling; a Claude Code or Antigravity thread cannot assign one today. | Owner direction, Checkpoint A | Recorded transcripts for each of the nine harness pairs |
-| REQ-016 | Where a supplier exposes subagents, each is shown under the thread that started it, read and followed live, and stoppable. | Baseline on Codex; Target on Claude Code and Antigravity (`OQ-002`) | Owner direction, Checkpoint A | Adapter tests on real runtime output |
+| REQ-016 | Where a supplier exposes subagents, each is shown under the thread that started it, read and followed live, and stoppable. | Baseline on Codex and Claude Code; on Antigravity 1.5.22, `invoke_subagent` is shown as a tool call and what Antigravity emits on the parent session is shown as that session's (no subagent read or Stop declared) | Owner direction, Checkpoint A | Adapter tests on real runtime output |
 | REQ-017 | A contained host can run a session on any harness over its own launch and transport with: digest-verified launch, a strict catalog-only policy that ends the session on anything outside the catalog, memory reserved up front and never grown, typed refusals and item classes, and one terminal cause with fixed precedence, readable after close. | Baseline on Codex (`crates/embedded`, `IF-02`); Claude Code's application-catalog tool policy is Baseline; Target on all three harnesses (`OQ-001`) | Contained-host needs; owner direction | Embedded tests; contained-host qualification |
 | REQ-018 | An application owns its domain tool catalog, authorization and outcomes. Each admitted call reaches its handler with the calling thread and turn and, always, its project, and the application keeps custody of work it admitted if the caller goes away. | Baseline: `ToolCall::project` is always set; a call from a thread in none of the engine's projects is refused | `IF-10`; domain applications | Bridge and engine tests |
 | REQ-019 | The Tauri adapter carries one `engine:<method>` command per IPC-callable engine operation (`Engine::subscribe` is served by the event channel instead) and every event with marks. The interface package's parts work inside an application's own layout, and `StandardLayout` composes them; the parts use nothing the engine does not expose. | Baseline | `IF-07`, `IF-08` | Command-set check; consumer check; interface tests |
@@ -199,11 +199,22 @@ owner decides. Needed: before the contained Codex engine is retired
 application tools are on MCP.
 
 **OQ-002 — Subagent visibility outside Codex.**
-Unknown: what Claude Code (`claude` stream-JSON) and Antigravity (`agy acp`)
-put on the wire about their own subagents. Basis: the engine never fakes
-unsupported events (REQ-011). Affects: REQ-016. Owner: engine agent verifies
-against the real runtimes; owner decides. Needed: before subagent work on
-those adapters. Status: open.
+Found at Claude Code `2.1.337` and Antigravity `1.5.22` (`DEL-04-05`). Claude
+Code's stream-JSON gives each subagent as a task of the turn that started it:
+`system/task_*` frames, its own frames marked with `parent_tool_use_id`, and
+its permission requests on the parent's session. `stop_task` ends that
+subagent alone while the parent's turn goes on. A background subagent outlives
+the turn that started it, and Claude Code then starts a turn of its own. Its
+conversation is kept beside the session's. Antigravity's ACP gives
+`invoke_subagent` as one tool call, and the subagent's own tool calls and
+approvals arrive on the parent's session. `session/cancel` ends the parent and
+the subagent together, and nothing stops one subagent alone. Basis: the engine
+never fakes unsupported events (REQ-011). Affects: REQ-016. Owner: engine
+agent verifies against the real runtimes; owner decides. Status: answered
+(`DEL-04-05`). On Claude Code each subagent is one item of the turn that
+started it, read live and from history, and stoppable. On Antigravity the tool
+call, and what it sends on the parent's session, are shown as that session's,
+with no subagent read or Stop declared.
 
 **OQ-003 — Cross-harness assignment metadata.**
 Unknown: the least routing metadata (harness, native session ID, assigner and

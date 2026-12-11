@@ -28,7 +28,7 @@ subagents, §4, §8 phase 4, §14).
 
 - **OUT-001** — Claude Code subagent projection: task frames (`system/task_started`, `system/background_tasks_changed`, `system/task_updated`, `system/task_notification`) and nested frames carrying `parent_tool_use_id` become subagent items under the thread that started them, read, followed live and stoppable.
 - **OUT-002** — Claude Code fork at a message, through the supplier's own session fork, giving a new thread on Claude Code with the conversation up to that message.
-- **OUT-003** — Antigravity's `invoke_subagent` shown as the one tool call its supplier exposes (`tool_call` in progress, then `tool_call_update` completed), with no subagent item, child session or nested stream.
+- **OUT-003** — Antigravity's `invoke_subagent` shown as the one tool call its supplier exposes (`tool_call` in progress, then `tool_call_update` completed), and what Antigravity sends on the parent's session shown as that session's, with no synthesized subagent item or child session.
 - **OUT-004** — Recorded frames and replay data at the Tested Versions (Claude Code `2.1.337`, Antigravity `1.5.22`) for each behaviour above, added to the conformance suite as scenario files.
 
 ## Deliverable Definition — Ontology
@@ -65,7 +65,7 @@ subagents, §4, §8 phase 4, §14).
 - **AC-002** — A live run on Claude Code `2.1.337` shows directly that fork at a message gives a new thread with the conversation up to that message and leaves the source unchanged; its frames are recorded and replay.
 - **AC-003** — A live run on Claude Code `2.1.337` shows directly that a subagent's content and result can be read while and after it runs; its frames are recorded and replay.
 - **AC-004** — A live run on Claude Code `2.1.337` shows directly that one subagent stops while its parent's turn continues; its frames are recorded and replay.
-- **AC-005** — In replay of frames recorded from Antigravity `1.5.22`, a subagent appears as exactly one tool call item, and no subagent item, child thread or nested event is produced.
+- **AC-005** — In replay of frames recorded from Antigravity `1.5.22`, `invoke_subagent` appears as one tool call item; what Antigravity sends on the parent's session is shown as that session's, and no synthesized subagent item or child thread is produced.
 - **AC-006** — `interface_data` passes with replay data for each behaviour above, and fails when the committed data differs from what the adapters produce.
 - **AC-007** — Each harness declares only actions verified directly at its Tested Version; any of fork, read or Stop that verification did not show is undeclared and reported to the owner.
 - **AC-008** — The delivering diff makes no change owned by another deliverable in CLM-001.
@@ -84,7 +84,7 @@ subagents, §4, §8 phase 4, §14).
 - **VER-002** — AC-002, executable check: observes, in a live run and its replay, the forked thread's conversation and the source's after the fork; a fork that copies the whole session or alters the source fails.
 - **VER-003** — AC-003, executable check: observes, in a live run and its replay, the subagent's content and result read during and after its run; a read that returns only status, or text the supplier did not send, fails.
 - **VER-004** — AC-004, executable check: observes, in a live run and its replay, the stopped subagent's end and the parent turn's continuation; a Stop that ends the parent's turn fails.
-- **VER-005** — AC-005, executable check: observes the items the Antigravity adapter emits from recorded `invoke_subagent` frames; a synthesized subagent item or child thread fails.
+- **VER-005** — AC-005, executable check: observes the items the Antigravity adapter emits from recorded `invoke_subagent` frames and what follows on the parent's session; a second item for the call, a synthesized subagent item or a child thread fails.
 - **VER-006** — AC-006, executable check: observes `interface_data` on current data and on a scratch copy with one adapter's output altered; stale replay data fails.
 - **VER-007** — AC-007, judgment by the independent reviewer: reads each harness's declared actions against the recorded live runs, running them at the reviewed commit; a declared action with no direct verification fails.
 - **VER-008** — AC-008, judgment by the independent reviewer: reads the diff against CLM-001; a change to the capability flag mechanism or to the interface parts fails.
@@ -102,7 +102,7 @@ subagents, §4, §8 phase 4, §14).
 | OUT-002 | SOW-043 OBJ-008 | REQ-003 | AC-002 | VER-002 | Live fork run recorded and replayed |
 | OUT-001 | SOW-037 OBJ-004 OBJ-008 | REQ-002 | AC-003 | VER-003 | Live subagent read recorded and replayed |
 | OUT-001 | SOW-037 OBJ-004 OBJ-008 | REQ-002 | AC-004 | VER-004 | Live subagent Stop recorded and replayed |
-| OUT-003 | SOW-037 OBJ-004 OBJ-008 | REQ-004 REQ-005 | AC-005 | VER-005 | One tool call item from recorded Antigravity frames |
+| OUT-003 | SOW-037 OBJ-004 OBJ-008 | REQ-004 REQ-005 | AC-005 | VER-005 | One tool call item from recorded Antigravity frames; the parent session's own as its own |
 | OUT-004 | SOW-037 SOW-043 OBJ-004 OBJ-008 | REQ-006 | AC-006 | VER-006 | `interface_data` pass on current data and fail on altered output |
 | OUT-004 | SOW-037 SOW-043 OBJ-004 OBJ-008 | REQ-002 REQ-003 REQ-004 CLM-002 | AC-007 | VER-007 | Declared actions paired with recorded live runs |
 | OUT-004 | SOW-037 SOW-043 OBJ-004 OBJ-008 | REQ-007 CLM-001 | AC-008 | VER-008 | The diff read against CLM-001 |
