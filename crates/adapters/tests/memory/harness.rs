@@ -24,7 +24,7 @@ use super::meter::{self, adopt, host};
 pub const THREAD: &str = "thread-1";
 pub const NAMESPACE: &str = "contained";
 
-type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The host's source: each frame the session's once it takes it. Frames put
 /// [`Host::behind`] wake no one: only a poll that does not wait (the drain)
@@ -280,6 +280,11 @@ impl Session {
         session.close();
         let finished = host_finished(&session);
         tokio::time::timeout(std::time::Duration::from_secs(10), finished).await.expect("the session finishes");
+        // Finished, with its handles still held: only the fixed row remains.
+        if meter::measured() {
+            let held = meter::settled().await;
+            assert!(held <= 64 * 1024, "a finished session holds {held} bytes, over its fixed row");
+        }
         meter::host(|| drop((host, plane)));
         drop(events);
         drop(session);

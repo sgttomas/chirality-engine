@@ -73,27 +73,38 @@ impl Contained {
 /// What a contained endpoint holds besides its encoding, whatever its calls:
 /// its listener and serving task, its catalog's names, its endpoint and lease.
 pub const ENDPOINT_BYTES: usize = 32 * 1024;
-/// One request ID the record keeps, its text apart.
-const RECORD_ENTRY: usize = std::mem::size_of::<(Option<ThreadId>, usize, super::protocol::Id)>();
+/// One request ID the record keeps: every one is one size, a text's included.
+const RECORD_ENTRY: usize = std::mem::size_of::<super::leases::Recorded>();
 /// The longest text request ID the endpoint takes.
 pub const REQUEST_ID_BYTES: usize = 256;
 
+/// What an allocation of `bytes` takes: the next power of two of at least 16.
+const fn class(bytes: usize) -> usize {
+    if bytes == 0 {
+        0
+    } else if bytes <= 16 {
+        16
+    } else {
+        bytes.next_power_of_two()
+    }
+}
+
 /// The most a contained endpoint's record of `calls` request IDs holds: its
-/// table, reserved at start, and each text ID kept.
+/// one table, reserved at start, at the class it is allocated at.
 pub const fn record_bytes(calls: usize) -> usize {
     let wanted = calls * 8 / 7 + 1;
     let buckets = if wanted < 4 { 4 } else { wanted.next_power_of_two() };
-    buckets * (RECORD_ENTRY + 1) + 16 + calls * REQUEST_ID_BYTES
+    class(buckets * (RECORD_ENTRY + 1) + 16)
 }
 
 impl Limits {
     /// The most a contained endpoint's encoding holds at once: each of its
     /// `connections`' request, with the catalog's list at most
-    /// `catalog_bytes` and its request ID.
+    /// `catalog_bytes` and its request ID, each buffer at its class.
     pub const fn contained_reservation(&self, connections: usize, catalog_bytes: usize) -> usize {
         let list = catalog_bytes + 2048;
         let response = if self.response_bytes > list { self.response_bytes } else { list };
-        connections * (CONNECTION_BYTES + self.argument_bytes + super::ENVELOPE_BYTES + self.argument_bytes + response)
+        connections * (CONNECTION_BYTES + class(self.argument_bytes + super::ENVELOPE_BYTES) + class(self.argument_bytes) + class(response))
     }
 }
 

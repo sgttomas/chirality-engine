@@ -140,9 +140,21 @@ async fn a_contained_endpoint_takes_bounds_in_range_and_one_thread() {
 
 #[test]
 fn the_contained_reservation_is_each_connections_request_with_the_catalogs_list() {
+    // Each buffer at the class it is allocated at: the body, the arguments, and the larger of the response and the list.
     let limits = Limits { argument_bytes: 1000, response_bytes: 3000, ..Limits::default() };
-    assert_eq!(limits.contained_reservation(2, 1024), 2 * (CONNECTION_BYTES + 1000 + ENVELOPE_BYTES + 1000 + 3072));
-    assert_eq!(limits.contained_reservation(1, 512), CONNECTION_BYTES + 1000 + ENVELOPE_BYTES + 1000 + 3000);
+    assert_eq!(limits.contained_reservation(2, 1024), 2 * (CONNECTION_BYTES + 128 * 1024 + 1024 + 4096));
+    assert_eq!(limits.contained_reservation(1, 512), CONNECTION_BYTES + 128 * 1024 + 1024 + 4096);
+    let larger = Limits { argument_bytes: 1000, response_bytes: 5000, ..Limits::default() };
+    assert_eq!(larger.contained_reservation(1, 512), CONNECTION_BYTES + 128 * 1024 + 1024 + 8192);
+}
+
+#[test]
+fn a_record_is_its_one_table_at_its_class() {
+    for calls in [1, 1024, 32_768, 65_536] {
+        let bytes = record_bytes(calls);
+        assert!(bytes.is_power_of_two() && bytes >= 16, "{calls}: {bytes}");
+    }
+    assert_eq!(std::mem::size_of::<super::super::leases::Recorded>(), 56, "a text ID is kept by its key, not its text");
 }
 
 #[test]

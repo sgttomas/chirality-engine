@@ -107,9 +107,9 @@ impl ContainedLimits {
     /// The tool plane's rows: its encoding, its catalog and its record.
     pub(crate) const fn plane_bytes(&self) -> u64 {
         (self.plane().contained_reservation(self.connections as usize, self.catalog_bytes as usize)
-            + self.catalog_bytes as usize
             + mcp::ENDPOINT_BYTES
             + mcp::record_bytes(self.calls as usize)) as u64
+            + class(self.catalog_bytes as u64)
             + CATALOG_NAMES
     }
 
@@ -139,7 +139,7 @@ mod tests {
     fn the_bound_is_each_row_at_these_limits() {
         let session = FRAME_HAND + READ + DECODING + class(512 * 128) + 256 * KIB + 4 * REPLY + WRITER + FIXED;
         assert_eq!(LIMITS.session_bytes(), session);
-        let request = (64 + 64 + 64 + 64 + 130) * KIB;
+        let request = (64 + 128 + 64 + 256) * KIB;
         let plane = 4 * request + 128 * KIB + mcp::ENDPOINT_BYTES as u64 + mcp::record_bytes(1024) as u64 + CATALOG_NAMES;
         assert_eq!(LIMITS.plane_bytes(), plane);
         assert_eq!(LIMITS.max_bytes(), session + plane);

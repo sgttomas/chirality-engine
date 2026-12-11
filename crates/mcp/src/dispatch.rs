@@ -40,7 +40,7 @@ impl Session {
 
     /// A contained endpoint's session: its connections, its reserved record and its reporter.
     pub fn contained(catalog: Catalog, limits: Limits, connections: usize, calls: usize, refused: Reporter) -> Self {
-        Self::with(catalog, limits, connections, Leases::reserved(Attribution::SessionBound, calls), Some(refused))
+        Self::with(catalog, limits, connections, Leases::reserved(Attribution::SessionBound, calls, limits.concurrent_calls), Some(refused))
     }
 
     fn with(catalog: Catalog, limits: Limits, connections: usize, leases: Leases, refused: Option<Reporter>) -> Self {
