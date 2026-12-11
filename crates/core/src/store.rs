@@ -5,12 +5,13 @@
 
 #![deny(clippy::await_holding_lock)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
 use crate::api::*;
+use crate::assignment::{Ended, shape};
 use crate::queue::TurnQueue;
 use crate::routing::{Change, Routes};
 use crate::sink::{RuntimePatch, StreamEvent, Update};
@@ -27,10 +28,46 @@ struct State {
     fences: HashMap<u64, u64>,
     /// The number of the last event sent.
     seq: u64,
-    /// The thread each turn a queued delivery from another thread started came from.
-    marks: HashMap<(ThreadId, TurnId), MessageFrom>,
     /// The thread each thread's last ended turn owes a report.
     owed: HashMap<ThreadId, ThreadId>,
+    /// How many `assign` calls are opening a thread on each harness.
+    opening: HashMap<Harness, usize>,
+    /// Threads first told while an `assign` opened one on their harness: what
+    /// is told of them waits, in order, until it is known whether one is the
+    /// assigned thread, so no event of it is told without its assigner.
+    holding: HashMap<ThreadId, Harness>,
+    held: Vec<(ThreadId, Event)>,
+}
+
+/// The thread an event tells of, if any.
+fn about(event: &Event) -> Option<&ThreadId> {
+    match event {
+        Event::Thread { thread } => Some(&thread.id),
+        Event::ThreadRemoved { thread } | Event::TurnStarted { thread, .. } | Event::TurnEnded { thread, .. } | Event::Item { thread, .. } | Event::ItemDelta { thread, .. } => Some(thread),
+        Event::Pending { request } => Some(&request.thread),
+        Event::Harness { .. } | Event::Projects { .. } | Event::Resolved { .. } => None,
+    }
+}
+
+/// While it lives, threads first told on its harness have their events held ([`Store::opening`]).
+pub(crate) struct Opening<'a> {
+    store: &'a Store,
+    harness: Harness,
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        let mut state = self.store.state.lock().unwrap();
+        let left = state.opening.remove(&self.harness).unwrap_or(1) - 1;
+        if left > 0 {
+            state.opening.insert(self.harness, left);
+            return;
+        }
+        let harness = self.harness;
+        let released: HashSet<ThreadId> = state.holding.iter().filter(|(_, h)| **h == harness).map(|(t, _)| t.clone()).collect();
+        state.holding.retain(|t, _| !released.contains(t));
+        self.store.release(&mut state, |thread| released.contains(thread), |_| {});
+    }
 }
 
 pub(crate) struct Store {
@@ -40,17 +77,12 @@ pub(crate) struct Store {
     routes: OnceLock<Routes>,
     /// What waits for a thread's running turn to end, told of each turn and thread as they are applied.
     turns: TurnQueue,
-}
-
-/// Marks the first message of a turn's `items` that has no sender with `from`.
-fn mark<'a>(items: impl IntoIterator<Item = &'a mut Item>, from: &MessageFrom) {
-    let first = items.into_iter().find_map(|item| match &mut item.body {
-        ItemBody::UserMessage { from, .. } => Some(from),
-        _ => None,
-    });
-    if let Some(unmarked @ None) = first {
-        *unmarked = Some(from.clone());
-    }
+    /// Each turn that ends, told to the assignments, which report it where it owes a report.
+    ended: mpsc::UnboundedSender<Ended>,
+    /// How many turn ends have been told so, for tests to wait on.
+    #[cfg(any(test, feature = "testkit"))]
+    pub told_ends: std::sync::atomic::AtomicUsize,
+    ended_receiver: Mutex<Option<mpsc::UnboundedReceiver<Ended>>>,
 }
 
 /// A harness before the engine has looked: not installed, idle, with no actions until its adapter declares them, no version record until the installs give it, and no account or models until its supplier tells them.
@@ -86,7 +118,22 @@ pub fn now() -> i64 {
 impl Store {
     pub fn new() -> Store {
         let state = State { harnesses: Harness::ALL.into_iter().map(initial).collect(), ..State::default() };
-        Store { state: Mutex::new(state), events: broadcast::channel(4096).0, routes: OnceLock::new(), turns: TurnQueue::new() }
+        let (ended, receiver) = mpsc::unbounded_channel();
+        Store {
+            state: Mutex::new(state),
+            events: broadcast::channel(4096).0,
+            routes: OnceLock::new(),
+            turns: TurnQueue::new(),
+            ended,
+            ended_receiver: Mutex::new(Some(receiver)),
+            #[cfg(any(test, feature = "testkit"))]
+            told_ends: Default::default(),
+        }
+    }
+
+    /// Each turn that ends from now on, once: for the one task that reports them.
+    pub fn turn_ends(&self) -> Option<mpsc::UnboundedReceiver<Ended>> {
+        self.ended_receiver.lock().unwrap().take()
     }
 
     pub fn turns(&self) -> &TurnQueue {
@@ -107,6 +154,85 @@ impl Store {
     #[cfg(feature = "testkit")]
     pub fn record_route(&self, harness: Harness, thread: ThreadSummary) {
         self.routes.get().expect("an assembled engine routes").apply(vec![Change::Record(harness, Box::new(thread))]);
+    }
+
+    /// The thread that assigned this one, and whether it has closed the assignment.
+    pub fn assignment(&self, id: &ThreadId) -> (Option<ThreadId>, bool) {
+        self.routes.get().map_or((None, false), |r| r.assignment(id))
+    }
+
+    /// Records that `by` assigned the thread, and tells the thread so.
+    /// Records that `by` assigned the thread, under `title` where it has none,
+    /// and tells the thread so: what was held of it is told now, with both.
+    pub fn assigned(&self, id: &ThreadId, by: &ThreadId, title: Option<String>) {
+        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Assigned(id.clone(), by.clone(), title.clone())]);
+        let mut state = self.state.lock().unwrap();
+        let Some((_, thread)) = state.threads.get_mut(id) else { return };
+        thread.assigned_by = Some(by.clone());
+        thread.title = thread.title.take().or(title.clone());
+        let thread = thread.clone();
+        let patch = |event: &mut Event| {
+            if let Event::Thread { thread } = event {
+                thread.assigned_by = Some(by.clone());
+                thread.title = thread.title.take().or(title.clone());
+            }
+        };
+        match state.holding.remove(id) {
+            Some(_) => self.release(&mut state, |thread| thread == id, patch),
+            None => self.send(&mut state, Event::Thread { thread }),
+        }
+    }
+
+    /// The threads whose events are held, and how many events are.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn holding(&self) -> (Vec<ThreadId>, usize) {
+        let state = self.state.lock().unwrap();
+        (state.holding.keys().cloned().collect(), state.held.len())
+    }
+
+    /// Holds what is told of threads first told on `harness` until the guard is dropped, or one is [`Store::assigned`].
+    pub(crate) fn opening(&self, harness: Harness) -> Opening<'_> {
+        *self.state.lock().unwrap().opening.entry(harness).or_default() += 1;
+        Opening { store: self, harness }
+    }
+
+    /// Tells, in the order they came, the held events of the threads `of` picks, each as `patch` leaves it.
+    fn release(&self, state: &mut State, of: impl Fn(&ThreadId) -> bool, patch: impl Fn(&mut Event)) {
+        let (now, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut state.held).into_iter().partition(|(thread, _)| of(thread));
+        state.held = kept;
+        for (_, mut event) in now {
+            patch(&mut event);
+            self.send(state, event);
+        }
+    }
+
+    /// Tells `event`, or holds it with what is held of its thread.
+    fn publish(&self, state: &mut State, event: Event) {
+        let thread = about(&event).cloned();
+        self.publish_about(state, thread, event);
+    }
+
+    /// Tells `event`, which is about `thread`, or holds it with what is held of that thread.
+    fn publish_about(&self, state: &mut State, thread: Option<ThreadId>, event: Event) {
+        match thread.filter(|thread| state.holding.contains_key(thread)) {
+            Some(thread) => state.held.push((thread, event)),
+            None => self.send(state, event),
+        }
+    }
+
+    /// Whether the thread's assignment was found from its first message and its close is not yet read.
+    pub(crate) fn unconfirmed(&self, id: &ThreadId) -> bool {
+        self.routes.get().is_some_and(|r| r.unconfirmed(id))
+    }
+
+    /// Records the assignment found from the thread's first message, which was not closed.
+    pub(crate) fn confirmed(&self, id: &ThreadId) {
+        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Confirmed(id.clone())]);
+    }
+
+    /// Records that the thread's assignment is closed.
+    pub fn closed(&self, id: &ThreadId) {
+        self.routes.get().expect("an assembled engine routes").apply(vec![Change::Closed(id.clone())]);
     }
 
     /// Writes what the routing index could not write before.
@@ -207,39 +333,22 @@ impl Store {
     }
 
     /// Tells the turn-delivery queue of a turn's start or end before anyone
-    /// hears of it, and marks a message a queued delivery from another thread
-    /// brought with that thread.
+    /// hears of it, and the assignments of its end; and shapes an item as
+    /// every harness's are (another thread's mark read, the engine's own tools named).
     fn turned(&self, state: &mut State, event: &mut StreamEvent) {
         match event {
-            StreamEvent::TurnStarted { thread, turn } => {
-                if let Some(mark) = self.turns.started(thread) {
-                    let title = state.threads.get(&mark.from).and_then(|(_, t)| t.title.clone());
-                    state.marks.insert((thread.clone(), turn.clone()), MessageFrom { thread: mark.from, title, report: mark.report });
-                }
-            }
-            StreamEvent::TurnEnded { thread, .. } => {
-                let owed = self.turns.ended(thread);
+            StreamEvent::TurnStarted { thread, turn } => self.turns.started(thread, turn),
+            StreamEvent::TurnEnded { thread, turn, state: ending } => {
+                let owed = self.turns.ended(thread, turn);
                 state.owed.remove(thread);
-                state.owed.extend(owed.map(|to| (thread.clone(), to)));
+                state.owed.extend(owed.clone().map(|to| (thread.clone(), to)));
+                let _ = self.ended.send(Ended { thread: thread.clone(), turn: turn.clone(), state: ending.clone(), owed });
+                #[cfg(any(test, feature = "testkit"))]
+                self.told_ends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
-            StreamEvent::Item { thread, turn, item } => {
-                if let Some(from) = state.marks.get(&(thread.clone(), turn.clone())) {
-                    mark([item], from);
-                }
-            }
+            StreamEvent::Item { item, .. } => shape(item),
             StreamEvent::ItemDelta { .. } => {}
         }
-    }
-
-    /// `turns` of `thread`, each message a queued delivery from another thread brought marked with that thread.
-    pub fn marked(&self, thread: &ThreadId, mut turns: Vec<Turn>) -> Vec<Turn> {
-        let state = self.state.lock().unwrap();
-        for turn in turns.iter_mut() {
-            if let Some(from) = state.marks.get(&(thread.clone(), turn.id.clone())) {
-                mark(turn.items.iter_mut(), from);
-            }
-        }
-        turns
     }
 
     /// The thread the thread's last ended turn owes a report.
@@ -257,14 +366,24 @@ impl Store {
         let has = |state: &State, project: &ProjectId| state.projects.iter().any(|p| &p.id == project);
         for update in updates {
             match update {
-                Update::Thread(thread) => {
+                Update::Thread(mut thread) => {
+                    // Who assigned a thread is the engine's to know: its supplier tells only of an
+                    // assignment made before the routing index kept them, which is kept from now on.
+                    let recorded = self.routes.get().and_then(|r| r.assignment(&thread.id).0);
+                    let recovered = thread.assigned_by.take().filter(|_| recorded.is_none());
+                    thread.assigned_by = recorded.or(recovered.clone());
+                    thread.title = thread.title.take().or_else(|| self.routes.get().and_then(|r| r.title(&thread.id)));
                     if has(&state, &thread.project) {
                         routing.push(Change::Record(owner, Box::new(thread.clone())));
+                        routing.extend(recovered.map(|by| Change::Recovered(thread.id.clone(), by)));
                     }
                     let at = state.seq;
                     state.born.entry(thread.id.clone()).or_insert(at);
+                    if !state.threads.contains_key(&thread.id) && state.opening.get(&owner).is_some_and(|n| *n > 0) {
+                        state.holding.insert(thread.id.clone(), owner);
+                    }
                     state.threads.insert(thread.id.clone(), (owner, thread.clone()));
-                    self.send(&mut state, Event::Thread { thread });
+                    self.publish(&mut state, Event::Thread { thread });
                 }
                 Update::ThreadRemoved(thread) => {
                     if state.threads.get(&thread).is_some_and(|(_, t)| has(&state, &t.project)) {
@@ -272,22 +391,23 @@ impl Store {
                     }
                     state.threads.remove(&thread);
                     state.born.remove(&thread);
-                    state.marks.retain(|(t, _), _| *t != thread);
                     state.owed.remove(&thread);
                     self.turns.archived(&thread);
-                    self.send(&mut state, Event::ThreadRemoved { thread });
+                    self.publish(&mut state, Event::ThreadRemoved { thread });
                 }
                 Update::Pending(request) => {
                     state.requests.push((owner, request.clone()));
-                    self.send(&mut state, Event::Pending { request });
+                    self.publish(&mut state, Event::Pending { request });
                 }
                 Update::Resolved(request) => {
+                    // Told after its request, which may be held with its thread.
+                    let thread = state.requests.iter().find(|(_, r)| r.id == request).map(|(_, r)| r.thread.clone());
                     state.requests.retain(|(_, r)| r.id != request);
-                    self.send(&mut state, Event::Resolved { request });
+                    self.publish_about(&mut state, thread, Event::Resolved { request });
                 }
                 Update::Stream(mut event) => {
                     self.turned(&mut state, &mut event);
-                    self.send(&mut state, event.into());
+                    self.publish(&mut state, event.into());
                 }
                 Update::Account(account) => self.change_harness_in(&mut state, owner, |s| s.account = account),
                 Update::Models(models) => self.change_harness_in(&mut state, owner, |s| s.models = models),
@@ -332,6 +452,51 @@ mod tests {
         assert_eq!(store.snapshot().seq, 3);
         store.apply(Harness::Codex, vec![Update::Runtime(RuntimePatch { runtime: None, running_version: Some(Some("1".into())) })]);
         assert_eq!((store.harness(Harness::Codex).runtime, store.harness(Harness::Codex).running_version), (HarnessRuntime::Running, Some("1".into())), "each field the patch leaves out stays");
+    }
+
+    #[test]
+    fn a_new_threads_events_wait_while_any_assignment_opens_on_its_harness() {
+        let store = Store::new();
+        let mut events = store.subscribe();
+        let (first, second) = (store.opening(Harness::Codex), store.opening(Harness::Codex));
+        let thread = ThreadSummary { id: ThreadId("w".into()), harness: Harness::Codex, project: ProjectId("p".into()), title: None, status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 1, settings: None };
+        store.apply(Harness::Codex, vec![Update::Thread(thread)]);
+        drop(first);
+        assert!(events.try_recv().is_err(), "held while the other assignment opens");
+        drop(second);
+        assert!(matches!(events.try_recv().map(|n| n.event), Ok(Event::Thread { thread }) if thread.id.0 == "w"));
+        store.apply(Harness::Codex, vec![Update::Stream(StreamEvent::TurnStarted { thread: ThreadId("w".into()), turn: TurnId("u".into()) })]);
+        assert!(matches!(events.try_recv().map(|n| n.event), Ok(Event::TurnStarted { .. })), "once released, its events are told as they come");
+        // Events about no thread are never held.
+        let unheld = [Event::Projects { projects: vec![] }, Event::Resolved { request: RequestId("r".into()) }];
+        assert!(unheld.iter().all(|e| about(e).is_none()));
+    }
+
+    #[test]
+    fn a_held_requests_resolution_is_told_after_it_and_the_snapshot_agrees() {
+        let store = Store::new();
+        let mut events = store.subscribe();
+        let holding = store.opening(Harness::ClaudeCode);
+        let thread = ThreadSummary { id: ThreadId("w".into()), harness: Harness::ClaudeCode, project: ProjectId("p".into()), title: None, status: ThreadStatus::Idle, unread: false, forked_from: None, subagent: None, assigned_by: None, updated_at: 1, settings: None };
+        let request = PendingRequest { id: RequestId("r".into()), thread: thread.id.clone(), request: Request::Permissions { reason: None } };
+        store.apply(Harness::ClaudeCode, vec![Update::Thread(thread), Update::Pending(request), Update::Resolved(RequestId("r".into()))]);
+        assert!(events.try_recv().is_err(), "all held while the assignment opens");
+        assert_eq!(store.holding(), (vec![ThreadId("w".into())], 3));
+        drop(holding);
+        assert_eq!(store.holding(), (Vec::new(), 0));
+        let told: Vec<&str> = std::iter::from_fn(|| events.try_recv().ok())
+            .map(|n| match n.event {
+                Event::Thread { .. } => "thread",
+                Event::Pending { .. } => "pending",
+                Event::Resolved { .. } => "resolved",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(told, ["thread", "pending", "resolved"]);
+        assert!(store.snapshot().pending.is_empty(), "a subscriber that applies them ends where the snapshot is");
+        // A request of a thread not held is resolved at once.
+        store.apply(Harness::ClaudeCode, vec![Update::Resolved(RequestId("gone".into()))]);
+        assert!(matches!(events.try_recv().map(|n| n.event), Ok(Event::Resolved { .. })));
     }
 
     #[test]

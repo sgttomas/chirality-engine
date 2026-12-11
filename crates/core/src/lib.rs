@@ -13,6 +13,7 @@
 
 pub mod api;
 mod assemble;
+pub mod assignment;
 mod board;
 mod engine;
 #[cfg(test)]
@@ -22,6 +23,7 @@ mod observe;
 pub mod ports;
 pub mod projects;
 pub mod queue;
+mod redeliver;
 mod routing;
 pub mod sink;
 mod store;
@@ -31,7 +33,7 @@ pub use api::*;
 pub use board::HarnessBoard;
 #[cfg(feature = "testkit")]
 pub use observe::Observed;
-pub use ports::{HarnessAdapter, HarnessInstalls, History, owner, unavailable};
+pub use ports::{HarnessAdapter, HarnessInstalls, History, TurnsPage, owner, unavailable};
 pub use sink::{CAPACITY, EventSink, Exhausted, Fence, Gate, InstallChange, RuntimePatch, SinkMode, StreamEvent, Update};
 pub use store::{now, pending_restart};
 
@@ -54,8 +56,13 @@ pub struct Engine {
 
 impl Engine {
     fn of(core: Core) -> Engine {
+        Engine::of_core(Arc::new(core))
+    }
+
+    /// The engine over a core it already has, as an engine's own task acts on it.
+    pub(crate) fn of_core(inner: Arc<Core>) -> Engine {
         Engine {
-            inner: Arc::new(core),
+            inner,
             #[cfg(feature = "testkit")]
             reach: None,
         }

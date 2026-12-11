@@ -660,7 +660,8 @@
           "cwd": "/work/run/project",
           "exitCode": null,
           "kind": "command",
-          "output": ""
+          "output": "",
+          "status": "running"
         },
         "done": false,
         "id": "call_approve"
@@ -741,7 +742,8 @@
           "cwd": "/work/run/project",
           "exitCode": 0,
           "kind": "command",
-          "output": ""
+          "output": "",
+          "status": "completed"
         },
         "done": true,
         "id": "call_approve"
@@ -890,7 +892,8 @@
                   "cwd": "/work/run/project",
                   "exitCode": 0,
                   "kind": "command",
-                  "output": ""
+                  "output": "",
+                  "status": "completed"
                 },
                 "done": true,
                 "id": "call_approve"

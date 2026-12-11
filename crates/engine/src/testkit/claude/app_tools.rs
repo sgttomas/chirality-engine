@@ -191,6 +191,9 @@ async fn isolated_catalog() {
         events.expect_end(TurnState::Completed).await;
         bearers.push(endpoint_of(&reopened, &project.id, &thread).await);
         assert_off_disk(&root, &bearers, "the first resumed turn");
+        // The reopened session is offered what a new one is: the restricted launch the application's catalog alone.
+        let offered = servers_of(&reopened, &project.id, &thread).await;
+        assert_eq!(offered, if policy == ToolPolicy::ApplicationCatalog { vec!["estimate".to_string()] } else { vec!["chirality".to_string(), "estimate".into()] });
         let view = reopened.read_thread(&thread).await.unwrap();
         {
             let calls = host.calls.lock().unwrap();
@@ -225,6 +228,14 @@ async fn endpoint_of(engine: &Engine, project: &ProjectId, thread: &ThreadId) ->
     let slot = harnesses.session_slot(&harnesses.session_key(project, Harness::ClaudeCode, Some(thread)).unwrap()).unwrap();
     let open = slot.open().lock().await;
     open.as_ref().and_then(|open| open.tools.as_ref()).expect("the session's endpoint").endpoint().authorization().to_owned()
+}
+
+/// The namespaces the session of `thread` is served.
+async fn servers_of(engine: &Engine, project: &ProjectId, thread: &ThreadId) -> Vec<String> {
+    let harnesses = &engine.inner().harnesses;
+    let slot = harnesses.session_slot(&harnesses.session_key(project, Harness::ClaudeCode, Some(thread)).unwrap()).unwrap();
+    let open = slot.open().lock().await;
+    open.as_ref().and_then(|open| open.tools.as_ref()).expect("the session's endpoint").endpoint().servers().iter().map(|s| s.name().to_owned()).collect()
 }
 
 /// A native subagent's call to the application's tool reaches the handler

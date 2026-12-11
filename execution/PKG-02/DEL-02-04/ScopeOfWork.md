@@ -44,7 +44,7 @@ OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md`, §8, §11, §13 and §14).
 
 **Boundary.**
 
-- **CLM-001** — Mapping and enforcing the access ceiling at each adapter's port is `DEL-04-04`'s. The harness-neutral access type is `DEL-02-05`'s. Resolving a call's caller at the bridge, including attributing an unidentified subagent's call to its parent thread, and serving `0..N` namespaces are `DEL-05-01`'s. The per-tool approval field and each adapter's expression of it are `DEL-05-02`'s. The turn-delivery queue itself is `DEL-02-03`'s, and the routing index's base fields are `DEL-02-02`'s. Subagent visibility on Claude Code and Antigravity is `DEL-04-05`'s. Contained sessions, which carry no `chirality` namespace, and the removal of the last `dynamicTools` in `crates/embedded` are `DEL-06-01`'s. Deleting the core-layering scan is `DEL-01-04`'s.
+- **CLM-001** — Mapping and enforcing the access ceiling at each adapter's port is `DEL-04-04`'s. The harness-neutral access type is `DEL-02-05`'s. Resolving a call's caller at the bridge, including attributing an unidentified subagent's call to its parent thread, and serving `0..N` namespaces are `DEL-05-01`'s. The per-tool approval field and each adapter's expression of it are `DEL-05-02`'s. The turn-delivery queue itself is `DEL-02-03`'s, and the routing index's base fields are `DEL-02-02`'s. Subagent visibility on Claude Code and Antigravity is `DEL-04-05`'s. Contained sessions, which carry no `chirality` namespace, and the removal of the last `dynamicTools` in `crates/embedded` are `DEL-06-01`'s. Replacing the gate's remaining JavaScript parsers is `DEL-01-04`'s; the core-layering check itself is retired here, on the owner's decision on TBD-002.
 - The engine keeps no transcript, report or message of its own: the conversation stays in each supplier's history (PRD §7).
 
 ## Completion and Reliance Basis — Epistemology
@@ -60,16 +60,16 @@ OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md`, §8, §11, §13 and §14).
 - **REQ-007** — Each `chirality` tool carries a per-tool approval setting. A tool marked pre-approved runs with no prompt on a harness that declares per-tool pre-approval; on one that does not, the harness's own prompt reaches the person, and the engine never answers it.
 - **REQ-008** — `MOD-03`, `IF-05`, the temporary `pub` store module, `assignment/delivery.rs`, the `MOD-10` to `MOD-03` edge and every standard-session use of `dynamicTools` are removed, and the live `execution/PRODUCT_STRUCTURE.md` names `MOD-02` as `IF-06`'s provider and records none of them.
 - **REQ-009** — The change rewrites `docs/assignment.md` for `IF-06` on every harness, updates the Standing of PRD/REQ-015 in `docs/PRD.md`, and regenerates the interface's assignment replay data by the engine's export, never by hand.
-- **REQ-010** — This deliverable shall perform no act owned by another deliverable: the per-adapter access ceiling (`DEL-04-04`), the access type (`DEL-02-05`), caller resolution and namespaces at the bridge (`DEL-05-01`), the per-tool approval field and its expression per adapter (`DEL-05-02`), the queue itself (`DEL-02-03`), the routing index's base fields (`DEL-02-02`), subagent visibility on Claude Code and Antigravity (`DEL-04-05`), contained sessions and `crates/embedded` (`DEL-06-01`), and deleting the core-layering scan (`DEL-01-04`) are each cited to its owner in CLM-001.
+- **REQ-010** — This deliverable shall perform no act owned by another deliverable: the per-adapter access ceiling (`DEL-04-04`), the access type (`DEL-02-05`), caller resolution and namespaces at the bridge (`DEL-05-01`), the per-tool approval field and its expression per adapter (`DEL-05-02`), the queue itself (`DEL-02-03`), the routing index's base fields (`DEL-02-02`), subagent visibility on Claude Code and Antigravity (`DEL-04-05`), contained sessions and `crates/embedded` (`DEL-06-01`), and replacing the gate's remaining JavaScript parsers (`DEL-01-04`) are each cited to its owner in CLM-001.
 
 ### Open items
 
-- **TBD-001** — Which `chirality` tools are marked pre-approved is not decided. The owner decides it before this deliverable lands; REQ-007 holds whatever the choice.
-- **TBD-002** — Once assignment lives in `MOD-02`, the core-layering check in `.github/scripts/safety-scan.mjs` forbids core files to reference `assignment`, and that scan is deleted only later, by DEL-01-04. How the gate holds the layering while assignment moves into the core, without this deliverable editing its own gate, is not decided.
+- **TBD-001** — Closed. The owner decided that all five `chirality` tools are pre-approved. A test-only setting makes one of them ask, so the prompted path is recorded on every harness beside the pre-approved one, and REQ-007 holds for both.
+- **TBD-002** — Closed. The owner decided that this deliverable retires the core-layering check: its rule in `.github/scripts/safety-scan.mjs` and its cases in `.github/scripts/gate-precut-cases.mjs` and `.github/scripts/gate-scripts.test.mjs` go, with the safety scan's warrant in `.github/workflows/checks.yml` and `AGENTS.md`'s account of the scan corrected. The scan's other rules, the boundary check and `gate-del0102.test.mjs` stay.
 
 ### Acceptance criteria
 
-- **AC-001** — For each of the nine harness pairs, a recorded transcript shows `assign`, `message`, `threads` discovery (finding the assigned thread before reading it), `read`, a report and `close`, and replays in pull requests.
+- **AC-001** — For each of seven harness pairs (Codex to each harness; Claude Code and Antigravity each to Codex and to Claude Code), a recorded transcript shows `assign`, `message`, `threads` discovery (finding the assigned thread before reading it), `read`, a report and `close`, and replays in pull requests. For the two pairs to Antigravity from Claude Code and from Antigravity, a recorded transcript shows `assign` refused under `DEL-04-04`'s access ceiling with no thread started, and replays in pull requests. Amended by the owner's Option 1 decision; a follow-up pull request enables all nine pairs.
 - **AC-002** — Every case the Codex-only assignment tests covered at the base commit has a counterpart among the cross-harness recordings, and each counterpart passes.
 - **AC-003** — End to end on each harness, an assigned thread starts at or below its assigner's access, and a higher level appears only after the harness's own permission request is answered by the person.
 - **AC-004** — A nested `assign` from a Codex subagent is refused; a `chirality` call from an unidentified subagent on Claude Code or Antigravity is taken as its parent thread's.
@@ -90,7 +90,7 @@ OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md`, §8, §11, §13 and §14).
 
 **How each criterion is examined.**
 
-- **VER-001** — AC-001, executable check (replays the recorded transcript of each of the nine harness pairs and observes each call's result — obtaining the expected assigned thread via `threads` before calling `read` — and the delivered report): fails when any pair cannot assign, message, discover via `threads`, read, report or close.
+- **VER-001** — AC-001, executable check (replays the recorded transcript of each of the seven pairs and observes each call's result — obtaining the expected assigned thread via `threads` before calling `read` — and the delivered report; replays each of the two refused pairs and observes the call's result and the threads that exist): fails when any of the seven pairs cannot assign, message, discover via `threads`, read, report or close, or when a refused pair's `assign` succeeds, starts a thread or fails other than with the access-ceiling refusal.
 - **VER-002** — AC-002, comparison with a named reference (the list of recorded assignment tests in `crates/engine` at the base commit, each matched to a cross-harness counterpart): fails when a case covered before has no counterpart or its counterpart fails.
 - **VER-003** — AC-003, executable check (assigns from each harness at each access level on recorded frames and observes the assigned thread's starting access and any permission request): fails when an assigned thread starts above its assigner or rises without the harness's own request.
 - **VER-004** — AC-004, executable check (a recorded Codex subagent's `assign` and an unidentified subagent's `chirality` call on Claude Code and Antigravity): fails when a nested `assign` is admitted or a call is attributed to a thread other than the parent.
@@ -110,7 +110,7 @@ OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md`, §8, §11, §13 and §14).
 
 | Output | Objective refs | Requirement/claim refs | Acceptance refs | Verification refs | Evidence expectation |
 |---|---|---|---|---|---|
-| OUT-001 | SOW-033 OBJ-008 | REQ-001 REQ-002 | AC-001 | VER-001 | Each of the nine harness pairs assigns, messages, discovers via `threads`, reads, reports and closes |
+| OUT-001 | SOW-033 OBJ-008 | REQ-001 REQ-002 | AC-001 | VER-001 | Seven harness pairs each assign, message, discover via `threads`, read, report and close; the two pairs to Antigravity from Claude Code and Antigravity are refused under the access ceiling, with no thread started |
 | OUT-004 | SOW-033 OBJ-008 | REQ-001 | AC-002 | VER-002 | Every earlier Codex-only case has a passing cross-harness counterpart |
 | OUT-001 | SOW-033 OBJ-008 | REQ-004 | AC-003 | VER-003 | Assigned threads start at or below their assigner's access on every harness |
 | OUT-001 | SOW-036 OBJ-008 | REQ-005 | AC-004 | VER-004 | Nested `assign` refused; unidentified subagent calls taken as the parent's |

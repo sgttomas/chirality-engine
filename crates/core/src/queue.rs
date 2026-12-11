@@ -48,8 +48,9 @@ type Origin = (Sender, Delivery);
 /// A thread the queue is not idle on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
-    /// A turn runs; its origin is set when a delivery started it.
-    Running(Option<Origin>),
+    /// A turn runs, once its supplier has told of its start; its origin is
+    /// set when a delivery started it.
+    Running(Option<TurnId>, Option<Origin>),
     /// The first message waiting is delivered once the deliverer claims it.
     Due,
     /// A delivery is under way until its token ends it or its turn starts.
@@ -60,6 +61,11 @@ enum Phase {
 struct State {
     waiting: HashMap<ThreadId, VecDeque<Queued>>,
     phases: HashMap<ThreadId, Phase>,
+    /// Turns still running when a newer one of their thread started, as a
+    /// Stop their supplier never settled leaves them, with their origins.
+    older: HashMap<ThreadId, HashMap<TurnId, Option<Origin>>>,
+    /// Each thread's last turn told to start.
+    last: HashMap<ThreadId, TurnId>,
     tokens: u64,
 }
 
@@ -70,13 +76,6 @@ impl State {
         self.phases.insert(entry.to.clone(), Phase::Delivering(self.tokens, (entry.from.clone(), entry.kind)));
         self.tokens
     }
-}
-
-/// The thread a started turn's first message came from, and the turn it reports if it is a report.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Mark {
-    pub from: ThreadId,
-    pub report: Option<TurnEnd>,
 }
 
 pub(crate) struct TurnQueue {
@@ -102,15 +101,44 @@ impl TurnQueue {
 
     /// Queues `entry` behind the thread's running turn and anything already
     /// waiting for it (`None`), or, on an idle thread, hands it back to
-    /// deliver now with the token that ends its delivery.
-    pub fn offer(&self, entry: Queued) -> Option<(Queued, u64)> {
+    /// deliver now with the token that ends its delivery. A thread its
+    /// supplier says is `working` runs a turn though no start was told (one
+    /// read from its history): the message waits for that turn's end.
+    pub fn offer(&self, entry: Queued, working: bool) -> Option<(Queued, u64)> {
         let mut state = self.lock();
+        if working && !state.phases.contains_key(&entry.to) {
+            state.phases.insert(entry.to.clone(), Phase::Running(None, None));
+        }
         if state.phases.contains_key(&entry.to) || state.waiting.contains_key(&entry.to) {
             state.waiting.entry(entry.to.clone()).or_default().push_back(entry);
             return None;
         }
         let token = state.begin(&entry);
         Some((entry, token))
+    }
+
+    /// A turn its supplier's history shows running, its start never told: the
+    /// thread is taken until it ends, and a newer one leaves it older.
+    pub fn found(&self, thread: &ThreadId, turn: &TurnId) {
+        let mut state = self.lock();
+        if matches!(state.phases.get(thread), None | Some(Phase::Running(None, None))) && state.last.get(thread) != Some(turn) {
+            state.phases.insert(thread.clone(), Phase::Running(Some(turn.clone()), None));
+        }
+    }
+
+    /// The person's message starts a turn on an idle thread now: the thread
+    /// is taken as it is by a delivery, so a message from another thread
+    /// waits for that turn though its supplier has not told of its start.
+    /// `None` when the queue already holds the thread.
+    pub fn starting(&self, thread: &ThreadId) -> Option<u64> {
+        let mut state = self.lock();
+        if state.phases.contains_key(thread) || state.waiting.contains_key(thread) {
+            return None;
+        }
+        state.tokens += 1;
+        let token = state.tokens;
+        state.phases.insert(thread.clone(), Phase::Delivering(token, (Sender::Person, Delivery::Message)));
+        Some(token)
     }
 
     /// An idle thread with a message waiting is due for its delivery.
@@ -141,43 +169,85 @@ impl TurnQueue {
         Some((entry, token))
     }
 
-    /// A turn of the thread started: the thread whose delivery started it, if another thread's did.
-    pub fn started(&self, thread: &ThreadId) -> Option<Mark> {
+    /// The thread's turn `turn` started: with the origin of the delivery that
+    /// started it, if one did, whether or not its supplier's acceptance came
+    /// first. One that starts while another still runs leaves that one older.
+    pub fn started(&self, thread: &ThreadId, turn: &TurnId) {
         let mut state = self.lock();
+        state.last.insert(thread.clone(), turn.clone());
         let origin = match state.phases.remove(thread) {
-            Some(Phase::Delivering(_, origin)) => Some(origin),
+            Some(Phase::Running(Some(running), origin)) if &running != turn => {
+                state.older.entry(thread.clone()).or_default().insert(running, origin);
+                None
+            }
+            Some(Phase::Delivering(_, origin) | Phase::Running(_, Some(origin))) => Some(origin),
             _ => None,
         };
-        let mark = match &origin {
-            Some((Sender::Thread(from), Delivery::Report(end))) => Some(Mark { from: from.clone(), report: Some(*end) }),
-            Some((Sender::Thread(from), Delivery::Message)) => Some(Mark { from: from.clone(), report: None }),
-            _ => None,
-        };
-        state.phases.insert(thread.clone(), Phase::Running(origin));
-        mark
+        state.phases.insert(thread.clone(), Phase::Running(Some(turn.clone()), origin));
     }
 
-    /// A turn of the thread ended: the next message waiting for it comes due.
-    /// The thread the ended turn owes a report: the one whose message started
-    /// it; none when the person or a report did.
-    pub fn ended(&self, thread: &ThreadId) -> Option<ThreadId> {
+    /// The thread's turn `turn` ended: unless a newer one still runs, the next
+    /// message waiting for it comes due. The thread the ended turn owes a
+    /// report: the one whose message started it; none when the person or a report did.
+    pub fn ended(&self, thread: &ThreadId, turn: &TurnId) -> Option<ThreadId> {
         let mut state = self.lock();
-        let Some(Phase::Running(origin)) = state.phases.get(thread).cloned() else { return None };
-        state.phases.remove(thread);
-        self.due(&mut state, thread);
+        let older = state.older.get_mut(thread).and_then(|older| older.remove(turn));
+        state.older.retain(|_, older| !older.is_empty());
+        let still_older = state.older.contains_key(thread);
+        let origin = match older {
+            // The last older turn ends after the newer one: the thread is free now.
+            Some(origin) if !still_older && state.phases.get(thread) == Some(&Phase::Running(None, None)) => {
+                state.phases.remove(thread);
+                self.due(&mut state, thread);
+                origin
+            }
+            Some(origin) => origin,
+            None => {
+                let Some(Phase::Running(running, origin)) = state.phases.get(thread).cloned() else { return None };
+                // A turn the queue does not know of ends while it knows another runs: nothing is freed.
+                if running.as_ref().is_some_and(|running| running != turn) {
+                    return None;
+                }
+                // An older turn still runs: the thread stays taken until it ends.
+                match still_older {
+                    true => state.phases.insert(thread.clone(), Phase::Running(None, None)),
+                    false => {
+                        state.phases.remove(thread);
+                        self.due(&mut state, thread);
+                        None
+                    }
+                };
+                origin
+            }
+        };
         match origin {
             Some((Sender::Thread(from), Delivery::Message)) => Some(from),
             _ => None,
         }
     }
 
-    /// The delivery `token` ended: unless its turn started, the thread is free for the next.
-    pub fn delivered(&self, thread: &ThreadId, token: u64) {
+    /// The delivery `token` ended: unless its turn started, the thread is free
+    /// for the next. One its supplier `accepted` runs from now on, with its
+    /// origin, though its supplier has not told of its start yet.
+    pub fn delivered(&self, thread: &ThreadId, token: u64, accepted: bool) {
         let mut state = self.lock();
-        if matches!(state.phases.get(thread), Some(Phase::Delivering(at, _)) if *at == token) {
-            state.phases.remove(thread);
-            self.due(&mut state, thread);
+        if let Some(Phase::Delivering(at, origin)) = state.phases.get(thread).cloned()
+            && at == token
+        {
+            match accepted {
+                true => state.phases.insert(thread.clone(), Phase::Running(None, Some(origin))),
+                false => {
+                    state.phases.remove(thread);
+                    self.due(&mut state, thread);
+                    None
+                }
+            };
         }
+    }
+
+    /// The thread's last turn told to start.
+    pub fn last_turn(&self, thread: &ThreadId) -> Option<TurnId> {
+        self.lock().last.get(thread).cloned()
     }
 
     /// The thread was closed: what waits for it is dropped.
@@ -186,12 +256,26 @@ impl TurnQueue {
         self.lock().waiting.remove(thread);
     }
 
+    /// The reports `from` has waiting for `to` are dropped: `to` closed the assignment.
+    pub fn drop_reports(&self, to: &ThreadId, from: &ThreadId) {
+        let mut state = self.lock();
+        let sender = Sender::Thread(from.clone());
+        if let Some(waiting) = state.waiting.get_mut(to) {
+            waiting.retain(|entry| !(entry.from == sender && matches!(entry.kind, Delivery::Report(_))));
+            if waiting.is_empty() {
+                state.waiting.remove(to);
+            }
+        }
+    }
+
     /// The thread was archived or removed: what waits for it, and what it sent
     /// that waits for any thread, is dropped.
     pub fn archived(&self, thread: &ThreadId) {
         let mut state = self.lock();
         state.waiting.remove(thread);
         state.phases.remove(thread);
+        state.older.remove(thread);
+        state.last.remove(thread);
         let sender = Sender::Thread(thread.clone());
         state.waiting.retain(|_, waiting| {
             waiting.retain(|entry| entry.from != sender);
@@ -205,23 +289,33 @@ impl TurnQueue {
     }
 
     /// The senders of what waits for the thread, in the order it will be delivered.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn waiting(&self, thread: &ThreadId) -> Vec<(Sender, Delivery)> {
         self.lock().waiting.get(thread).into_iter().flatten().map(|e| (e.from.clone(), e.kind)).collect()
     }
+
+    /// Where the queue stands on the thread: its phase, and the turns of it still running beside it.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn stands(&self, thread: &ThreadId) -> String {
+        let state = self.lock();
+        let phase = state.phases.get(thread).map_or("idle".to_string(), |phase| format!("{phase:?}"));
+        format!("{phase}, {} older turns running", state.older.get(thread).map_or(0, HashMap::len))
+    }
 }
 
-/// A delivery under way. However it ends, finished, refused or abandoned
-/// halfway, its thread is free for the next delivery unless its turn started.
+/// A delivery under way. However it ends, refused or abandoned halfway, its
+/// thread is free for the next delivery unless its turn started, or its
+/// supplier `accepted` it.
 pub(crate) struct Ending<'a> {
     pub queue: &'a TurnQueue,
     pub thread: ThreadId,
     pub token: u64,
+    pub accepted: bool,
 }
 
 impl Drop for Ending<'_> {
     fn drop(&mut self) {
-        self.queue.delivered(&self.thread, self.token);
+        self.queue.delivered(&self.thread, self.token, self.accepted);
     }
 }
 
@@ -238,11 +332,28 @@ pub(crate) async fn deliver(core: Weak<Core>, mut due: mpsc::UnboundedReceiver<T
     }
 }
 
-/// Delivers one message as a turn of its own. A delivery its supplier refuses is dropped.
+/// Delivers one message as a turn of its own, another thread's with the
+/// receiving thread's settings as they are now. A delivery its supplier
+/// refuses is dropped; another thread's is told on the receiving thread.
 async fn make(core: Arc<Core>, entry: Queued, token: u64) {
-    let _ending = Ending { queue: core.store.turns(), thread: entry.to.clone(), token };
+    let mut ending = Ending { queue: core.store.turns(), thread: entry.to.clone(), token, accepted: false };
     let adapter = core.adapter(entry.harness);
-    let _ = adapter.prompt(&entry.to, entry.message, entry.settings).await;
+    let settings = match entry.from {
+        Sender::Thread(_) => core.receiving(&entry.to),
+        Sender::Person => entry.settings.clone(),
+    };
+    let after = core.store.turns().last_turn(&entry.to);
+    match adapter.prompt(&entry.to, entry.message.clone(), settings).await {
+        Ok(()) => ending.accepted = true,
+        // Its supplier stopped as it was sent: it stays taken until that is settled.
+        Err(error) if entry.from != Sender::Person && crate::redeliver::uncertain(&error) => {
+            std::mem::forget(ending);
+            crate::redeliver::settle(core.clone(), entry, token, after);
+            return;
+        }
+        Err(error) if entry.from != Sender::Person => core.not_delivered(entry.harness, &entry.to, &error),
+        Err(_) => {}
+    }
     core.gate.flush().await;
 }
 

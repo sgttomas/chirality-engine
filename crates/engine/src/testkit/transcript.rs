@@ -100,6 +100,8 @@ pub struct Scrubber {
     uuid: Regex,
     time: Regex,
     day: Regex,
+    /// Claude Code's own folder in the system's temporary one, which names the user's id.
+    claude_tmp: Regex,
     ids: HashMap<String, String>,
 }
 
@@ -110,6 +112,7 @@ impl Scrubber {
             uuid: Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").unwrap(),
             time: Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}[:-]\d{2}[:-]\d{2}(\.\d+)?Z?").unwrap(),
             day: Regex::new(r"sessions/\d{4}/\d{2}/\d{2}").unwrap(),
+            claude_tmp: Regex::new(r"(/private)?/tmp/claude-\d+").unwrap(),
             ids: HashMap::new(),
         }
     }
@@ -142,6 +145,7 @@ impl Scrubber {
         let text = self.places.to_placeholders(text);
         let text = self.time.replace_all(&text, "1970-01-01T00:00:00Z").into_owned();
         let text = self.day.replace_all(&text, "sessions/1970/01/01").into_owned();
+        let text = self.claude_tmp.replace_all(&text, "<claude-tmp>").into_owned();
         let ids = &mut self.ids;
         self.uuid
             .replace_all(&text, |c: &regex::Captures| {
@@ -173,6 +177,7 @@ mod tests {
         let id = "01a1f77b-98fc-79b0-ba35-59daa5dfba53";
         let a = scrubber.scrub(json!({"thread": {"id": id, "cwd": "/tmp/run/project", "createdAt": 17}, "x": "/tmp/run/home/2026-11-20T05:43:54.877Z"}));
         let b = scrubber.scrub(json!({"threadId": id, "states": {id: 1}}));
+        assert_eq!(scrubber.scrub(json!("/private/tmp/claude-501/k/tasks/a.output")), json!("<claude-tmp>/k/tasks/a.output"), "no user id");
         assert_eq!(a, json!({"thread": {"id": "00000000-0000-0000-0000-000000000001", "cwd": "<project>", "createdAt": 0}, "x": "<root>/home/1970-01-01T00:00:00Z"}));
         assert_eq!(b, json!({"threadId": "00000000-0000-0000-0000-000000000001", "states": {"00000000-0000-0000-0000-000000000001": 1}}));
         assert_eq!(places.to_real("<project>/a"), "/tmp/run/project/a");

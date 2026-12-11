@@ -55,6 +55,44 @@ impl AppTools {
     }
 }
 
+/// What a standard session's tool endpoint serves: the engine's own
+/// namespace where the engine gives it, then the application's, each call
+/// answered by its own. Only the engine adds its namespace
+/// ([`crate::assignment::Binding::served`]).
+#[derive(Clone, Debug)]
+pub struct Served {
+    pub(crate) tools: AppTools,
+    pub(crate) application: Option<AppTools>,
+}
+
+impl Served {
+    /// The application's tools alone.
+    pub fn application(tools: AppTools) -> Served {
+        Served { tools: tools.clone(), application: Some(tools) }
+    }
+
+    /// Every namespace served, and the handler that answers each.
+    pub fn tools(&self) -> &AppTools {
+        &self.tools
+    }
+
+    /// The application's own namespaces and handler, without the engine's.
+    pub fn application_tools(&self) -> Option<&AppTools> {
+        self.application.as_ref()
+    }
+
+    /// The same, each call shown to `seen` as it is admitted, before it is answered.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn observed(&self, seen: Arc<dyn Fn(&ToolCall) + Send + Sync>) -> Served {
+        let handler = self.tools.handler.clone();
+        let answer = move |call: ToolCall| {
+            seen(&call);
+            handler.call(call)
+        };
+        Served { tools: AppTools { namespaces: self.tools.namespaces.clone(), handler: Arc::new(answer) }, application: self.application.clone() }
+    }
+}
+
 /// [`AppTools::check`] on the namespaces alone.
 pub fn check_namespaces(namespaces: &[ToolNamespace]) -> Result<()> {
     let mut seen = HashSet::new();

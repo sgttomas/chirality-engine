@@ -9,7 +9,6 @@ use std::sync::Arc;
 use crate::api::*;
 use crate::codex_settings::CodexSettings;
 use crate::mapping;
-use crate::marker;
 use crate::protocol as p;
 use crate::session::Inner;
 use crate::codex_store::{Pending, ThreadEntry};
@@ -36,13 +35,7 @@ impl Inner {
         match method {
             "thread/started" => {
                 if let Some(note) = decode::<p::ThreadResponse>(params) {
-                    self.tool_calls.thread_live(&note.thread.id);
                     self.adopt_started(&note.thread);
-                }
-            }
-            "thread/unarchived" => {
-                if let Some(note) = decode::<p::ThreadNote>(params) {
-                    self.tool_calls.thread_live(&note.thread_id);
                 }
             }
             "thread/status/changed" => {
@@ -66,8 +59,6 @@ impl Inner {
             }
             "thread/archived" | "thread/deleted" | "thread/closed" => {
                 let Some(note) = decode::<p::ThreadNote>(params) else { return };
-                // Codex drops a closed thread's requests without saying so.
-                self.tool_calls.close_thread(&note.thread_id, true);
                 let thread = ThreadId(note.thread_id);
                 self.plane.end(&thread);
                 // Codex no longer has it loaded: a later turn resumes it first.
@@ -79,13 +70,11 @@ impl Inner {
                     // Closed, no turn of it runs, even with no `turn/completed` to say so.
                     self.no_turn_runs(&thread);
                 } else {
-                    self.hooks.forget_thread(&thread);
                     self.store.remove_thread(&thread);
                 }
             }
             "turn/started" => {
                 let Some(note) = decode::<p::TurnNote>(params) else { return };
-                self.tool_calls.thread_live(&note.thread_id);
                 let (thread, turn) = (ThreadId(note.thread_id), TurnId(note.turn.id));
                 if let Some(project) = self.project_of(&thread) {
                     self.plane.begin(&thread, &turn, project);
@@ -101,7 +90,6 @@ impl Inner {
             }
             "turn/completed" => {
                 let Some(note) = decode::<p::TurnNote>(params) else { return };
-                self.tool_calls.cancel(|place| place.thread == note.thread_id && place.turn == note.turn.id);
                 let state = mapping::turn_state(&note.turn);
                 let (thread, turn) = (ThreadId(note.thread_id), TurnId(note.turn.id));
                 self.plane.end(&thread);
@@ -119,29 +107,13 @@ impl Inner {
                     e.updated_at = now();
                 });
                 if known.is_some() {
-                    self.store.emit(StreamEvent::TurnEnded { thread: thread.clone(), turn: turn.clone(), state: state.clone() });
+                    self.store.emit(StreamEvent::TurnEnded { thread, turn, state });
                 }
-                self.hooks.turn_ended(self, thread, turn, state, known.is_some());
             }
             "item/started" | "item/completed" => {
                 let Some(note) = decode::<p::ItemNote>(params) else { return };
                 match &note.item {
                     p::ThreadItem::FileChange { id, changes, .. } => self.store.remember_file_change(id, mapping::file_diffs(changes)),
-                    // A message from another thread (not a report) began the turn, which the engine may be
-                    // starting: Codex can tell of it before it answers the start.
-                    p::ThreadItem::UserMessage { content, .. } if method == "item/started" => {
-                        let mark = match content.first() {
-                            Some(p::InputInfo::Text { text }) => marker::part(text),
-                            _ => None,
-                        };
-                        if let Some(mark) = mark.filter(|m| m.report.is_none()) {
-                            self.hooks.marked_message(&ThreadId(note.thread_id.clone()), &TurnId(note.turn_id.clone()), &mark.from);
-                        }
-                    }
-                    // A call that ends unanswered was cancelled by Codex.
-                    p::ThreadItem::DynamicToolCall { id, .. } if method == "item/completed" => {
-                        self.tool_calls.cancel(|place| place.thread == note.thread_id && place.turn == note.turn_id && &place.item == id);
-                    }
                     // Codex announces no subagent's thread: its start is the first the engine hears of one.
                     // Only a start makes a parent; a message can go to any agent, the thread's own parent too.
                     p::ThreadItem::SubAgentActivity { kind, agent_thread_id, agent_path, .. } if kind == "started" => {
@@ -149,7 +121,7 @@ impl Inner {
                     }
                     _ => {}
                 }
-                let Some(item) = mapping::item(&note.item, method == "item/completed", &*self.hooks) else { return };
+                let Some(item) = mapping::item(&note.item, method == "item/completed") else { return };
                 self.emit_for(note.thread_id, note.turn_id, |thread, turn| StreamEvent::Item { thread, turn, item });
             }
             "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" | "item/commandExecution/outputDelta" | "item/plan/delta" => {
@@ -204,15 +176,12 @@ impl Inner {
     }
 
     /// Codex waits on the answer to every request it sends; each is shown to
-    /// the person, given to the application's tool handler, or answered at once
-    /// as one this engine does not take.
+    /// the person, or answered at once as one this engine does not take (a
+    /// dynamic tool's call too: the engine gives no thread dynamic tools).
     pub(crate) fn on_request(self: &Arc<Self>, generation: u64, id: Value, method: &str, params: Value) {
         let Ok(session) = self.session() else { return };
         if session.generation != generation {
             return;
-        }
-        if method == crate::tools::TOOL_CALL {
-            return self.on_tool_call(session, id, params, self.config.tools.as_ref());
         }
         match mapping::request(method, &params, |item| self.store.file_change(item)) {
             Some((asked_by, request)) => {
@@ -224,6 +193,11 @@ impl Inner {
                 let _ = session.client.respond_error(id, -32601, "not supported by this client");
             }
         }
+    }
+
+    /// The project of `thread`, or else of its nearest ancestor the engine has.
+    pub(crate) fn project_of(&self, thread: &ThreadId) -> Option<ProjectId> {
+        [thread.clone(), self.store.owner(thread.clone())].iter().find_map(|t| self.store.thread(t)).map(|e| e.project)
     }
 
     /// Records a thread Codex reports if it belongs to one of the projects.
@@ -257,12 +231,13 @@ impl Inner {
         self.take_thread(thread, Some(read_at), true, true);
     }
 
-    /// A listed thread whose first message names an assigner, not yet taken as
-    /// assigned: a read of it says whether it is a fork, which a listing does not.
+    /// A listed thread whose first message names an assigner, the engine
+    /// knowing none: a read of it says whether it is a fork, which a listing does not.
     pub(crate) fn needs_confirming(&self, thread: &p::Thread) -> bool {
-        let marked = marker::from_preview(&thread.preview).0.is_some_and(|m| m.report.is_none() && m.from.0 != thread.id);
-        let known = self.store.thread(&ThreadId(thread.id.clone()));
-        marked && thread.parent_thread_id.is_none() && known.is_some_and(|e| e.assigned_by.is_none() && e.forked_from.is_none() && e.subagent.is_none())
+        let id = ThreadId(thread.id.clone());
+        let marked = chirality_engine_core::assignment::mark::parse(&thread.preview).is_some_and(|(from, _)| from.report.is_none() && from.thread != id);
+        let known = self.store.thread(&id);
+        marked && thread.parent_thread_id.is_none() && !self.store.is_bounded(&id) && known.is_some_and(|e| e.forked_from.is_none() && e.subagent.is_none())
     }
 
     /// A subagent the engine has not seen, started by a thread it has, in that
@@ -295,14 +270,15 @@ impl Inner {
                 failed: None,
                 unread: false,
                 subagent: Some(subagent),
-                assigned_by: None,
             },
         });
     }
 
-    /// `trusted`: the reply says whether the thread is a fork, so its first message's mark can be taken.
     /// A thread the engine has stays in its project, and a subagent is in its
     /// nearest known ancestor's, whatever its folder.
+    /// `trusted`: the reply says whether the thread is a fork, so its first
+    /// message's mark can be taken as an assignment made before the routing
+    /// index kept them.
     fn take_thread(&self, thread: &p::Thread, read_at: Option<u64>, known_only: bool, trusted: bool) -> Option<ThreadId> {
         let parent = thread.parent_thread_id.clone().map(ThreadId);
         let id = ThreadId(thread.id.clone());
@@ -315,16 +291,16 @@ impl Inner {
             Some(known) => projects.into_iter().find(|p| p.id == known.project)?,
             None => projects.into_iter().find(|p| mapping::same_folder(&thread.cwd, &p.path))?,
         };
-        // An assignment is read from the first message's mark; a fork has that message too, and is none.
-        let forked = thread.forked_from_id.is_some() || existing_forked(&self.store, &id);
-        let assigned_by = match marker::from_preview(&thread.preview).0 {
-            Some(mark) if trusted && parent.is_none() && !forked && mark.report.is_none() && mark.from != id => Some(mark.from),
-            _ => None,
-        };
         let active_turn = match &thread.status {
             p::ThreadStatus::Active => thread.turns.iter().rev().find(|t| t.status == p::TurnStatus::InProgress).map(|t| TurnId(t.id.clone())),
             _ => None,
         };
+        // A fork has its parent's first message too, and is no assignment.
+        let forked = thread.forked_from_id.is_some() || self.store.thread(&id).is_some_and(|e| e.forked_from.is_some());
+        let assigner = chirality_engine_core::assignment::mark::parse(&thread.preview).map(|(from, _)| from).filter(|from| from.report.is_none() && from.thread != id);
+        if let Some(from) = assigner.filter(|_| trusted && parent.is_none() && !forked) {
+            self.store.set_assigner(&id, &from.thread);
+        }
         self.store.upsert_thread(id.clone(), read_at, known_only, |existing| ThreadEntry {
             project: project.id,
             cwd: thread.cwd.clone(),
@@ -347,14 +323,9 @@ impl Inner {
                 path: thread.agent_path().or_else(|| existing.and_then(|e| e.subagent.as_ref().map(|s| s.path.clone()))).unwrap_or_default(),
                 nickname: thread.agent_nickname.clone().or_else(|| existing.and_then(|e| e.subagent.as_ref().and_then(|s| s.nickname.clone()))),
             }),
-            assigned_by: assigned_by.clone().or_else(|| existing.and_then(|e| e.assigned_by.clone())).filter(|_| !forked && parent.is_none()),
         });
         Some(id)
     }
-}
-
-fn existing_forked(store: &crate::codex_store::CodexStore, id: &ThreadId) -> bool {
-    store.thread(id).is_some_and(|e| e.forked_from.is_some())
 }
 
 fn rpc_id_text(id: &Value) -> String {

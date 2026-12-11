@@ -42,8 +42,6 @@ pub struct ThreadEntry {
     pub failed: Option<String>,
     pub unread: bool,
     pub subagent: Option<Subagent>,
-    /// The thread that assigned this one, read from its first message.
-    pub assigned_by: Option<ThreadId>,
 }
 
 /// A request Codex waits on, with what is needed to answer it.
@@ -80,6 +78,12 @@ struct State {
     parents: HashMap<ThreadId, ThreadId>,
     /// Counts renames, so a read sent before one does not undo it.
     renames: u64,
+    /// Threads an assigner's ceiling bounds: every turn of them runs at the
+    /// policy their first turn was started at, whoever's message starts it.
+    bounded: std::collections::HashSet<ThreadId>,
+    /// The assigner a thread's first message names, where Codex's reply said
+    /// it is no fork: an assignment made before the routing index kept them.
+    assigners: HashMap<ThreadId, ThreadId>,
 }
 
 /// What a snapshot shows of the Codex threads and the projects.
@@ -95,16 +99,30 @@ pub struct CodexStore {
     changes: watch::Sender<()>,
 }
 
-/// No turn runs or is being started, as far as the engine has seen: a turn a
-/// Stop could not settle runs until Codex ends it.
-pub(crate) fn is_idle(entry: &ThreadEntry) -> bool {
-    entry.starting.is_none() && entry.active_turn.is_none()
-}
-
 impl CodexStore {
     pub fn new(sink: EventSink, installs: Arc<dyn HarnessInstalls>) -> CodexStore {
         let runtime = RuntimePatch { runtime: Some(HarnessRuntime::Idle), running_version: Some(None) };
         CodexStore { state: Mutex::new(State { runtime, ..State::default() }), sink, installs, changes: watch::channel(()).0 }
+    }
+
+    /// The thread runs every turn bounded, as an assigned thread does.
+    pub fn bound(&self, thread: &ThreadId) {
+        self.state.lock().unwrap().bounded.insert(thread.clone());
+    }
+
+    pub fn is_bounded(&self, thread: &ThreadId) -> bool {
+        self.state.lock().unwrap().bounded.contains(thread)
+    }
+
+    /// `by` assigned the thread, as its first message's mark says; it runs bounded.
+    pub fn set_assigner(&self, thread: &ThreadId, by: &ThreadId) {
+        let mut state = self.state.lock().unwrap();
+        state.bounded.insert(thread.clone());
+        let learned = state.assigners.insert(thread.clone(), by.clone()).as_ref() != Some(by);
+        if learned && state.threads.contains_key(thread) {
+            let told = summary(&state, thread);
+            self.commit(&mut state, vec![Update::Thread(told)]);
+        }
     }
 
     /// Hands a step's changes to the core under the state's lock, so they keep the order of the state.
@@ -392,7 +410,7 @@ fn summary(state: &State, id: &ThreadId) -> ThreadSummary {
         unread: entry.unread,
         forked_from: entry.forked_from.clone(),
         subagent: entry.subagent.clone(),
-        assigned_by: entry.assigned_by.clone(),
+        assigned_by: state.assigners.get(id).cloned(),
         updated_at: entry.updated_at,
         settings: entry.starting.as_ref().or(entry.settings.as_ref()).map(CodexSettings::told),
     }

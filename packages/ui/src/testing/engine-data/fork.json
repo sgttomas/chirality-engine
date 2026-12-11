@@ -856,7 +856,7 @@
         "id": "00000000-0000-0000-0000-000000000009",
         "project": "project-1",
         "settings": {
-          "access": "ask",
+          "access": "readOnly",
           "values": {
             "effort": "low",
             "model": "gpt-6.2-sol"
@@ -914,7 +914,7 @@
           "id": "00000000-0000-0000-0000-000000000009",
           "project": "project-1",
           "settings": {
-            "access": "ask",
+            "access": "readOnly",
             "values": {
               "effort": "low",
               "model": "gpt-6.2-sol"

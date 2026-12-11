@@ -131,7 +131,7 @@ fn has_text(view: &ThreadView, needle: &str) -> bool {
     view.turns.iter().any(|turn| {
         turn.items
             .iter()
-            .any(|item| matches!(&item.body, ItemBody::AgentMessage { text } if text.contains(needle)))
+            .any(|item| matches!(&item.body, ItemBody::AgentMessage { text, .. } if text.contains(needle)))
     })
 }
 

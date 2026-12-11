@@ -8,10 +8,11 @@
 //!   `mcp__<namespace>__<tool>`, Antigravity's `tool_call` of
 //!   `mcp_<namespace>_<tool>`), once the person allows it where the supplier
 //!   asked them first;
-//! - the answer it reports (its `tool_result`, or its completed
-//!   `tool_call_update`) must be the one the endpoint gives.
+//! - the answer it reports (its `tool_result`, or its completed or failed
+//!   `tool_call_update`) must be the one the endpoint gives, a failure too.
 //!
-//! The URL and header are the ones the adapter gave in that frame.
+//! The URL and header are the ones the adapter gave in that frame, and the
+//! call's `_meta` the keys the harness sends at its Tested Version (`meta`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -34,6 +35,11 @@ pub(super) struct Plane {
     next: u64,
 }
 
+/// Whether `frame` says the supplier calls a tool.
+pub(super) fn starts_call(frame: &Value) -> bool {
+    !started(frame).is_empty()
+}
+
 /// A call the supplier says it makes: its id, namespace, tool and arguments.
 fn started(frame: &Value) -> Vec<(String, String, Value)> {
     let update = &frame["params"]["update"];
@@ -52,19 +58,48 @@ fn started(frame: &Value) -> Vec<(String, String, Value)> {
     uses.map(|block| (block["id"].as_str().unwrap_or_default().to_owned(), block["name"].as_str().unwrap_or_default().to_owned(), block["input"].clone())).collect()
 }
 
-/// The answers the supplier reports, by call: the text it heard, or none for a call that did not finish.
-fn finished(frame: &Value) -> Vec<(String, Option<Vec<String>>)> {
+/// The `_meta` the supplier sends with call `id`, which `frame` says it makes:
+/// Claude Code 2.1.337 names the call's tool use (`claudecode/toolUseId`);
+/// Antigravity 1.5.22 names a subagent's call's conversations (its own, which
+/// prefixes the call's id, and its parent's and root's, the session's), and a
+/// progress token of its own making, left out here. An Antigravity call of the
+/// session's own conversation is sent without.
+fn meta(frame: &Value, id: &str, progress: u64) -> Option<Value> {
+    if frame["type"] == "assistant" {
+        return Some(json!({"claudecode/toolUseId": id, "progressToken": progress}));
+    }
+    let (conversation, _) = id.split_once(':')?;
+    let session = &frame["params"]["sessionId"];
+    Some(json!({
+        "antigravity.google/conversation_id": conversation,
+        "antigravity.google/parent_conversation_id": session,
+        "antigravity.google/root_conversation_id": session,
+    }))
+}
+
+/// What the supplier reports a call answered: whether it failed, and its text.
+#[derive(Debug, PartialEq)]
+struct Heard {
+    failed: bool,
+    texts: Vec<String>,
+}
+
+/// The answers the supplier reports, by call.
+fn finished(frame: &Value) -> Vec<(String, Heard)> {
     let update = &frame["params"]["update"];
-    let texts = |content: &Value, pointer: &str| content.as_array().into_iter().flatten().filter_map(|c| c.pointer(pointer)?.as_str().map(String::from)).collect::<Vec<_>>();
+    let texts = |content: &Value, pointer: &str| match content.as_str() {
+        Some(text) => vec![text.to_owned()],
+        None => content.as_array().into_iter().flatten().filter_map(|c| c.pointer(pointer)?.as_str().map(String::from)).collect::<Vec<_>>(),
+    };
     if update["sessionUpdate"] == "tool_call_update" && ["completed", "failed"].contains(&update["status"].as_str().unwrap_or_default()) {
-        let heard = (update["status"] == "completed").then(|| texts(&update["content"], "/content/text"));
+        let heard = Heard { failed: update["status"] == "failed", texts: texts(&update["content"], "/content/text") };
         return [(update["toolCallId"].as_str().unwrap_or_default().to_owned(), heard)].into();
     }
     if frame["type"] != "user" {
         return Vec::new();
     }
     let results = frame["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_result");
-    results.map(|r| (r["tool_use_id"].as_str().unwrap_or_default().to_owned(), (r["is_error"] != true).then(|| texts(&r["content"], "/text")))).collect()
+    results.map(|r| (r["tool_use_id"].as_str().unwrap_or_default().to_owned(), Heard { failed: r["is_error"] == true, texts: texts(&r["content"], "/text") })).collect()
 }
 
 /// The id of the supplier's request that the person allow call `id`, among the frames it sends next.
@@ -106,15 +141,12 @@ impl Plane {
     pub async fn before(&mut self, frame: &Value) -> Result<(), String> {
         for (id, heard) in finished(frame) {
             let Some(call) = self.calls.remove(&id) else { continue };
-            let Some(heard) = heard else {
-                call.abort();
-                continue;
-            };
             let answered = match tokio::time::timeout(Duration::from_secs(15), call).await {
                 Ok(Ok(answered)) => answered?,
                 _ => return Err(format!("the endpoint did not answer the call {id}")),
             };
-            let given: Vec<String> = answered["result"]["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str().map(String::from)).collect();
+            let texts = answered["result"]["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str().map(String::from)).collect();
+            let given = Heard { failed: answered["result"]["isError"] == true, texts };
             if given != heard {
                 return Err(format!("the call {id} was answered {answered}, recorded {heard:?}"));
             }
@@ -139,7 +171,11 @@ impl Plane {
             let found = self.servers.iter().find_map(|(server, url, header)| Some((name.strip_prefix(&format!("mcp__{server}__")).or_else(|| name.strip_prefix(&format!("mcp_{server}_")))?, url, header)));
             let Some((tool, url, header)) = found else { continue };
             self.next += 1;
-            let body = json!({"jsonrpc": "2.0", "id": self.next, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}).to_string();
+            let mut params = json!({"name": tool, "arguments": arguments});
+            if let Some(meta) = meta(frame, &id, self.next) {
+                params["_meta"] = meta;
+            }
+            let body = json!({"jsonrpc": "2.0", "id": self.next, "method": "tools/call", "params": params}).to_string();
             match asked(&id, upcoming) {
                 Some(request) => {
                     self.held.insert(request, (id, url.clone(), header.clone(), body));

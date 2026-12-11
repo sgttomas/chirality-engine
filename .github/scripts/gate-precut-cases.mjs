@@ -1,6 +1,6 @@
 // Cases for gate-del0102.test.mjs on the gate ahead of the core crate: the
-// core-layering check's two roots, changed product lines of the Modules
-// carved from the engine, and the crate that writes the bindings. `ctx`
+// shared Rust path parser, changed product lines of the Modules carved from
+// the engine, and the crate that writes the bindings. `ctx`
 // gives the scratch repository, its base commit and `change` (a commit on
 // the base).
 
@@ -10,12 +10,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { WORKSPACE, runScript, sh, stubCargo, write } from './gate-test-repo.mjs';
-import { CORE_FLOOR, coreLayering } from './safety-scan.mjs';
 import { changedProductLines, productKind, rustModules } from './changed-lines.mjs';
 import { changedCoverage } from './changed-coverage.mjs';
 import { CORE_CRATE, ENGINE_CRATE, bindingsCrate, classify, workspaceAt } from './gate-route.mjs';
-import { findModuleReferences } from './rust-paths.mjs';
 import { parseStructure } from './product-structure.mjs';
+import { findModuleReferences } from './rust-paths.mjs';
 
 const made = [];
 // A scratch repository of `files` (path -> text), committed.
@@ -30,86 +29,12 @@ function scratch(files) {
 }
 
 const PLAIN = 'pub fn probe() -> u32 {\n    1\n}\n';
-const USES = 'use crate::assignment::Assignments;\n';
-// `n` plain modules under `root`, named m00, m01, ...
-const modules = (root, n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${root}m${String(i).padStart(2, '0')}.rs`, PLAIN]));
-
-// The engine crate as it stands: lib.rs wires assignment, and assignment/ and
-// testkit/ name it.
-const ENGINE = {
-  'crates/engine/src/lib.rs': `${USES}mod assignment;\n`,
-  'crates/engine/src/assignment/mod.rs': USES,
-  'crates/engine/src/testkit/mod.rs': USES,
-  ...modules('crates/engine/src/', CORE_FLOOR),
-};
-// The core crate once it exists: lib.rs and 15 modules make the floor.
-const CORE = { 'crates/core/src/lib.rs': 'pub mod m00;\n', 'crates/core/src/testkit/mod.rs': USES, ...modules('crates/core/src/', CORE_FLOOR - 1) };
-
-function scan(files) {
-  const r = runScript('safety-scan.mjs', [], scratch(files));
-  return { status: r.status, out: r.stdout + r.stderr };
-}
-
 export function precutCases(ctx) {
   after(() => {
     for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  describe('the core-layering check holds the floor on crates/engine/src/ until crates/core/src/ exists, then on crates/core/src/', () => {
-    test('the root follows the tracked Rust files of crates/core/src/', () => {
-      assert.equal(coreLayering(Object.keys(ENGINE)).root, 'crates/engine/src/');
-      assert.equal(coreLayering([...Object.keys(ENGINE), 'crates/core/README.md']).root, 'crates/engine/src/');
-      const core = coreLayering([...Object.keys(ENGINE), ...Object.keys(CORE)]);
-      assert.equal(core.root, 'crates/core/src/');
-      assert.ok(core.isCore('crates/core/src/lib.rs'));
-      for (const f of ['crates/core/src/testkit/mod.rs', 'crates/engine/src/m00.rs', 'crates/core/src/notes.md']) assert.ok(!core.isCore(f), f);
-      assert.equal(CORE_FLOOR, 16);
-    });
-
-    test('before: engine modules are held, lib.rs, assignment/ and testkit/ are not', () => {
-      const r = scan(ENGINE);
-      assert.equal(r.status, 0, r.out);
-      assert.match(r.out, /^safety-scan: ok \(\d+ tracked files, 16 core modules checked in crates\/engine\/src\//m);
-    });
-
-    test('before: fewer than 16 engine modules fails', () => {
-      const files = { ...ENGINE };
-      delete files['crates/engine/src/m15.rs'];
-      const r = scan(files);
-      assert.equal(r.status, 1, r.out);
-      assert.match(r.out, /core-layering check: expected at least 16 core modules in crates\/engine\/src\/, checked 15$/m);
-    });
-
-    test('before: an engine module naming assignment fails', () => {
-      const r = scan({ ...ENGINE, 'crates/engine/src/m03.rs': `${USES}${PLAIN}` });
-      assert.equal(r.status, 1, r.out);
-      assert.match(r.out, /^\s*- crates\/engine\/src\/m03\.rs:1: core module imports /m);
-    });
-
-    test('after: core modules, lib.rs among them, are held; the engine assembly is not', () => {
-      const r = scan({ ...ENGINE, ...CORE, 'crates/engine/src/m03.rs': `${USES}${PLAIN}` });
-      assert.equal(r.status, 0, r.out);
-      assert.match(r.out, /^safety-scan: ok \(\d+ tracked files, 16 core modules checked in crates\/core\/src\//m);
-    });
-
-    test('after: fewer than 16 core modules fails, however many the engine has', () => {
-      const files = { ...ENGINE, ...CORE };
-      delete files['crates/core/src/m14.rs'];
-      const r = scan(files);
-      assert.equal(r.status, 1, r.out);
-      assert.match(r.out, /core-layering check: expected at least 16 core modules in crates\/core\/src\/, checked 15$/m);
-    });
-
-    test('after: crates/core/src/lib.rs or a core module naming assignment fails, by a path or the module alone', () => {
-      for (const use of [USES, 'use assignment as jobs;\n']) {
-        for (const file of ['crates/core/src/lib.rs', 'crates/core/src/m07.rs']) {
-          const r = scan({ ...ENGINE, ...CORE, [file]: `${use}${CORE[file]}` });
-          assert.equal(r.status, 1, r.out);
-          assert.match(r.out, new RegExp(`^\\s*- ${file.replace(/[./]/g, '\\$&')}:1: core module imports `, 'm'), `${file}: ${use}`);
-        }
-      }
-    });
-
+  describe('the shared Rust path parser the dependency rule reads with', () => {
     test('a use of the module alone is a reference to it; one of another path ending in it is not', () => {
       const refs = (code) => findModuleReferences(code, ['assignment']).length;
       for (const code of ['use assignment;', 'use assignment as jobs;', 'use r#assignment as jobs;', 'use {assignment, session};', 'use {session, assignment as jobs};']) assert.equal(refs(code), 1, code);

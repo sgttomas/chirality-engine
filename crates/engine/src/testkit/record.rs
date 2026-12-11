@@ -86,8 +86,13 @@ impl Recorder {
 
     /// The scrubbed transcript.
     pub fn finish(&self, scenario: &str, places: Places) -> Vec<Entry> {
+        self.finish_with(scenario, &mut Scrubber::new(places))
+    }
+
+    /// The transcript scrubbed by `scrubber`, which another supplier's in the
+    /// same run shares, so an id stands for the same thread in each.
+    pub fn finish_with(&self, scenario: &str, scrubber: &mut Scrubber) -> Vec<Entry> {
         let log = self.log.lock().unwrap();
-        let mut scrubber = Scrubber::new(places);
         let mut out = vec![Entry::TranscriptStart { protocol: "codex.app-server".into(), version: VERSION.into(), scenario: scenario.into() }];
         for entry in &log.entries {
             out.push(match entry.clone() {
@@ -176,6 +181,9 @@ pub struct Replay {
     /// When set, Codex ends at a `runtime_exit` only once the scenario has
     /// ended it ([`Replay::kill`]), as it did live; one permit per end.
     kills: Option<Arc<Semaphore>>,
+    /// What a call Codex makes beside its frames waits for: the engine having
+    /// handled every frame said before it, as it had live.
+    settle: Settle,
 }
 
 impl Replay {
@@ -187,7 +195,7 @@ impl Replay {
     /// each `runtime_exit` because the engine shut down.
     pub fn ending(entries: Vec<Entry>, places: Places, ended_by_engine: bool) -> Arc<Replay> {
         let entries = entries.into_iter().filter(|e| !matches!(e, Entry::TranscriptStart { .. })).collect();
-        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places, differed: Arc::default(), moved: Arc::default(), ended_by_engine, kills: None })
+        Arc::new(Replay { cursor: Arc::new(Mutex::new(Cursor { entries, at: 0, matched: HashSet::new(), failure: None })), places, differed: Arc::default(), moved: Arc::default(), ended_by_engine, kills: None, settle: Settle::default() })
     }
 
     /// [`Replay::new`], with Codex ending at each `runtime_exit` only once
@@ -197,6 +205,12 @@ impl Replay {
         let mut replay = Arc::into_inner(Replay::new(entries, places)).expect("a new replay is not shared");
         replay.kills = Some(Arc::new(Semaphore::new(0)));
         Arc::new(replay)
+    }
+
+    /// Calls Codex is recorded making beside its frames (over MCP) wait for
+    /// `settled` before they are made.
+    pub fn settle_with(&self, settled: impl Fn() -> SettleFuture + Send + Sync + 'static) {
+        let _ = self.settle.set(Box::new(settled));
     }
 
     /// Ends Codex at the recording's next `runtime_exit`, now or once it gets there.
@@ -248,6 +262,20 @@ impl Replay {
         match cursor.entries.get(cursor.at) {
             Some(Entry::ExpectOutbound { label, .. }) => format!("its recording waits for the engine to send {label}"),
             Some(_) => "its recording is being played".into(),
+            None => "its recording is over".into(),
+        }
+    }
+
+    /// Where the recording stands, for a run that waited in vain: what
+    /// differed, or the entry it is at, with its frame, and how many frames
+    /// after it the engine has already sent.
+    pub fn state(&self) -> String {
+        let cursor = self.cursor.lock().unwrap();
+        if let Some(failure) = &cursor.failure {
+            return format!("departed: {failure}");
+        }
+        match cursor.entries.get(cursor.at) {
+            Some(entry) => format!("entry {} of {}: {}; {} frames after it already sent", cursor.at + 1, cursor.entries.len(), super::frames::shown(entry), cursor.matched.len()),
             None => "its recording is over".into(),
         }
     }
@@ -306,7 +334,7 @@ fn matches(expected: &Value, actual: &Value) -> bool {
 impl Connector for Replay {
     fn connect(&self, _prepared: Option<chirality_engine_adapters::installed::Launchable>) -> ConnectFuture {
         let (cursor, places, differed, moved) = (self.cursor.clone(), self.places.clone(), self.differed.clone(), self.moved.clone());
-        let ending = Ending { by_engine: self.ended_by_engine, kills: self.kills.clone() };
+        let ending = Ending { by_engine: self.ended_by_engine, kills: self.kills.clone(), settle: self.settle.clone() };
         Box::pin(async move {
             // The recording stands where Codex's process would: at the frame transport seam.
             let (frames, stand_in) = super::frames::stand_in();
@@ -323,7 +351,11 @@ struct Ending {
     by_engine: bool,
     /// Once the scenario has ended it.
     kills: Option<Arc<Semaphore>>,
+    settle: Settle,
 }
+
+pub type SettleFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+type Settle = Arc<std::sync::OnceLock<Box<dyn Fn() -> SettleFuture + Send + Sync>>>;
 
 /// Who is told when the recording differs, and when it moves on.
 struct Told {
@@ -383,6 +415,10 @@ async fn play(cursor: Arc<Mutex<Cursor>>, places: Places, told: Told, mut stand_
                 }
                 let upcoming = match super::mcp_replay::starts_call(&frame) {
                     true => {
+                        stand_in.taken().await;
+                        if let Some(settled) = ending.settle.get() {
+                            settled().await;
+                        }
                         let c = cursor.lock().unwrap();
                         c.entries[c.at + 1..].iter().filter_map(inbound).collect()
                     }

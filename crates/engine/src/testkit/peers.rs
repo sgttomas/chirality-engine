@@ -1,7 +1,7 @@
-//! Threads as peers, recorded: a thread started without the engine's tools
-//! (as one started before them) answers a message, and its reply comes back; a
-//! thread reads a peer and a subagent, and a subagent's read is refused; and a
-//! message mentions threads, which its history names again.
+//! Threads as peers, recorded: a thread the engine did not start answers a
+//! message, and its reply comes back; a thread reads a peer and a subagent,
+//! and a subagent's read is refused; and a message mentions threads, which its
+//! history names again.
 
 use std::sync::Arc;
 
@@ -12,12 +12,10 @@ use super::harness::{Ctx, settings, text};
 use super::history::{codex_thread, reply};
 use super::stub::{Reply, message, says, shell_call};
 use super::subagents::{new_subagent, spawn, wait};
-use crate::Reach;
 use crate::api::*;
-use crate::assignment::read::{ANSWER_LIMIT, ReadArgs, View};
-use crate::assignment::tools::SUBAGENT_REFUSED;
+use crate::assignment::SUBAGENT_REFUSED;
 
-/// A thread started without the engine's tools cannot message, but is messaged like any: its reply comes back.
+/// A thread the engine did not start (as another engine revision would have) is messaged like any: its reply comes back.
 pub async fn assignment_untooled(ctx: &mut Ctx) {
     let project = ctx.engine.add_project(ctx.run.project()).await.unwrap();
     let (old, _) = codex_thread(ctx, &project).await;
@@ -30,7 +28,7 @@ pub async fn assignment_untooled(ctx: &mut Ctx) {
     ctx.script("ask", steps("ask", move || vec![engine_call("call_ask", "message", json!({"thread": t.get(), "text": "STUB[asked] Are you there?"}))], "Asked."));
     let lead = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[ask] Ask the old thread."), settings(Access::Ask)).await.unwrap();
     turns_end(ctx, &[(&lead, 2), (&old, 1)]).await;
-    until(ctx, "the reply looked at", |ctx| reports(ctx) == 1 && idle(ctx, &[&lead, &old])).await;
+    until(ctx, "the reply looked at", |ctx| reports(ctx) && idle(ctx, &[&lead, &old])).await;
 
     let old_view = ctx.read_thread(&old).await;
     assert_eq!(old_view.turns.len(), 2);
@@ -90,15 +88,15 @@ pub async fn assignment_read(ctx: &mut Ctx) {
     let worker_view = ctx.read_thread(&worker).await;
     let items = bodies(&worker_view.turns[0]);
     assert!(items.contains(&read(&peer, ToolCallStatus::Failed)), "{items:?}");
-    assert!(matches!(items.last(), Some(ItemBody::AgentMessage { text }) if text.contains(SUBAGENT_REFUSED)), "{items:?}");
+    assert!(matches!(items.last(), Some(ItemBody::AgentMessage { text, .. }) if text.contains(SUBAGENT_REFUSED)), "{items:?}");
     // Nothing was started or queued on the threads read, and the peer is not marked as having news.
     assert_eq!(ctx.read_thread(&peer).await.turns.len(), 2);
     assert!(!summary(ctx, &peer).unread && summary(ctx, &peer).status == ThreadStatus::Idle);
-    assert_eq!(ctx.engine.inner().assignments().deliveries.waiting_anywhere(), 0);
+    assert_eq!(ctx.engine.waiting(None), 0);
 
     // What a read gives: the messages newest first, the long reply cut, and a cursor to page back.
-    let args = |view, before, limit| ReadArgs { thread: peer.0.clone(), view, before, limit };
-    let messages = ctx.engine.inner().read_for(&lead, args(View::Messages, None, Some(3))).await.unwrap();
+    let args = |view: &str, before: Option<String>, limit: Option<usize>| json!({ "thread": peer.0, "view": view, "before": before, "limit": limit });
+    let messages = ctx.engine.read_as(&lead, args("messages", None, Some(3))).await.unwrap();
     assert_eq!((messages["title"].as_str(), messages["status"].as_str(), &messages["error"]), (Some("STUB[peer] Survey."), Some("idle"), &json!(null)));
     let kinds: Vec<&str> = messages["items"].as_array().unwrap().iter().map(|i| i["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["reply", "person", "reply"]);
@@ -106,17 +104,16 @@ pub async fn assignment_read(ctx: &mut Ctx) {
     assert_eq!(messages["items"][2]["text"], "Survey done.");
     assert_eq!(messages["more"], true);
     let before = messages["before"].as_str().map(str::to_string);
-    let earlier = ctx.engine.inner().read_for(&lead, args(View::Messages, before, None)).await.unwrap();
+    let earlier = ctx.engine.read_as(&lead, args("messages", before, None)).await.unwrap();
     assert_eq!((earlier["items"][0]["text"].as_str(), &earlier["more"]), (Some("STUB[peer] Survey."), &json!(false)));
-    let activity = ctx.engine.inner().read_for(&lead, args(View::Activity, None, None)).await.unwrap();
-    assert!(activity.to_string().len() <= ANSWER_LIMIT);
+    let activity = ctx.engine.read_as(&lead, args("activity", None, None)).await.unwrap();
+    assert!(activity.to_string().len() <= 16 * 1024);
     let command = activity["items"].as_array().unwrap().iter().find(|i| i["kind"] == "command").expect("the peer's command");
-    assert!(command["command"].as_str().unwrap().contains("printf ok") && command["output"] == "ok" && command["status"] == "completed", "{command}");
-    let own = ctx.engine.inner().read_for(&lead, ReadArgs { thread: lead.0.clone(), view: View::Messages, before: None, limit: None }).await;
+    assert!(command["command"].as_str().unwrap().contains("printf ok") && command["output"] == "ok" && command["exitCode"] == 0, "{command}");
+    let own = ctx.engine.read_as(&lead, json!({ "thread": lead.0 })).await;
     assert!(own.is_err(), "{own:?}");
 }
 
-/// A thread with one turn, renamed.
 async fn named(ctx: &mut Ctx, project: &ProjectId, key: &str, title: &str) -> ThreadId {
     ctx.script(key, says(key, "Ready."));
     let thread = ctx.engine.start_thread(project, Harness::Codex, text(&format!("STUB[{key}] Start.")), settings(Access::Ask)).await.unwrap();
@@ -166,6 +163,6 @@ pub async fn thread_refs(ctx: &mut Ctx) {
     let view = ctx.read_thread(&deck).await;
     let ItemBody::UserMessage { text, threads, .. } = &view.turns[1].items[0].body else { panic!("{:?}", view.turns[1].items[0]) };
     assert_eq!((text.as_str(), threads), ("STUB[refs] Compare @Pile plan with @Steel estimate", &refs));
-    assert_eq!(bodies(&view.turns[1]).last(), Some(&ItemBody::AgentMessage { text: "Both threads are referenced.".into() }));
+    assert_eq!(bodies(&view.turns[1]).last(), Some(&ItemBody::AgentMessage { text: "Both threads are referenced.".into(), phase: None }));
     ctx.engine.mark_read(&piles);
 }

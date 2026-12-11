@@ -193,13 +193,14 @@ impl TurnOutput {
         let Some(turn) = self.current(&mut view) else { return };
         let pos = turn.items.iter().position(|i| i.id == id).unwrap_or_else(|| {
             let body = match kind {
-                TextKind::AgentMessage => ItemBody::AgentMessage { text: String::new() },
+                TextKind::AgentMessage => ItemBody::AgentMessage { text: String::new(), phase: None },
                 TextKind::Reasoning => ItemBody::Reasoning { summary: String::new() },
                 TextKind::Command => ItemBody::Command {
                     command: String::new(),
                     cwd: Default::default(),
                     output: String::new(),
                     exit_code: None,
+                    status: None,
                 },
                 TextKind::Plan => ItemBody::Plan { steps: vec![] },
             };
@@ -211,7 +212,7 @@ impl TurnOutput {
             turn.items.len() - 1
         });
         match &mut turn.items[pos].body {
-            ItemBody::AgentMessage { text: current } | ItemBody::Reasoning { summary: current } | ItemBody::Command { output: current, .. } => {
+            ItemBody::AgentMessage { text: current, .. } | ItemBody::Reasoning { summary: current } | ItemBody::Command { output: current, .. } => {
                 current.push_str(&text)
             }
             _ => {}
@@ -321,5 +322,22 @@ impl Drop for OpenRequest<'_> {
                 .unwrap_or(ThreadStatus::Working);
             self.out.store.change_native(&self.out.thread, |t| t.status = status);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A delta for an item not seen yet starts it as its kind says, with no status its supplier did not give.
+    #[test]
+    fn a_delta_starts_the_item_its_kind_names() {
+        let (_core, store) = super::super::native_store::detached();
+        let live = Arc::new(Mutex::new(Live { turns: Vec::new(), ready: tokio::sync::watch::channel(false).0 }));
+        let message = Message { text: "Go.".into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        let out = TurnOutput::begin(store, live.clone(), Arc::default(), ThreadId("claudeCode:t".into()), message).unwrap();
+        out.delta(ItemId("c".into()), TextKind::Command, "ok".into());
+        let body = live.lock().unwrap().turns[0].items.last().unwrap().body.clone();
+        assert_eq!(body, ItemBody::Command { command: String::new(), cwd: Default::default(), output: "ok".into(), exit_code: None, status: None });
     }
 }

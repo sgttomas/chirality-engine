@@ -82,26 +82,34 @@ impl Recording {
 pub struct Native {
     places: Places,
     live: bool,
-    /// Live: a tape of each launched process's frames.
-    tapes: Mutex<Vec<Arc<Tape>>>,
+    /// Live: a tape of each launched process's frames, with its harness.
+    tapes: Mutex<Vec<(Harness, Arc<Tape>)>>,
     /// Replay: the sessions not yet started.
     sessions: Mutex<VecDeque<Vec<Entry>>>,
     /// Where a replay departed from its recording.
     pub failures: Arc<Mutex<Vec<String>>>,
+    /// Replay: where each session started stands in its recording.
+    stands: Mutex<Vec<Arc<Mutex<String>>>>,
 }
 
 impl Native {
     pub fn live(places: Places) -> Arc<Native> {
-        Arc::new(Native { places, live: true, tapes: Mutex::default(), sessions: Mutex::default(), failures: Arc::default() })
+        Arc::new(Native { places, live: true, tapes: Mutex::default(), sessions: Mutex::default(), failures: Arc::default(), stands: Mutex::default() })
     }
 
     pub fn replay(places: Places, recording: &Recording) -> Arc<Native> {
         let sessions = Mutex::new(recording.sessions.iter().cloned().collect());
-        Arc::new(Native { places, live: false, tapes: Mutex::default(), sessions, failures: Arc::default() })
+        Arc::new(Native { places, live: false, tapes: Mutex::default(), sessions, failures: Arc::default(), stands: Mutex::default() })
     }
 
     pub fn failure(&self) -> Option<String> {
         self.failures.lock().unwrap().first().cloned()
+    }
+
+    /// Replay: what departed, where each session started stands, and how many were never started.
+    pub fn state(&self) -> String {
+        let stands: Vec<String> = self.stands.lock().unwrap().iter().enumerate().map(|(n, s)| format!("session {}: {}", n + 1, s.lock().unwrap())).collect();
+        format!("departures {:?}; {stands:?}; {} recorded sessions not started", self.failures.lock().unwrap(), self.sessions.lock().unwrap().len())
     }
 
     /// Replay: fails unless every recorded session was started.
@@ -113,18 +121,33 @@ impl Native {
     /// Live: the recording of every session taped, with the `files` the supplier kept.
     pub fn recording(&self, protocol: &str, version: &str, scenario: &str, files: Vec<(usize, String, Vec<Value>)>) -> Recording {
         let mut scrubber = Scrubber::new(self.places.clone());
+        let mut recording = self.sessions(&mut scrubber, |_| (protocol.to_owned(), version.to_owned()), scenario);
+        recording.files = self.kept(&mut scrubber, files);
+        recording
+    }
+
+    /// Live: every session taped, each told as its harness's `protocol`
+    /// (protocol and version), scrubbed by `scrubber`, which other suppliers
+    /// in the same run share.
+    pub fn sessions(&self, scrubber: &mut Scrubber, protocol: impl Fn(Harness) -> (String, String), scenario: &str) -> Recording {
         let mut recording = Recording::default();
-        for tape in self.tapes.lock().unwrap().iter() {
-            let mut session = vec![Entry::TranscriptStart { protocol: protocol.into(), version: version.into(), scenario: scenario.into() }];
-            session.extend(tape.scrubbed(&mut scrubber));
+        for (harness, tape) in self.tapes.lock().unwrap().iter() {
+            let (protocol, version) = protocol(*harness);
+            let mut session = vec![Entry::TranscriptStart { protocol, version, scenario: scenario.into() }];
+            session.extend(tape.scrubbed(scrubber));
             recording.sessions.push(session);
         }
+        recording
+    }
+
+    fn kept(&self, scrubber: &mut Scrubber, files: Vec<(usize, String, Vec<Value>)>) -> Vec<Kept> {
+        let mut kept = Vec::new();
         for (restart, path, lines) in files {
             let lines = lines.into_iter().map(|line| crate::testkit::frames::without_process_ids(None, scrubber.scrub(line))).collect();
             let path = scrubber.scrub(Value::String(path)).as_str().unwrap_or_default().to_string();
-            recording.files.push(Kept::SupplierFile { restart, path, lines });
+            kept.push(Kept::SupplierFile { restart, path, lines });
         }
-        recording
+        kept
     }
 }
 
@@ -146,6 +169,7 @@ impl Suppliers for Native {
             return None;
         };
         let (frames, supplier) = stand_in();
+        self.stands.lock().unwrap().push(supplier.stands.clone());
         let (places, failures) = (self.places.clone(), self.failures.clone());
         tokio::spawn(async move {
             if let Err(failure) = play(entries, places, supplier).await {
@@ -155,9 +179,9 @@ impl Suppliers for Native {
         Some(frames)
     }
 
-    fn launched(&self, _harness: Harness, frames: Frames) -> Frames {
+    fn launched(&self, harness: Harness, frames: Frames) -> Frames {
         let tape = Arc::new(Tape::default());
-        self.tapes.lock().unwrap().push(tape.clone());
+        self.tapes.lock().unwrap().push((harness, tape.clone()));
         taped(frames, tape)
     }
 

@@ -217,6 +217,15 @@ impl Ctx {
             Ok(engine) => engine,
             Err(e) => panic!("the engine did not start: {e}; {:?}", replay.failure()),
         };
+        let assembly = Arc::downgrade(engine.inner());
+        replay.settle_with(move || {
+            let session = assembly.upgrade().and_then(|a| a.live_session());
+            Box::pin(async move {
+                if let Some(session) = session {
+                    session.client.drained().await;
+                }
+            })
+        });
         let events = engine.subscribe();
         Ctx { engine, events, run, tape: None, tools, mode: Mode::Replay(replay), places }
     }
@@ -251,15 +260,6 @@ impl Ctx {
         match &self.mode {
             Mode::Live { .. } => self.engine.inner().kill_codex(),
             Mode::Replay(replay) => replay.kill(),
-        }
-    }
-
-    /// Returns once the engine has sent everything the recording has before its `nth` (from 1)
-    /// frame like `frame`; live, after `live`, as nothing can be known of Codex's progress.
-    pub async fn sent_before(&self, nth: usize, frame: serde_json::Value, live: Duration) {
-        match &self.mode {
-            Mode::Replay(replay) => replay.reached(nth, &frame).await,
-            Mode::Live { .. } => tokio::time::sleep(live).await,
         }
     }
 

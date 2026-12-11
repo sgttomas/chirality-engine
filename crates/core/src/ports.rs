@@ -40,6 +40,14 @@ impl History {
     }
 }
 
+/// Some of a thread's turns, newest first, and where the older ones go on.
+#[derive(Debug, Default, PartialEq)]
+pub struct TurnsPage {
+    pub turns: Vec<Turn>,
+    /// The page after this one, in the supplier's own words; none when this is the last.
+    pub next: Option<String>,
+}
+
 pub fn unavailable() -> EngineError {
     EngineError::Invalid { message: "This action is unavailable for this harness.".into() }
 }
@@ -93,6 +101,18 @@ pub trait HarnessAdapter: Send + Sync {
     }
 
     async fn history(&self, thread: &ThreadId) -> Result<History>;
+
+    /// The thread's turns newest first, from `page` (a `next` an earlier
+    /// page gave), for a reader who wants only the latest. Nothing changes
+    /// about the thread. One page of the whole history, unless the supplier
+    /// reads its history a page at a time.
+    async fn turns(&self, thread: &ThreadId, _page: Option<String>) -> Result<TurnsPage> {
+        let turns = match self.history(thread).await? {
+            History::Turns(turns) | History::Fenced { turns, .. } => turns,
+            History::Unkept { .. } => Vec::new(),
+        };
+        Ok(TurnsPage { turns: turns.into_iter().rev().collect(), next: None })
+    }
 
     /// The person's answer to a request the adapter told of, unaltered.
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()>;

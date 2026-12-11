@@ -186,8 +186,7 @@ async fn interface_data() {
         if write {
             std::fs::write(&path, data).unwrap();
         } else {
-            let committed = std::fs::read_to_string(&path).unwrap_or_default();
-            assert!(committed == data, "{} is out of date: CHIRALITY_EXPORT=1 cargo test -p chirality-engine interface_data", path.display());
+            same_as_committed(&path, &data);
         }
     }
     #[cfg(unix)]
@@ -197,10 +196,62 @@ async fn interface_data() {
         if write {
             std::fs::write(&path, data).unwrap();
         } else {
-            let committed = std::fs::read_to_string(&path).unwrap_or_default();
-            assert!(committed == data, "{} is out of date: CHIRALITY_EXPORT=1 cargo test -p chirality-engine interface_data", path.display());
+            same_as_committed(&path, &data);
         }
     }
+}
+
+/// Fails unless `data` is the committed file at `path`, naming the first place
+/// they differ; what was produced is left in the temporary folder under the file's name.
+fn same_as_committed(path: &std::path::Path, data: &str) {
+    let committed = std::fs::read_to_string(path).unwrap_or_default();
+    if committed == data {
+        return;
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let produced = std::env::temp_dir().join(format!("interface-data-{name}"));
+    let _ = std::fs::write(&produced, data);
+    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
+    let (at, was, now) = first_difference(&parse(&committed), &parse(data), String::new()).unwrap_or_else(|| ("(the text, not its JSON)".into(), String::new(), String::new()));
+    panic!("{name} is out of date at {at}: committed {was}, produced {now} (written to {}): CHIRALITY_EXPORT=1 cargo test -p chirality-engine interface_data", produced.display());
+}
+
+/// The first place `a` and `b` differ, as a JSON path, with each one's value there, cut short.
+fn first_difference(a: &Value, b: &Value, at: String) -> Option<(String, String, String)> {
+    let short = |v: Option<&Value>| {
+        let text = v.map_or_else(|| "nothing".to_string(), Value::to_string);
+        if text.chars().count() > 120 { format!("{}…", text.chars().take(120).collect::<String>()) } else { text }
+    };
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            let keys: std::collections::BTreeSet<&String> = x.keys().chain(y.keys()).collect();
+            keys.into_iter().find_map(|k| {
+                let at = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
+                match (x.get(k), y.get(k)) {
+                    (Some(p), Some(q)) => first_difference(p, q, at),
+                    (p, q) => Some((at, short(p), short(q))),
+                }
+            })
+        }
+        (Value::Array(x), Value::Array(y)) => (0..x.len().max(y.len())).find_map(|i| match (x.get(i), y.get(i)) {
+            (Some(p), Some(q)) => first_difference(p, q, format!("{at}[{i}]")),
+            (p, q) => Some((format!("{at}[{i}]"), short(p), short(q))),
+        }),
+        _ if a == b => None,
+        _ => Some((if at.is_empty() { "the whole".into() } else { at }, short(Some(a)), short(Some(b)))),
+    }
+}
+
+#[test]
+fn a_difference_is_named_by_its_path_and_both_values() {
+    let committed = json!({"events": [{"thread": {"assignedBy": "a"}}, {"x": 1}], "after": {}});
+    let produced = json!({"events": [{"thread": {"assignedBy": null}}, {"x": 1}], "after": {}});
+    assert_eq!(first_difference(&committed, &produced, String::new()), Some(("events[0].thread.assignedBy".into(), "\"a\"".into(), "null".into())));
+    let longer = json!({"events": [1, 2]});
+    assert_eq!(first_difference(&json!({"events": [1]}), &longer, String::new()), Some(("events[1]".into(), "nothing".into(), "2".into())));
+    assert_eq!(first_difference(&longer, &longer, String::new()), None);
+    let long = json!("x".repeat(500));
+    assert!(first_difference(&long, &json!(1), String::new()).unwrap().1.ends_with('…'));
 }
 
 #[test]

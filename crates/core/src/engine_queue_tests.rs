@@ -19,6 +19,10 @@ struct Turns {
     calls: Mutex<Vec<String>>,
     /// Each turn begun, as the supplier's history holds it.
     turns: Mutex<Vec<(ThreadId, Turn)>>,
+    /// Errors to answer with, in order, each for a call of the kind it names (`prompt` or `history`).
+    failing: Mutex<Vec<(&'static str, EngineError)>>,
+    /// How long a read of history takes.
+    slow: Mutex<Duration>,
 }
 
 fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
@@ -40,6 +44,12 @@ fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
 impl Turns {
     fn call(&self, call: impl Into<String>) {
         self.calls.lock().unwrap().push(call.into());
+    }
+
+    /// The next error scripted for a call of `kind`, if the next scripted is one.
+    fn failure(&self, kind: &str) -> Option<EngineError> {
+        let mut failing = self.failing.lock().unwrap();
+        (failing.first().is_some_and(|(k, _)| *k == kind)).then(|| failing.remove(0).1)
     }
 
     fn calls(&self) -> Vec<String> {
@@ -82,10 +92,13 @@ impl HarnessAdapter for Turns {
 
     async fn prompt(&self, thread: &ThreadId, message: Message, _settings: TurnSettings) -> Result<()> {
         self.call(format!("prompt {}", message.text));
+        if let Some(error) = self.failure("prompt") {
+            return Err(error);
+        }
         if message.text == "refused" {
             return Err(EngineError::Invalid { message: "refused".into() });
         }
-        if message.text == "pends" {
+        if message.text.ends_with("pends") {
             std::future::pending::<()>().await;
         }
         self.begin(thread, &message.text);
@@ -124,6 +137,11 @@ impl HarnessAdapter for Turns {
     }
 
     async fn history(&self, thread: &ThreadId) -> Result<History> {
+        let slow = *self.slow.lock().unwrap();
+        tokio::time::sleep(slow).await;
+        if let Some(error) = self.failure("history") {
+            return Err(error);
+        }
         Ok(History::Turns(self.turns.lock().unwrap().iter().filter(|(t, _)| t == thread).map(|(_, turn)| turn.clone()).collect()))
     }
 
@@ -152,9 +170,9 @@ fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, 
     let (config, root) = config(name);
     let gate = Gate::empty();
     let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval: false, external_mcp_auth: false };
-    let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, calls: Mutex::default(), turns: Mutex::default() });
+    let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, calls: Mutex::default(), turns: Mutex::default(), failing: Mutex::default(), slow: Mutex::default() });
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(Idle(Harness::Codex)), Arc::new(Idle(Harness::Antigravity)), turns.clone()];
-    let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(&root)]).unwrap();
+    let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(&root)], &Default::default()).unwrap();
     (engine, turns, root)
 }
 
@@ -252,6 +270,52 @@ async fn without_steer_a_message_sent_while_a_turn_runs_starts_its_own_turn_once
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The person's message on a harness with steer is sent at once, even while
+/// another thread's message is being delivered to the same thread.
+#[tokio::test]
+async fn with_steer_the_persons_message_waits_for_no_delivery_under_way() {
+    let (engine, turns, root) = engine_over("unheld", vec![HarnessAction::Send, HarnessAction::Steer]);
+    let project = ProjectId("p".into());
+    let (lead, receiver) = (engine.start_thread(&project, Harness::ClaudeCode, message("lead"), any_settings()).await.unwrap(), engine.start_thread(&project, Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap());
+    turns.end(&receiver, "receiver");
+    engine.core().gate.flush().await;
+    let from = MessageFrom { thread: lead.clone(), title: None, report: None };
+    let delivering = tokio::spawn({
+        let engine = engine.clone();
+        let receiver = receiver.clone();
+        async move { engine.deliver(&receiver, from, Delivery::Message, "pends").await }
+    });
+    let pending = format!("prompt {}", crate::assignment::mark::marked(&MessageFrom { thread: lead.clone(), title: None, report: None }, "pends"));
+    given(&turns, &["open lead", "open receiver", &pending]).await;
+    send(&engine, &receiver, "mine").await;
+    assert_eq!(turns.calls(), ["open lead", "open receiver", pending.as_str(), "prompt mine"]);
+    delivering.abort();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The person's message starting a turn on an idle thread takes it before
+/// its supplier tells of the turn: another thread's message waits.
+#[tokio::test]
+async fn with_steer_a_message_from_another_thread_waits_for_the_persons_turn_being_started() {
+    let (engine, turns, root) = engine_over("starting", vec![HarnessAction::Send, HarnessAction::Steer]);
+    let project = ProjectId("p".into());
+    let (lead, receiver) = (engine.start_thread(&project, Harness::ClaudeCode, message("lead"), any_settings()).await.unwrap(), engine.start_thread(&project, Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap());
+    turns.end(&receiver, "receiver");
+    engine.core().gate.flush().await;
+    let person = tokio::spawn({
+        let (engine, receiver) = (engine.clone(), receiver.clone());
+        async move { send(&engine, &receiver, "mine pends").await }
+    });
+    given(&turns, &["open lead", "open receiver", "prompt mine pends"]).await;
+    let from = MessageFrom { thread: lead.clone(), title: None, report: None };
+    let posted = tokio::time::timeout(Duration::from_secs(5), engine.deliver(&receiver, from, Delivery::Message, "waits")).await.expect("delivery answered");
+    assert!(matches!(posted, Ok(Posted::Later)), "{posted:?}");
+    assert_eq!(turns.calls(), ["open lead", "open receiver", "prompt mine pends"], "nothing else was sent");
+    assert_eq!(engine.core().store.turns().waiting(&receiver), vec![(Sender::Thread(lead), Delivery::Message)]);
+    person.abort();
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn with_steer_a_message_sent_while_a_turn_runs_steers_it() {
     let (engine, turns, root) = engine_over("steered", vec![HarnessAction::Send, HarnessAction::Steer]);
@@ -273,7 +337,7 @@ async fn archiving_drops_what_waits_for_the_thread_and_what_it_sent() {
     send(&engine, &receiver, "from the person").await;
     let settings = any_settings;
     let from_sender = Queued { to: receiver.clone(), harness: Harness::ClaudeCode, from: Sender::Thread(sender.clone()), kind: Delivery::Message, message: message("from the sender"), settings: settings() };
-    engine.core().store.turns().offer(from_sender);
+    engine.core().store.turns().offer(from_sender, false);
     send(&engine, &sender, "for the sender").await;
     engine.archive(&sender).await.unwrap();
     assert_eq!(engine.core().store.turns().waiting(&receiver), vec![(Sender::Person, Delivery::Message)], "what the archived sender sent is dropped");
@@ -356,7 +420,7 @@ async fn a_message_dropped_after_its_turn_ended_is_never_delivered() {
     tokio::task::yield_now().await;
     let second = open("second").await.unwrap();
     let from_sender = Queued { to: second.clone(), harness: Harness::ClaudeCode, from: Sender::Thread(sender.clone()), kind: Delivery::Message, message: message("from the archived sender"), settings: any_settings() };
-    assert!(engine.core().store.turns().offer(from_sender).is_none());
+    assert!(engine.core().store.turns().offer(from_sender, false).is_none());
     turns.end(&second, "second");
     engine.archive(&sender).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -370,37 +434,35 @@ async fn a_message_from_a_thread_is_marked_with_it_and_a_report_owes_no_report()
     let project = ProjectId("p".into());
     let open = |text: &'static str| engine.start_thread(&project, Harness::ClaudeCode, message(text), any_settings());
     let (lead, receiver) = (open("lead").await.unwrap(), open("receiver").await.unwrap());
-    let from_lead = |kind, text| engine.message(&receiver, Harness::ClaudeCode, Sender::Thread(lead.clone()), kind, message(text), any_settings());
-    from_lead(Delivery::Message, "from the lead").await.unwrap();
-    from_lead(Delivery::Report(TurnEnd::Completed), "the lead reports").await.unwrap();
+    let from = |report| MessageFrom { thread: lead.clone(), title: None, report };
+    engine.deliver(&receiver, from(None), Delivery::Message, "from the lead").await.unwrap();
+    engine.deliver(&receiver, from(Some(TurnEnd::Completed)), Delivery::Report(TurnEnd::Completed), "the lead reports").await.unwrap();
     let mut events = engine.subscribe();
     turns.end(&receiver, "receiver");
-    given(&turns, &["open lead", "open receiver", "prompt from the lead"]).await;
+    let mark = |report| crate::assignment::mark::marked(&MessageFrom { thread: lead.clone(), title: None, report }, "");
+    let (from_lead, reports) = (format!("{}from the lead", mark(None)), format!("{}the lead reports", mark(Some(TurnEnd::Completed))));
+    given(&turns, &["open lead", "open receiver", &format!("prompt {from_lead}")]).await;
     assert_eq!(engine.core().store.owed(&receiver), None, "the person's turn owes no report");
-    turns.end(&receiver, "from the lead");
-    given(&turns, &["open lead", "open receiver", "prompt from the lead", "prompt the lead reports"]).await;
+    turns.end(&receiver, &from_lead);
+    given(&turns, &["open lead", "open receiver", &format!("prompt {from_lead}"), &format!("prompt {reports}")]).await;
     assert_eq!(engine.core().store.owed(&receiver), Some(lead.clone()), "the lead's message's turn owes the lead a report");
-    turns.end(&receiver, "the lead reports");
+    turns.end(&receiver, &reports);
     assert_eq!(engine.core().store.owed(&receiver), None, "the report's turn owes none");
     let first_from = |items: &[Item]| items.iter().find_map(|i| match &i.body {
-        ItemBody::UserMessage { from, .. } => Some(from.clone()),
+        ItemBody::UserMessage { from, text, .. } => Some((from.clone(), text.clone())),
         _ => None,
     });
-    let marked = |report| Some(Some(MessageFrom { thread: lead.clone(), title: None, report }));
+    let marked = |report, text: &str| Some((Some(MessageFrom { thread: lead.clone(), title: None, report }), text.to_string()));
     let view = engine.read_thread(&receiver).await.unwrap();
     let read: Vec<_> = view.turns.iter().map(|t| first_from(&t.items)).collect();
-    assert_eq!(read, [Some(None), marked(None), marked(Some(TurnEnd::Completed))]);
+    assert_eq!(read, [Some((None, "receiver".to_string())), marked(None, "from the lead"), marked(Some(TurnEnd::Completed), "the lead reports")], "read from the supplier's history");
     let told: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|n| match n.event {
             Event::Item { item, .. } => Some(first_from(&[item])),
             _ => None,
         })
         .collect();
-    assert_eq!(told, [marked(None), marked(Some(TurnEnd::Completed))], "as the events told it");
-    engine.core().store.apply(Harness::ClaudeCode, vec![Update::ThreadRemoved(receiver.clone())]);
-    let unmarked = turns.turns.lock().unwrap().iter().filter(|(t, _)| *t == receiver).map(|(_, turn)| turn.clone()).collect();
-    let forgotten = engine.core().store.marked(&receiver, unmarked);
-    assert_eq!(forgotten.iter().map(|t| first_from(&t.items)).collect::<Vec<_>>(), vec![Some(None::<MessageFrom>); 3], "a removed thread's marks go with it");
+    assert_eq!(told, [marked(None, "from the lead"), marked(Some(TurnEnd::Completed), "the lead reports")], "as the events told it");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -428,5 +490,160 @@ async fn a_message_waiting_when_the_engine_stops_leaves_nothing_on_disk() {
         }
     }
     assert!(read > 0, "the engine wrote its state");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+fn stopped() -> EngineError {
+    EngineError::Unavailable { harness: Harness::ClaudeCode, message: "stopped".into() }
+}
+
+/// A message whose supplier stopped as it was sent waits out the supplier's
+/// absence, and is told as not delivered when the supplier, back, refuses it,
+/// or cannot give the thread's history.
+#[tokio::test]
+async fn a_message_whose_supplier_stopped_is_told_when_the_supplier_back_refuses_it() {
+    let refused = || EngineError::Supplier { harness: Harness::ClaudeCode, message: "no".into() };
+    let scripts: [Vec<(&'static str, EngineError)>; 2] = [
+        vec![("prompt", stopped()), ("history", stopped()), ("prompt", stopped()), ("prompt", refused())],
+        vec![("prompt", stopped()), ("history", refused())],
+    ];
+    for (n, script) in scripts.into_iter().enumerate() {
+        let (engine, turns, root) = engine_over(&format!("unsettled-{n}"), vec![HarnessAction::Send]);
+        let receiver = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap();
+        let lead = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("lead"), any_settings()).await.unwrap();
+        turns.end(&receiver, "receiver");
+        turns.end(&lead, "lead");
+        engine.core().gate.flush().await;
+        *turns.failing.lock().unwrap() = script;
+        let from = MessageFrom { thread: lead, title: None, report: None };
+        assert!(matches!(engine.deliver(&receiver, from, Delivery::Message, "Look.").await, Ok(Posted::Later)));
+        let told = tokio::time::timeout(Duration::from_secs(9), async {
+            loop {
+                if let Some(ThreadStatus::Failed { message }) = engine.core().store.summary(&receiver).map(|s| s.status) {
+                    return message;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        assert_eq!(told.await.expect("told"), "A message from another thread was not delivered: no", "script {n}");
+        assert!(turns.failing.lock().unwrap().is_empty(), "script {n}: every scripted answer was asked for");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// The person's own message, waiting and then refused or lost as its turn
+/// starts, is theirs to send again: it is not told as another thread's
+/// message not delivered, nor sent again.
+#[tokio::test]
+async fn the_persons_waiting_message_refused_or_lost_is_not_told_or_sent_again() {
+    for (n, failure) in [EngineError::Supplier { harness: Harness::ClaudeCode, message: "no".into() }, stopped()].into_iter().enumerate() {
+        let (engine, turns, root) = engine_over(&format!("persons-{n}"), vec![HarnessAction::Send]);
+        let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), any_settings()).await.unwrap();
+        send(&engine, &thread, "second").await;
+        *turns.failing.lock().unwrap() = vec![("prompt", failure)];
+        turns.end(&thread, "first");
+        given(&turns, &["open first", "prompt second"]).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(turns.calls(), ["open first", "prompt second"], "{n}: not sent again");
+        assert!(!matches!(engine.core().store.summary(&thread).map(|s| s.status), Some(ThreadStatus::Failed { .. })), "{n}: not told as another thread's");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// A read whose history still shows a turn running that its supplier has
+/// told ended does not take the thread: a message after it starts at once.
+#[tokio::test]
+async fn a_read_after_a_turn_was_told_ended_does_not_take_the_thread() {
+    let (engine, turns, root) = engine_over("read-ended", vec![HarnessAction::Send]);
+    let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), any_settings()).await.unwrap();
+    turns.end(&thread, "first");
+    engine.core().gate.flush().await;
+    // A turn whose start was never told, in a history that is behind: the thread is idle by its supplier's word.
+    turns.turns.lock().unwrap().push((thread.clone(), Turn { id: TurnId("unseen".into()), items: vec![], state: TurnState::Running }));
+    let view = engine.read_thread(&thread).await.unwrap();
+    assert_eq!(view.turns.last().map(|t| t.id.0.as_str()), Some("unseen"), "the history is behind");
+    let from = MessageFrom { thread: ThreadId("claudeCode:lead".into()), title: None, report: None };
+    assert!(matches!(engine.deliver(&thread, from, Delivery::Message, "Now.").await, Ok(Posted::Now)));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A message whose supplier stopped as it was sent is not sent again once
+/// its sender is archived, nor its receiver.
+#[tokio::test]
+async fn a_message_whose_supplier_stopped_is_not_sent_once_either_thread_is_archived() {
+    for receiver_archived in [false, true] {
+        let (engine, turns, root) = engine_over(&format!("unsettled-archived-{receiver_archived}"), vec![HarnessAction::Send, HarnessAction::Archive]);
+        let p = ProjectId("p".into());
+        let receiver = engine.start_thread(&p, Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap();
+        let sender = engine.start_thread(&p, Harness::ClaudeCode, message("sender"), any_settings()).await.unwrap();
+        turns.end(&receiver, "receiver");
+        turns.end(&sender, "sender");
+        engine.core().gate.flush().await;
+        *turns.failing.lock().unwrap() = vec![("prompt", stopped())];
+        let from = MessageFrom { thread: sender.clone(), title: None, report: None };
+        assert!(matches!(engine.deliver(&receiver, from, Delivery::Message, "Once.").await, Ok(Posted::Later)));
+        engine.archive(if receiver_archived { &receiver } else { &sender }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        let tries = turns.calls().into_iter().filter(|c| c.starts_with("prompt ") && c.ends_with("Once.")).count();
+        assert_eq!(tries, 1, "receiver archived: {receiver_archived}: not sent again");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// The wait for a supplier to come back ends at its deadline, though a read
+/// of history is still unanswered then: the message is told as not delivered.
+#[tokio::test]
+async fn a_message_whose_supplier_stopped_is_told_at_its_deadline_though_its_history_is_unanswered() {
+    let (engine, turns, root) = engine_over("unsettled-deadline", vec![HarnessAction::Send]);
+    let receiver = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap();
+    turns.end(&receiver, "receiver");
+    engine.core().gate.flush().await;
+    *turns.failing.lock().unwrap() = vec![("prompt", stopped())];
+    *turns.slow.lock().unwrap() = Duration::from_secs(30);
+    let from = MessageFrom { thread: ThreadId("claudeCode:lead".into()), title: None, report: None };
+    assert!(matches!(engine.deliver(&receiver, from, Delivery::Message, "Late.").await, Ok(Posted::Later)));
+    let told = tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if let Some(ThreadStatus::Failed { message }) = engine.core().store.summary(&receiver).map(|s| s.status) {
+                return message;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    assert_eq!(told.await.expect("told by the deadline"), "A message from another thread was not delivered: Claude Code is not running: it was not back in time");
+    assert_eq!(turns.calls().into_iter().filter(|c| c.ends_with("Late.")).count(), 1, "not sent again");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A report whose supplier stopped as it was sent is not sent once its
+/// assignment is closed; nor is a send that never answers waited on past the deadline.
+#[tokio::test]
+async fn a_report_whose_supplier_stopped_is_not_sent_once_closed_and_a_silent_send_meets_the_deadline() {
+    let (engine, turns, root) = engine_over("unsettled-closed", vec![HarnessAction::Send]);
+    let p = ProjectId("p".into());
+    let (lead, worker) = (engine.start_thread(&p, Harness::ClaudeCode, message("lead"), any_settings()).await.unwrap(), engine.start_thread(&p, Harness::ClaudeCode, message("worker"), any_settings()).await.unwrap());
+    turns.end(&lead, "lead");
+    turns.end(&worker, "worker");
+    engine.core().gate.flush().await;
+    engine.core().store.assigned(&worker, &lead, None);
+    *turns.failing.lock().unwrap() = vec![("prompt", stopped())];
+    let from = MessageFrom { thread: worker.clone(), title: None, report: Some(TurnEnd::Completed) };
+    assert!(matches!(engine.deliver(&lead, from, Delivery::Report(TurnEnd::Completed), "Reported.").await, Ok(Posted::Later)));
+    engine.core().store.closed(&worker);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(turns.calls().into_iter().filter(|c| c.ends_with("Reported.")).count(), 1, "not sent after the close");
+    // Sent again once back, and that send never answers: told at the deadline.
+    *turns.failing.lock().unwrap() = vec![("prompt", stopped())];
+    let from = MessageFrom { thread: worker.clone(), title: None, report: None };
+    assert!(matches!(engine.deliver(&lead, from, Delivery::Message, "Never answered, pends").await, Ok(Posted::Later)));
+    let told = tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if let Some(ThreadStatus::Failed { message }) = engine.core().store.summary(&lead).map(|s| s.status) {
+                return message;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    assert!(told.await.expect("told by the deadline").ends_with("it was not back in time"));
     let _ = std::fs::remove_dir_all(root);
 }

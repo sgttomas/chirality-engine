@@ -76,6 +76,7 @@ impl Harnesses {
     /// given `endpoint` and the application's own servers.
     pub(super) async fn connect(&self, harness: Harness, project: &Project, native: Option<&str>, endpoint: Option<&Endpoint>) -> Result<Arc<dyn NativeSession>> {
         let config = self.config.get(harness);
+        // A restricted launch's endpoint serves the application's catalog alone, when it has one.
         if config.tools == ToolPolicy::ApplicationCatalog && endpoint.is_none() {
             return Err(invalid(format!("The restricted {} launch requires application tools.", harness.name())));
         }
@@ -83,7 +84,13 @@ impl Harnesses {
         let servers = Servers { endpoint, external: &self.external };
         match harness {
             Harness::Antigravity => antigravity::open(start, project, native, servers, config.agent.as_deref()).await,
-            _ => claude::open(start, project, native, servers, &self.app_tools.as_deref().map(claude::approved).unwrap_or_default(), config.tools).await,
+            _ => {
+                let offered = match config.tools {
+                    ToolPolicy::ApplicationCatalog => self.served.as_deref().and_then(Served::application_tools),
+                    ToolPolicy::Standard => self.served.as_deref().map(Served::tools),
+                };
+                claude::open(start, project, native, servers, &offered.map(claude::approved).unwrap_or_default(), config.tools).await
+            }
         }
     }
 

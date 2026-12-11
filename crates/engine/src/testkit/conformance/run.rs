@@ -351,7 +351,7 @@ impl Runner {
                         streamed.push_str(delta);
                         streamed.contains(text.as_str()).then_some(())
                     }
-                    Event::Item { thread, item: Item { body: ItemBody::AgentMessage { text: whole }, .. }, .. } if for_thread(thread) => whole.contains(text.as_str()).then_some(()),
+                    Event::Item { thread, item: Item { body: ItemBody::AgentMessage { text: whole, .. }, .. }, .. } if for_thread(thread) => whole.contains(text.as_str()).then_some(()),
                     Event::TurnEnded { thread, state, .. } if for_thread(thread) => panic!("the turn ended before it streamed: {state:?}"),
                     _ => None,
                 }).await;
@@ -500,7 +500,7 @@ fn agent_text(turn: &Turn) -> String {
     turn.items
         .iter()
         .filter_map(|i| match &i.body {
-            ItemBody::AgentMessage { text } => Some(text.as_str()),
+            ItemBody::AgentMessage { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()

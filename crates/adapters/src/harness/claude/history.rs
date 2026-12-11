@@ -408,6 +408,7 @@ impl Projection {
                 let item = match b["type"].as_str() {
                     Some("text") => ItemBody::AgentMessage {
                         text: b["text"].as_str().unwrap_or_default().into(),
+                        phase: None,
                     },
                     Some("thinking") => ItemBody::Reasoning {
                         summary: b["thinking"].as_str().unwrap_or_default().into(),

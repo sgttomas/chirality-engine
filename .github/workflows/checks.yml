@@ -55,7 +55,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then BASE="$PUSH_BEFORE"; fi
           node .github/scripts/gate-route.mjs --base "$BASE" --head HEAD --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Warrant: IF-05; structure: Recorded departures; DEL-01-02 AC-002 AC-011 — no conflict marker, secret or forbidden file, the core names MOD-03 only in lib.rs, and source comments pass the comment check.
+      # Warrant: structure: Recorded departures; DEL-01-02 AC-002 AC-011 — no conflict marker, secret or forbidden file, and source comments pass the comment check.
       - name: Safety scan
         run: node .github/scripts/safety-scan.mjs
 

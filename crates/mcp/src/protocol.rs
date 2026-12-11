@@ -203,7 +203,7 @@ pub(super) async fn run(session: &Session, index: usize, issued_then: u64, reque
             }
         }
         Request::Cancel(named, id) => {
-            session.cancel(named.as_deref(), &id);
+            session.cancel(named.as_deref(), index, &id);
             Reply::Accepted
         }
         Request::Notification => Reply::Accepted,

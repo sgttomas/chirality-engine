@@ -278,7 +278,7 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 53,
+    "seq": 54,
     "threads": [
       {
         "assignedBy": null,
@@ -752,6 +752,30 @@
       "type": "turnStarted"
     },
     {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "medium",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
       "item": {
         "body": {
           "kind": "threadTool",
@@ -940,6 +964,30 @@
       "thread": "00000000-0000-0000-0000-000000000005",
       "turn": "00000000-0000-0000-0000-000000000006",
       "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "medium",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
     },
     {
       "thread": {
@@ -1203,6 +1251,19 @@
       "type": "itemDelta"
     },
     {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Pile 4 is fine."
+        },
+        "done": true,
+        "id": "msg_more"
+      },
+      "thread": "00000000-0000-0000-0000-000000000005",
+      "turn": "00000000-0000-0000-0000-000000000012",
+      "type": "item"
+    },
+    {
       "thread": {
         "assignedBy": null,
         "forkedFrom": null,
@@ -1233,19 +1294,6 @@
       "thread": "00000000-0000-0000-0000-000000000002",
       "turn": "00000000-0000-0000-0000-000000000010",
       "type": "turnEnded"
-    },
-    {
-      "item": {
-        "body": {
-          "kind": "agentMessage",
-          "text": "Pile 4 is fine."
-        },
-        "done": true,
-        "id": "msg_more"
-      },
-      "thread": "00000000-0000-0000-0000-000000000005",
-      "turn": "00000000-0000-0000-0000-000000000012",
-      "type": "item"
     },
     {
       "thread": {
@@ -1327,7 +1375,7 @@
     },
     {
       "thread": {
-        "assignedBy": null,
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
         "forkedFrom": null,
         "harness": "codex",
         "id": "00000000-0000-0000-0000-000000000005",
@@ -1372,30 +1420,6 @@
         "updatedAt": 1795000000
       },
       "type": "thread"
-    },
-    {
-      "thread": {
-        "assignedBy": "00000000-0000-0000-0000-000000000002",
-        "forkedFrom": null,
-        "harness": "codex",
-        "id": "00000000-0000-0000-0000-000000000005",
-        "project": "project-1",
-        "settings": {
-          "access": "ask",
-          "values": {
-            "effort": "medium",
-            "model": "gpt-6.2-sol"
-          }
-        },
-        "status": {
-          "state": "idle"
-        },
-        "subagent": null,
-        "title": "Piles",
-        "unread": false,
-        "updatedAt": 1795000000
-      },
-      "type": "thread"
     }
   ],
   "instructions": {
@@ -1403,9 +1427,9 @@
   },
   "reads": [
     {
-      "afterEvents": 46,
+      "afterEvents": 48,
       "view": {
-        "seq": 46,
+        "seq": 48,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
@@ -1536,9 +1560,9 @@
       }
     },
     {
-      "afterEvents": 46,
+      "afterEvents": 48,
       "view": {
-        "seq": 46,
+        "seq": 48,
         "summary": {
           "assignedBy": "00000000-0000-0000-0000-000000000002",
           "forkedFrom": null,

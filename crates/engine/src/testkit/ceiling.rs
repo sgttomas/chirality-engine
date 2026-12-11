@@ -19,7 +19,7 @@ use crate::frames::Frames;
 use crate::harness::install::Installs;
 use crate::harness::recorded_tests::{Scratch, places, project};
 use crate::harness::supplied::Suppliers;
-use crate::harness::{Harnesses, NativeAdapter, over_installs};
+use crate::harness::{Harnesses, NativeAdapter};
 use crate::ports::HarnessAdapter;
 use crate::testkit::frames::{play, stand_in};
 use crate::testkit::scripted_codex::{Wire, listed};
@@ -65,6 +65,15 @@ pub struct Natives {
 
 impl Natives {
     pub fn new() -> Natives {
+        Natives::with(None)
+    }
+
+    /// As a standard session is, served the engine's own namespace, as the recordings of one hold.
+    pub fn served() -> Natives {
+        Natives::with(Some(Arc::new(crate::assignment::Binding::new().served(None))))
+    }
+
+    fn with(tools: Option<Arc<crate::Served>>) -> Natives {
         let root = Scratch::new();
         let project = project(&root.0);
         let (events, native) = crate::harness::native_store::detached();
@@ -74,7 +83,7 @@ impl Natives {
             installs.publish(harness, InstallState::Ready { version: version.into(), path: "/work/supplier".into(), update_available: None, rollback_version: None });
             installs.mark_checked(harness);
         }
-        let hub = Arc::new(over_installs(installs, Default::default(), None, native));
+        let hub = Arc::new(crate::harness::served_over_installs(installs, Default::default(), tools, native));
         let given = Arc::new(Given::default());
         let _ = hub.suppliers.set(given.clone());
         Natives { hub, given, events, project, root }

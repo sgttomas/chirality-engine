@@ -342,7 +342,6 @@ mod tests {
             failed: None,
             unread: false,
             subagent: None,
-            assigned_by: None,
         };
         store.upsert_thread(crate::api::ThreadId("a".into()), None, false, |_| entry);
         assert!(!work.quiet(&store));

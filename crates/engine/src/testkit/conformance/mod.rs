@@ -24,10 +24,11 @@ mod drive;
 pub(crate) mod interface;
 mod models;
 mod observe;
+mod pairs;
 mod restart_routes;
 mod run;
 mod scenario;
-mod supply;
+pub(crate) mod supply;
 
 use std::path::{Path, PathBuf};
 

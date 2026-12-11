@@ -36,7 +36,7 @@ in no Module.
 - *Crate dependency.* A non-dev dependency (`[dependencies]` or `[build-dependencies]`) of one workspace crate on another. A dev-dependency is test code and is not a Module dependency.
 - *Product source file.* A tracked `.rs`, `.ts` or `.tsx` file whose home is a Module. Unit tests beside their code (`*_tests.rs`, `tests.rs`) are included; files under an outside root are not.
 - *Limit.* 600 lines — the concrete mechanical threshold fixed by this scope to enforce the "about 600 lines" figure of `docs/PRD.md` §7 and `AGENTS.md`. A file over 600 lines is split; there is no list of exempt files.
-- *Replaced parsers.* `.github/scripts/rust-modules.mjs`; the Locations parsing in `product-structure.mjs` and `boundary-check.mjs`; the core-layering part of `safety-scan.mjs`; and any script those removals leave with no caller.
+- *Replaced parsers.* `.github/scripts/rust-modules.mjs`; the Locations parsing in `product-structure.mjs` and `boundary-check.mjs`; the core-layering part of `safety-scan.mjs`, which `DEL-02-04` has already retired with `MOD-03` on the owner's decision (DEL-02-04/TBD-002); and any script those removals leave with no caller.
 - *One job.* SOW-046's other half: each module does one job. It is a judgment, not a count.
 
 **Boundary.**

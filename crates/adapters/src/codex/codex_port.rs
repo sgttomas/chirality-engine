@@ -9,7 +9,7 @@ use async_trait::async_trait;
 
 use crate::api::*;
 use crate::codex_settings::{self, CodexSettings};
-use crate::ports::{HarnessAdapter, History};
+use crate::ports::{HarnessAdapter, History, TurnsPage};
 use crate::session::Inner;
 
 /// What a Codex thread offers. A tool is pre-approved by its own
@@ -100,6 +100,11 @@ impl HarnessAdapter for CodexAdapter {
     async fn history(&self, thread: &ThreadId) -> Result<History> {
         self.ready().await?;
         self.0.history(thread).await
+    }
+
+    async fn turns(&self, thread: &ThreadId, page: Option<String>) -> Result<TurnsPage> {
+        self.ready().await?;
+        self.0.turns_page(thread, page).await
     }
 
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()> {

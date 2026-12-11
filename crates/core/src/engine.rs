@@ -9,11 +9,21 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 use crate::api::*;
+use crate::assignment::{Assignments, mark};
 use crate::ports::{HarnessAdapter, HarnessInstalls, History};
 use crate::queue::{Delivery, Ending, Queued, Sender};
-use crate::sink::Gate;
+use crate::sink::{Gate, SinkMode, Update};
 use crate::store::Store;
 use crate::{Engine, projects, workflows};
+
+/// What became of a message another thread sent.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Posted {
+    /// It started a turn.
+    Now,
+    /// It waits for the turn running there to end, or for those before it.
+    Later,
+}
 
 /// The harness-agnostic core: the store, the one order every adapter's
 /// changes take, the adapters and the installs it reaches through the ports.
@@ -28,6 +38,10 @@ pub(crate) struct Core {
     pub projects: tokio::sync::Mutex<()>,
     /// The task that makes the turn-delivery queue's deliveries, from the first message on.
     pub deliverer: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// What the engine holds of assignments while it runs.
+    pub assignments: Assignments,
+    /// The task that reports ended turns, from the engine's start.
+    pub reporter: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Core {
@@ -36,7 +50,7 @@ impl Core {
     }
 
     /// `Unsupported` unless the harness's adapter declares `action`.
-    fn declares(&self, harness: Harness, action: HarnessAction) -> Result<()> {
+    pub(crate) fn declares(&self, harness: Harness, action: HarnessAction) -> Result<()> {
         match self.store.harness(harness).capabilities.offers(action) {
             true => Ok(()),
             false => Err(EngineError::unsupported(harness, action)),
@@ -45,7 +59,7 @@ impl Core {
 
     /// `Unsupported` unless the harness declares sending, and attaching and
     /// mentioning threads where the message does either.
-    fn admits(&self, harness: Harness, message: &Message) -> Result<()> {
+    pub(crate) fn admits(&self, harness: Harness, message: &Message) -> Result<()> {
         self.declares(harness, HarnessAction::Send)?;
         if !message.attachments.is_empty() {
             self.declares(harness, HarnessAction::Attach)?;
@@ -55,10 +69,31 @@ impl Core {
         }
         Ok(())
     }
+
+    /// The settings a turn another thread's message starts runs with: the
+    /// receiving thread's own as they are when it starts, read only where
+    /// its access is not known.
+    pub(crate) fn receiving(&self, thread: &ThreadId) -> TurnSettings {
+        let own = self.store.summary(thread).and_then(|s| s.settings).unwrap_or(TurnSettings { access: Access::Unknown, values: Default::default() });
+        let access = if own.access == Access::Unknown { Access::ReadOnly } else { own.access };
+        TurnSettings { access, ..own }
+    }
+
+    /// Whether the thread's supplier says a turn of it runs.
+    pub(crate) fn working(&self, thread: &ThreadId) -> bool {
+        self.store.summary(thread).is_some_and(|s| matches!(s.status, ThreadStatus::Working | ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer))
+    }
+
+    /// A message from another thread its supplier refused, told on the receiving thread.
+    pub(crate) fn not_delivered(&self, harness: Harness, thread: &ThreadId, error: &EngineError) {
+        let Some(mut summary) = self.store.summary(thread) else { return };
+        summary.status = ThreadStatus::Failed { message: format!("A message from another thread was not delivered: {error}") };
+        let _ = self.gate.sink(harness, SinkMode::Standard).commit(vec![Update::Thread(summary)]);
+    }
 }
 
 impl Engine {
-    fn core(&self) -> &Core {
+    pub(crate) fn core(&self) -> &Core {
         &self.inner
     }
 
@@ -143,8 +178,10 @@ impl Engine {
     /// what the routing index could not write before is written once more.
     pub async fn shutdown(&self) {
         self.core().store.turns().shutdown();
-        if let Some(deliverer) = self.core().deliverer.lock().unwrap().take() {
-            deliverer.abort();
+        for task in [&self.core().deliverer, &self.core().reporter] {
+            if let Some(task) = task.lock().unwrap().take() {
+                task.abort();
+            }
         }
         for adapter in self.core().adapters.iter() {
             adapter.shutdown().await;
@@ -262,7 +299,11 @@ impl Engine {
             History::Fenced { turns, fence } => (turns, self.core().gate.resolve(fence).unwrap_or(seq)),
             History::Unkept { .. } => (Vec::new(), named.or_else(|| self.core().store.born(thread)).unwrap_or(seq)),
         };
-        let turns = self.core().store.marked(thread, turns);
+        let turns = crate::assignment::shaped(turns);
+        // A turn the history shows running, still running as far as its supplier has told.
+        if let Some(turn) = turns.last().filter(|t| t.state == TurnState::Running && self.core().working(thread)) {
+            self.core().store.turns().found(thread, &turn.id);
+        }
         let summary = self.core().store.summary(thread).ok_or_else(|| EngineError::NotFound { what: format!("thread {}", thread.0) })?;
         Ok(ThreadView { summary, turns, seq })
     }
@@ -290,35 +331,121 @@ impl Engine {
     /// it takes its messages only from its parent's agent.
     pub async fn send(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         let harness = self.adapter_for(thread)?.harness();
-        self.message(thread, harness, Sender::Person, Delivery::Message, message, settings).await
+        self.message(thread, harness, message, settings).await
     }
 
-    /// A message from `from` to the thread, refused before it is steered,
+    /// A message or report another thread sends, marked as from it: it starts
+    /// a turn on an idle thread, or waits behind the running turn and what
+    /// waits before it; it never steers.
+    pub(crate) async fn deliver(&self, thread: &ThreadId, from: MessageFrom, kind: Delivery, text: &str) -> Result<Posted> {
+        // Whether the thread runs is as every adapter has told it so far.
+        self.core().gate.flush().await;
+        let harness = self.adapter_for(thread)?.harness();
+        let message = Message { text: mark::marked(&from, text), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        self.core().admits(harness, &message)?;
+        self.start_deliverer();
+        let sender = from.thread.clone();
+        let queued = Queued { to: thread.clone(), harness, from: Sender::Thread(from.thread), kind, message, settings: self.core().receiving(thread) };
+        let offered = self.core().store.turns().offer(queued, self.core().working(thread));
+        // A report on an assignment closed as it was queued is withdrawn: the close found nothing to drop.
+        let closed = matches!(kind, Delivery::Report(_)) && matches!(self.core().store.assignment(&sender), (Some(by), true) if &by == thread);
+        if closed {
+            self.core().store.turns().drop_reports(thread, &sender);
+        }
+        let Some((entry, token)) = offered else { return Ok(Posted::Later) };
+        let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
+        if closed {
+            return Ok(Posted::Later);
+        }
+        let after = self.core().store.turns().last_turn(thread);
+        let result = self.adapter(harness).prompt(thread, entry.message.clone(), self.core().receiving(thread)).await;
+        if result.as_ref().is_err_and(crate::redeliver::uncertain) {
+            // Its supplier stopped as it was sent: settled once it is back, the thread taken until then.
+            std::mem::forget(ending);
+            crate::redeliver::settle(self.inner.clone(), entry, token, after);
+            return Ok(Posted::Later);
+        }
+        ending.accepted = result.is_ok();
+        self.core().gate.flush().await;
+        result.map(|()| Posted::Now)
+    }
+
+    /// The person's message to the thread, refused before it is steered,
     /// sent or queued when its harness does not declare what it needs.
-    async fn message(&self, thread: &ThreadId, harness: Harness, from: Sender, kind: Delivery, message: Message, settings: TurnSettings) -> Result<()> {
+    async fn message(&self, thread: &ThreadId, harness: Harness, message: Message, settings: TurnSettings) -> Result<()> {
         self.core().admits(harness, &message)?;
         let adapter = self.adapter(harness);
         if self.core().declares(harness, HarnessAction::Steer).is_ok() {
             return match self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
                 true => self.flushed(adapter.steer(thread, message, settings).await).await,
-                false => self.flushed(adapter.prompt(thread, message, settings).await).await,
+                false => {
+                    let queue = self.core().store.turns();
+                    let mut ending = queue.starting(thread).map(|token| Ending { queue, thread: thread.clone(), token, accepted: false });
+                    let result = adapter.prompt(thread, message, settings).await;
+                    if let Some(ending) = &mut ending {
+                        ending.accepted = result.is_ok();
+                    }
+                    drop(ending);
+                    self.flushed(result).await
+                }
             };
         }
         self.start_deliverer();
-        let queued = Queued { to: thread.clone(), harness, from, kind, message, settings };
-        let Some((entry, token)) = self.core().store.turns().offer(queued) else { return Ok(()) };
-        let _ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token };
+        let queued = Queued { to: thread.clone(), harness, from: Sender::Person, kind: Delivery::Message, message, settings };
+        let Some((entry, token)) = self.core().store.turns().offer(queued, self.core().working(thread)) else { return Ok(()) };
+        let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
         let result = adapter.prompt(thread, entry.message, entry.settings).await;
+        ending.accepted = result.is_ok();
         self.core().gate.flush().await;
         result
     }
 
     /// A message another thread sends, or its report, as the turn-delivery queue carries it.
     #[cfg(feature = "testkit")]
-    pub async fn send_from(&self, thread: &ThreadId, from: ThreadId, report: Option<TurnEnd>, message: Message, settings: TurnSettings) -> Result<()> {
-        let harness = self.adapter_for(thread)?.harness();
+    pub async fn send_from(&self, thread: &ThreadId, from: ThreadId, report: Option<TurnEnd>, message: Message) -> Result<()> {
         let kind = report.map_or(Delivery::Message, Delivery::Report);
-        self.message(thread, harness, Sender::Thread(from), kind, message, settings).await
+        let title = self.core().store.summary(&from).and_then(|s| s.title);
+        self.deliver(thread, MessageFrom { thread: from, title, report }, kind, &message.text).await.map(|_| ())
+    }
+
+    /// How many messages wait for the thread's running turn to end, and for every thread's.
+    #[cfg(feature = "testkit")]
+    pub fn waiting(&self, thread: Option<&ThreadId>) -> usize {
+        let queue = self.core().store.turns();
+        match thread {
+            Some(thread) => queue.waiting(thread).len(),
+            None => self.snapshot().threads.iter().map(|t| queue.waiting(&t.id).len()).sum(),
+        }
+    }
+
+    /// What holds the thread's turns and what is delivered to it: for a test that waited on one in vain.
+    #[cfg(feature = "testkit")]
+    pub fn delivery_state(&self, thread: &ThreadId) -> String {
+        let core = self.core();
+        let ordering = std::sync::atomic::Ordering::SeqCst;
+        let (holding, held) = core.store.holding();
+        format!(
+            "queue {}, waiting {:?}, working {}; turn ends looked at for a report {} of {}; assigns opening from {:?}; events held of {holding:?}: {held}",
+            core.store.turns().stands(thread),
+            core.store.turns().waiting(thread),
+            core.working(thread),
+            core.assignments.looked.load(ordering),
+            core.store.told_ends.load(ordering),
+            core.assignments.openers(),
+        )
+    }
+
+    /// Whether every turn that has ended has been looked at for a report, and what it reported posted.
+    #[cfg(feature = "testkit")]
+    pub fn reports_settled(&self) -> bool {
+        let ordering = std::sync::atomic::Ordering::SeqCst;
+        self.core().assignments.looked.load(ordering) >= self.core().store.told_ends.load(ordering)
+    }
+
+    /// `read` as `caller`'s agent calls it with `arguments`.
+    #[cfg(feature = "testkit")]
+    pub async fn read_as(&self, caller: &ThreadId, arguments: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
+        crate::assignment::read_as(self, caller, arguments).await
     }
 
     /// What the core does when a thread that sent queued messages is archived.

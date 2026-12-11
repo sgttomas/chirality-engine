@@ -16,6 +16,10 @@ mod admission;
 mod antigravity;
 mod claude;
 mod claude_model;
+mod claude_subagent;
+mod gemini_subagent;
+mod heard;
+mod native_subagents;
 mod claude_scratch;
 #[cfg(unix)]
 mod conformance;
@@ -57,10 +61,10 @@ mod releases;
 #[cfg(unix)]
 mod shared_folder_v040;
 mod gemini;
-mod assignment_paths;
-mod read_paths;
-mod report_order;
 mod assignments;
+mod delivery_paths;
+#[cfg(unix)]
+mod restricted_offer;
 mod apptools;
 pub(crate) mod catalog;
 mod export;
@@ -73,7 +77,8 @@ mod peers;
 #[cfg(unix)]
 pub(crate) mod processes;
 mod unkept;
-mod tool_calls;
+mod legacy_assignments;
+mod subagent_calls;
 mod tool_plane;
 mod tool_frames;
 mod codex_bearer;

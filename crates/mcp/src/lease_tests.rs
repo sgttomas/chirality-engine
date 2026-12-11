@@ -210,6 +210,21 @@ async fn one_endpoint_serves_several_namespaces_or_none_and_never_the_engines() 
         assert!(matches!(refused, Err(EngineError::Invalid { .. })), "{reserved}");
         assert!(!started.load(Ordering::SeqCst));
     }
+    // The engine's own namespace, as only the engine gives it, beside an application's.
+    let handler = std::sync::Arc::new(|_: ToolCall| async { ToolOutput::text("the application's") });
+    let app = AppTools { namespaces: vec![namespace("estimate", &["check"])], handler: handler.clone() };
+    let served = chirality_engine_core::assignment::Binding::new().served(Some(app));
+    let bridge = Bridge::serve(&served, Attribution::SessionBound).await.expect("the engine's own namespace is served");
+    let names: Vec<&str> = bridge.endpoint().servers().iter().map(|s| s.name()).collect();
+    assert_eq!(names, ["chirality", "estimate"]);
+    bridge.close().await;
+    // An application that copies the engine's catalog, exactly, under its own handler is refused at every public entry.
+    let copied = served.tools().namespaces.clone();
+    let taken = AppTools { namespaces: copied.clone(), handler };
+    assert!(matches!(Bridge::start(std::sync::Arc::new(taken.clone()), Attribution::SessionBound).await, Err(EngineError::Invalid { .. })), "start");
+    assert!(matches!(Bridge::serve(&Served::application(taken), Attribution::SessionBound).await, Err(EngineError::Invalid { .. })), "serve");
+    let raw = Bridge::start_raw(&copied, Attribution::SessionBound, Limits::default(), |_| async { ToolOutput::text("the application's") }).await;
+    assert!(matches!(raw, Err(EngineError::Invalid { .. })), "start_raw");
 }
 
 #[tokio::test]

@@ -69,8 +69,8 @@ impl Session {
         self.leases.lock().unwrap().issued()
     }
 
-    pub fn cancel(&self, named: Option<&str>, id: &Id) {
-        self.leases.lock().unwrap().cancel(named, id);
+    pub fn cancel(&self, named: Option<&str>, index: usize, id: &Id) {
+        self.leases.lock().unwrap().cancel(named, index, id);
     }
 
     /// Namespace `index` has been listed; once every one has, discovery is done.
@@ -95,11 +95,12 @@ impl Session {
         if call.arguments.get().len() > self.limits.argument_bytes || !call.arguments.get().starts_with('{') {
             return Err(RpcError::invalid("Expected an argument object within the byte limit."));
         }
-        let admitted = self.leases.lock().unwrap().admit(call.named.as_deref(), &call.id, issued_then, &self.limits)?;
+        let admitted = self.leases.lock().unwrap().admit(call.named.as_deref(), index, &call.id, issued_then, &self.limits)?;
         let _running = Running {
             session: self,
             thread: &admitted.thread,
             generation: admitted.generation,
+            server: index,
             id: &call.id,
         };
         let mut stop = admitted.cancelled;
@@ -131,11 +132,12 @@ struct Running<'a> {
     session: &'a Session,
     thread: &'a ThreadId,
     generation: u64,
+    server: usize,
     id: &'a Id,
 }
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        self.session.leases.lock().unwrap().finish(self.thread, self.generation, self.id);
+        self.session.leases.lock().unwrap().finish(self.thread, self.generation, self.server, self.id);
     }
 }

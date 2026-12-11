@@ -11,10 +11,9 @@ use serde_json::json;
 use crate::api::*;
 use crate::codex_settings::CodexSettings;
 use crate::mapping;
-use crate::marker::{Marker, Mention};
+use crate::marker::Mention;
 use crate::protocol as p;
 use crate::session::Inner;
-use crate::codex_store::ThreadEntry;
 
 /// How long a Stop holds the thread for Codex to answer it and end the turn
 /// it stopped (Codex answers `turn/interrupt` before it ends the turn, or,
@@ -39,39 +38,6 @@ impl Admission {
     }
 }
 
-/// What became of a start with another thread's message.
-#[derive(Debug)]
-pub(crate) enum Start {
-    Started,
-    /// A turn runs there.
-    Busy,
-    /// The turn's preparation declined to start it.
-    Dropped,
-}
-
-/// A start with another thread's message that failed.
-#[derive(Debug)]
-pub(crate) struct NotStarted {
-    pub error: EngineError,
-    /// Set when `turn/start` went to Codex, which may have taken it.
-    pub sent: Option<Sent>,
-}
-
-/// A `turn/start` sent: the thread's latest turn before it, if it had one.
-#[derive(Clone, Debug)]
-pub(crate) struct Sent {
-    pub after: Option<TurnId>,
-}
-
-/// A turn prepared under a thread's admission lock, ready to send to Codex.
-pub(crate) struct PreparedTurn {
-    pub message: Message,
-    pub settings: CodexSettings,
-    pub from: Option<Marker>,
-    /// The thread's latest turn before `turn/start`, carried back in [`NotStarted::sent`] on failure.
-    pub after: Option<TurnId>,
-}
-
 /// Runs `op` as the engine's own task; the caller only waits for it.
 async fn owned<F>(op: F) -> Result<()>
 where
@@ -85,8 +51,6 @@ where
 pub(crate) enum Sending {
     /// Starts a turn, or steers the one running.
     MaySteer,
-    /// Starts a turn only.
-    Start,
     /// Starts the first turn of a thread its assigner's ceiling bounds.
     Bounded,
 }
@@ -94,57 +58,16 @@ pub(crate) enum Sending {
 impl Inner {
     /// Sends a message: starts a turn, or steers the one running.
     pub(crate) async fn send(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings) -> Result<()> {
-        self.send_from(thread, message, settings, None, Sending::MaySteer).await
+        self.send_as(thread, message, settings, Sending::MaySteer).await
     }
 
-    /// Sends a message, marked as from another thread when `from` is set.
-    pub(crate) async fn send_from(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, from: Option<Marker>, sending: Sending) -> Result<()> {
+    pub(crate) async fn send_as(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, sending: Sending) -> Result<()> {
         let (inner, thread) = (self.clone(), thread.clone());
         owned(async move {
             let _admitted = inner.admission.admit(&thread).await;
-            inner.send_admitted(&thread, message, settings, from.as_ref(), sending, &mut false).await
+            inner.send_admitted(&thread, message, settings, sending).await
         })
         .await
-    }
-
-    /// Starts a turn on `thread` if the engine has seen no turn run there since
-    /// the last ended (never steering). `prepare` runs under the thread's
-    /// admission lock once it is confirmed idle: `Ok(None)` drops the start;
-    /// `Ok(Some(turn))` sends `turn/start`.
-    pub(crate) async fn start_if_idle<F, Fut>(self: &Arc<Self>, thread: &ThreadId, prepare: F) -> std::result::Result<Start, NotStarted>
-    where
-        F: FnOnce(Arc<Self>, ThreadEntry) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<Option<PreparedTurn>>> + Send + 'static,
-    {
-        let (inner, thread) = (self.clone(), thread.clone());
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let ran = owned(async move {
-            let _admitted = inner.admission.admit(&thread).await;
-            let _ = tx.send(inner.start_admitted(&thread, prepare).await);
-            Ok(())
-        })
-        .await;
-        rx.await.unwrap_or_else(|_| Err(NotStarted { error: ran.err().unwrap_or(EngineError::Invalid { message: "the engine's task ended".into() }), sent: None }))
-    }
-
-    async fn start_admitted<F, Fut>(self: &Arc<Self>, thread: &ThreadId, prepare: F) -> std::result::Result<Start, NotStarted>
-    where
-        F: FnOnce(Arc<Self>, ThreadEntry) -> Fut,
-        Fut: Future<Output = Result<Option<PreparedTurn>>>,
-    {
-        let unsent = |error| NotStarted { error, sent: None };
-        let entry = self.known_thread(thread).map_err(unsent)?;
-        if !crate::codex_store::is_idle(&entry) {
-            return Ok(Start::Busy);
-        }
-        let Some(prepared) = prepare(self.clone(), entry).await.map_err(unsent)? else {
-            return Ok(Start::Dropped);
-        };
-        let mut sent = false;
-        match self.send_admitted(thread, prepared.message, prepared.settings, prepared.from.as_ref(), Sending::Start, &mut sent).await {
-            Ok(()) => Ok(Start::Started),
-            Err(error) => Err(NotStarted { error, sent: sent.then_some(Sent { after: prepared.after }) }),
-        }
     }
 
     /// Stops the running turn, and holds the thread until Codex has ended it;
@@ -158,8 +81,7 @@ impl Inner {
         .await
     }
 
-    /// `sent` is set once `turn/start` goes to Codex.
-    async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, from: Option<&Marker>, sending: Sending, sent: &mut bool) -> Result<()> {
+    async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, sending: Sending) -> Result<()> {
         let may_steer = sending == Sending::MaySteer;
         // Counted as Codex work until Codex answers; waits while Codex moves to another version.
         let _work = self.work.request().await;
@@ -173,7 +95,7 @@ impl Inner {
             Some(id) => Some(crate::workflows::pick(id, &self.config.workflow_roots, &project.path)?),
             None => None,
         };
-        let input = mapping::message_input(&message, workflow.as_ref(), from, &self.mentions(&message.threads));
+        let input = mapping::message_input(&message, workflow.as_ref(), &self.mentions(&message.threads));
 
         // A turn a Stop could not settle may have ended unannounced: the send is
         // a start, which Codex takes as a steer if that turn still runs.
@@ -183,12 +105,19 @@ impl Inner {
             return Ok(());
         }
 
-        self.ensure_loaded(&session, thread).await?;
+        // Another thread's message (it opens with that thread's mark) runs at a saved access the
+        // engine has not seen confirmed no higher than Codex resumed the thread at; the person's at their own.
+        let resumed = self.load(&session, thread).await?;
+        let delivered = chirality_engine_core::assignment::mark::parse(&message.text).is_some();
+        let settings = match (delivered && !entry.access_known, resumed) {
+            (true, Some(at)) => CodexSettings { access: settings.access.at_most(at), ..settings },
+            _ => settings,
+        };
         // Another application's promotion is noticed before a turn starts.
         self.notice_codex().await;
-        let (approval_policy, sandbox_policy) = match sending {
-            Sending::Bounded => crate::codex::access::bounded_policy(settings.access),
-            _ => mapping::access_policy(settings.access),
+        let (approval_policy, sandbox_policy) = match sending == Sending::Bounded || self.store.is_bounded(thread) {
+            true => crate::codex::access::bounded_policy(settings.access),
+            false => mapping::access_policy(settings.access),
         };
         let params = p::TurnStartParams {
             thread_id: thread.0.clone(),
@@ -203,28 +132,14 @@ impl Inner {
         // every summary the turn causes has them; they are kept only once Codex
         // has taken the turn.
         self.store.update_thread(thread, |e| e.starting = Some(settings));
-        *sent = true;
-        // A turn started with another thread's message (not a report) reports back to it.
-        let reports = from.filter(|m| m.report.is_none());
-        if let Some(sender) = reports {
-            self.hooks.turn_starting(thread, &sender.from);
-        }
         let started: p::TurnResponse = match session.call("turn/start", params).await {
             Ok(started) => started,
             Err(e) => {
-                if reports.is_some() {
-                    self.hooks.turn_started(thread, None);
-                }
                 self.store.update_thread(thread, |entry| entry.starting = None);
                 return Err(e);
             }
         };
         let turn = TurnId(started.turn.id);
-        if reports.is_some() {
-            // Unless Codex has told of the turn's end already.
-            let ended = self.store.thread(thread).is_some_and(|e| e.last_ended.as_ref() == Some(&turn));
-            self.hooks.turn_started(thread, (!ended).then_some(&turn));
-        }
         self.store.update_thread(thread, |e| {
             if let Some(settings) = e.starting.take() {
                 e.settings = Some(settings);

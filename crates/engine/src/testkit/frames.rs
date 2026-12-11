@@ -24,6 +24,10 @@ pub struct StandIn {
     pub process: Double,
     /// Its supervisor's handle, which says whether it has ended.
     pub supervised: Stop,
+    /// How many frames it has said, and how many times the adapter has asked for the next.
+    counts: Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)>,
+    /// Where its recording stands, as [`play`] tells it.
+    pub stands: Arc<Mutex<String>>,
 }
 
 /// A stand-in that goes away has exited, as a supplier does at the end of its input.
@@ -35,7 +39,23 @@ impl Drop for StandIn {
 
 impl StandIn {
     pub fn say(&self, frame: &Value) {
+        self.counts.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let _ = self.says.send(frame.to_string().into_bytes());
+    }
+
+    /// Returns once the adapter has taken every frame said and asked for the
+    /// next (within a few seconds), and a moment more for what it took to be
+    /// handed on: a call the supplier makes beside its frames, as over MCP,
+    /// comes after what it said before it.
+    pub async fn taken(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        for _ in 0..250 {
+            if self.counts.1.load(SeqCst) > self.counts.0.load(SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(4)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
     }
 
     /// The adapter's next frame, within a few seconds; `None` once it has closed the supplier's input.
@@ -51,15 +71,17 @@ pub fn stand_in() -> (Frames, StandIn) {
     let (sent_tx, sent) = mpsc::unbounded_channel();
     let (says, said) = mpsc::unbounded_channel();
     let supervised = child.stop_handle();
-    let frames = Frames { source: Box::new(Said(said)), sink: Arc::new(Sent(Mutex::new(Some(sent_tx)))), supplier: Supplier::new(child.stop_handle(), None) };
-    (frames, StandIn { sent, says, process, supervised })
+    let counts: Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)> = Arc::default();
+    let frames = Frames { source: Box::new(Said(said, counts.clone())), sink: Arc::new(Sent(Mutex::new(Some(sent_tx)))), supplier: Supplier::new(child.stop_handle(), None) };
+    (frames, StandIn { sent, says, process, supervised, counts, stands: Arc::new(Mutex::new("its recording has not begun".into())) })
 }
 
-struct Said(mpsc::UnboundedReceiver<Vec<u8>>);
+struct Said(mpsc::UnboundedReceiver<Vec<u8>>, Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)>);
 
 #[async_trait::async_trait]
 impl FrameSource for Said {
     async fn next(&mut self) -> Result<Vec<u8>, FrameError> {
+        self.1.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.0.recv().await.ok_or(FrameError::Ended)
     }
 }
@@ -185,12 +207,17 @@ pub fn keep(root: &std::path::Path, supplier: &str, scenario: &str, binary: &std
 /// next frame, and each `emit_inbound` is said once every frame before it was
 /// sent. An id the adapter makes up anew each run (recorded as a placeholder)
 /// stands for whatever the adapter sends in its place, there and afterwards.
-/// Returns what differed, if anything did.
+/// Like the supplier, it waits for the adapter's next frame however long the
+/// engine is busy elsewhere (another session's turns, in a run of several);
+/// one never sent is told when the adapter closes its input. Returns what
+/// differed, if anything did.
 pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) -> Result<(), String> {
     let ids = Ids::default();
     let mut plane = super::native_plane::Plane::default();
     let said: Vec<Value> = entries.iter().map(|entry| if let Entry::EmitInbound { frame, .. } = entry { frame.clone() } else { Value::Null }).collect();
+    let total = entries.len();
     for (at, entry) in entries.into_iter().enumerate() {
+        *stand_in.stands.lock().unwrap() = format!("entry {} of {total}: {}", at + 1, shown(&entry));
         match entry {
             Entry::TranscriptStart { .. } => {}
             Entry::RuntimeExit => return Ok(()),
@@ -198,13 +225,15 @@ pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) ->
                 let frame = places.map_strings(frame, &|places, text| places.to_real(&ids.to_actual(text)));
                 plane.before(&frame).await?;
                 stand_in.say(&frame);
+                if super::native_plane::starts_call(&frame) {
+                    stand_in.taken().await;
+                }
                 plane.after(&frame, &said[at + 1..]).await?;
             }
             Entry::ExpectOutbound { label, frame: expected } => {
-                let Ok(sent) = tokio::time::timeout(Duration::from_secs(10), stand_in.sent.recv()).await else {
-                    return Err(format!("the adapter did not send {label}: {expected}"));
+                let Some(sent) = stand_in.sent.recv().await else {
+                    return Err(format!("the adapter closed its supplier's input before sending {label}: {expected}"));
                 };
-                let Some(sent) = sent else { return Err(format!("the adapter closed its supplier's input before sending {label}")) };
                 let actual: Value = serde_json::from_slice(&sent).map_err(|e| format!("the adapter sent no JSON for {label}: {e}"))?;
                 plane.sent(&actual);
                 let actual = places.map_strings(actual, &|places, text| places.to_placeholders(text));
@@ -215,10 +244,25 @@ pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) ->
         }
     }
     // The recording is over: the supplier stays until the adapter closes its input.
+    *stand_in.stands.lock().unwrap() = "its recording is over; it waits for its input to close".into();
     match stand_in.sent.recv().await {
         Some(extra) => Err(format!("an extra frame after the recording ended: {}", String::from_utf8_lossy(&extra))),
         None => Ok(()),
     }
+}
+
+/// A recorded entry as a run that waited in vain tells it: what is said or
+/// awaited, and its frame (at most a few hundred characters of it).
+pub fn shown(entry: &Entry) -> String {
+    let (what, label, frame) = match entry {
+        Entry::ExpectOutbound { label, frame } => ("waits for the adapter to send", label, frame),
+        Entry::EmitInbound { label, frame } => ("says", label, frame),
+        Entry::TranscriptStart { .. } => return "its start".into(),
+        Entry::RuntimeExit => return "its exit".into(),
+    };
+    let frame = frame.to_string();
+    let cut = frame.char_indices().nth(300).map_or(frame.len(), |(at, _)| at);
+    format!("{what} {label}: {}{}", &frame[..cut], if cut < frame.len() { " …" } else { "" })
 }
 
 /// What each recorded placeholder id stands for in this run.
@@ -284,6 +328,24 @@ mod tests {
     fn a_recording_keeps_no_process_id() {
         let frame = json!({"pid": 82118, "paths": [{"socket": "/tmp/socks/82118.sock"}], "n": 82118});
         assert_eq!(without_process_ids(None, frame), json!({"pid": 0, "paths": [{"socket": "/tmp/socks/0.sock"}], "n": 82118}));
+    }
+
+    /// A frame the adapter sends long after the one before is taken, as a
+    /// supplier would; one it never sends is told once it closes the input.
+    #[tokio::test(start_paused = true)]
+    async fn a_frame_sent_late_is_taken_and_one_never_sent_is_told_at_close() {
+        let entries = vec![Entry::ExpectOutbound { label: "user".into(), frame: json!({"type": "user"}) }];
+        let (frames, supplier) = stand_in();
+        let played = tokio::spawn(play(entries.clone(), Places::new(Vec::new()), supplier));
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        frames.sink.send(br#"{"type": "user"}"#).await.unwrap();
+        frames.sink.close().await;
+        assert_eq!(played.await.unwrap(), Ok(()));
+        let (frames, supplier) = stand_in();
+        let played = tokio::spawn(play(entries, Places::new(Vec::new()), supplier));
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        frames.sink.close().await;
+        assert_eq!(played.await.unwrap(), Err(r#"the adapter closed its supplier's input before sending user: {"type":"user"}"#.into()));
     }
 
     #[test]

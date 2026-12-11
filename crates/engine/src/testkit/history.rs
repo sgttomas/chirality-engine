@@ -7,14 +7,14 @@ use super::harness::{Ctx, settings, text};
 use super::stub::says;
 use crate::Reach;
 use crate::api::*;
-use crate::assignment::read::{ReadArgs, View};
 use crate::protocol as p;
 
 /// A thread started without its first message, as the engine starts one.
 pub(super) async fn codex_thread(ctx: &Ctx, project: &Project) -> (ThreadId, u64) {
     let session = ctx.engine.inner().session().unwrap();
     let before = ctx.engine.snapshot().seq;
-    let params = json!({ "cwd": project.path.display().to_string(), "model": "gpt-6.2-sol" });
+    let config = ctx.engine.inner().plane.config(session.generation);
+    let params = json!({ "cwd": project.path.display().to_string(), "model": "gpt-6.2-sol", "config": config });
     let started: p::ThreadResponse = session.call("thread/start", params).await.expect("Codex starts the thread");
     let thread = ctx.engine.inner().adopt_thread(&started.thread, None).expect("the thread is in the project");
     session.mark_loaded(&thread, None);
@@ -36,8 +36,7 @@ pub async fn unkept_thread(ctx: &mut Ctx) {
     let early = ctx.read_thread(&thread).await;
     assert!(early.turns.is_empty() && early.seq == before, "{early:?}");
     // Another thread's agent reads it: its header, and no history.
-    let args = ReadArgs { thread: thread.0.clone(), view: View::Messages, before: None, limit: None };
-    let read = ctx.engine.inner().read_for(&ThreadId("reader".into()), args).await.expect("a new thread is read");
+    let read = ctx.engine.read_as(&ThreadId("reader".into()), json!({ "thread": thread.0 })).await.expect("a new thread is read");
     assert_eq!((&read["thread"], &read["status"], &read["error"], &read["items"], &read["more"]), (&json!(thread.0), &json!("idle"), &json!(null), &json!([]), &json!(false)));
     reply(ctx, &thread, "one").await;
     assert_eq!(ctx.read_thread(&thread).await.turns.len(), 1);

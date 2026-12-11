@@ -170,7 +170,7 @@ function rustPathOwner(segments, crate, fileSet, structure) {
 }
 
 // Rust module paths (from the crate root) of each Module's Locations inside
-// `crate`'s src, e.g. MOD-03 -> [['assignment']].
+// `crate`'s src, e.g. a Module located at `crates/core/src/assignment` -> [['assignment']].
 function moduleRustHeads(structure, crate) {
   const heads = new Map();
   for (const m of structure.modules) {
@@ -188,8 +188,8 @@ function moduleRustHeads(structure, crate) {
 
 // REQ-004 Rust: paths between Modules that share a crate, read with comments
 // and strings stripped; anchored paths are resolved to the file they name,
-// and bare names of another Module's Rust module are read as the safety
-// scan's core-layering rule reads them.
+// and bare names of another Module's Rust module are read by
+// `findModuleReferences`.
 export function rustEdges({ structure, files, read }) {
   const edges = [];
   const fileSet = new Set(files);

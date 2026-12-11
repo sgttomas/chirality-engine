@@ -20,9 +20,9 @@ pub(super) fn rebuilt(view: &ThreadView, events: &[Numbered]) -> Vec<(String, It
             },
             Event::ItemDelta { thread, item, kind: TextKind::AgentMessage, text, .. } if thread == &view.summary.id => {
                 match items.iter_mut().find(|(id, _)| id == &item.0) {
-                    Some((_, ItemBody::AgentMessage { text: shown })) => shown.push_str(text),
+                    Some((_, ItemBody::AgentMessage { text: shown, .. })) => shown.push_str(text),
                     Some(_) => {}
-                    None => items.push((item.0.clone(), ItemBody::AgentMessage { text: text.clone() })),
+                    None => items.push((item.0.clone(), ItemBody::AgentMessage { text: text.clone(), phase: None })),
                 }
             }
             _ => {}

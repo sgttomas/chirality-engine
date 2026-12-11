@@ -318,7 +318,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Hubble",
+          "nickname": "Kuhn",
           "parent": "00000000-0000-0000-0000-000000000002",
           "path": "/root/worker"
         },
@@ -343,7 +343,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Boole",
+          "nickname": "Heisenberg",
           "parent": "00000000-0000-0000-0000-000000000005",
           "path": "/root/worker/inner"
         },
@@ -817,7 +817,8 @@
           "cwd": "/work/run/project",
           "exitCode": null,
           "kind": "command",
-          "output": ""
+          "output": "",
+          "status": "running"
         },
         "done": false,
         "id": "call_piles"
@@ -906,7 +907,8 @@
           "cwd": "/work/run/project",
           "exitCode": 0,
           "kind": "command",
-          "output": ""
+          "output": "",
+          "status": "completed"
         },
         "done": true,
         "id": "call_piles"
@@ -1362,7 +1364,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Hubble",
+          "nickname": "Kuhn",
           "parent": "00000000-0000-0000-0000-000000000002",
           "path": "/root/worker"
         },
@@ -1496,7 +1498,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Boole",
+          "nickname": "Heisenberg",
           "parent": "00000000-0000-0000-0000-000000000005",
           "path": "/root/worker/inner"
         },
@@ -1524,7 +1526,7 @@
           "state": "idle"
         },
         "subagent": {
-          "nickname": "Hubble",
+          "nickname": "Kuhn",
           "parent": "00000000-0000-0000-0000-000000000002",
           "path": "/root/worker"
         },
@@ -1646,7 +1648,7 @@
             "state": "idle"
           },
           "subagent": {
-            "nickname": "Hubble",
+            "nickname": "Kuhn",
             "parent": "00000000-0000-0000-0000-000000000002",
             "path": "/root/worker"
           },
@@ -1664,7 +1666,8 @@
                   "cwd": "/work/run/project",
                   "exitCode": 0,
                   "kind": "command",
-                  "output": ""
+                  "output": "",
+                  "status": "completed"
                 },
                 "done": true,
                 "id": "call_piles"

@@ -122,6 +122,29 @@ async fn a_thread_not_just_started_gets_codexs_refusal() {
     engine.shutdown().await;
 }
 
+/// Another thread's `read` of a new thread asks Codex for its newest page
+/// alone: refused before the first message, it is a thread with no items for
+/// a thread the engine started, and Codex's refusal for any other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_threads_read_of_a_new_thread_asks_for_its_newest_page_alone() {
+    for started in [true, false] {
+        let (engine, mut wire, _, _) = with_thread(&format!("unkept-read-{started}"), started).await;
+        let reading = tokio::spawn({
+            let engine = engine.clone();
+            async move { engine.read_as(&ThreadId("reader".into()), json!({"thread": "t"})).await }
+        });
+        let asked = wire.next().await;
+        assert_eq!((asked["method"].as_str(), asked["params"]["sortDirection"].as_str(), asked["params"]["limit"].as_u64()), (Some("thread/turns/list"), Some("desc"), Some(5)), "{asked}");
+        wire.send(json!({"id": asked["id"], "error": {"code": -32600, "message": NOT_KEPT}}));
+        let read = reading.await.unwrap();
+        match started {
+            true => assert_eq!(read.map(|r| r["items"].clone()), Ok(json!([]))),
+            false => assert_eq!(read, Err(NOT_KEPT.to_string())),
+        }
+        engine.shutdown().await;
+    }
+}
+
 /// Finding 4: an archive that completes while a read is asked is not undone by the read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_read_does_not_put_back_a_thread_archived_meanwhile() {

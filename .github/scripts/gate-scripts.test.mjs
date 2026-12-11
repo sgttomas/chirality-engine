@@ -1,6 +1,6 @@
 // Self-tests of the boundary check and PR router:
 //   node --test .github/scripts/gate-scripts.test.mjs
-// Boundary check and safety-scan parity here; router cases in gate-router-cases.mjs.
+// Boundary check and the safety scan here; router cases in gate-router-cases.mjs.
 
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -246,44 +246,104 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
   });
 });
 
-describe('AC-005 agreement with the safety scan core-layering check', () => {
-  // Each case is appended to a file; `fails` is the safety scan's verdict.
+describe('REQ-004 Rust paths into a Module carved inside a crate', () => {
+  // A probe Module carved out of crates/core: each case is appended to a core
+  // file of MOD-02, which does not depend on it; `fails` is the boundary verdict.
+  const PROBE = 'crates/core/src/probe/mod.rs';
+  const USER = 'crates/core/src/probe_user.rs';
+  const carve = (d) => {
+    replaceOnce(d, STRUCTURE, '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` |', '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` `!crates/core/src/probe` |');
+    // Every Module that depends on the core's crate depends on the probe too, so the fixture is valid whole.
+    const lines = read(d, STRUCTURE).split('\n').map((l) => {
+      const cells = /^\| MOD-(07|08|09|10) \|/.test(l) ? splitRow(l) : null;
+      if (!cells) return l;
+      cells[5] = `${cells[5]}, MOD-11`;
+      return `| ${cells.join(' | ')} |`;
+    });
+    const at = lines.findIndex((l) => l.startsWith('| MOD-02 |'));
+    lines.splice(at + 1, 0, '| MOD-11 | Probe | - | - | PKG-02 | - | Rust submodule (host process) | exists | no | `crates/core/src/probe` | - |');
+    write(d, STRUCTURE, lines.join('\n'));
+    write(d, PROBE, 'pub struct Probe;\n');
+    write(d, USER, 'pub fn probe_user() {}\n');
+  };
   const cases = [
-    { name: 'forbidden use', file: CORE_FILE, text: 'use crate::assignment::Assignments;', fails: true },
-    { name: 'aliased use', file: CORE_FILE, text: 'use crate::assignment as r#a;', fails: true },
-    { name: 'raw identifier use', file: CORE_FILE, text: 'use crate::r#assignment::Assignments;', fails: true },
-    { name: 'nested use', file: CORE_FILE, text: 'use crate::{session, assignment::{Assignments}};', fails: true },
-    { name: 'super use', file: CORE_FILE, text: 'use super::assignment;', fails: true },
-    { name: 'qualified path', file: CORE_FILE, text: 'fn f() { let _ = crate::assignment::Assignments::default(); }', fails: true },
-    { name: 'bare path', file: CORE_FILE, text: 'fn f() { let _ = assignment::Assignments::default(); }', fails: true },
-    { name: 'crate root alias', file: CORE_FILE, text: 'use crate as root;\nuse root::assignment::Assignments;', fails: true },
-    { name: 'alias of an alias', file: CORE_FILE, text: 'use crate::{self as root};\nuse root as top;\nuse top::{assignment::Assignments};', fails: true },
-    { name: 'extern crate self alias', file: CORE_FILE, text: 'extern crate self as me;\nuse me::assignment;', fails: true },
-    { name: 'alias of a sibling module', file: CORE_FILE, text: 'use crate::session as root;\nuse root::assignment_count;', fails: false },
-    { name: 'string mention', file: CORE_FILE, text: 'const S: &str = "crate::assignment::Assignments";', fails: false },
-    { name: 'raw string mention', file: CORE_FILE, text: 'const S: &str = r#"use crate::assignment;"#;', fails: false },
-    { name: 'line comment', file: CORE_FILE, text: '// The core never names crate::assignment::Assignments.', fails: false },
-    { name: 'block comment', file: CORE_FILE, text: '/* crate::assignment::X /* nested */ assignment:: */', fails: false },
-    { name: 'alias named assignment', file: CORE_FILE, text: 'use crate::session as assignment;', fails: false },
-    { name: 'similar identifier', file: CORE_FILE, text: 'fn assignment_count() -> usize { 0 }', fails: false },
-    { name: 'valid lib.rs wiring (unchanged)', file: 'crates/engine/src/lib.rs', text: '', fails: false },
-    { name: 'valid assignment/ self-reference', file: 'crates/engine/src/assignment/tools.rs', text: 'use crate::assignment::delivery;', fails: false },
-    { name: 'testkit is not core', file: 'crates/engine/src/testkit/mod.rs', text: 'use crate::assignment::Assignments;', fails: false },
+    { name: 'forbidden use', file: USER, text: 'use crate::probe::Probe;', fails: true },
+    { name: 'aliased use', file: USER, text: 'use crate::probe as r#a;', fails: true },
+    { name: 'raw identifier use', file: USER, text: 'use crate::r#probe::Probe;', fails: true },
+    { name: 'nested use', file: USER, text: 'use crate::{session, probe::{Probe}};', fails: true },
+    { name: 'super use', file: USER, text: 'use super::probe;', fails: true },
+    { name: 'qualified path', file: USER, text: 'fn f() { let _ = crate::probe::Probe; }', fails: true },
+    { name: 'bare path', file: USER, text: 'fn f() { let _ = probe::Probe; }', fails: true },
+    { name: 'crate root alias', file: USER, text: 'use crate as root;\nuse root::probe::Probe;', fails: true },
+    { name: 'alias of an alias', file: USER, text: 'use crate::{self as root};\nuse root as top;\nuse top::{probe::Probe};', fails: true },
+    { name: 'extern crate self alias', file: USER, text: 'extern crate self as me;\nuse me::probe;', fails: true },
+    { name: 'alias of a sibling module', file: USER, text: 'use crate::session as root;\nuse root::probe_count;', fails: false },
+    { name: 'string mention', file: USER, text: 'const S: &str = "crate::probe::Probe";', fails: false },
+    { name: 'raw string mention', file: USER, text: 'const S: &str = r#"use crate::probe;"#;', fails: false },
+    { name: 'line comment', file: USER, text: '// Never names crate::probe::Probe.', fails: false },
+    { name: 'block comment', file: USER, text: '/* crate::probe::X /* nested */ probe:: */', fails: false },
+    { name: 'alias named as the module', file: USER, text: 'use crate::session as probe;', fails: false },
+    { name: 'similar identifier', file: USER, text: 'fn probe_count() -> usize { 0 }', fails: false },
+    { name: 'the carved Module names itself', file: PROBE, text: 'use crate::probe::Probe as Again;', fails: false },
   ];
   for (const c of cases) {
-    test(`${c.name}: both ${c.fails ? 'fail' : 'pass'}`, () => {
-      const dir = cloneRepo(base);
-      if (c.text) append(dir, c.file, `\n${c.text}\n`);
-      stage(dir);
-      const scan = runScript('safety-scan.mjs', [], dir);
-      assert.equal(scan.status !== 0, c.fails, `safety scan: ${scan.stdout}${scan.stderr}`);
-      const check = runBoundaryCheck(dir);
-      const layering = check.problems.filter((p) => p.rule === 'REQ-004' && p.message.startsWith(c.file));
-      assert.equal(layering.length > 0, c.fails, check.problems.map((p) => p.message).join('\n'));
-      assert.equal(check.ok, !c.fails);
+    test(`${c.name}: ${c.fails ? 'fails' : 'passes'}`, () => {
+      const check = broken((d) => {
+        carve(d);
+        append(d, c.file, `\n${c.text}\n`);
+      });
+      const crossing = check.problems.filter((p) => p.rule === 'REQ-004' && p.message.startsWith(c.file));
+      assert.equal(crossing.length > 0, c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
+      assert.equal(check.ok, !c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
     });
   }
 
+  test('carved and untouched, the fixture passes whole', () => {
+    const check = broken(carve);
+    assert.deepEqual(check.problems, []);
+    assert.equal(check.ok, true);
+  });
+});
+
+describe('REQ-004 a Module carved inside a crate with a root outside every Module', () => {
+  // A probe Module carved out of crates/engine, whose testkit is outside every Module.
+  const PROBE = 'crates/engine/src/probe/mod.rs';
+  const carve = (d) => {
+    replaceOnce(d, STRUCTURE, '`crates/engine` `!crates/engine/src/testkit` `!crates/engine/fixtures` |', '`crates/engine` `!crates/engine/src/testkit` `!crates/engine/fixtures` `!crates/engine/src/probe` |');
+    const lines = read(d, STRUCTURE).split('\n').map((l) => {
+      const cells = /^\| MOD-04 \|/.test(l) ? splitRow(l) : null;
+      if (!cells) return l;
+      cells[5] = `${cells[5]}, MOD-11`;
+      return `| ${cells.join(' | ')} |`;
+    });
+    const at = lines.findIndex((l) => l.startsWith('| MOD-10 |'));
+    lines.splice(at + 1, 0, '| MOD-11 | Probe | - | - | PKG-02 | - | Rust submodule (host process) | exists | no | `crates/engine/src/probe` | - |');
+    write(d, STRUCTURE, lines.join('\n'));
+    write(d, PROBE, 'pub struct Probe;\n');
+  };
+  const cases = [
+    { name: 'from the Module the probe was carved out of', file: 'crates/engine/src/managed.rs', fails: true },
+    { name: 'from the testkit, outside every Module', file: 'crates/engine/src/testkit/mod.rs', fails: false },
+  ];
+  for (const c of cases) {
+    test(`${c.name}: ${c.fails ? 'fails' : 'passes'}`, () => {
+      const check = broken((d) => {
+        carve(d);
+        append(d, c.file, '\nuse crate::probe::Probe;\n');
+      });
+      const crossing = check.problems.filter((p) => p.rule === 'REQ-004' && p.message.startsWith(c.file));
+      assert.equal(crossing.length > 0, c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
+      assert.equal(check.ok, !c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
+    });
+  }
+
+  test('carved and untouched, the fixture passes whole', () => {
+    const check = broken(carve);
+    assert.deepEqual(check.problems, []);
+  });
+});
+
+describe('the safety scan', () => {
   test('the safety scan passes on the repository', () => {
     const scan = runScript('safety-scan.mjs', []);
     assert.equal(scan.status, 0, scan.stderr);

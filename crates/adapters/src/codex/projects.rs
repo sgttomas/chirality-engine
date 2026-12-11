@@ -17,6 +17,10 @@ impl Inner {
     /// folder, under its parent if it is a subagent, with nothing running.
     fn take_as_recorded(&self, thread: ThreadSummary) {
         let Ok(project) = self.project(&thread.project) else { return };
+        // An assigned thread started bounded, and keeps to it across a restart.
+        if thread.assigned_by.is_some() {
+            self.store.bound(&thread.id);
+        }
         if let Some(subagent) = &thread.subagent {
             self.store.set_parent(thread.id.clone(), subagent.parent.clone());
         }
@@ -35,7 +39,6 @@ impl Inner {
             failed: None,
             unread: false,
             subagent: thread.subagent,
-            assigned_by: None,
         };
         self.store.upsert_thread(thread.id, None, false, |existing| existing.cloned().unwrap_or(entry));
     }
@@ -69,16 +72,10 @@ impl Inner {
             if self.store.thread(&id).is_some_and(|e| &e.project == project) {
                 self.store.remove_thread(&id);
                 // Taken in again if the project is added back: read afresh, nothing waiting.
-                self.hooks.forget_thread(&id);
                 if let Some(session) = &session {
                     session.forget_loaded(&id);
                 }
             }
         }
-    }
-
-    pub(crate) fn workflows(&self, project: &ProjectId) -> Result<Vec<Workflow>> {
-        let project = self.project(project)?;
-        Ok(crate::workflows::list(&self.config.workflow_roots, &project.path))
     }
 }

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::scenario::{Ask, Script};
+use super::scenario::{Ask, Call, Script};
 use crate::api::Harness;
 use crate::testkit::stub::{self, Reply, Stub};
 
@@ -21,12 +21,39 @@ enum Act {
     Run(String),
     Ask(Vec<Ask>),
     Hold(String),
+    /// The `n`th of the script's calls of the engine's own tools.
+    Call(usize, Call),
+}
+
+/// The namespace the engine's own tools are served in.
+const OWN: &str = crate::assignment::NAMESPACE;
+
+/// A thread id as a supplier's conversation holds one.
+fn thread_id() -> regex::Regex {
+    regex::Regex::new(r"(?:claudeCode:|antigravity:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").unwrap()
+}
+
+/// `call`'s arguments, `$assigned` the thread `request` last lists as the
+/// one this thread assigned, or else, where it assigned none, as one with no
+/// relation to it.
+fn arguments(call: &Call, request: &str) -> Value {
+    let unrelated = || request.rmatch_indices("relation").map(|(at, _)| at).find(|at| request[*at..].chars().take(16).collect::<String>().contains("null"));
+    let listed = request.rfind("you assigned it").or_else(unrelated).and_then(|at| thread_id().find_iter(&request[..at]).last()).map(|m| m.as_str().to_owned());
+    let text = call.arguments.to_string().replace("$assigned", listed.as_deref().unwrap_or("none listed"));
+    serde_json::from_str(&text).expect("the arguments stay JSON")
 }
 
 /// What `script` does with a request whose whole text is `request`, `output`
-/// being its call's output once the harness returned one.
-fn act(script: &Script, request: &str, output: Option<&str>) -> Act {
+/// being its call's output once the harness returned one; `done` of its calls
+/// of the engine's own tools have their output.
+fn act(script: &Script, request: &str, output: Option<&str>, done: usize) -> Act {
     let say = || script.say.clone().unwrap_or_default();
+    if !script.calls.is_empty() {
+        return match script.calls.get(done) {
+            Some(call) => Act::Call(done, call.clone()),
+            None => Act::Say(say()),
+        };
+    }
     if let Some(output) = output {
         return match script.heard.iter().all(|heard| output.contains(heard.as_str())) {
             true => Act::Say(say()),
@@ -70,7 +97,10 @@ fn codex(key: &str, script: &Script, request: &stub::Request) -> Reply {
     let outputs: Vec<&str> = request.outputs.values().map(String::as_str).collect();
     let output = (!outputs.is_empty()).then(|| outputs.join("\n"));
     let call = format!("call_{key}");
-    match act(script, &request.body.to_string(), output.as_deref()) {
+    let done = (0..script.calls.len()).take_while(|n| request.outputs.contains_key(&format!("{call}_{n}"))).count();
+    let body = request.body.to_string();
+    match act(script, &body, output.as_deref(), done) {
+        Act::Call(n, own) => Reply::Items(vec![stub::tool_call(&format!("{call}_{n}"), &format!("mcp__{OWN}"), &own.tool, arguments(&own, &body))]),
         Act::Say(text) => Reply::Items(vec![stub::message(&format!("msg_{key}_{}", outputs.len()), &text)]),
         Act::Run(command) => Reply::Items(vec![stub::shell_call(&call, &command, true)]),
         Act::Ask(questions) => {
@@ -144,7 +174,24 @@ fn messages(scripts: &BTreeMap<String, Script>, line: &str, body: &Value) -> Opt
         true => String::new(),
         false => result["content"].to_string(),
     });
-    Some((act(script, &body["messages"].to_string(), output.as_deref()), model))
+    let request = body["messages"].to_string();
+    let done = (0..script.calls.len()).take_while(|n| request.contains(&format!("\"toolu_{}_{n}\"", script_key(messages, &text)))).count();
+    Some((act(script, &request, output.as_deref(), done).with_request(&request, &script_key(messages, &text)), model))
+}
+
+/// The key of the person's latest message that names one.
+fn script_key(messages: &[Value], text: &impl Fn(&Value) -> String) -> String {
+    messages.iter().rev().filter(|m| m["role"] == "user").find_map(|m| key(&text(m)).map(String::from)).unwrap_or_default()
+}
+
+impl Act {
+    /// A call's arguments as `request` resolves them, and its id.
+    fn with_request(self, request: &str, key: &str) -> Act {
+        match self {
+            Act::Call(n, call) => Act::Call(n, Call { tool: format!("{key}\u{0}{}", call.tool), arguments: arguments(&call, request) }),
+            other => other,
+        }
+    }
 }
 
 async fn messages_reply(stream: &mut TcpStream, act: Act, model: Option<String>) {
@@ -171,6 +218,11 @@ async fn messages_reply(stream: &mut TcpStream, act: Act, model: Option<String>)
                 .collect();
             let (block, delta) = tool("AskUserQuestion", json!({"questions": questions}));
             (block, delta, false)
+        }
+        Act::Call(n, call) => {
+            let (key, name) = call.tool.split_once('\u{0}').expect("a call's key");
+            let block = json!({"type":"tool_use","id":format!("toolu_{key}_{n}"),"name":format!("mcp__{OWN}__{name}"),"input":{}});
+            (block, json!({"type":"input_json_delta","partial_json":call.arguments.to_string()}), false)
         }
     };
     let tool_use = block["type"] == "tool_use";
@@ -221,13 +273,34 @@ fn gemini(scripts: &BTreeMap<String, Script>, line: &str, body: &Value) -> Optio
         return Some((Act::Say("OK".into()), None));
     };
     let output = contents.last().and_then(|m| m["parts"].as_array()).and_then(|parts| parts.iter().find_map(|p| p.get("functionResponse"))).map(Value::to_string);
-    Some((act(script, &body["contents"].to_string(), output.as_deref()), None))
+    // The engine's tools answered since the person's request.
+    let asked = contents.iter().rposition(|m| m["parts"].as_array().is_some_and(|parts| parts.iter().any(|p| p["text"].as_str() == Some(request)))).unwrap_or_default();
+    let own = |p: &&Value| p["functionResponse"]["name"].as_str().is_some_and(|n| n.starts_with(&format!("mcp_{OWN}_")) || n == "call_mcp_tool");
+    let done = contents[asked..].iter().filter_map(|m| m["parts"].as_array()).flatten().filter(own).count();
+    let declared = |name: &str| body["tools"].as_array().into_iter().flatten().filter_map(|t| t["functionDeclarations"].as_array()).flatten().any(|t| t["name"] == name);
+    let request = body["contents"].to_string();
+    let act = match act(script, &request, output.as_deref(), done) {
+        Act::Call(n, call) => {
+            let form = if declared(&format!("mcp_{OWN}_{}", call.tool)) { "eager" } else { "lazy" };
+            Act::Call(n, Call { tool: format!("{form}\u{0}{}", call.tool), arguments: arguments(&call, &request) })
+        }
+        other => other,
+    };
+    Some((act, None))
 }
 
 async fn gemini_reply(stream: &mut TcpStream, act: Act) {
     let part = match &act {
         Act::Say(text) | Act::Hold(text) => json!({"text": text}),
         Act::Run(command) => json!({"functionCall":{"name":"run_command","args":{"CommandLine":command,"IsDaemon":false,"WaitMsBeforeAsync":500,"toolSummary":"Run the scenario's command"}}}),
+        Act::Call(_, call) => match call.tool.split_once('\u{0}').expect("a call's form") {
+            ("eager", tool) => {
+                let mut args = call.arguments.clone();
+                args["toolSummary"] = json!(format!("The engine's {tool}"));
+                json!({"functionCall":{"name":format!("mcp_{OWN}_{tool}"),"args":args}})
+            }
+            (_, tool) => json!({"functionCall":{"name":"call_mcp_tool","args":{"ServerName":OWN,"ToolName":tool,"Arguments":call.arguments}}}),
+        },
         Act::Ask(questions) => {
             let questions: Vec<Value> = questions.iter().map(|q| json!({"question": q.question, "options": q.options, "is_multi_select": q.many})).collect();
             json!({"functionCall":{"name":"ask_question","args":{"questions": questions}}})
@@ -260,13 +333,19 @@ mod tests {
     #[test]
     fn a_script_calls_then_says_once_the_output_holds_what_it_heard() {
         let script = Script { run: Some("printf ok".into()), heard: vec!["ok".into()], say: Some("Done.".into()), ..Script::default() };
-        assert_eq!(act(&script, "go", None), Act::Run("printf ok".into()));
-        assert_eq!(act(&script, "go", Some("ok")), Act::Say("Done.".into()));
-        assert_eq!(act(&script, "go", Some("no")), Act::Say("The answer did not arrive.".into()));
+        assert_eq!(act(&script, "go", None, 0), Act::Run("printf ok".into()));
+        assert_eq!(act(&script, "go", Some("ok"), 0), Act::Say("Done.".into()));
+        assert_eq!(act(&script, "go", Some("no"), 0), Act::Say("The answer did not arrive.".into()));
         let needs = Script { needs: vec!["earlier".into()], say: Some("Here.".into()), ..Script::default() };
-        assert_eq!(act(&needs, "the earlier turn", None), Act::Say("Here.".into()));
-        assert_eq!(act(&needs, "nothing", None), Act::Say("Something this turn needs is missing.".into()));
+        assert_eq!(act(&needs, "the earlier turn", None, 0), Act::Say("Here.".into()));
+        assert_eq!(act(&needs, "nothing", None, 0), Act::Say("Something this turn needs is missing.".into()));
         assert_eq!(key("STUB[a] then STUB[b] go"), Some("b"));
+        let calls = Script { calls: vec![Call { tool: "threads".into(), arguments: json!({}) }, Call { tool: "read".into(), arguments: json!({"thread": "$assigned"}) }], say: Some("Read.".into()), ..Script::default() };
+        assert_eq!(act(&calls, "go", None, 0), Act::Call(0, calls.calls[0].clone()));
+        assert_eq!(act(&calls, "go", Some("x"), 2), Act::Say("Read.".into()));
+        let listed = r#"{\"id\":\"claudeCode:00000000-0000-0000-0000-000000000003\",\"relation\":\"it assigned you\"},{\"id\":\"019a1f77-98fc-79b0-ba35-59daa5dfba53\",\"relation\":\"you assigned it\"}"#;
+        assert_eq!(arguments(&calls.calls[1], listed), json!({"thread": "019a1f77-98fc-79b0-ba35-59daa5dfba53"}));
+        assert_eq!(arguments(&calls.calls[1], "none"), json!({"thread": "none listed"}));
         assert_eq!(key("none"), None);
     }
 }

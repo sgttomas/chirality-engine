@@ -172,7 +172,7 @@ impl HarnessAdapter for Synthetic {
 
     /// Something streams while the history is read: it is after the read's number.
     async fn history(&self, thread: &ThreadId) -> Result<History> {
-        let item = Item { id: ItemId("late".into()), body: ItemBody::AgentMessage { text: "late".into() }, done: true };
+        let item = Item { id: ItemId("late".into()), body: ItemBody::AgentMessage { text: "late".into(), phase: None }, done: true };
         self.sink.commit(vec![Update::Stream(StreamEvent::Item { thread: thread.clone(), turn: TurnId("u".into()), item })]).expect("taken");
         Ok(History::Unkept { since: None })
     }
@@ -253,7 +253,7 @@ fn synthetic_over(config: EngineConfig, root: &std::path::Path, asks: Vec<Reques
         entered: tokio::sync::Notify::new(),
     });
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(Idle(Harness::Codex)), adapter.clone(), Arc::new(Idle(Harness::ClaudeCode))];
-    let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(root)]).unwrap();
+    let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(root)], &Default::default()).unwrap();
     // The projects it is told of from here on.
     adapter.projects.lock().unwrap().clear();
     (engine, adapter)

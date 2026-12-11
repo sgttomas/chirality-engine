@@ -5,7 +5,6 @@
 reached! {
     mod access;
     mod account;
-    mod calls;
     mod codex_port;
     mod codex_settings;
     mod codex_store;
@@ -22,7 +21,6 @@ reached! {
     mod rpc;
     mod session;
     mod threads;
-    mod tools;
     mod transport;
     mod turns;
 }

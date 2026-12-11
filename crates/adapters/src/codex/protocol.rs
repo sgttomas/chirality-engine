@@ -218,8 +218,6 @@ pub struct ThreadStartParams {
     pub cwd: String,
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dynamic_tools: Option<Vec<DynamicToolSpec>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<ThreadConfig>,
     #[serde(flatten)]
     pub bound: Option<crate::codex::access::Bound>,
@@ -533,57 +531,4 @@ pub struct UserInputAnswers {
 #[derive(Serialize)]
 pub struct AnswerList {
     pub answers: Vec<String>,
-}
-
-// ---------- the application's tools ----------
-
-/// A `thread/start` `dynamicTools` entry. The engine gives its tools in a
-/// namespace only, so none clashes with one of Codex's own.
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum DynamicToolSpec {
-    Namespace { name: String, description: String, tools: Vec<NamespaceTool> },
-}
-
-/// A namespace holds functions only.
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum NamespaceTool {
-    Function(FunctionSpec),
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FunctionSpec {
-    pub name: String,
-    pub description: String,
-    pub input_schema: Value,
-}
-
-/// `item/tool/call`.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DynamicToolCall {
-    pub thread_id: String,
-    pub turn_id: String,
-    pub call_id: String,
-    pub namespace: Option<String>,
-    pub tool: String,
-    #[serde(default)]
-    pub arguments: Value,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DynamicToolResponse {
-    pub content_items: Vec<ToolContentItem>,
-    pub success: bool,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum ToolContentItem {
-    InputText { text: String },
-    #[serde(rename_all = "camelCase")]
-    InputImage { image_url: String },
 }

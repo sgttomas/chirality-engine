@@ -51,18 +51,6 @@ impl Wire {
         self.line.end();
     }
 
-    /// Ends the connection with `frames` still queued behind its end, as the
-    /// transport leaves lines it read before Codex's output ended.
-    pub fn end_with(&self, frames: Vec<Value>) {
-        self.line.ended.mark();
-        if let Some(line) = self.line.lock().as_ref() {
-            for frame in frames {
-                let _ = line.send(frame.to_string());
-            }
-        }
-        self.line.end();
-    }
-
     /// Whether the engine has ended this Codex, or it died.
     pub fn is_ended(&self) -> bool {
         self.line.lock().is_none()
@@ -189,16 +177,6 @@ pub async fn start_engine(name: &str, tools: Option<AppTools>) -> (Engine, mpsc:
 /// [`start_engine`], with Codex's `path_override` the path `codex` gives for
 /// the run's folder (the project's parent), if any.
 pub async fn start_engine_on(name: &str, tools: Option<AppTools>, codex: impl FnOnce(&std::path::Path) -> Option<std::path::PathBuf>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
-    start_engine_hooked(name, tools, codex, None).await
-}
-
-/// [`start_engine_on`], with `hooks` in place of the engine's own when given.
-pub async fn start_engine_hooked(
-    name: &str,
-    tools: Option<AppTools>,
-    codex: impl FnOnce(&std::path::Path) -> Option<std::path::PathBuf>,
-    hooks: Option<Arc<dyn chirality_engine_adapters::hooks::EngineHooks>>,
-) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
     let n = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let root = std::env::temp_dir().join(format!("chirality-{name}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
@@ -210,11 +188,7 @@ pub async fn start_engine_hooked(
         external: Vec::new(),
     };
     let (connector, mut wires) = FakeCodex::new();
-    let engine = match hooks {
-        Some(hooks) => crate::assembly::start_hooked(config, connector.clone(), hooks).await,
-        None => Engine::start_with(config, connector.clone(), None).await,
-    };
-    let engine = engine.expect("the engine starts");
+    let engine = Engine::start_with(config, connector.clone(), None).await.expect("the engine starts");
     let wire = wires.recv().await.expect("a connection");
     std::fs::create_dir_all(root.join("project")).unwrap();
     (engine, wires, wire, connector, root.join("project").canonicalize().unwrap())
@@ -240,4 +214,44 @@ pub fn routed(engine: &Engine, folder: &std::path::Path, threads: &[serde_json::
             settings: None,
         });
     }
+}
+
+pub(super) fn thread(id: &str, cwd: &str, preview: &str) -> serde_json::Value {
+    serde_json::json!({"id": id, "status": {"type": "idle"}, "cwd": cwd, "preview": preview})
+}
+
+pub(super) fn turn(id: &str, status: &str, items: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"id": id, "status": status, "error": null, "items": items})
+}
+
+/// Adds the project at `folder`, which Codex lists with `threads`.
+pub(super) async fn add_listing(engine: &Engine, wire: &mut Wire, folder: &std::path::Path, threads: Vec<serde_json::Value>) -> crate::api::Project {
+    use serde_json::json;
+    let cwd = folder.display().to_string();
+    let threads: Vec<serde_json::Value> = threads.into_iter().map(|mut t| {
+        t["cwd"] = json!(cwd);
+        t
+    }).collect();
+    routed(engine, folder, &threads);
+    let mut adding = tokio::spawn({
+        let (engine, folder) = (engine.clone(), folder.to_path_buf());
+        async move { engine.add_project(folder).await }
+    });
+    wire.answer("thread/list", json!({"data": threads, "nextCursor": null})).await;
+    let added = loop {
+        tokio::select! {
+            added = &mut adding => break added,
+            frame = wire.next() => match frame["method"].as_str() {
+                // A thread whose first message names an assigner, read to learn whether it is a fork.
+                Some("thread/read") => {
+                    let t = threads.iter().find(|t| t["id"] == frame["params"]["threadId"]).unwrap().clone();
+                    wire.send(json!({"id": frame["id"], "result": {"thread": t}}));
+                }
+                // A thread's subagents, which these have none of.
+                Some("thread/list") => wire.send(json!({"id": frame["id"], "result": {"data": [], "nextCursor": null}})),
+                _ => panic!("unexpected {frame}"),
+            },
+        }
+    };
+    added.unwrap().expect("the project is added")
 }

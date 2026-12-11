@@ -36,7 +36,7 @@ fn thread(id: &str, project: &str, updated_at: i64) -> ThreadSummary {
         unread: true,
         forked_from: Some(ThreadId("elsewhere".into())),
         subagent: None,
-        assigned_by: Some(ThreadId("assigner".into())),
+        assigned_by: None,
         updated_at,
         settings: None,
     }
@@ -87,6 +87,37 @@ fn each_harness_records_what_opens_its_threads_and_they_come_back_from_disk() {
     assert_eq!(reopened.harness(&ThreadId("antigravity:s1".into())), Some(Harness::Antigravity));
     assert_eq!(reopened.harness(&ThreadId("019b".into())), Some(Harness::Codex));
     assert_eq!(reopened.harness(&ThreadId("unknown".into())), None);
+}
+
+#[test]
+fn an_assignment_and_its_close_are_recorded_and_kept_with_nothing_said_in_them() {
+    let dir = scratch("assigned");
+    let store = store(&dir.0);
+    let (lead, worker, other) = (ThreadId("claudeCode:lead".into()), ThreadId("019w".into()), ThreadId("antigravity:o".into()));
+    store.apply(Harness::ClaudeCode, vec![Update::Thread(ThreadSummary { harness: Harness::ClaudeCode, ..thread(&lead.0, "p", 1) })]);
+    store.apply(Harness::Codex, vec![Update::Thread(ThreadSummary { title: Some("Check the piles secretly".into()), assigned_by: Some(ThreadId("assigner".into())), ..thread(&worker.0, "p", 2) })]);
+    store.apply(Harness::Antigravity, vec![Update::Thread(ThreadSummary { harness: Harness::Antigravity, ..thread(&other.0, "p", 3) })]);
+    // An adapter tells of an assignment only where its supplier keeps one made before the index kept them: taken where none is recorded.
+    let recovered = ThreadId("assigner".into());
+    assert_eq!(store.assignment(&worker), (Some(recovered.clone()), false), "taken where none is recorded");
+    assert_eq!(store.summary(&worker).unwrap().assigned_by, Some(recovered));
+    store.assigned(&worker, &lead, None);
+    store.assigned(&other, &lead, None);
+    store.closed(&other);
+    assert_eq!(store.summary(&worker).unwrap().assigned_by.as_ref(), Some(&lead), "told at once");
+    store.apply(Harness::Codex, vec![Update::Thread(thread(&worker.0, "p", 4))]);
+    assert_eq!(store.summary(&worker).unwrap().assigned_by.as_ref(), Some(&lead), "a recorded assignment is kept through the adapter's next word");
+    store.apply(Harness::Antigravity, vec![Update::Thread(ThreadSummary { harness: Harness::Antigravity, ..thread(&other.0, "p", 5) })]);
+    assert_eq!(store.assignment(&other), (Some(lead.clone()), true), "and its close");
+    store.assigned(&ThreadId("unrouted".into()), &lead, None);
+    store.closed(&ThreadId("unrouted".into()));
+    let reopened = Routes::load(&dir.0).unwrap();
+    assert_eq!((reopened.assignment(&worker), reopened.assignment(&other)), ((Some(lead.clone()), false), (Some(lead.clone()), true)));
+    assert_eq!(reopened.assignment(&ThreadId("unrouted".into())), (None, false));
+    let recorded = reopened.recorded(&ProjectId("p".into()));
+    assert_eq!(recorded.iter().map(|(_, t)| t.assigned_by.clone()).collect::<Vec<_>>(), [Some(lead.clone()), Some(lead.clone()), None], "newest first");
+    let text = std::fs::read_to_string(dir.0.join("routing.json")).unwrap();
+    assert!(text.contains("\"assignedBy\"") && text.contains("\"closed\": true"));
 }
 
 #[test]
@@ -262,4 +293,20 @@ fn settings_in_either_recorded_form_are_kept_and_those_that_cannot_be_read_are_n
         ("d", settings(Access::Ask, &[("model", "m")])),
         ("e", None),
     ]);
+}
+
+#[test]
+fn a_recovered_assignment_is_held_in_memory_alone_until_its_close_is_read() {
+    let dir = scratch("recovered");
+    let routes = Routes::load(&dir.0).unwrap();
+    let id = |s: &str| ThreadId(s.into());
+    routes.apply(vec![Change::Record(Harness::Codex, Box::new(thread("w", "p", 1))), Change::Record(Harness::Codex, Box::new(thread("v", "p", 1)))]);
+    routes.apply(vec![Change::Recovered(id("w"), id("a")), Change::Recovered(id("v"), id("a"))]);
+    assert_eq!((routes.assignment(&id("w")), routes.unconfirmed(&id("w"))), ((Some(id("a")), false), true));
+    let index = std::fs::read_to_string(dir.0.join(FILE)).unwrap();
+    assert!(!index.contains("assignedBy") && !index.contains("closed"), "{index}");
+    // Forgotten, it is no one's; assigned by the engine itself, that assignment stands alone.
+    routes.apply(vec![Change::Forget(id("w")), Change::Assigned(id("v"), id("b"), None)]);
+    assert_eq!((routes.assignment(&id("w")), routes.unconfirmed(&id("w"))), ((None, false), false));
+    assert_eq!((routes.assignment(&id("v")), routes.unconfirmed(&id("v"))), ((Some(id("b")), false), false));
 }

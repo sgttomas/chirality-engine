@@ -51,13 +51,13 @@ fn reads_the_current_branch_and_parallel_blocks_across_a_directory_change() {
         turns[0]
             .items
             .iter()
-            .any(|i| matches!(&i.body, ItemBody::AgentMessage{text} if text=="Done"))
+            .any(|i| matches!(&i.body, ItemBody::AgentMessage { text, .. } if text=="Done"))
     );
     assert!(
         !turns[0]
             .items
             .iter()
-            .any(|i| matches!(&i.body,ItemBody::AgentMessage{text} if text=="old answer"))
+            .any(|i| matches!(&i.body,ItemBody::AgentMessage { text, .. } if text=="old answer"))
     );
 }
 

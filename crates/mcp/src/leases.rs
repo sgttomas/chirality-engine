@@ -10,9 +10,10 @@ use tokio::sync::watch;
 use super::protocol::{Id, RpcError};
 use super::{Attribution, Limits, invalid};
 
-/// MCP request IDs are unique for a client session. Keep a bounded set of
-/// used tool request IDs per caller; evicting one would permit a retry to
-/// change state twice.
+/// MCP request IDs are unique for a client session, and each namespace is an
+/// MCP server of its own: a client numbers each server's requests apart, as
+/// Codex 0.174.0 does. Keep a bounded set of used tool request IDs per caller
+/// and server; evicting one would permit a retry to change state twice.
 pub(super) const CALLS_PER_PROCESS: usize = 65_536;
 
 /// Names the caller of a call from the thread it names in `_meta.threadId`, if any.
@@ -23,7 +24,8 @@ struct Lease {
     turn: TurnId,
     project: ProjectId,
     calls: usize,
-    pending: HashMap<Id, watch::Sender<bool>>,
+    /// Each running call's cancellation, by its server and request ID.
+    pending: HashMap<(usize, Id), watch::Sender<bool>>,
 }
 
 /// What an admitted call runs under.
@@ -45,7 +47,7 @@ pub(super) struct Leases {
     session: Option<ThreadId>,
     active: HashMap<ThreadId, Lease>,
     running: usize,
-    taken: HashSet<(ThreadId, Id)>,
+    taken: HashSet<(ThreadId, usize, Id)>,
 }
 
 fn shared(_: &Leases, named: Option<&str>) -> std::result::Result<ThreadId, RpcError> {
@@ -126,12 +128,13 @@ impl Leases {
         self.active.clear();
     }
 
-    /// Admits a call whose request began (its headers arrived) when
+    /// Admits a call to `server` whose request began (its headers arrived) when
     /// `issued_then` was the newest lease: a lease begun after that, such as
     /// the next turn's after a Stop, does not admit it.
     pub fn admit(
         &mut self,
         named: Option<&str>,
+        server: usize,
         id: &Id,
         issued_then: u64,
         limits: &Limits,
@@ -148,13 +151,13 @@ impl Leases {
         if self.taken.len() >= CALLS_PER_PROCESS {
             return Err(RpcError::refused("The process's application tool call limit has been reached."));
         }
-        if !self.taken.insert((thread.clone(), id.clone())) {
+        if !self.taken.insert((thread.clone(), server, id.clone())) {
             return Err(RpcError::invalid("The tool request ID was already used."));
         }
         let (stop, cancelled) = watch::channel(false);
         let lease = self.active.get_mut(&thread).expect("admitted under the same lock");
         lease.calls += 1;
-        lease.pending.insert(id.clone(), stop);
+        lease.pending.insert((server, id.clone()), stop);
         self.running += 1;
         Ok(Admitted {
             turn: lease.turn.clone(),
@@ -165,18 +168,18 @@ impl Leases {
         })
     }
 
-    /// A call of `thread`'s lease `generation` has ended, however it ended.
-    pub fn finish(&mut self, thread: &ThreadId, generation: u64, id: &Id) {
+    /// A call of `thread`'s lease `generation` to `server` has ended, however it ended.
+    pub fn finish(&mut self, thread: &ThreadId, generation: u64, server: usize, id: &Id) {
         self.running -= 1;
         if let Some(lease) = self.active.get_mut(thread).filter(|lease| lease.generation == generation) {
-            lease.pending.remove(id);
+            lease.pending.remove(&(server, id.clone()));
         }
     }
 
-    /// The client cancelled its request `id`; the caller is named as for a call.
-    pub fn cancel(&mut self, named: Option<&str>, id: &Id) {
+    /// The client cancelled its request `id` to `server`; the caller is named as for a call.
+    pub fn cancel(&mut self, named: Option<&str>, server: usize, id: &Id) {
         let Ok(thread) = (self.resolve)(self, named) else { return };
-        if let Some(stop) = self.active.get(&thread).and_then(|lease| lease.pending.get(id)) {
+        if let Some(stop) = self.active.get(&thread).and_then(|lease| lease.pending.get(&(server, id.clone()))) {
             stop.send_replace(true);
         }
     }

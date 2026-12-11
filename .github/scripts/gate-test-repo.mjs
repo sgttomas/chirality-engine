@@ -25,7 +25,7 @@ const GIT_ENV = {
 };
 
 export function sh(dir, args) {
-  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', ...args], {
+  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', '-c', 'gc.auto=0', ...args], {
     cwd: dir,
     env: GIT_ENV,
     encoding: 'utf8',

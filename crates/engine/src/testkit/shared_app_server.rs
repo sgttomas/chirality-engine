@@ -160,7 +160,7 @@ async fn a_stop_on_one_thread_s_turn_leaves_the_other_running_on_the_shared_app_
     engine.interrupt(&stopped).await.unwrap();
     assert_eq!(turn_event(&mut events, "the stopped turn to end", ended(&stopped)).await, TurnState::Interrupted);
     assert_eq!(turn_event(&mut events, "the other turn to end", ended(&goes_on)).await, TurnState::Completed, "the other thread's turn ran to completion");
-    let said = engine.read_thread(&goes_on).await.unwrap().turns[0].items.iter().any(|item| matches!(&item.body, ItemBody::AgentMessage { text } if text == "Hello from the stub."));
+    let said = engine.read_thread(&goes_on).await.unwrap().turns[0].items.iter().any(|item| matches!(&item.body, ItemBody::AgentMessage { text, .. } if text == "Hello from the stub."));
     assert!(said, "with everything it said");
     let supervised = supervised.lock().unwrap().clone().expect("the app-server");
     assert_eq!(supervised.exit(), None, "the app-server's process is still running: nothing asked its supervisor to stop it");

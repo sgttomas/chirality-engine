@@ -128,8 +128,8 @@ impl Runner {
     }
 
     pub(super) async fn send_from(&mut self, from: &str, text: &str, report: Option<TurnEnd>) {
-        let (engine, thread, settings) = (self.engine().clone(), self.thread(), self.settings_now().sent());
-        engine.send_from(&thread, sender(from), report, self.message(text, None), settings).await.expect("the message is sent");
+        let (engine, thread) = (self.engine().clone(), self.thread());
+        engine.send_from(&thread, sender(from), report, self.message(text, None)).await.expect("the message is sent");
     }
 
     pub(super) fn sender_archived(&self, from: &str) {
@@ -152,12 +152,13 @@ impl Runner {
         self.arrives_from(&arrivals).await;
     }
 
-    /// The messages sent while the turn ran, which has ended: where the harness
-    /// declares steer, they joined that turn; where it does not, each started a
-    /// turn of its own after it, in the order sent, marked with its sender, and
-    /// owing that sender a report unless it is one.
+    /// The messages sent while the turn ran, which has ended: the person's,
+    /// where the harness declares steer, joined that turn; otherwise, and
+    /// always for another thread's, each started a turn of its own after it, in
+    /// the order sent, marked with its sender, and owing that sender a report
+    /// unless it is one.
     pub(super) async fn arrives_from(&mut self, arrivals: &[Arrival]) {
-        let steers = self.declaration().offers(HarnessAction::Steer);
+        let steers = self.declaration().offers(HarnessAction::Steer) && arrivals.iter().all(|a| a.sender.is_none());
         let thread = self.thread();
         if !steers {
             for arrival in arrivals {

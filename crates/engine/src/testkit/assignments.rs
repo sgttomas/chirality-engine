@@ -1,9 +1,11 @@
-//! Assignment between threads, recorded: an assignment and its report (and a
-//! close, after which a turn the assigner started reports nothing); a message
-//! to a running thread waiting for its turn to end, whose reply comes back
-//! though the sender did not assign it; two threads messaging each other, each
-//! hearing the other's reply; a message and an assignment across projects; and
-//! a person's turn in an assigned thread reporting nothing.
+//! Assignment between threads on Codex, recorded at its Tested Version, the
+//! engine's tools reached over the tool plane: an assignment and its report
+//! (and a close, after which a turn the assigner started reports nothing); a
+//! message to a running thread waiting for its turn to end, whose reply comes
+//! back though the sender did not assign it; two threads messaging each
+//! other, each hearing the other's reply; a message and an assignment across
+//! projects; a person's turn in an assigned thread reporting nothing; and the
+//! assigner's access. Every pair of harnesses is in `conformance::pairs`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,12 +14,11 @@ use serde_json::{Value, json};
 
 use super::harness::{Ctx, settings, text};
 use super::stub::{Reply, Script, message, says, shell_call, tool_call};
-use crate::Reach;
 use crate::api::*;
 
-/// A call to one of the engine's own tools.
+/// A call to one of the engine's own tools, as Codex names their MCP server to the model.
 pub(super) fn engine_call(id: &str, name: &str, args: Value) -> Value {
-    tool_call(id, "chirality", name, args)
+    tool_call(id, &format!("mcp__{}", crate::assignment::NAMESPACE), name, args)
 }
 
 /// The calls `calls` gives, in order, each once the one before has its output, then `done`.
@@ -84,8 +85,9 @@ pub(super) async fn until(ctx: &Ctx, what: &str, done: impl Fn(&Ctx) -> bool) {
     panic!("timed out waiting for {what}");
 }
 
-pub(super) fn reports(ctx: &Ctx) -> usize {
-    ctx.engine.inner().assignments().reports.load(std::sync::atomic::Ordering::SeqCst)
+/// Every turn that has ended looked at for a report.
+pub(super) fn reports(ctx: &Ctx) -> bool {
+    ctx.engine.reports_settled()
 }
 
 pub(super) fn idle(ctx: &Ctx, threads: &[&ThreadId]) -> bool {
@@ -137,7 +139,7 @@ pub async fn assignment(ctx: &mut Ctx) {
     worker.set(&assigned);
     // The lead's two turns (its own, and the report's), the worker's two (the brief, and the message).
     turns_end(ctx, &[(&lead, 2), (&assigned, 2)]).await;
-    until(ctx, "both turns looked at", |ctx| reports(ctx) == 2 && idle(ctx, &[&lead, &assigned])).await;
+    until(ctx, "both turns looked at", |ctx| reports(ctx) && idle(ctx, &[&lead, &assigned])).await;
 
     // An ordinary thread at the top, with the title, model and effort it was given, and the assigner's access.
     let s = summary(ctx, &assigned);
@@ -164,7 +166,7 @@ pub async fn assignment(ctx: &mut Ctx) {
     assert_eq!(first_text(&worker_view.turns[0]), "STUB[worker] Check the pile lengths.");
     assert_eq!(from(&worker_view.turns[1]).map(|f| f.thread), Some(lead.clone()));
 
-    // Listed again (as after a restart), the assignment is read from the brief.
+    // Listed again (as after a restart), the assignment is the routing index's.
     ctx.engine.remove_project(&project.id).await.unwrap();
     ctx.engine.add_project(ctx.run.project()).await.unwrap();
     assert_eq!(summary(ctx, &assigned).assigned_by, Some(lead.clone()));
@@ -186,12 +188,12 @@ pub async fn assignment_waits(ctx: &mut Ctx) {
     ctx.script("counted", says("counted", "Thanks."));
     let sender = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[nudge] Tell the other thread."), settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&sender).await.1, TurnState::Completed);
-    assert_eq!(ctx.engine.inner().assignments().deliveries.waiting(&busy), 1, "it waits");
+    assert_eq!(ctx.engine.waiting(Some(&busy)), 1, "it waits");
     assert_eq!(summary(ctx, &busy).status, ThreadStatus::NeedsApproval);
 
     ctx.engine.answer(&pending.id, Answer::Allow).await.unwrap();
     turns_end(ctx, &[(&busy, 2), (&sender, 1)]).await;
-    until(ctx, "the reply looked at", |ctx| reports(ctx) == 1 && idle(ctx, &[&busy, &sender])).await;
+    until(ctx, "the reply looked at", |ctx| reports(ctx) && idle(ctx, &[&busy, &sender])).await;
     let view = ctx.read_thread(&busy).await;
     assert_eq!(view.turns.len(), 2, "a turn of its own, not a steer");
     assert_eq!(from(&view.turns[0]), None);
@@ -226,7 +228,7 @@ pub async fn assignment_exchange(ctx: &mut Ctx) {
     let a = ctx.engine.start_thread(&project.id, Harness::Codex, text("STUB[ping] Ask the other thread."), settings(Access::Ask)).await.unwrap();
     to_a.set(&a);
     turns_end(ctx, &[(&a, 3), (&b, 2)]).await;
-    until(ctx, "both replies looked at", |ctx| reports(ctx) == 2 && idle(ctx, &[&a, &b])).await;
+    until(ctx, "both replies looked at", |ctx| reports(ctx) && idle(ctx, &[&a, &b])).await;
 
     let a_view = ctx.read_thread(&a).await;
     let b_view = ctx.read_thread(&b).await;
@@ -263,7 +265,8 @@ pub async fn assignment_projects(ctx: &mut Ctx) {
         ]
     };
     ctx.script("across", steps("across", calls, "Sent."));
-    ctx.script("reached", says("reached", "Heard. STUB[heard]"));
+    // Its reply comes once the deck is assigned, as the scenario counts turns from then.
+    ctx.script("reached", after(Duration::from_millis(1500), says("reached", "Heard. STUB[heard]")));
     ctx.script("heard", says("heard", "Good."));
     ctx.script("deck", after(Duration::from_millis(1500), says("deck", "Deck taken off. STUB[decked]")));
     ctx.script("decked", says("decked", "Noted."));
@@ -274,7 +277,7 @@ pub async fn assignment_projects(ctx: &mut Ctx) {
     });
     let deck = deck.await;
     turns_end(ctx, &[(&lead, 3), (&far, 1), (&deck, 1)]).await;
-    until(ctx, "the reply and report looked at", |ctx| reports(ctx) == 2 && idle(ctx, &[&lead, &far, &deck])).await;
+    until(ctx, "the reply and report looked at", |ctx| reports(ctx) && idle(ctx, &[&lead, &far, &deck])).await;
 
     assert_eq!(summary(ctx, &deck).project, other.id);
     let far_view = ctx.read_thread(&far).await;
@@ -302,20 +305,19 @@ pub async fn assignment_person(ctx: &mut Ctx) {
     });
     let assigned = assigned.await;
     turns_end(ctx, &[(&lead, 2), (&assigned, 1)]).await;
-    until(ctx, "the report looked at", |ctx| reports(ctx) == 1 && idle(ctx, &[&lead, &assigned])).await;
+    until(ctx, "the report looked at", |ctx| reports(ctx) && idle(ctx, &[&lead, &assigned])).await;
 
     ctx.engine.send(&assigned, text("STUB[mine] Check the deck as well."), settings(Access::Ask)).await.unwrap();
     assert_eq!(ctx.turn_ended(&assigned).await.1, TurnState::Completed);
-    until(ctx, "the person's turn looked at", |ctx| reports(ctx) == 2).await;
+    until(ctx, "the person's turn looked at", reports).await;
     let lead_view = ctx.read_thread(&lead).await;
     assert_eq!(lead_view.turns.len(), 2, "the person's turn reported nothing");
-    assert_eq!(ctx.engine.inner().assignments().deliveries.waiting(&lead), 0);
+    assert_eq!(ctx.engine.waiting(Some(&lead)), 0);
     assert_eq!(summary(ctx, &lead).status, ThreadStatus::Idle);
 }
 
-/// After Codex restarts and the project is listed again, a fork of an assigned thread is not an
-/// assignment (the listing does not say it is a fork, a read does), and a message to the assigned
-/// thread, whose access the engine no longer knows, runs read only as both threads did.
+/// A fork of an assigned thread is not an assignment; after Codex restarts, a message to the
+/// assigned thread, whose access the engine no longer knows, runs read only as both threads did.
 pub async fn assignment_access(ctx: &mut Ctx) {
     let project = ctx.engine.add_project(ctx.run.project()).await.unwrap();
     let assign = json!({"title": "Piles", "brief": "STUB[worker] Check the pile lengths."});
@@ -329,7 +331,7 @@ pub async fn assignment_access(ctx: &mut Ctx) {
     });
     let assigned = assigned.await;
     turns_end(ctx, &[(&lead, 2), (&assigned, 1)]).await;
-    until(ctx, "the report looked at", |ctx| reports(ctx) == 1 && idle(ctx, &[&lead, &assigned])).await;
+    until(ctx, "the report looked at", |ctx| reports(ctx) && idle(ctx, &[&lead, &assigned])).await;
     assert_eq!(summary(ctx, &assigned).settings.map(|s| s.access), Some(Access::ReadOnly), "the assigner's access");
     let first = ctx.read_thread(&assigned).await.turns[0].id.clone();
     let fork = ctx.engine.fork(&assigned, &first).await.unwrap();
@@ -338,12 +340,7 @@ pub async fn assignment_access(ctx: &mut Ctx) {
     ctx.kill_codex();
     ctx.wait("Codex to stop", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Starting).then_some(())).await;
     ctx.wait("Codex to be back", |e| matches!(e, Event::Harness { state } if state.harness == Harness::Codex && state.runtime == HarnessRuntime::Running).then_some(())).await;
-    // The engine lists the project again once Codex is back; that ends before the project is
-    // removed, so the listing after it, the third of the project, is the one adding it again sends.
-    ctx.sent_before(3, json!({"method": "thread/list", "params": {"cwd": ["<project>"], "limit": 100}}), Duration::from_millis(1000)).await;
-    ctx.engine.remove_project(&project.id).await.unwrap();
-    ctx.engine.add_project(ctx.run.project()).await.unwrap();
-    assert_eq!(summary(ctx, &fork).assigned_by, None, "a fork, though the listing does not say so");
+    assert_eq!(summary(ctx, &fork).assigned_by, None, "a fork is not an assignment");
     assert_eq!(summary(ctx, &assigned).assigned_by, Some(lead.clone()));
 
     let target = Later::default();
@@ -354,7 +351,7 @@ pub async fn assignment_access(ctx: &mut Ctx) {
     ctx.script("heard2", says("heard2", "Noted again."));
     ctx.engine.send(&lead, text("STUB[again] Ask once more."), settings(Access::ReadOnly)).await.unwrap();
     turns_end(ctx, &[(&lead, 2), (&assigned, 1)]).await;
-    until(ctx, "the report looked at", |ctx| reports(ctx) == 2 && idle(ctx, &[&lead, &assigned])).await;
+    until(ctx, "the report looked at", |ctx| reports(ctx) && idle(ctx, &[&lead, &assigned])).await;
     assert_eq!(summary(ctx, &assigned).settings.map(|s| s.access), Some(Access::ReadOnly), "not invented by the listing");
     let worker_view = ctx.read_thread(&assigned).await;
     assert_eq!(worker_view.turns.iter().map(first_text).collect::<Vec<_>>(), ["STUB[worker] Check the pile lengths.", "STUB[more] Once more."]);
@@ -390,7 +387,7 @@ async fn messages_and_reports_keep_their_order() {
     let engine = ctx.engine.clone();
     let queued: Script = Arc::new(move |request| {
         for _ in 0..1500 {
-            if engine.inner().assignments().deliveries.waiting_anywhere() >= 2 {
+            if engine.waiting(None) >= 2 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -412,7 +409,7 @@ async fn messages_and_reports_keep_their_order() {
     });
     let assigned = assigned.await;
     turns_end(&mut ctx, &[(&lead, 4), (&assigned, 3)]).await;
-    until(&ctx, "every turn looked at", |ctx| reports(ctx) == 3 && idle(ctx, &[&lead, &assigned])).await;
+    until(&ctx, "every turn looked at", |ctx| reports(ctx) && idle(ctx, &[&lead, &assigned])).await;
     let worker_view = ctx.engine.read_thread(&assigned).await.unwrap();
     let opened: Vec<String> = worker_view.turns.iter().map(first_text).collect();
     assert_eq!(opened, ["STUB[w1] First.", "STUB[w2] Message 2.", "STUB[w3] Message 3."]);

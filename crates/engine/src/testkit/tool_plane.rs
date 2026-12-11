@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::fake::Wire;
-use super::tool_calls::place;
 use crate::Reach;
 use crate::api::*;
 use crate::mcp::Endpoint;
@@ -25,7 +24,7 @@ fn tools() -> AppTools {
 
 /// A call of `check` by `thread`, as Codex names it; `None` once nothing listens.
 async fn call(endpoint: &Endpoint, id: u64, thread: &str) -> Option<Value> {
-    let url = endpoint.servers()[0].url().strip_prefix("http://").unwrap();
+    let url = endpoint.servers().iter().find(|s| s.name() == "estimate").unwrap().url().strip_prefix("http://").unwrap();
     let (addr, path) = url.split_at(url.find('/').unwrap());
     let mut stream = tokio::net::TcpStream::connect(addr).await.ok()?;
     let body = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"check","arguments":{},"_meta":{"threadId":thread}}}).to_string();
@@ -159,14 +158,53 @@ async fn a_stopping_answer_withdraws_the_asking_subagents_lease() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn without_application_tools_codex_has_no_endpoint() {
+async fn without_application_tools_codex_is_served_the_engines_own_namespace_alone() {
+    let served = |engine: &crate::Engine| engine.inner().plane.endpoint().expect("an endpoint").servers().iter().map(|s| s.name().to_owned()).collect::<Vec<_>>();
     let (engine, _wires, _wire, _, _) = super::fake::start_engine("tool-plane-none", None).await;
-    assert!(engine.inner().plane.endpoint().is_none());
+    assert_eq!(served(&engine), ["chirality"]);
     let empty = AppTools { namespaces: vec![], ..tools() };
     engine.shutdown().await;
     let (engine, _wires, wire, _, _) = super::fake::start_engine("tool-plane-empty", Some(empty)).await;
     place(&engine, &["a"]);
     wire.send(turn("turn/started", "a", "t1"));
-    assert!(engine.inner().plane.endpoint().is_none(), "no namespace is no tools");
+    assert_eq!(served(&engine), ["chirality"], "no namespace is no application tools");
     engine.shutdown().await;
+}
+
+/// The scripted threads, each in a project of the engine's: only such a thread's call reaches the handler.
+pub(super) fn place(engine: &crate::Engine, threads: &[&str]) {
+    use chirality_engine_adapters::codex::codex_store::ThreadEntry;
+    for thread in threads {
+        engine.inner().store.upsert_thread(ThreadId((*thread).into()), None, false, |_| ThreadEntry {
+            project: ProjectId("scripted".into()),
+            cwd: "/scripted".into(),
+            title: None,
+            forked_from: None,
+            updated_at: 0,
+            settings: None,
+            access_known: false,
+            starting: None,
+            active_turn: None,
+            last_ended: None,
+            unsettled: None,
+            failed: None,
+            unread: false,
+            subagent: None,
+        });
+    }
+}
+
+#[tokio::test]
+async fn an_application_cannot_take_the_engines_own_namespace() {
+    let state = std::env::temp_dir().join(format!("chirality-reserved-{}", std::process::id()));
+    let config = |tools: Option<AppTools>, external: Vec<ExternalServer>| EngineConfig { harnesses: HarnessesConfig { managed_dir: Some(state.join("managed")), ..HarnessesConfig::default() }, state_dir: state.clone(), workflow_roots: Vec::new(), tools, external };
+    // Even declared exactly as the engine serves it.
+    let own = chirality_engine_core::assignment::Binding::new().served(None);
+    let as_served = AppTools { namespaces: own.tools().namespaces.clone(), ..tools() };
+    let renamed = AppTools { namespaces: vec![ToolNamespace { name: "Chirality".into(), ..tools().namespaces[0].clone() }], ..tools() };
+    for refused in [config(Some(as_served), Vec::new()), config(Some(renamed), Vec::new()), config(None, vec![ExternalServer { namespace: "chirality".into(), url: "http://127.0.0.1:9/mcp".into(), auth: None }])] {
+        let Err(EngineError::Invalid { message }) = crate::new(refused) else { panic!("the engine's own namespace was taken") };
+        assert!(message.contains("engine's own"), "{message}");
+    }
+    let _ = std::fs::remove_dir_all(state);
 }

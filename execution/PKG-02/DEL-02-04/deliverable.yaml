@@ -40,15 +40,14 @@ needs:
   when: Before editing MOD-02 and regenerating MOD-05 bindings and replay data.
 - from: external:owner
   condition: >-
-    Owner decision on DEL-02-04/TBD-001: which chirality tools (assign, message, threads,
-    read, close) are marked pre-approved.
+    Owner decision on DEL-02-04/TBD-001 (decided): all five chirality tools (assign, message,
+    threads, read, close) are marked pre-approved.
   when: Before landing DEL-02-04.
-- from: unknown
+- from: external:owner
   condition: >-
-    Open gate-transition hold (DEL-02-04/TBD-002): how .github/scripts/safety-scan.mjs's core-layering
-    ban on assignment references in core files is handled when assignment moves into MOD-02
-    ahead of DEL-01-04 without DEL-02-04 editing its own gate.
-  when: Must be resolved before landing assignment code inside crates/core/src/.
+    Owner decision on DEL-02-04/TBD-002 (decided): this deliverable retires the safety scan's
+    core-layering check and its tests, keeping the scan's other rules.
+  when: Before landing assignment code inside crates/core/src/.
 - from: doc:execution/PRODUCT_STRUCTURE.md
   condition: >-
     Live MOD-03, IF-05, and temporary MOD-10 -> MOD-03 departure rows removed and IF-06 provider
@@ -57,10 +56,17 @@ needs:
 code_paths:
 - crates/core/src/**
 - crates/adapters/src/**
+- crates/mcp/src/**
 - crates/engine/src/**
 - crates/engine/fixtures/**
 - packages/ui/src/engine/bindings/**
 - packages/ui/src/engine/types.ts
 - packages/ui/src/testing/engine-data/**
 - docs/assignment.md
+- docs/PRD.md
 - execution/PRODUCT_STRUCTURE.md
+- .github/scripts/safety-scan.mjs
+- .github/scripts/gate-precut-cases.mjs
+- .github/scripts/gate-scripts.test.mjs
+- .github/workflows/checks.yml
+- AGENTS.md
