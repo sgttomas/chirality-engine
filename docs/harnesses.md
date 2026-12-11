@@ -348,10 +348,10 @@ at a message: Codex (`thread/fork`) and Claude Code. A Claude Code fork
 through a turn that has ended launches `--resume <thread's session>
 --fork-session --resume-session-at <the turn's last message> --session-id
 <fork's session>`, and leaves the thread forked as it was. Claude Code keeps
-the fork only once it is sent a message. Until then the engine holds the
-fork's turns in memory, and a fork with no message yet leaves the snapshot
-and the routing index when the engine shuts down. Antigravity `1.5.22`'s
-ACP offers no fork.
+the fork only once it is sent a message. Until then the routing index keeps
+where it was forked (`ForkPoint`: the thread and the message's id, nothing
+said), and after a restart the fork reads its source's conversation through
+that message. Antigravity `1.5.22`'s ACP offers no fork.
 
 What each supplier sends about its own subagents at its Tested Version, and
 what the engine shows:
@@ -364,10 +364,15 @@ what the engine shows:
 
 At `2.1.337` Claude Code runs a subagent in the background unless the model
 asks otherwise. The parent's turn can then end while the subagent works: the
-subagent's item goes on changing in that turn, a request it makes reaches the
-person as any other, and when it finishes Claude Code starts a turn of its
-own, shown as a turn with no message from the person. A foreground
-subagent's last message comes only as its result.
+subagent's item goes on changing in that turn, still running, and a request
+it makes reaches the person as any other and stays theirs to answer until
+Claude Code withdraws it. A request asked once a thread's last turn has
+ended holds no turn: a message sent meanwhile starts its own. When the
+subagent finishes, Claude Code starts a turn of its own, shown as a turn with
+no message from the person (`StreamEvent::SupplierTurnStarted`), which a
+message sent meanwhile waits behind; one Claude Code begins as the engine's
+message begins is told in that message's turn. A foreground subagent's last
+message comes only as its result.
 
 #### Access ceiling
 

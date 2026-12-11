@@ -29,7 +29,7 @@ subagents, §4, §8 phase 4, §14).
 - **OUT-001** — Claude Code subagent projection: task frames (`system/task_started`, `system/background_tasks_changed`, `system/task_updated`, `system/task_notification`) and nested frames carrying `parent_tool_use_id` become subagent items under the thread that started them, read, followed live and stoppable.
 - **OUT-002** — Claude Code fork at a message, through the supplier's own session fork, giving a new thread on Claude Code with the conversation up to that message.
 - **OUT-003** — Antigravity's `invoke_subagent` shown as the one tool call its supplier exposes (`tool_call` in progress, then `tool_call_update` completed), and what Antigravity sends on the parent's session shown as that session's, with no synthesized subagent item or child session.
-- **OUT-004** — Recorded frames and replay data at the Tested Versions (Claude Code `2.1.337`, Antigravity `1.5.22`) for each behaviour above, added to the conformance suite as scenario files.
+- **OUT-004** — Recorded frames and replay data at the Tested Versions (Claude Code `2.1.337`, Antigravity `1.5.22`) for each behaviour above: fork as a conformance scenario file, the subagent cases as recordings their own drivers replay, each exported by `interface_data`.
 
 ## Deliverable Definition — Ontology
 
@@ -76,7 +76,7 @@ subagents, §4, §8 phase 4, §14).
 
 - Project only what the supplier sends; the adapter adds structure from frame fields (`parent_tool_use_id`, task identifiers) and adds no content.
 - Fork through the supplier's own session fork, so the supplier keeps the conversation and the engine stores none.
-- Each behaviour is a scenario file in the conformance suite, so it replays in every pull request.
+- Each behaviour is recorded and replays in every pull request: fork as a scenario file in the conformance suite on every harness, through two runner steps (`forks`, `source`) added to it; Claude Code's subagent cases and Antigravity's, each a recording its own driver replays (`testkit/claude_subagents.rs`, `testkit/native_subagents.rs`), whose interface data `interface_data` writes and checks.
 
 **How each criterion is examined.**
 

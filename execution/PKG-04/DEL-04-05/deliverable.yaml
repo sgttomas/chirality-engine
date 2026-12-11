@@ -35,6 +35,11 @@ code_paths:
 - crates/core/src/api/harness.rs
 - crates/core/src/ports.rs
 - crates/core/src/engine.rs
+- crates/core/src/queue.rs
+- crates/core/src/routing.rs
+- crates/core/src/sink.rs
+- crates/core/src/store.rs
+- crates/core/src/lib.rs
 - crates/tauri/src/commands.rs
 - crates/tauri/src/lib.rs
 - crates/tauri/permissions/engine.toml
@@ -48,6 +53,8 @@ code_paths:
 - crates/adapters/src/harness/antigravity/**
 - crates/adapters/src/harness/fork.rs
 - crates/adapters/src/harness/port.rs
+- crates/adapters/src/harness/mod.rs
+- crates/adapters/src/harness/native_store.rs
 - crates/engine/fixtures/**
 - crates/engine/src/testkit/conformance/**
 - crates/engine/src/testkit/native_subagents.rs
