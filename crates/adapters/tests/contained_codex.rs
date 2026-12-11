@@ -327,6 +327,9 @@ async fn a_frame_the_supplier_does_not_take_ends_the_session_and_close_ends_a_wa
     tokio::time::timeout(Duration::from_secs(5), session.finished()).await.expect("a waiting send ends with the session");
 }
 
+/// In a queue for [`drained`], a line too long to be a frame.
+const TOO_LONG: &str = "<too long>";
+
 /// The host stops taking frames while Codex's are queued and not yet read:
 /// they are classified before the cause is latched.
 async fn drained(queued: Vec<String>) -> TerminationCause {
@@ -350,7 +353,10 @@ async fn drained(queued: Vec<String>) -> TerminationCause {
     open.await.unwrap().unwrap();
     // Codex's frames, sent and not yet read when the host stops taking frames.
     for frame in &queued {
-        host.queue_behind(frame.clone());
+        match frame.as_str() {
+            TOO_LONG => host.fail_behind(FrameError::TooLong),
+            _ => host.queue_behind(frame.clone()),
+        }
     }
     // The next frame written is refused: the session closes and drains.
     let sent = session.send_text("go").await;
@@ -647,4 +653,48 @@ async fn a_stop_cancels_the_running_calls_before_the_turn_ends() {
     let answer = tokio::time::timeout(Duration::from_secs(5), call).await.expect("answered").unwrap();
     assert_eq!(answer["error"]["code"], -32000, "{answer}");
     assert_eq!(session.terminal_cause(), None, "a cancelled call is no refusal");
+}
+
+/// A line too long to be a frame, read in the drain, is over budget, as it
+/// is when read before: the pipe's end does not hide it.
+#[tokio::test]
+async fn a_frame_too_long_in_the_drain_is_over_budget() {
+    assert_eq!(drained(vec![TOO_LONG.into()]).await, TerminationCause::Protocol(Fault::OverBudget));
+}
+
+/// The drain reads every frame the source has ready, however many.
+#[tokio::test]
+async fn the_drain_reads_every_ready_frame() {
+    let mut queued = vec![r#"{"method":"account/rateLimits/updated"}"#.to_string(); 300];
+    queued.push(json!({"method": "warning", "params": {"threadId": THREAD, "message": "w"}}).to_string());
+    assert_eq!(drained(queued).await, TerminationCause::StrictPolicy(PolicyViolation::Warning));
+}
+
+/// Closed before `connect`, the session ends the supplier's input even while
+/// the host still holds its sink.
+#[tokio::test]
+async fn a_close_before_connect_ends_the_suppliers_input() {
+    let (frames, mut host) = frames();
+    let kept = frames.sink.clone();
+    let (session, _events) = ContainedCodex::new(config(frames, catalog())).unwrap();
+    session.close();
+    tokio::time::timeout(Duration::from_secs(5), session.finished()).await.expect("finished");
+    let ended = tokio::time::timeout(Duration::from_secs(5), host.from_session.recv()).await.expect("the input ended");
+    assert!(ended.is_none());
+    drop(kept);
+}
+
+/// The same, closed by a drop on a thread with no runtime.
+#[test]
+fn a_drop_outside_a_runtime_ends_the_suppliers_input() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (session, events, mut host, kept) = runtime.block_on(async {
+        let (frames, host) = frames();
+        let kept = frames.sink.clone();
+        let (session, events) = ContainedCodex::new(config(frames, catalog())).unwrap();
+        (session, events, host, kept)
+    });
+    std::thread::spawn(move || drop((session, events))).join().unwrap();
+    assert!(matches!(host.from_session.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)));
+    drop((kept, host, runtime));
 }

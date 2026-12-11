@@ -250,7 +250,7 @@ impl Plane {
 /// A source playing what a test gives it, errors included. Frames put
 /// [`Scripting::behind`] wake no one: only a poll that does not wait (the
 /// drain), or one the next fed frame wakes, finds them, first.
-pub struct Scripted(pub mpsc::Receiver<std::result::Result<Vec<u8>, FrameError>>, pub Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>);
+pub struct Scripted(pub mpsc::Receiver<std::result::Result<Vec<u8>, FrameError>>, pub Arc<Mutex<std::collections::VecDeque<std::result::Result<Vec<u8>, FrameError>>>>);
 
 impl FrameSource for Scripted {
     fn next<'a, 'b>(&'a mut self) -> std::pin::Pin<Box<dyn std::future::Future<Output = std::result::Result<Vec<u8>, FrameError>> + Send + 'b>>
@@ -260,7 +260,7 @@ impl FrameSource for Scripted {
     {
         Box::pin(std::future::poll_fn(move |cx| {
             if let Some(frame) = self.1.lock().unwrap().pop_front() {
-                return std::task::Poll::Ready(Ok(frame));
+                return std::task::Poll::Ready(frame);
             }
             self.0.poll_recv(cx).map(|frame| frame.unwrap_or(Err(FrameError::Ended)))
         }))
@@ -302,7 +302,7 @@ impl FrameSink for Failing {
 
 pub struct Scripting {
     pub to_session: mpsc::Sender<std::result::Result<Vec<u8>, FrameError>>,
-    pub behind: Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>,
+    pub behind: Arc<Mutex<std::collections::VecDeque<std::result::Result<Vec<u8>, FrameError>>>>,
     pub sink: Arc<Failing>,
     pub process: Double,
 }
@@ -310,7 +310,7 @@ pub struct Scripting {
 /// A transport over [`Scripted`] and [`Failing`].
 pub fn scripted(takes: usize, hangs: bool) -> (Frames, Scripting) {
     let (to_session, from_host) = mpsc::channel(256);
-    let behind = Arc::<Mutex<std::collections::VecDeque<Vec<u8>>>>::default();
+    let behind = Arc::<Mutex<std::collections::VecDeque<std::result::Result<Vec<u8>, FrameError>>>>::default();
     let sink = Arc::new(Failing { taken: Mutex::new(Vec::new()), takes, hangs, refused: Default::default() });
     let (child, process) = SupervisedChild::double().unwrap();
     let frames = Frames { source: Box::new(Scripted(from_host, behind.clone())), sink: sink.clone(), supplier: Supplier::new(child.stop_handle(), None) };
@@ -329,7 +329,12 @@ impl Scripting {
 
     /// Puts `frame` where only a poll that does not wait finds it.
     pub fn queue_behind(&self, frame: impl Into<String>) {
-        self.behind.lock().unwrap().push_back(frame.into().into_bytes());
+        self.behind.lock().unwrap().push_back(Ok(frame.into().into_bytes()));
+    }
+
+    /// Puts the source's `error` where only a poll that does not wait finds it.
+    pub fn fail_behind(&self, error: FrameError) {
+        self.behind.lock().unwrap().push_back(Err(error));
     }
 
     pub async fn fail(&self, error: FrameError) {

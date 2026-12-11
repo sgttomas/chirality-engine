@@ -21,9 +21,6 @@ use crate::contained::{Catalog, ContainedError, ContainedEvent, ContainedLimits,
 use crate::frames::{FrameError, FrameSink, FrameSource, Supplier};
 use crate::mcp::{Bridge, TurnLease};
 
-/// How many of the frames already sent a drain reads at most.
-const DRAIN_FRAMES: usize = 256;
-
 /// The next frame of the host's source, owning the source while it waits.
 pub(crate) type Read = Pin<Box<dyn Future<Output = (Box<dyn FrameSource>, Result<Vec<u8>, FrameError>)> + Send>>;
 
@@ -178,7 +175,19 @@ impl Shared {
         st.lease = None;
         // The writer task, which holds the plane too, closes it.
         st.plane = None;
-        out.sink = None;
+        // A sink no writer task has taken: the session ends the supplier's input itself.
+        if let Some(sink) = out.sink.take() {
+            let task = self.ledger.task();
+            let close = async move {
+                sink.close().await;
+                drop(task);
+            };
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => drop(runtime.spawn(close)),
+                // Outside a runtime, as from a drop on a thread of the host's.
+                Err(_) => drop(pin!(close).poll(&mut Context::from_waker(Waker::noop()))),
+            }
+        }
         // The writer task frees it when it comes back from the sink.
         if out.writer.is_some() {
             out.release_writer();
@@ -233,21 +242,27 @@ impl Shared {
     }
 
     /// Classifies, inside the close step, the frames the source has ready,
-    /// never waiting: at most [`DRAIN_FRAMES`] polls with a no-op waker and
-    /// Tokio's cooperative budget off, stopping at the first that is not
-    /// ready. Each frame is charged and freed before the next; nothing is
+    /// never waiting: polls with a no-op waker and Tokio's cooperative
+    /// budget off, until a frame is not ready or the input has ended. Each frame is charged and freed before the next; nothing is
     /// published, written or filled. Raises `latched` to the highest cause
     /// found, and stops at one nothing from the supplier outranks.
     fn drain(&self, out: &mut Output, st: &mut State, latched: &mut Option<TerminationCause>) {
         let drained = pin!(tokio::task::coop::unconstrained(poll_fn(|cx| {
-            for _ in 0..DRAIN_FRAMES {
+            loop {
                 let Some(mut read) = st.reading.take() else { break };
                 let Poll::Ready((source, frame)) = read.as_mut().poll(cx) else {
                     st.reading = Some(read);
                     break;
                 };
                 drop(read);
-                let Ok(frame) = frame else { break };
+                let frame = match frame {
+                    Ok(frame) => frame,
+                    Err(FrameError::TooLong) => {
+                        raise(latched, Fault::OverBudget.into());
+                        break;
+                    }
+                    Err(FrameError::Ended | FrameError::Io(_)) => break,
+                };
                 let handled = self.handle(out, st, frame, true);
                 st.reading = Some(Shared::read(source));
                 if let Err(cause) = handled {
@@ -275,7 +290,8 @@ impl Shared {
 /// closed it ends the supplier's input and closes the tool plane.
 pub(crate) async fn write(shared: Arc<Shared>, task: Task, plane: Arc<Bridge>) {
     const INITIALIZED: &[u8] = b"{\"method\":\"initialized\"}";
-    let sink = shared.output.lock().unwrap_or_else(|e| e.into_inner()).sink.clone();
+    // Taken, it is this task's to close; a session closed before this task ran has closed it.
+    let sink = shared.output.lock().unwrap_or_else(|e| e.into_inner()).sink.take();
     while let Some(sink) = sink.as_ref() {
         let queued = shared.queued.notified();
         let next = {
@@ -316,11 +332,7 @@ pub(crate) async fn write(shared: Arc<Shared>, task: Task, plane: Arc<Bridge>) {
             shared.close_step(&mut out, &mut st, TransportEnd::OutputClosed.into());
         }
     }
-    {
-        let mut out = shared.output.lock().unwrap_or_else(|e| e.into_inner());
-        out.release_writer();
-        out.sink = None;
-    }
+    shared.output.lock().unwrap_or_else(|e| e.into_inner()).release_writer();
     if let Some(sink) = sink {
         sink.close().await;
     }
