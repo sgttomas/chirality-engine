@@ -248,11 +248,13 @@ fn an_older_turn_ending_last_keeps_its_sender_and_holds_the_thread_until_then() 
     queue.started(&r, &old);
     queue.delivered(&r, token, true);
     queue.started(&r, &new);
+    assert_eq!(queue.stands(&r), r#"Running(Some(TurnId("person")), None), 1 older turns running"#);
     assert!(queue.offer(queued("r", Sender::Thread(id("b")), Delivery::Message, "next"), false).is_none());
     assert_eq!(queue.ended(&r, &new), None);
     assert_eq!(claimed(&queue, &mut rx), None, "the older turn still runs");
     assert_eq!(queue.ended(&r, &old), Some(id("sender")), "the older delivery still owes its sender");
     assert_eq!(claimed(&queue, &mut rx).map(|(text, _, _)| text), Some("next".to_string()));
+    assert_eq!(TurnQueue::new().stands(&r), "idle, 0 older turns running");
 }
 
 /// A thread its supplier says is working, though no start was told (a turn

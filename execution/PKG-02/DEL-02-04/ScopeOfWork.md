@@ -69,7 +69,7 @@ OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md`, §8, §11, §13 and §14).
 
 ### Acceptance criteria
 
-- **AC-001** — For each of the nine harness pairs, a recorded transcript shows `assign`, `message`, `threads` discovery (finding the assigned thread before reading it), `read`, a report and `close`, and replays in pull requests.
+- **AC-001** — For each of seven harness pairs (Codex to each harness; Claude Code and Antigravity each to Codex and to Claude Code), a recorded transcript shows `assign`, `message`, `threads` discovery (finding the assigned thread before reading it), `read`, a report and `close`, and replays in pull requests. For the two pairs to Antigravity from Claude Code and from Antigravity, a recorded transcript shows `assign` refused under `DEL-04-04`'s access ceiling with no thread started, and replays in pull requests. Amended by the owner's Option 1 decision; a follow-up pull request enables all nine pairs.
 - **AC-002** — Every case the Codex-only assignment tests covered at the base commit has a counterpart among the cross-harness recordings, and each counterpart passes.
 - **AC-003** — End to end on each harness, an assigned thread starts at or below its assigner's access, and a higher level appears only after the harness's own permission request is answered by the person.
 - **AC-004** — A nested `assign` from a Codex subagent is refused; a `chirality` call from an unidentified subagent on Claude Code or Antigravity is taken as its parent thread's.
@@ -90,7 +90,7 @@ OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md`, §8, §11, §13 and §14).
 
 **How each criterion is examined.**
 
-- **VER-001** — AC-001, executable check (replays the recorded transcript of each of the nine harness pairs and observes each call's result — obtaining the expected assigned thread via `threads` before calling `read` — and the delivered report): fails when any pair cannot assign, message, discover via `threads`, read, report or close.
+- **VER-001** — AC-001, executable check (replays the recorded transcript of each of the seven pairs and observes each call's result — obtaining the expected assigned thread via `threads` before calling `read` — and the delivered report; replays each of the two refused pairs and observes the call's result and the threads that exist): fails when any of the seven pairs cannot assign, message, discover via `threads`, read, report or close, or when a refused pair's `assign` succeeds, starts a thread or fails other than with the access-ceiling refusal.
 - **VER-002** — AC-002, comparison with a named reference (the list of recorded assignment tests in `crates/engine` at the base commit, each matched to a cross-harness counterpart): fails when a case covered before has no counterpart or its counterpart fails.
 - **VER-003** — AC-003, executable check (assigns from each harness at each access level on recorded frames and observes the assigned thread's starting access and any permission request): fails when an assigned thread starts above its assigner or rises without the harness's own request.
 - **VER-004** — AC-004, executable check (a recorded Codex subagent's `assign` and an unidentified subagent's `chirality` call on Claude Code and Antigravity): fails when a nested `assign` is admitted or a call is attributed to a thread other than the parent.
@@ -110,7 +110,7 @@ OBJ-008 (`execution/_Decomposition/DECOMPOSITION.md`, §8, §11, §13 and §14).
 
 | Output | Objective refs | Requirement/claim refs | Acceptance refs | Verification refs | Evidence expectation |
 |---|---|---|---|---|---|
-| OUT-001 | SOW-033 OBJ-008 | REQ-001 REQ-002 | AC-001 | VER-001 | Each of the nine harness pairs assigns, messages, discovers via `threads`, reads, reports and closes |
+| OUT-001 | SOW-033 OBJ-008 | REQ-001 REQ-002 | AC-001 | VER-001 | Seven harness pairs each assign, message, discover via `threads`, read, report and close; the two pairs to Antigravity from Claude Code and Antigravity are refused under the access ceiling, with no thread started |
 | OUT-004 | SOW-033 OBJ-008 | REQ-001 | AC-002 | VER-002 | Every earlier Codex-only case has a passing cross-harness counterpart |
 | OUT-001 | SOW-033 OBJ-008 | REQ-004 | AC-003 | VER-003 | Assigned threads start at or below their assigner's access on every harness |
 | OUT-001 | SOW-036 OBJ-008 | REQ-005 | AC-004 | VER-004 | Nested `assign` refused; unidentified subagent calls taken as the parent's |

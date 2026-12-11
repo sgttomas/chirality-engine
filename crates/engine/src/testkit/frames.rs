@@ -26,6 +26,8 @@ pub struct StandIn {
     pub supervised: Stop,
     /// How many frames it has said, and how many times the adapter has asked for the next.
     counts: Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)>,
+    /// Where its recording stands, as [`play`] tells it.
+    pub stands: Arc<Mutex<String>>,
 }
 
 /// A stand-in that goes away has exited, as a supplier does at the end of its input.
@@ -71,7 +73,7 @@ pub fn stand_in() -> (Frames, StandIn) {
     let supervised = child.stop_handle();
     let counts: Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)> = Arc::default();
     let frames = Frames { source: Box::new(Said(said, counts.clone())), sink: Arc::new(Sent(Mutex::new(Some(sent_tx)))), supplier: Supplier::new(child.stop_handle(), None) };
-    (frames, StandIn { sent, says, process, supervised, counts })
+    (frames, StandIn { sent, says, process, supervised, counts, stands: Arc::new(Mutex::new("its recording has not begun".into())) })
 }
 
 struct Said(mpsc::UnboundedReceiver<Vec<u8>>, Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)>);
@@ -213,7 +215,9 @@ pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) ->
     let ids = Ids::default();
     let mut plane = super::native_plane::Plane::default();
     let said: Vec<Value> = entries.iter().map(|entry| if let Entry::EmitInbound { frame, .. } = entry { frame.clone() } else { Value::Null }).collect();
+    let total = entries.len();
     for (at, entry) in entries.into_iter().enumerate() {
+        *stand_in.stands.lock().unwrap() = format!("entry {} of {total}: {}", at + 1, shown(&entry));
         match entry {
             Entry::TranscriptStart { .. } => {}
             Entry::RuntimeExit => return Ok(()),
@@ -240,10 +244,25 @@ pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) ->
         }
     }
     // The recording is over: the supplier stays until the adapter closes its input.
+    *stand_in.stands.lock().unwrap() = "its recording is over; it waits for its input to close".into();
     match stand_in.sent.recv().await {
         Some(extra) => Err(format!("an extra frame after the recording ended: {}", String::from_utf8_lossy(&extra))),
         None => Ok(()),
     }
+}
+
+/// A recorded entry as a run that waited in vain tells it: what is said or
+/// awaited, and its frame (at most a few hundred characters of it).
+pub fn shown(entry: &Entry) -> String {
+    let (what, label, frame) = match entry {
+        Entry::ExpectOutbound { label, frame } => ("waits for the adapter to send", label, frame),
+        Entry::EmitInbound { label, frame } => ("says", label, frame),
+        Entry::TranscriptStart { .. } => return "its start".into(),
+        Entry::RuntimeExit => return "its exit".into(),
+    };
+    let frame = frame.to_string();
+    let cut = frame.char_indices().nth(300).map_or(frame.len(), |(at, _)| at);
+    format!("{what} {label}: {}{}", &frame[..cut], if cut < frame.len() { " …" } else { "" })
 }
 
 /// What each recorded placeholder id stands for in this run.

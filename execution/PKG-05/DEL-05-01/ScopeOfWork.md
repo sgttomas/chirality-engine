@@ -39,7 +39,7 @@ It serves SOW-028, SOW-029 and SOW-031 under OBJ-006
 - *Session-bound endpoint.* One endpoint per Claude Code or Antigravity session. The caller is that session's thread.
 - *Per-caller turn lease.* A `TurnLease` taken with `begin` for one thread's running turn. It admits only that thread's calls; `deactivate`, Stop, turn completion and shutdown withdraw it.
 - *Unidentified subagent call.* A call on a session-bound endpoint from a Native Subagent that the supplier does not name on the call.
-- *Request-ID reuse.* An admitted `tools/call` whose JSON-RPC `id` equals an earlier admitted one from the same caller, keyed `(caller, id)`.
+- *Request-ID reuse.* An admitted `tools/call` whose JSON-RPC `id` equals an earlier admitted one from the same caller on the same tool server, keyed `(caller, server, id)`.
 - *Namespace.* A named tool set in a session. A session carries `0..N`; `chirality` is reserved for the engine.
 - *Encoding reservation.* The bytes the endpoint may hold to decode one request and encode its response, stated as a function of the endpoint's configured limits.
 - *Allocation baseline.* Peak and retained bytes counted by a global counting allocator, across every thread, during a fixed bridge workload and one fixed turn on one adapter.
@@ -58,7 +58,7 @@ It serves SOW-028, SOW-029 and SOW-031 under OBJ-006
 - **REQ-003** — A shared-process endpoint resolves each call's caller from `_meta.threadId` and admits it only under that thread's own active lease. A call whose `_meta.threadId` is missing or names no thread of that app-server is refused; the endpoint never falls back to a default thread. Concurrent threads in different projects are each admitted under their own lease, and a subagent thread's call is admitted under its own lease after its parent's turn has ended.
 - **REQ-004** — A session-bound endpoint takes thread and turn from its session's active lease, and attributes an unidentified subagent call to the session's (parent) thread.
 - **REQ-005** — A call is refused once its turn's lease is withdrawn, including a request whose body arrives after Stop and would otherwise cross into the same thread's next turn.
-- **REQ-006** — Request-ID reuse is refused per `(caller, id)`: a repeated `id` from one caller is refused, and equal `id`s from two different callers are both admitted.
+- **REQ-006** — Request-ID reuse is refused per `(caller, server, id)`: a repeated `id` from one caller on the same tool server is refused, and equal `id`s from two different callers are both admitted.
 - **REQ-007** — Every admitted call reaches its handler with typed thread, turn and project, the project never absent, and with its raw arguments kept exactly as sent, duplicate keys included.
 - **REQ-008** — Revocation (lease withdrawal, Stop or `close`) refuses new calls and drops any pending bridge handler future so `close` returns promptly once every connection and bridge-held handler future has been dropped, even if a handler future would otherwise stay pending indefinitely; separately admitted application domain work retains custody and completes independently of the dropped bridge future.
 - **REQ-009** — A session carries `0..N` namespaces declared in IF-03 over the one endpoint. An application that declares a reserved namespace gets a typed refusal before any supplier is started with it.
@@ -75,7 +75,7 @@ It serves SOW-028, SOW-029 and SOW-031 under OBJ-006
 - **AC-003** — On a shared-process endpoint, two threads in different projects calling concurrently are each admitted under their own lease with their own project; a subagent thread's call after its parent's turn has ended is admitted under the subagent's lease; and a call with missing `_meta.threadId`, and one naming an unknown thread, are each refused.
 - **AC-004** — On a session-bound endpoint, thread and turn come from the session's lease, and a call carrying no subagent identity is attributed to the session's thread.
 - **AC-005** — A request whose body arrives after Stop, while the same thread's next turn is running, is refused.
-- **AC-006** — Equal request IDs from two callers are both admitted, and a repeated ID from one caller is refused.
+- **AC-006** — Equal request IDs from two callers are both admitted, and a repeated ID from one caller on the same tool server is refused.
 - **AC-007** — Every admitted call's handler receives typed thread, turn and project and byte-identical raw arguments, duplicate keys included; on revocation or `close`, the bridge drops a permanently pending handler future and `close` returns promptly once every bridge-held future is dropped, while separately admitted application domain work spawned by that call retains custody and still finishes independently.
 - **AC-008** — A session serves two application namespaces on one endpoint, and declaring the reserved `chirality` namespace yields a typed refusal before any supplier starts.
 - **AC-009** — After a Codex app-server restart, a thread's call is admitted on the new process's endpoint, and the previous endpoint's address and bearer admit nothing.
@@ -100,7 +100,7 @@ It serves SOW-028, SOW-029 and SOW-031 under OBJ-006
 - **VER-003** — AC-003, executable check (observes admission, the lease used and the project delivered on a shared-process endpoint driven with Codex-shaped `_meta.threadId` requests and with recorded Codex `0.174.0` frames): fails an implementation that admits under one shared lease, falls back to a default thread when `_meta.threadId` is missing or unknown, or refuses a subagent whose parent's turn has ended.
 - **VER-004** — AC-004, executable check (observes the thread and turn delivered on a session-bound endpoint for recorded Claude Code and Antigravity frames, including a subagent call): fails an implementation that refuses an unidentified subagent call or attributes it to anything but the session's thread.
 - **VER-005** — AC-005, executable check (observes admission of a request whose body is held back past Stop and released during the next turn): fails an implementation that checks the lease only when the request's headers arrive.
-- **VER-006** — AC-006, executable check (observes admission of equal JSON-RPC ids from two callers on one shared-process endpoint, and of a repeat from one): fails an implementation keyed on `id` alone, which refuses the second caller, or one with no reuse check.
+- **VER-006** — AC-006, executable check (observes admission of equal JSON-RPC ids from two callers on one shared-process endpoint, and of a repeat from one caller on the same tool server): fails an implementation keyed on `id` alone, which refuses the second caller, or one with no reuse check.
 - **VER-007** — AC-007, executable check (observes the typed call each handler receives, its raw argument bytes, and two independent revocation outcomes: a permanently pending handler future dropped so `close` returns promptly, and separately admitted application domain work spawned before revocation still running to completion): fails an implementation with an optional project, re-serialized arguments, a `close` that hangs on a pending handler future or returns before dropping it, or bridge revocation that terminates the application's independent domain work.
 - **VER-008** — AC-008, executable check (observes tool discovery across two namespaces on one endpoint and the result of declaring `chirality`): fails an implementation limited to one application namespace or one that lets an application take the reserved name.
 - **VER-009** — AC-009, executable check (observes admission on the endpoints before and after a Codex app-server restart in a scratch Codex home): fails an implementation that keeps the old endpoint alive or loses the thread's lease on the new one.
@@ -123,7 +123,7 @@ It serves SOW-028, SOW-029 and SOW-031 under OBJ-006
 | OUT-002 | SOW-028 SOW-031 OBJ-006 | REQ-003 | AC-003 | VER-003 | Shared-process admission per thread, refusal of a missing or unknown caller |
 | OUT-002 | SOW-028 SOW-031 OBJ-006 | REQ-004 | AC-004 | VER-004 | Session-bound attribution, including an unidentified subagent call |
 | OUT-002 | SOW-028 OBJ-006 | REQ-005 | AC-005 | VER-005 | A late body after Stop is refused |
-| OUT-002 | SOW-028 OBJ-006 | REQ-006 | AC-006 | VER-006 | Two callers' equal IDs admitted; one caller's repeat refused |
+| OUT-002 | SOW-028 OBJ-006 | REQ-006 | AC-006 | VER-006 | Two callers' equal IDs admitted; one caller's repeat on the same tool server refused |
 | OUT-003 | SOW-031 OBJ-006 | REQ-007 REQ-008 | AC-007 | VER-007 | Typed caller and project, raw bytes kept, pending future dropped on `close`, independent application work finishes |
 | OUT-003 | SOW-029 OBJ-006 | REQ-009 | AC-008 | VER-008 | Two namespaces served; the reserved name refused before start |
 | OUT-002 | SOW-028 OBJ-006 | REQ-010 | AC-009 | VER-009 | Admission moves to the new endpoint and the old one admits nothing |

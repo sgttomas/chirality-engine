@@ -418,6 +418,23 @@ impl Engine {
         }
     }
 
+    /// What holds the thread's turns and what is delivered to it: for a test that waited on one in vain.
+    #[cfg(feature = "testkit")]
+    pub fn delivery_state(&self, thread: &ThreadId) -> String {
+        let core = self.core();
+        let ordering = std::sync::atomic::Ordering::SeqCst;
+        let (holding, held) = core.store.holding();
+        format!(
+            "queue {}, waiting {:?}, working {}; turn ends looked at for a report {} of {}; assigns opening from {:?}; events held of {holding:?}: {held}",
+            core.store.turns().stands(thread),
+            core.store.turns().waiting(thread),
+            core.working(thread),
+            core.assignments.looked.load(ordering),
+            core.store.told_ends.load(ordering),
+            core.assignments.openers(),
+        )
+    }
+
     /// Whether every turn that has ended has been looked at for a report, and what it reported posted.
     #[cfg(feature = "testkit")]
     pub fn reports_settled(&self) -> bool {
