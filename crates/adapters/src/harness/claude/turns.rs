@@ -114,10 +114,8 @@ impl Session {
                 let _ = self.run(rx, &running).await;
                 return;
             }
-            // Else the turn before is still being told.
-            if changes.changed().await.is_err() {
-                return;
-            }
+            // Else the turn before is still being told; with its thread's view gone, nothing is.
+            let Ok(()) = changes.changed().await else { return };
         };
         out.started();
         let lease = thread.tools.as_ref().and_then(|tools| tools.begin(thread.host.thread().clone(), out.turn_id().clone(), thread.project.clone()).ok());

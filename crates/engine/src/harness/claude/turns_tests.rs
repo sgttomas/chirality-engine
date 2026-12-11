@@ -157,6 +157,9 @@ async fn in_a_turn_an_answer_that_cannot_be_written_ends_it() {
     cli.say(&json!({"type":"control_request","request_id":"r1","request":{"subtype":"mystery"}}));
     let ended = tokio::time::timeout(Duration::from_secs(5), running).await.expect("the turn ended").unwrap();
     assert!(ended.is_err(), "{ended:?}");
+    tokio::time::timeout(Duration::from_secs(5), session.exited()).await.expect("and its process with it");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!session.alive());
 }
 
 #[tokio::test]
