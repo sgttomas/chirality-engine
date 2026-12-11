@@ -193,4 +193,12 @@ describe("the client", () => {
       ["send", { thread: "t", message, settings }],
     ]);
   });
+
+  it("stops one subagent of a thread by its supplier's id", async () => {
+    const calls: [string, unknown][] = [];
+    const transport: Transport = { invoke: async (command, args) => void calls.push([command, args]) as never, listen: async () => () => {} };
+    await createEngineClient(transport).stopSubagent("t", "a7de76fa10f78a90c");
+    expect(calls).toEqual([["stop_subagent", { thread: "t", subagent: "a7de76fa10f78a90c" }]]);
+    await expect(fakeEngine().stopSubagent()).rejects.toEqual({ kind: "invalid", message: "This action is unavailable for this harness." });
+  });
 });
