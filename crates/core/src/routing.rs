@@ -18,6 +18,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::api::*;
+use crate::sink::ForkPoint;
 
 const FILE: &str = "routing.json";
 /// Where a write is made whole before it replaces the index; one writer at a time holds the lock.
@@ -50,6 +51,9 @@ struct Route {
     /// The assigner has closed the assignment: no more reports go to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     closed: bool,
+    /// Where it was forked, until its supplier has made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fork: Option<ForkPoint>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -66,7 +70,7 @@ impl Route {
         };
         let settings = thread.settings.clone();
         let parent = thread.subagent.as_ref().map(|s| s.parent.clone());
-        Some(Route { harness, project: thread.project.clone(), native, settings, title: thread.title.clone(), updated_at: thread.updated_at, parent, assigned_by: None, closed: false })
+        Some(Route { harness, project: thread.project.clone(), native, settings, title: thread.title.clone(), updated_at: thread.updated_at, parent, assigned_by: None, closed: false, fork: None })
     }
 
     fn id(&self) -> ThreadId {
@@ -85,7 +89,7 @@ impl Route {
             title: self.title.clone(),
             status: ThreadStatus::Idle,
             unread: false,
-            forked_from: None,
+            forked_from: self.fork.as_ref().map(|f| f.from.clone()),
             subagent: self.parent.clone().map(|parent| Subagent { parent, path: String::new(), nickname: None }),
             assigned_by: self.assigned_by.clone(),
             updated_at: self.updated_at,
@@ -149,6 +153,8 @@ pub(crate) enum Change {
     Recovered(ThreadId, ThreadId),
     /// The assignment found from the thread's first message was not closed: it is recorded.
     Confirmed(ThreadId),
+    /// Where the thread was forked, until its supplier has made it.
+    Fork(ThreadId, Option<ForkPoint>),
 }
 
 struct Held {
@@ -215,6 +221,13 @@ impl Routes {
         routes.into_iter().map(|r| (r.harness, r.summary())).collect()
     }
 
+    /// The points each harness's threads in `project` were forked at, for those their suppliers have not made yet.
+    pub fn forks(&self, project: &ProjectId) -> Vec<(Harness, ThreadId, ForkPoint)> {
+        let held = self.held.lock().unwrap();
+        let forks = held.routes.values().filter(|r| &r.project == project);
+        forks.filter_map(|r| Some((r.harness, r.id(), r.fork.clone()?))).collect()
+    }
+
     /// Applies `changes`, and writes those that changed a route, with any a
     /// write before could not. A write that fails leaves the index on disk as
     /// it was; the next change, or [`Routes::save`], writes it again.
@@ -223,13 +236,17 @@ impl Routes {
         for change in changes {
             match change {
                 Change::Record(harness, thread) => {
-                    let kept = held.routes.get(&thread.id).map(|r| (r.assigned_by.clone(), r.closed));
-                    // An assignment is the engine's to record, never an adapter's to set or drop.
+                    let kept = held.routes.get(&thread.id).map(|r| (r.assigned_by.clone(), r.closed, r.fork.clone()));
+                    // An assignment is the engine's to record, never an adapter's to set or drop; a fork point stays until it is cleared.
                     let route = Route::of(harness, &thread).map(|route| match kept {
-                        Some((assigned_by, closed)) => Route { assigned_by, closed, ..route },
+                        Some((assigned_by, closed, fork)) => Route { assigned_by, closed, fork, ..route },
                         None => route,
                     });
                     held.put(&thread.id, route);
+                }
+                Change::Fork(id, fork) => {
+                    let route = held.routes.get(&id).cloned().map(|route| Route { fork, ..route });
+                    held.put(&id, route);
                 }
                 Change::Forget(id) => {
                     held.recovered.remove(&id);

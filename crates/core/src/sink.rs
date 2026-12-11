@@ -41,6 +41,18 @@ pub enum Update {
     Install(InstallChange),
     /// A point in the order: the core keeps the number of the last event before it.
     Fence(u64),
+    /// Where a thread its supplier has not made yet was forked from another,
+    /// kept until its supplier makes it; none once it has.
+    Fork(ThreadId, Option<ForkPoint>),
+}
+
+/// The thread a fork was made from and its supplier's id of the message it
+/// ends with: what the fork's supplier is asked to make it from. No text.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkPoint {
+    pub from: ThreadId,
+    pub at: String,
 }
 
 /// A turn's progress, told as it happens and kept by no snapshot.

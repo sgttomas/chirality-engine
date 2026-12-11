@@ -90,6 +90,12 @@ impl NativeStore {
         }
     }
 
+    /// Where the thread was forked, kept until its supplier has made it; none once it has.
+    pub fn fork_point(&self, id: &ThreadId, point: Option<chirality_engine_core::ForkPoint>) {
+        let mut state = self.state.lock().unwrap();
+        self.commit(&mut state, owner(id), vec![Update::Fork(id.clone(), point)]);
+    }
+
     pub fn remove_native(&self, id: &ThreadId) {
         let mut state = self.state.lock().unwrap();
         if state.threads.remove(id).is_some() {

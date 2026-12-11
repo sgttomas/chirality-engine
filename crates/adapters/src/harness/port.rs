@@ -136,6 +136,13 @@ impl HarnessAdapter for NativeAdapter {
         self.harnesses.take(threads);
     }
 
+    /// Only Claude Code makes a fork once it is sent a message: its forks wait to be made.
+    fn forks(&self, forks: Vec<(ThreadId, chirality_engine_core::ForkPoint)>) {
+        if self.harness == Harness::ClaudeCode {
+            self.harnesses.restore_forks(forks);
+        }
+    }
+
     async fn project_added(&self, _project: &Project) -> Result<()> {
         Ok(())
     }

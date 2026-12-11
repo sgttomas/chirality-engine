@@ -139,6 +139,12 @@ pub trait HarnessAdapter: Send + Sync {
     /// its supplier's subagents of those, never another client's.
     fn recorded(&self, threads: Vec<ThreadSummary>);
 
+    /// The points its threads in a project were forked at that its supplier
+    /// has not made yet, as the routing index recorded them; told after
+    /// [`HarnessAdapter::recorded`].
+    fn forks(&self, _forks: Vec<(ThreadId, crate::sink::ForkPoint)>) {}
+
+
     /// A project was added: its threads are taken in.
     async fn project_added(&self, project: &Project) -> Result<()>;
 

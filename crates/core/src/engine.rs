@@ -128,10 +128,11 @@ impl Engine {
 
     /// Tells each adapter its threads in `project`, as the routing index recorded them.
     pub(crate) fn take_recorded(&self, project: &ProjectId) {
-        let recorded = self.core().store.recorded(project);
+        let (recorded, forks) = (self.core().store.recorded(project), self.core().store.forks(project));
         for adapter in self.core().adapters.iter() {
             let threads = recorded.iter().filter(|(h, _)| *h == adapter.harness()).map(|(_, t)| t.clone()).collect();
             adapter.recorded(threads);
+            adapter.forks(forks.iter().filter(|(h, _, _)| *h == adapter.harness()).map(|(_, t, p)| (t.clone(), p.clone())).collect());
         }
     }
 

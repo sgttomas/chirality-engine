@@ -1,5 +1,5 @@
 //! What a Claude Code fork is refused, and how one Claude Code was never sent
-//! a message ends, over the frames the conformance suite recorded from Claude
+//! a message outlasts the engine, over the frames the conformance suite recorded from Claude
 //! Code at its Tested Version (`recorded/claudeCode/fork.ndjson` and
 //! `stop.ndjson`): the engine's public API, a recording where the process
 //! would be.
@@ -16,7 +16,7 @@ use crate::harness::recorded_tests::Scratch;
 
 /// The engine the conformance runner makes, its Claude Code `recording`'s
 /// sessions where the processes would be; none on a second start.
-async fn engine(root: &Path, recording: Option<&Recording>) -> (Engine, Option<Arc<Native>>) {
+pub(super) async fn engine(root: &Path, recording: Option<&Recording>) -> (Engine, Option<Arc<Native>>) {
     let absent = |h: Harness| (h, HarnessConfig { path_override: Some(root.join(format!("absent-{}", h.name().replace(' ', "-")))), ..HarnessConfig::default() });
     let harnesses = HarnessesConfig { managed_dir: Some(root.join("managed")), allow_managed_installs: false, check_updates: false, each: Harness::ALL.map(absent).into() };
     let engine = Engine::new(EngineConfig { harnesses, state_dir: root.join("state"), workflow_roots: Vec::new(), tools: None, external: Vec::new() }).unwrap();
@@ -32,7 +32,7 @@ async fn engine(root: &Path, recording: Option<&Recording>) -> (Engine, Option<A
     (engine, native)
 }
 
-fn message(text: &str) -> Message {
+pub(super) fn message(text: &str) -> Message {
     Message { text: text.into(), attachments: Vec::new(), workflow: None, threads: Vec::new() }
 }
 
@@ -48,7 +48,7 @@ async fn next<T>(events: &mut tokio::sync::broadcast::Receiver<Numbered>, mut pi
     tokio::time::timeout(Duration::from_secs(20), waited).await.expect("the event in time")
 }
 
-async fn ended(events: &mut tokio::sync::broadcast::Receiver<Numbered>, thread: &ThreadId) -> TurnState {
+pub(super) async fn ended(events: &mut tokio::sync::broadcast::Receiver<Numbered>, thread: &ThreadId) -> TurnState {
     next(events, |e| match e {
         Event::TurnEnded { thread: t, state, .. } if t == thread => Some(state.clone()),
         _ => None,
@@ -56,12 +56,12 @@ async fn ended(events: &mut tokio::sync::broadcast::Receiver<Numbered>, thread: 
     .await
 }
 
-fn settings(engine: &Engine) -> Settings {
+pub(super) fn settings(engine: &Engine) -> Settings {
     drive::default_settings(Harness::ClaudeCode, engine)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_fork_claude_code_was_never_sent_a_message_is_not_forked_and_ends_with_the_engine() {
+async fn a_fork_claude_code_was_never_sent_a_message_is_not_forked_and_outlasts_the_engine() {
     let scratch = Scratch::new();
     let root = scratch.0.clone();
     let mut recording = Recording::read(&super::recorded(Harness::ClaudeCode, "fork"));
@@ -91,12 +91,11 @@ async fn a_fork_claude_code_was_never_sent_a_message_is_not_forked_and_ends_with
     assert_eq!(native.failure(), None, "nothing of the fork reached Claude Code");
     native.finish();
 
-    let native_id = |t: &ThreadId| t.0.split_once(':').unwrap().1.to_owned();
-    let index = std::fs::read_to_string(root.join("state/routing.json")).unwrap();
-    assert!(index.contains(&native_id(&thread)) && !index.contains(&native_id(&fork)), "the routing index keeps the thread forked, not the fork: {index}");
+    let index = routed(&root);
+    assert!(index.contains(&native_id(&thread)) && index.contains(&native_id(&fork)), "the routing index keeps the thread forked and the fork: {index}");
     let (again, _) = self::engine(&root, None).await;
-    let threads: Vec<ThreadId> = again.snapshot().threads.into_iter().map(|t| t.id).collect();
-    assert_eq!(threads, [thread], "after a restart, the thread forked and no fork");
+    let threads: Vec<(ThreadId, Option<ThreadId>)> = again.snapshot().threads.into_iter().map(|t| (t.id, t.forked_from)).collect();
+    assert!(threads.contains(&(fork, Some(thread.clone()))) && threads.contains(&(thread, None)), "after a restart, the thread forked and its fork: {threads:?}");
     again.shutdown().await;
 }
 
@@ -151,11 +150,11 @@ async fn kept_fork(root: &Path) -> (Engine, Arc<Native>, ThreadId, TurnId, Threa
     (engine, native.unwrap(), thread, first, fork)
 }
 
-fn routed(root: &Path) -> String {
+pub(super) fn routed(root: &Path) -> String {
     std::fs::read_to_string(root.join("state/routing.json")).unwrap()
 }
 
-fn native_id(thread: &ThreadId) -> String {
+pub(super) fn native_id(thread: &ThreadId) -> String {
     thread.0.split_once(':').unwrap().1.to_owned()
 }
 
@@ -180,5 +179,8 @@ async fn a_fork_claude_code_keeps_is_forked_again_through_a_turn_it_was_forked_w
     assert_eq!(native.failure(), None);
     native.finish();
     let index = routed(&scratch.0);
-    assert!(index.contains(&native_id(&fork)) && !index.contains(&native_id(&again)), "the fork Claude Code keeps stays, its unsent fork goes: {index}");
+    let routes: serde_json::Value = serde_json::from_str(&index).unwrap();
+    let route = |t: &ThreadId| routes["threads"].as_array().unwrap().iter().find(|r| r["native"] == native_id(t)).cloned().unwrap_or_else(|| panic!("{t:?} is routed: {index}"));
+    assert_eq!(route(&fork).get("fork"), None, "the fork Claude Code keeps is its own");
+    assert_eq!(route(&again)["fork"]["from"], serde_json::json!(fork.0), "its unsent fork stays, to be made once sent");
 }

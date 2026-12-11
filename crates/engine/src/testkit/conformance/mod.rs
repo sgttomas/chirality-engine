@@ -22,6 +22,8 @@
 mod child;
 mod drive;
 mod fork_refusals;
+#[cfg(unix)]
+mod fork_restart;
 pub(crate) mod interface;
 mod models;
 mod observe;

@@ -293,7 +293,7 @@ impl Harnesses {
             (_, Some(Some(app))) => Some(Arc::new(slot.during(Bridge::start(Arc::new(app), Attribution::SessionBound)).await?)),
             (None, None) | (_, Some(None)) => None,
         };
-        let fork = key.thread.as_ref().and_then(|id| self.forks.unkept(id));
+        let fork = key.thread.as_ref().and_then(|id| self.unkept(id));
         let connected = slot
             .during(self.connect(key.harness, &project, native, fork.as_deref(), tools.as_deref().map(Bridge::endpoint)))
             .await;
@@ -547,7 +547,7 @@ impl Harnesses {
         }
         while closing.join_next().await.is_some() {}
         if project.is_none() {
-            self.forget_unkept();
+            self.settle_forks();
         }
         if let Some(project) = project {
             for id in self.store.native_ids(project) {

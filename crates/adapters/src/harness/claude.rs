@@ -72,9 +72,9 @@ pub struct Fork {
     pub from: String,
     /// The message its conversation ends with.
     pub at: String,
-    /// The forked session's turns up to and including that message's.
-    pub turns: Vec<Turn>,
-    pub cuts: Cuts,
+    /// The forked session's turns up to and including that message's, with
+    /// their cuts; none for a fork from before a restart, which are read from its source.
+    pub held: Option<(Vec<Turn>, Cuts)>,
     pub kept: Arc<AtomicBool>,
 }
 
@@ -138,18 +138,28 @@ async fn prepare(project: &Project, resume: Option<&str>, fork: Option<&Fork>, c
         None => chosen.unwrap_or_else(|| Uuid::new_v4().to_string()),
     };
     if let Some(fork) = fork {
-        return Ok((id, Held { history: fork.turns.clone(), cuts: fork.cuts.clone(), kept: Some(fork.kept.clone()) }));
+        let (history, cuts) = match &fork.held {
+            Some(held) => held.clone(),
+            None => through(read(project, &fork.from).await?, &fork.at)?,
+        };
+        return Ok((id, Held { history, cuts, kept: Some(fork.kept.clone()) }));
     }
-    let (history, cuts) = if resume.is_some() {
-        let path = project.path.clone();
-        let id = id.clone();
-        tokio::task::spawn_blocking(move || history::read(&path, &id))
-            .await
-            .map_err(invalid)??
-    } else {
-        Default::default()
-    };
+    let (history, cuts) = if resume.is_some() { read(project, &id).await? } else { Default::default() };
     Ok((id, Held { history, cuts, kept: None }))
+}
+
+/// The session `id`'s history, as Claude Code keeps it for `project`.
+async fn read(project: &Project, id: &str) -> Result<(Vec<Turn>, Cuts)> {
+    let (path, id) = (project.path.clone(), id.to_owned());
+    tokio::task::spawn_blocking(move || history::read(&path, &id)).await.map_err(invalid)?
+}
+
+/// `turns` up to and including the one cut at the message `at`, with their cuts.
+fn through((mut turns, cuts): (Vec<Turn>, Cuts), at: &str) -> Result<(Vec<Turn>, Cuts)> {
+    let end = turns.iter().position(|t| cuts.get(&t.id).is_some_and(|cut| cut == at)).ok_or_else(|| invalid("The conversation this thread was forked from no longer holds where it was forked."))?;
+    turns.truncate(end + 1);
+    let cuts = cuts.into_iter().filter(|(turn, _)| turns.iter().any(|t| &t.id == turn)).collect();
+    Ok((turns, cuts))
 }
 
 /// The session `id` over Claude Code's frames, with the `history` it had
@@ -323,9 +333,18 @@ mod tests {
 
     #[test]
     fn a_fork_begins_as_claude_codes_fork_until_claude_code_keeps_it() {
-        let fork = Fork { from: "source".into(), at: "message".into(), turns: vec![], cuts: Cuts::new(), kept: Arc::default() };
+        let fork = Fork { from: "source".into(), at: "message".into(), held: None, kept: Arc::default() };
         assert!(matches!(begin(Some(&fork), Some("fork")), Begin::Fork { from: "source", at: "message" }));
         assert!(matches!(begin(None, Some("kept")), Begin::Resume));
         assert!(matches!(begin(None, None), Begin::New));
+    }
+
+    #[test]
+    fn a_fork_read_again_holds_its_source_through_the_turn_cut_where_it_was_forked() {
+        let turn = |id: &str| Turn { id: TurnId(id.into()), items: Vec::new(), state: TurnState::Completed };
+        let cuts = Cuts::from([(TurnId("one".into()), "m1".into()), (TurnId("two".into()), "m2".into())]);
+        let (turns, cuts) = through((vec![turn("one"), turn("two")], cuts.clone()), "m1").unwrap();
+        assert_eq!((turns, cuts.len()), (vec![turn("one")], 1));
+        assert_eq!(through((vec![turn("one")], Cuts::new()), "m1").err(), Some(invalid("The conversation this thread was forked from no longer holds where it was forked.")));
     }
 }
