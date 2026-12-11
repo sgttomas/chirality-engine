@@ -210,23 +210,30 @@ pub(super) async fn scenarios(world: &World) {
     })
     .await;
 
-    // A large record at the smallest other limits: its table is most of the bound.
+    // A large record at the smallest other limits: its table, reserved at
+    // startup, is most of the bound, and the calls of turn after turn grow
+    // nothing. Filling it to its every ID is `mcp`'s leases' check, with no
+    // connection per ID.
     let recorded = ContainedLimits { pending_calls: 1, calls_per_turn: 1024, calls: 65_536, argument_bytes: 2, response_bytes: 1024, event_bytes: 256 * 1024, catalog_bytes: 1024, connections: 1 };
-    scenario("a record of 65,536 of the longest text IDs, at the smallest other limits", &recorded, || async {
+    scenario("a record of 65,536 of the longest text IDs reserved, at the smallest other limits", &recorded, || async {
         let mut s = session(recorded, catalog(answering(), 16), &world.supplier).open(&world.codex).await;
+        let startup = meter::settled().await;
+        if meter::measured() {
+            let table = chirality_engine_adapters::mcp::record_bytes(recorded.calls as usize) as u64;
+            assert!(startup >= table, "the record's {table} bytes are reserved at startup, of {startup}");
+        }
         let plane = s.plane.clone().unwrap();
         let mut id = 0;
-        for turn in TURNS {
+        for turn in ["t00", "t01", "t02", "t03"] {
             s.turn(turn).await;
-            while id < (recorded.calls_per_turn as i64) * (1 + TURNS.iter().position(|t| *t == turn).unwrap() as i64) {
+            for _ in 0..64 {
                 let (status, answer) = call_as(world, &plane, text_id(id)).await;
                 assert_eq!(status, 200, "{answer}");
                 id += 1;
             }
             s.host.note("turn/completed", turn_completed(turn, "completed")).await;
-            s.drain();
+            unchanged_since(startup, &mut s, turn).await;
         }
-        assert_eq!(id, recorded.calls as i64);
         assert_eq!(s.session.terminal_cause(), None);
         s.session.close();
         assert_eq!(s.closed().await, TerminationCause::HostClosed);
@@ -234,12 +241,5 @@ pub(super) async fn scenarios(world: &World) {
     })
     .await;
 }
-
-const TURNS: [&str; 64] = [
-    "t00", "t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08", "t09", "t10", "t11", "t12", "t13", "t14", "t15",
-    "t16", "t17", "t18", "t19", "t20", "t21", "t22", "t23", "t24", "t25", "t26", "t27", "t28", "t29", "t30", "t31",
-    "t32", "t33", "t34", "t35", "t36", "t37", "t38", "t39", "t40", "t41", "t42", "t43", "t44", "t45", "t46", "t47",
-    "t48", "t49", "t50", "t51", "t52", "t53", "t54", "t55", "t56", "t57", "t58", "t59", "t60", "t61", "t62", "t63",
-];
 
 use std::future::Future;

@@ -23,6 +23,8 @@ tokio.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+chirality-engine-anchor = { path = "../anchor", features = ["test-double"] }
+chirality-engine-core = { path = "../core", features = ["testkit"] }
 chirality-engine-install = { path = ".", features = ["testkit"] }
 tokio = { workspace = true, features = ["test-util"] }
 
