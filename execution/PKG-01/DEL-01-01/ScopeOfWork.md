@@ -64,7 +64,7 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 - **AC-002** — For each of REQ-001 to REQ-005, a test case that breaks the rule (a malformed row, an orphan file, a file with two homes, a cycle, a dependency against the order in Cargo, in Rust and in TypeScript) makes the check fail with a reason naming that rule.
 - **AC-003** — For each trigger (a) to (f), a case built for it gives `targeted-examination` with that trigger's reason, and a change that touches only a `HighConsequence: no` Module's ordinary code, with no trigger, gives `ordinary`.
 - **AC-004** — Running the router twice on the same commit pair gives byte-identical output.
-- **AC-005** — The new check agrees with the safety scan's core-layering check on every case that check covers, so it neither weakens nor contradicts it.
+- **AC-005** — The new check agrees with the safety scan's core-layering check on every case that check covers, so it neither weakens nor contradicts it. Retired in `DEL-02-04`: that deliverable retired the safety scan's core-layering check once `crates/core` became a separate crate depending on no other workspace crate.
 - **AC-006** — The pull request that delivers this deliverable adds no step to `.github/workflows/checks.yml` and no gate-attack regression case.
 
 ## Production and Verification Method — Praxeology
@@ -73,14 +73,14 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 
 - The check and the router are scripts under `.github/scripts/`, in the same zero-dependency Node style as `safety-scan.mjs`, so the gate needs nothing installed beyond Node.
 - The structure file is the only source of Module boundaries. The scripts hold no second copy of any Location, dependency or flag.
-- Rust paths are read with comments and strings stripped, as the safety scan already does for the core-layering rule.
+- Rust paths are read with comments and strings stripped, as the safety scan did for its core-layering rule until `DEL-02-04` retired it.
 
 **How each criterion is examined.**
 
 - **VER-001** — AC-001, executable check: observes the boundary check's exit status and reasons on the repository at the head commit.
 - **VER-002** — AC-002, executable check: observes the check's failure and reason on a scratch copy of the repository with each rule broken in turn.
 - **VER-003** — AC-003 and AC-004, executable check: observes the router's verdict, reasons and output bytes on commit pairs built for each trigger and for an ordinary change.
-- **VER-004** — AC-005, comparison with a named reference: the core-layering result of `.github/scripts/safety-scan.mjs` on the same cases.
+- **VER-004** — AC-005, comparison with a named reference: the core-layering result of `.github/scripts/safety-scan.mjs` on the same cases. Retired with AC-005 in `DEL-02-04`.
 - **VER-005** — AC-006, judgment by the independent reviewer of the delivering pull request: reads its diff for changes to `checks.yml` and for gate-attack cases.
 
 ## Governing Values and Decisions — Axiology
@@ -94,6 +94,6 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 |---|---|---|---|---|---|
 | OUT-001 | SOW-001 OBJ-001 | REQ-001 REQ-002 REQ-003 REQ-004 REQ-005 | AC-001 | VER-001 | The check passes at the head commit with the `lib.rs` departure as its only excuse |
 | OUT-001 | SOW-001 OBJ-001 | REQ-001 REQ-002 REQ-003 REQ-004 REQ-005 | AC-002 | VER-002 | Each rule broken on a scratch copy fails with that rule named |
-| OUT-001 | SOW-001 OBJ-001 | REQ-004 | AC-005 | VER-004 | The safety scan's core-layering verdict on the same cases |
+| OUT-001 | SOW-001 OBJ-001 | REQ-004 | AC-005 | VER-004 | Retired in `DEL-02-04` with the safety scan's core-layering check |
 | OUT-002 | SOW-002 OBJ-002 | REQ-006 REQ-007 | AC-003 AC-004 | VER-003 | Each trigger fires on its own case, an ordinary change stays ordinary, and repeated runs match byte for byte |
 | OUT-001 | SOW-001 OBJ-001 | REQ-008 CLM-001 | AC-006 | VER-005 | The delivering diff, read against CLM-001 |
