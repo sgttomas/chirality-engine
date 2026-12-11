@@ -133,6 +133,10 @@ async fn a_message_waits_out_an_unsettled_stop_and_takes_the_access_lowered_mean
     person_turn(&engine, &mut wire, "b", "t1", Access::FullAccess, Some(json!({"type": "dangerFullAccess"}))).await;
     from_a(&engine, "b", "And this.").await.unwrap().expect("taken to wait");
     assert_eq!(engine.waiting(Some(&id("b"))), 1);
+    let state = engine.delivery_state(&id("b"));
+    // The turn's id is known once Codex tells of its start, which may come later.
+    let settled = r#"Some((Person, Message))), 0 older turns running, waiting [(Thread(ThreadId("a")), Message)], working true; turn ends looked at for a report 0 of 0; assigns opening from []; events held of []: 0"#;
+    assert!(state.starts_with("queue Running(") && state.ends_with(settled), "{state}");
 
     // Stop is sent, answered, and the turn never ends.
     let stopping = tokio::spawn({

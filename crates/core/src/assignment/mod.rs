@@ -133,6 +133,12 @@ impl Assignments {
         Opening { assignments: self, assigner: assigner.clone() }
     }
 
+    /// The assigners whose `assign` is opening a thread.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn openers(&self) -> Vec<ThreadId> {
+        self.opening.lock().unwrap().keys().cloned().collect()
+    }
+
     /// Whether any `assign` is opening a thread.
     fn any_opening(&self) -> bool {
         !self.opening.lock().unwrap().is_empty()

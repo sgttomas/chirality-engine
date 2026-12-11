@@ -183,6 +183,13 @@ impl Store {
         }
     }
 
+    /// The threads whose events are held, and how many events are.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn holding(&self) -> (Vec<ThreadId>, usize) {
+        let state = self.state.lock().unwrap();
+        (state.holding.keys().cloned().collect(), state.held.len())
+    }
+
     /// Holds what is told of threads first told on `harness` until the guard is dropped, or one is [`Store::assigned`].
     pub(crate) fn opening(&self, harness: Harness) -> Opening<'_> {
         *self.state.lock().unwrap().opening.entry(harness).or_default() += 1;
@@ -474,7 +481,9 @@ mod tests {
         let request = PendingRequest { id: RequestId("r".into()), thread: thread.id.clone(), request: Request::Permissions { reason: None } };
         store.apply(Harness::ClaudeCode, vec![Update::Thread(thread), Update::Pending(request), Update::Resolved(RequestId("r".into()))]);
         assert!(events.try_recv().is_err(), "all held while the assignment opens");
+        assert_eq!(store.holding(), (vec![ThreadId("w".into())], 3));
         drop(holding);
+        assert_eq!(store.holding(), (Vec::new(), 0));
         let told: Vec<&str> = std::iter::from_fn(|| events.try_recv().ok())
             .map(|n| match n.event {
                 Event::Thread { .. } => "thread",
