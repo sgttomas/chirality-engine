@@ -205,7 +205,10 @@ pub fn keep(root: &std::path::Path, supplier: &str, scenario: &str, binary: &std
 /// next frame, and each `emit_inbound` is said once every frame before it was
 /// sent. An id the adapter makes up anew each run (recorded as a placeholder)
 /// stands for whatever the adapter sends in its place, there and afterwards.
-/// Returns what differed, if anything did.
+/// Like the supplier, it waits for the adapter's next frame however long the
+/// engine is busy elsewhere (another session's turns, in a run of several);
+/// one never sent is told when the adapter closes its input. Returns what
+/// differed, if anything did.
 pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) -> Result<(), String> {
     let ids = Ids::default();
     let mut plane = super::native_plane::Plane::default();
@@ -224,10 +227,9 @@ pub async fn play(entries: Vec<Entry>, places: Places, mut stand_in: StandIn) ->
                 plane.after(&frame, &said[at + 1..]).await?;
             }
             Entry::ExpectOutbound { label, frame: expected } => {
-                let Ok(sent) = tokio::time::timeout(Duration::from_secs(10), stand_in.sent.recv()).await else {
-                    return Err(format!("the adapter did not send {label}: {expected}"));
+                let Some(sent) = stand_in.sent.recv().await else {
+                    return Err(format!("the adapter closed its supplier's input before sending {label}: {expected}"));
                 };
-                let Some(sent) = sent else { return Err(format!("the adapter closed its supplier's input before sending {label}")) };
                 let actual: Value = serde_json::from_slice(&sent).map_err(|e| format!("the adapter sent no JSON for {label}: {e}"))?;
                 plane.sent(&actual);
                 let actual = places.map_strings(actual, &|places, text| places.to_placeholders(text));
@@ -307,6 +309,24 @@ mod tests {
     fn a_recording_keeps_no_process_id() {
         let frame = json!({"pid": 82118, "paths": [{"socket": "/tmp/socks/82118.sock"}], "n": 82118});
         assert_eq!(without_process_ids(None, frame), json!({"pid": 0, "paths": [{"socket": "/tmp/socks/0.sock"}], "n": 82118}));
+    }
+
+    /// A frame the adapter sends long after the one before is taken, as a
+    /// supplier would; one it never sends is told once it closes the input.
+    #[tokio::test(start_paused = true)]
+    async fn a_frame_sent_late_is_taken_and_one_never_sent_is_told_at_close() {
+        let entries = vec![Entry::ExpectOutbound { label: "user".into(), frame: json!({"type": "user"}) }];
+        let (frames, supplier) = stand_in();
+        let played = tokio::spawn(play(entries.clone(), Places::new(Vec::new()), supplier));
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        frames.sink.send(br#"{"type": "user"}"#).await.unwrap();
+        frames.sink.close().await;
+        assert_eq!(played.await.unwrap(), Ok(()));
+        let (frames, supplier) = stand_in();
+        let played = tokio::spawn(play(entries, Places::new(Vec::new()), supplier));
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        frames.sink.close().await;
+        assert_eq!(played.await.unwrap(), Err(r#"the adapter closed its supplier's input before sending user: {"type":"user"}"#.into()));
     }
 
     #[test]

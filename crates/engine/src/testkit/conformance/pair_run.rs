@@ -224,6 +224,20 @@ impl Person {
     }
 }
 
+/// The thread's next turn ended completed; otherwise the run fails with
+/// what the replay found the engine did differently, which a supplier's end
+/// ("has stopped") hides.
+async fn completed(person: &mut Person, thread: &ThreadId, supplies: &Supplies) {
+    let state = person.ended(thread).await;
+    if state != TurnState::Completed {
+        // The replay tells what departed once it has ended the supplier, a moment after.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let native = supplies.native.as_ref().map(|n| n.failures.lock().unwrap().clone()).unwrap_or_default();
+        let codex = supplies.replay.as_ref().map(|r| r.stands());
+        panic!("{} ended {state:?}; native replay departures: {native:?}; Codex replay: {codex:?}", thread.0);
+    }
+}
+
 fn message(text: &str) -> Message {
     Message { text: text.into(), attachments: Vec::new(), workflow: None, threads: Vec::new() }
 }
@@ -265,7 +279,7 @@ pub async fn asked(root: &Path, harness: Harness) {
         drive::Settings::Codex(settings) | drive::Settings::Native(settings) => settings,
     };
     let thread = engine.start_thread(&project, harness, message("STUB[look] Look at the threads."), settings).await.expect("the thread starts");
-    assert_eq!(person.ended(&thread).await, TurnState::Completed);
+    completed(&mut person, &thread, &supplies).await;
     assert_eq!(thread_tools(&person.turns(&thread).await), [(ThreadTool::Threads, None, ToolCallStatus::Completed)]);
     assert_eq!(person.asked.lock().unwrap().get(&thread).copied(), Some(1), "the person is asked before the call");
     assert_eq!(*person.unanswered.lock().unwrap(), Vec::<RequestId>::new(), "only the person answers");
@@ -279,7 +293,7 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     let mut person = Person::new(&engine);
     let settings = assigner_settings((from, to), &engine);
     let lead = lead(&engine, &project, from, &settings, &supplies).await;
-    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    completed(&mut person, &lead, &supplies).await;
     let worker = engine.snapshot().threads.into_iter().find(|t| t.assigned_by.as_ref() == Some(&lead)).unwrap_or_else(|| panic!("{from:?} assigned no {to:?} thread"));
     // The title the call gave, on every harness; its brief is never kept.
     assert_eq!((worker.harness, worker.title.as_deref()), (to, Some("Piles")));
@@ -292,31 +306,31 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     let by_lead = |report| Some((lead.clone(), report));
     let from_worker = |report| Some((worker.clone(), report));
     // The brief is the worker's first message, from the lead; its turn reports back.
-    assert_eq!(person.ended(&worker).await, TurnState::Completed);
+    completed(&mut person, &worker, &supplies).await;
     assert_eq!(opened(&person.turns(&worker).await)[0], ("STUB[brief] Check the piles.".into(), by_lead(None)));
-    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    completed(&mut person, &lead, &supplies).await;
     assert_eq!(opened(&person.turns(&lead).await).last(), Some(&("The piles are fine. STUB[heard]".to_string(), from_worker(Some(TurnEnd::Completed)))));
 
     // Found among the threads, then read.
     person.send(&lead, "STUB[find] Find the thread you assigned and read it.", &settings).await;
-    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    completed(&mut person, &lead, &supplies).await;
     let tools = thread_tools(&person.turns(&lead).await);
     assert!(tools.ends_with(&[(ThreadTool::Threads, None, ToolCallStatus::Completed), (ThreadTool::Read, Some(worker.clone()), ToolCallStatus::Completed)]), "{tools:?}");
 
     // A message, whose turn reports back.
     person.send(&lead, "STUB[ask] Ask it about the deck.", &settings).await;
-    assert_eq!(person.ended(&lead).await, TurnState::Completed);
-    assert_eq!(person.ended(&worker).await, TurnState::Completed);
+    completed(&mut person, &lead, &supplies).await;
+    completed(&mut person, &worker, &supplies).await;
     assert_eq!(opened(&person.turns(&worker).await).last(), Some(&("STUB[deck] And the deck?".to_string(), by_lead(None))));
-    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    completed(&mut person, &lead, &supplies).await;
     assert_eq!(opened(&person.turns(&lead).await).last(), Some(&("The deck is fine. STUB[again]".to_string(), from_worker(Some(TurnEnd::Completed)))));
 
     // Closed: a message's turn reports no more.
     person.send(&lead, "STUB[close] Close it and ask once more.", &settings).await;
-    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    completed(&mut person, &lead, &supplies).await;
     let closing = thread_tools(&person.turns(&lead).await);
     assert!(closing.ends_with(&[(ThreadTool::Close, Some(worker.clone()), ToolCallStatus::Completed), (ThreadTool::Message, Some(worker.clone()), ToolCallStatus::Completed)]), "{closing:?}");
-    assert_eq!(person.ended(&worker).await, TurnState::Completed);
+    completed(&mut person, &worker, &supplies).await;
     let heard = person.turns(&lead).await.len();
     let reported = tokio::time::timeout(Duration::from_secs(3), person.ended(&lead)).await;
     assert!(reported.is_err() && person.turns(&lead).await.len() == heard, "a report came after the close");
@@ -353,7 +367,7 @@ pub async fn refused(root: &Path, (from, to): (Harness, Harness)) {
     let project = engine.snapshot().projects[0].id.clone();
     let mut person = Person::new(&engine);
     let lead = lead(&engine, &project, from, &assigner_settings((from, to), &engine), &supplies).await;
-    assert_eq!(person.ended(&lead).await, TurnState::Completed);
+    completed(&mut person, &lead, &supplies).await;
     assert_eq!(thread_tools(&person.turns(&lead).await), [(ThreadTool::Assign, None, ToolCallStatus::Failed)]);
     assert_eq!(engine.snapshot().threads.len(), 1, "nothing started");
     let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
