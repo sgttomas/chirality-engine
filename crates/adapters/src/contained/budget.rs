@@ -115,7 +115,7 @@ impl Ledger {
 }
 
 fn add(counter: &AtomicU64, bytes: u64, max: u64) -> Result<(), Fault> {
-    counter.fetch_update(SeqCst, SeqCst, |used| used.checked_add(bytes).filter(|total| *total <= max)).map(|_| ()).map_err(|_| Fault::OverBudget)
+    counter.try_update(SeqCst, SeqCst, |used| used.checked_add(bytes).filter(|total| *total <= max)).map(|_| ()).map_err(|_| Fault::OverBudget)
 }
 
 /// A session task's end: dropped, even by an abort before the task first

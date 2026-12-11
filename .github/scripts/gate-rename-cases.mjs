@@ -438,7 +438,7 @@ export function renameAttacks() {
     };
     const attacks = [
       ['renaming a test file into a product module', 'crates/tauri/src/tests.rs', 'crates/tauri/src/probe.rs', () => [['crates/tauri/src/tests.rs', 'crates/tauri/src/probe.rs'], { write: [LIB, (t) => t.replace('#[cfg(test)]\nmod tests;\n', 'mod probe;\n')] }]],
-      ['renaming an outside test into a product module', 'crates/embedded/tests/limits_props.rs', 'crates/tauri/src/props.rs', () => [['crates/embedded/tests/limits_props.rs', 'crates/tauri/src/props.rs'], declareIn('props')]],
+      ['renaming an outside test into a product module', 'crates/adapters/tests/contained_limits_props.rs', 'crates/tauri/src/props.rs', () => [['crates/adapters/tests/contained_limits_props.rs', 'crates/tauri/src/props.rs'], declareIn('props')]],
       ['copying a product file', null, 'crates/tauri/src/commands_copy.rs', () => [{ copy: ['crates/tauri/src/commands.rs', 'crates/tauri/src/commands_copy.rs'] }, declareIn('commands_copy')]],
     ];
     for (const [what, from, to, steps] of attacks) {
