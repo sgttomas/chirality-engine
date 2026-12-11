@@ -104,7 +104,7 @@ works. Where a requirement is part built, both are stated.
 | REQ-014 | Every engine event is numbered; the snapshot and each thread read carry the last number they hold, so a gap is detected and repaired by reading again. Conversation history is the supplier's: the engine writes no durable copy of transcripts. Native adapters load supplier history when a thread opens and hold the live conversation in memory; a Codex read takes its event number before requesting history, so the history it returns can overlap later events, and every event after that number is applied over it. | Baseline | Non-goals | Engine and interface tests |
 | REQ-015 | One thread can assign work to another, message it, list and read threads, and close the assignment, whichever harnesses the two threads run. An assigned thread never starts above its assigner's access level; a higher level is reached only through the harness's own permission request. | Baseline on every harness and across harnesses (`docs/assignment.md`, `IF-06`). An assignment to Antigravity needs an assigner at full access, since Antigravity has no mode known to stay within a lower ceiling; a Claude Code or Antigravity thread, which never reports full access, cannot assign one | Owner direction, Checkpoint A | Recorded transcripts for each of the nine harness pairs |
 | REQ-016 | Where a supplier exposes subagents, each is shown under the thread that started it, read and followed live, and stoppable. | Baseline on Codex; Target on Claude Code and Antigravity (`OQ-002`) | Owner direction, Checkpoint A | Adapter tests on real runtime output |
-| REQ-017 | A contained host can run a session on any harness over its own launch and transport with: digest-verified launch, a strict catalog-only policy that ends the session on anything outside the catalog, memory reserved up front and never grown, typed refusals and item classes, and one terminal cause with fixed precedence, readable after close. | Baseline on Codex (`crates/embedded`, `IF-02`); Claude Code's application-catalog tool policy is Baseline; Target on all three harnesses (`OQ-001`) | Contained-host needs; owner direction | Embedded tests; contained-host qualification |
+| REQ-017 | A contained host can run a session on any harness over its own launch and transport with: digest-verified launch, a strict catalog-only policy that ends the session on anything outside the catalog, memory reserved up front and never grown, typed refusals and item classes, and one terminal cause with fixed precedence, readable after close. | Baseline on Codex (`IF-14` contained mode, `crates/adapters/src/contained`); Claude Code's application-catalog tool policy is Baseline; Target on Claude Code and Antigravity (`DEL-06-02`) | Contained-host needs; owner direction | Contained-mode tests (`crates/adapters/tests/contained_*`); contained-host qualification |
 | REQ-018 | An application owns its domain tool catalog, authorization and outcomes. Each admitted call reaches its handler with the calling thread and turn and, always, its project, and the application keeps custody of work it admitted if the caller goes away. | Baseline: `ToolCall::project` is always set; a call from a thread in none of the engine's projects is refused | `IF-10`; domain applications | Bridge and engine tests |
 | REQ-019 | The Tauri adapter carries one `engine:<method>` command per IPC-callable engine operation (`Engine::subscribe` is served by the event channel instead) and every event with marks. The interface package's parts work inside an application's own layout, and `StandardLayout` composes them; the parts use nothing the engine does not expose. | Baseline | `IF-07`, `IF-08` | Command-set check; consumer check; interface tests |
 | REQ-020 | Engine tests run each harness's real supplier runtime at its Tested Version against a local stub model with scratch profiles; interface tests use data the engine produced; steps that need the owner's sign-in are recorded as such. | Baseline for Codex, and for Claude Code and Antigravity through real-CLI scratch-profile tests against loopback models and interface replay of engine data; Target for the target capabilities above and formal Tested Version qualification of every harness | Goal 5 | The tests themselves; release qualification |
@@ -190,13 +190,17 @@ Found at Codex `0.174.0` (`DEL-05-02`): per-thread Streamable HTTP
 process and fork; subagents inherit them and name their own thread in
 `_meta.threadId`; under `approvalPolicy="on-request"` a call not pre-approved
 per tool is asked of the person, and under Full access (`"never"`,
-`dangerFullAccess`) Codex runs it with no prompt. Unknown:
-whether a strict catalog-only mode holds. Basis: REQ-017 moves contained
-sessions off dynamic tools only if it holds. Affects: REQ-009, REQ-015,
-REQ-017. Owner: engine agent investigates against Codex at its Tested Version;
-owner decides. Needed: before the contained Codex engine is retired
-(`DEL-06-01`). Status: open for contained sessions; standard-session
-application tools are on MCP.
+`dangerFullAccess`) Codex runs it with no prompt. Found at Codex `0.174.0`
+(`DEL-06-01`): a strict catalog-only mode holds. With Codex's features turned
+off, the model is offered the catalog's namespace and the three MCP-resource
+stubs alone. Each stub invoked, and any call outside the catalog that Codex
+puts on the wire, ends the session (`IF-14`). A call to a tool Codex did not
+offer is answered by Codex itself and never reaches the wire. Contained Codex
+sessions are on MCP with no dynamic tools, and the separate contained Codex
+engine (`crates/embedded`, `IF-02`) is retired. Affects: REQ-009, REQ-015,
+REQ-017. Status: answered for Codex; contained sessions on Claude Code and
+Antigravity are `DEL-06-02`'s; standard-session application tools are on
+MCP.
 
 **OQ-002 — Subagent visibility outside Codex.**
 Unknown: what Claude Code (`claude` stream-JSON) and Antigravity (`agy acp`)

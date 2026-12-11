@@ -237,10 +237,15 @@ replays them):
   `codex` for the two lists, the catalog's server for a read), and Codex
   asks the tool plane, which refuses `resources/*` with −32601. For a list
   the item comes first and ends the session
-  (`Boundary(ForeignOrBuiltInTool)`). For a read, Codex sends the request as
-  it starts the item, so whichever the session sees first ends it: the item,
-  or the refusal (`Boundary(BridgeRefusal(UnknownMethod))`), at the same
-  rank.
+  (`Boundary(ForeignOrBuiltInTool)`).
+- **`read_mcp_resource` races itself.** Codex sends its `item/started` on
+  stdout and its `resources/read` to the tool plane over HTTP concurrently,
+  and nothing orders the two channels: the recording shows the request
+  arriving first. The session latches whichever `Boundary` cause it sees
+  first, the item's `ForeignOrBuiltInTool` or the refusal's
+  `BridgeRefusal(UnknownMethod)`; the two rank equal, so the other never
+  replaces it. They stay distinct causes: a bridge refusal is reported as
+  one.
 - **A call Codex does not offer never runs.** A call naming another tool,
   `request_user_input` in a turn that does not allow it included, is
   answered to the model by Codex itself (`unsupported call: …`) and puts
