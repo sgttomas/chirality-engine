@@ -241,6 +241,7 @@ async fn an_assigner_settles_once_every_thread_it_is_opening_is_open() {
     let assignments = Assignments::default();
     let lead = id("lead");
     let (first, second) = (assignments.opening(&lead), assignments.opening(&lead));
+    assert_eq!(assignments.openers(), std::slice::from_ref(&lead));
     let opening = &assignments;
     let opened = async move {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -252,6 +253,7 @@ async fn an_assigner_settles_once_every_thread_it_is_opening_is_open() {
     let both = async { tokio::join!(assignments.settled(&lead), opened) };
     tokio::time::timeout(std::time::Duration::from_secs(2), both).await.expect("settled once both are open");
     assert!(!assignments.any_opening());
+    assert_eq!(assignments.openers(), Vec::<ThreadId>::new());
 }
 
 #[test]

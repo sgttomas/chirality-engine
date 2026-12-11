@@ -88,20 +88,28 @@ pub struct Native {
     sessions: Mutex<VecDeque<Vec<Entry>>>,
     /// Where a replay departed from its recording.
     pub failures: Arc<Mutex<Vec<String>>>,
+    /// Replay: where each session started stands in its recording.
+    stands: Mutex<Vec<Arc<Mutex<String>>>>,
 }
 
 impl Native {
     pub fn live(places: Places) -> Arc<Native> {
-        Arc::new(Native { places, live: true, tapes: Mutex::default(), sessions: Mutex::default(), failures: Arc::default() })
+        Arc::new(Native { places, live: true, tapes: Mutex::default(), sessions: Mutex::default(), failures: Arc::default(), stands: Mutex::default() })
     }
 
     pub fn replay(places: Places, recording: &Recording) -> Arc<Native> {
         let sessions = Mutex::new(recording.sessions.iter().cloned().collect());
-        Arc::new(Native { places, live: false, tapes: Mutex::default(), sessions, failures: Arc::default() })
+        Arc::new(Native { places, live: false, tapes: Mutex::default(), sessions, failures: Arc::default(), stands: Mutex::default() })
     }
 
     pub fn failure(&self) -> Option<String> {
         self.failures.lock().unwrap().first().cloned()
+    }
+
+    /// Replay: what departed, where each session started stands, and how many were never started.
+    pub fn state(&self) -> String {
+        let stands: Vec<String> = self.stands.lock().unwrap().iter().enumerate().map(|(n, s)| format!("session {}: {}", n + 1, s.lock().unwrap())).collect();
+        format!("departures {:?}; {stands:?}; {} recorded sessions not started", self.failures.lock().unwrap(), self.sessions.lock().unwrap().len())
     }
 
     /// Replay: fails unless every recorded session was started.
@@ -161,6 +169,7 @@ impl Suppliers for Native {
             return None;
         };
         let (frames, supplier) = stand_in();
+        self.stands.lock().unwrap().push(supplier.stands.clone());
         let (places, failures) = (self.places.clone(), self.failures.clone());
         tokio::spawn(async move {
             if let Err(failure) = play(entries, places, supplier).await {

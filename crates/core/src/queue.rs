@@ -293,6 +293,14 @@ impl TurnQueue {
     pub fn waiting(&self, thread: &ThreadId) -> Vec<(Sender, Delivery)> {
         self.lock().waiting.get(thread).into_iter().flatten().map(|e| (e.from.clone(), e.kind)).collect()
     }
+
+    /// Where the queue stands on the thread: its phase, and the turns of it still running beside it.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn stands(&self, thread: &ThreadId) -> String {
+        let state = self.lock();
+        let phase = state.phases.get(thread).map_or("idle".to_string(), |phase| format!("{phase:?}"));
+        format!("{phase}, {} older turns running", state.older.get(thread).map_or(0, HashMap::len))
+    }
 }
 
 /// A delivery under way. However it ends, refused or abandoned halfway, its

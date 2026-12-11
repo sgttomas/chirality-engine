@@ -266,6 +266,20 @@ impl Replay {
         }
     }
 
+    /// Where the recording stands, for a run that waited in vain: what
+    /// differed, or the entry it is at, with its frame, and how many frames
+    /// after it the engine has already sent.
+    pub fn state(&self) -> String {
+        let cursor = self.cursor.lock().unwrap();
+        if let Some(failure) = &cursor.failure {
+            return format!("departed: {failure}");
+        }
+        match cursor.entries.get(cursor.at) {
+            Some(entry) => format!("entry {} of {}: {}; {} frames after it already sent", cursor.at + 1, cursor.entries.len(), super::frames::shown(entry), cursor.matched.len()),
+            None => "its recording is over".into(),
+        }
+    }
+
     /// Fails unless every expected frame was sent and none differed.
     pub fn finish(&self) {
         let cursor = self.cursor.lock().unwrap();
