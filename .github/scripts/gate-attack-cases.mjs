@@ -116,7 +116,7 @@ export const CASES = [
         run: () => node('.github/scripts/boundary-check.mjs'),
         unattacked: null,
         // MOD-04 takes MOD-01 as a dependency; MOD-04 DependsOn MOD-02, MOD-03 only.
-        attacked: [replace('crates/tauri/Cargo.toml', 'chirality-engine = { path = "../engine" }\n', 'chirality-engine = { path = "../engine" }\nchirality-engine-embedded = { path = "../embedded" }\n')],
+        attacked: [replace('crates/tauri/Cargo.toml', 'chirality-engine = { path = "../engine" }\n', 'chirality-engine = { path = "../engine" }\nchirality-engine-anchor = { path = "../anchor" }\n')],
         pass: (r) => (exited(r, 0) ? line(r.out, /^(boundary-check: ok)\b/m) : null),
         caught: (r) => (exited(r, 1) ? line(r.out, /^\s*- (REQ-004: crates\/tauri\/Cargo\.toml:\d+: MOD-04 -> MOD-01 .*)$/m) : null),
       },

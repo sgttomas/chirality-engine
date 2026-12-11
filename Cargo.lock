@@ -364,7 +364,6 @@ dependencies = [
  "chirality-engine-adapters",
  "chirality-engine-anchor",
  "chirality-engine-core",
- "chirality-engine-embedded",
  "chirality-engine-install",
  "chirality-engine-mcp",
  "flate2",
@@ -386,6 +385,7 @@ dependencies = [
  "chirality-engine-anchor",
  "chirality-engine-core",
  "chirality-engine-mcp",
+ "proptest",
  "rustix",
  "serde",
  "serde_json",
@@ -417,18 +417,6 @@ dependencies = [
  "tokio",
  "ts-rs",
  "url",
-]
-
-[[package]]
-name = "chirality-engine-embedded"
-version = "0.1.0"
-dependencies = [
- "chirality-engine-anchor",
- "pin-project-lite",
- "proptest",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

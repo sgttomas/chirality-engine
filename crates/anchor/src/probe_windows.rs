@@ -1,6 +1,6 @@
 //! Windows: the anchor holds a handle opened with `FILE_SHARE_READ` only, and
 //! what runs is the final path that handle resolves to
-//! (`docs/embedding.md`, Step 3).
+//! (`docs/embedding.md`, Verified launch).
 
 use std::ffi::OsString;
 use std::fs::File;

@@ -221,7 +221,7 @@ impl ActiveReadOf for ActiveRead {
 }
 
 /// `path` names an `.exe`, in any case: what the Windows launch requires of
-/// the final path it runs (`crates/embedded/src/probe.rs`).
+/// the final path it runs (`crates/anchor/src/probe_windows.rs`).
 #[cfg_attr(not(windows), allow(dead_code, reason = "only the Windows launch calls it"))]
 pub(crate) fn names_an_exe(path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();

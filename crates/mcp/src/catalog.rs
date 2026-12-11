@@ -39,7 +39,9 @@ pub(super) struct Offer {
 }
 
 impl Offer {
-    fn new(namespace: &ToolNamespace) -> Result<Self> {
+    /// Measured against `bytes` before it is encoded, so an offer over them
+    /// is refused with `too_large` and nothing of it is kept.
+    fn new(namespace: &ToolNamespace, bytes: usize, too_large: &'static str) -> Result<Self> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Tool<'a> {
@@ -66,7 +68,7 @@ impl Offer {
                 })
                 .collect(),
         };
-        let bytes = super::protocol::encode(&offer, CATALOG_BYTES).map_err(|_| invalid("An MCP catalog exceeds 1 MiB."))?;
+        let bytes = super::protocol::encode(&offer, bytes).map_err(|_| invalid(too_large))?;
         let list = RawValue::from_string(String::from_utf8(bytes).expect("serialized JSON is UTF-8")).map_err(invalid)?;
         Ok(Self {
             name: namespace.name.clone(),
@@ -88,8 +90,9 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
-    pub fn new(namespaces: &[ToolNamespace], handler: RawHandler) -> Result<Self> {
-        let offers = namespaces.iter().map(Offer::new).collect::<Result<_>>()?;
+    /// Each namespace's offer within `bytes`, or `too_large`.
+    pub fn new(namespaces: &[ToolNamespace], handler: RawHandler, bytes: usize, too_large: &'static str) -> Result<Self> {
+        let offers = namespaces.iter().map(|n| Offer::new(n, bytes, too_large)).collect::<Result<_>>()?;
         Ok(Self { offers, handler })
     }
 

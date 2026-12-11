@@ -8,6 +8,7 @@ use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, value::RawValue};
 
+use super::Refusal;
 use super::dispatch::{Call, Session};
 
 const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -74,19 +75,30 @@ struct Cancel {
 pub(super) struct RpcError {
     code: i32,
     message: &'static str,
+    /// What a contained session is told of it; `None` for a call cancelled by its client or its lease.
+    #[serde(skip)]
+    refusal: Option<Refusal>,
 }
 
 impl RpcError {
-    pub fn invalid(message: &'static str) -> Self {
-        Self { code: -32602, message }
+    pub fn invalid(refusal: Refusal, message: &'static str) -> Self {
+        Self { code: -32602, message, refusal: Some(refusal) }
     }
-    pub fn refused(message: &'static str) -> Self {
-        Self { code: -32000, message }
+    pub fn refused(refusal: Refusal, message: &'static str) -> Self {
+        Self { code: -32000, message, refusal: Some(refusal) }
+    }
+    pub fn cancelled() -> Self {
+        Self { code: -32000, message: "The tool call has been cancelled.", refusal: None }
+    }
+    fn new(code: i32, refusal: Refusal, message: &'static str) -> Self {
+        Self { code, message, refusal: Some(refusal) }
     }
 }
 
 pub(super) enum Reply {
     Json(Vec<u8>),
+    /// An error answer to what the endpoint refused, and why.
+    Refused(Vec<u8>, Refusal),
     Accepted,
 }
 
@@ -102,7 +114,11 @@ pub(super) enum Request {
 }
 
 fn error(id: Option<&Id>, error: RpcError) -> Reply {
-    Reply::Json(serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"error":error})).expect("bounded static error"))
+    let bytes = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"error":error})).expect("bounded static error");
+    match error.refusal {
+        Some(refusal) => Reply::Refused(bytes, refusal),
+        None => Reply::Json(bytes),
+    }
 }
 
 fn ok(id: &Id, result: impl Serialize, limit: usize) -> Reply {
@@ -114,7 +130,7 @@ fn ok(id: &Id, result: impl Serialize, limit: usize) -> Reply {
     }
     match encode(&Response { jsonrpc: "2.0", id, result }, limit) {
         Ok(bytes) => Reply::Json(bytes),
-        Err(_) => error(Some(id), RpcError::refused("The application tool response exceeds the byte limit.")),
+        Err(_) => error(Some(id), RpcError::refused(Refusal::InvalidResponse, "The application tool response exceeds the byte limit.")),
     }
 }
 
@@ -151,8 +167,8 @@ pub(super) fn encode(value: &impl Serialize, limit: usize) -> serde_json::Result
 pub(super) fn parse(bytes: &[u8]) -> Result<Request, Reply> {
     let request = match serde_json::from_slice::<Envelope>(bytes) {
         Ok(r) if r.jsonrpc == "2.0" && r.id.as_ref().is_none_or(Id::valid) => r,
-        Err(e) if e.is_eof() || e.is_syntax() => return Err(error(None, RpcError { code: -32700, message: "Parse error." })),
-        _ => return Err(error(None, RpcError { code: -32600, message: "Invalid JSON-RPC request." })),
+        Err(e) if e.is_eof() || e.is_syntax() => return Err(error(None, RpcError::new(-32700, Refusal::InvalidRequest, "Parse error."))),
+        _ => return Err(error(None, RpcError::new(-32600, Refusal::InvalidRequest, "Invalid JSON-RPC request."))),
     };
     let params = request.params.map(RawValue::get).unwrap_or("{}");
     let Some(id) = request.id else {
@@ -164,13 +180,13 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Request, Reply> {
     Ok(match request.method {
         "initialize" => match serde_json::from_str::<Initialize>(params) {
             Ok(init) => Request::Initialize(id, PROTOCOLS.iter().find(|v| **v == init.protocol_version).copied().unwrap_or(PROTOCOLS[0])),
-            Err(_) => return Err(error(Some(&id), RpcError::invalid("Expected an MCP protocol version."))),
+            Err(_) => return Err(error(Some(&id), RpcError::invalid(Refusal::InvalidRequest, "Expected an MCP protocol version."))),
         },
         "ping" => Request::Ping(id),
         "tools/list" => Request::List(id),
         "tools/call" => match serde_json::from_str::<CallParams>(params) {
             Ok(call) => Request::Call(Call { id, named: call.meta.thread, tool: call.name, arguments: call.arguments }),
-            Err(_) => return Err(error(Some(&id), RpcError::invalid("Invalid application tool call."))),
+            Err(_) => return Err(error(Some(&id), RpcError::invalid(Refusal::InvalidArguments, "Invalid application tool call."))),
         },
         _ => Request::Unknown(id),
     })
@@ -207,7 +223,7 @@ pub(super) async fn run(session: &Session, index: usize, issued_then: u64, reque
             Reply::Accepted
         }
         Request::Notification => Reply::Accepted,
-        Request::Unknown(id) => error(Some(&id), RpcError { code: -32601, message: "Method not found." }),
+        Request::Unknown(id) => error(Some(&id), RpcError::new(-32601, Refusal::UnknownMethod, "Method not found.")),
     }
 }
 
@@ -257,11 +273,11 @@ fn answer(id: &Id, output: &ToolOutput, limit: usize) -> Reply {
         let len = match part {
             ToolContent::Text(text) => text.len(),
             ToolContent::Image(url) if image(url).is_some() => url.len(),
-            ToolContent::Image(_) => return error(Some(id), RpcError::refused("The application tool returned an invalid image data URL.")),
+            ToolContent::Image(_) => return error(Some(id), RpcError::refused(Refusal::InvalidResponse, "The application tool returned an invalid image data URL.")),
         };
         // Even an empty content block occupies at least sixteen bytes in the wire result.
         let Some(next) = remaining.checked_sub(len.saturating_add(16)) else {
-            return error(Some(id), RpcError::refused("The application tool response exceeds the byte limit."));
+            return error(Some(id), RpcError::refused(Refusal::InvalidResponse, "The application tool response exceeds the byte limit."));
         };
         remaining = next;
     }

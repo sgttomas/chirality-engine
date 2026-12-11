@@ -1,517 +1,331 @@
-# Embedding under containment
+# Contained sessions
 
-Part of the engine's design ([PRD.md](PRD.md)). Designed 2026-11-22 for SWBPIPE,
-revised after five rounds of review. Step 1 (the core), step 2 (calls,
-`calls.rs`) and step 3 (the shared containment and terminal-cause interface,
-at the end, for v0.4.0) are built. The types below are step 3's; where step 3
-changes what steps 1 and 2 did, its section says how.
+Part of the engine's design ([PRD.md](PRD.md), REQ-017). `IF-14`, the
+contained session contract, is defined in `crates/adapters/src/contained`
+(crate `chirality-engine-adapters`); each harness's contained mode lives
+beside its standard adapter (Codex: `crates/adapters/src/codex/contained`).
+It replaced the separate Codex contained engine (`crates/embedded`, `IF-02`)
+in `DEL-06-01`: one implementation, on the types, frame transport seam, tool
+plane (`IF-10`) and adapters every standard session uses, with verified
+launch (`IF-01`, below) behind the host's transport.
 
-SWBPIPE runs one Codex per session, with one ephemeral thread, no built-in
-capability, and remote control off; any built-in activity ends the session.
-Its host spawns, frames, observes and reaps Codex. The engine speaks JSON-RPC
-over the host's transport.
+A contained session bypasses the desktop parts: it makes no `Store`, keeps
+no snapshot, numbers no event, serves no `chirality` namespace and wires no
+external MCP server. A host that uses only `IF-14` builds without the
+managed installs and the desktop assembly (`crates/install`,
+`crates/engine`).
 
-**A separate engine.** `EmbeddedEngine` lives in `crates/embedded` (crate
-`chirality-engine-embedded`, re-exported as `chirality_engine::embedded`):
-- `lib.rs`: the handle, its methods and the close step;
-- `types.rs`: the public types;
-- `budget.rs`: charges, guards and `max_bytes`;
-- `wire.rs`: the pre-scan, the visitors and the writer;
-- `consumer.rs`: the consumer's poll, routes and turn rules;
-- `replies.rs`: responses and the facts they report;
-- `slots.rs`: the reply slots and a caller's wait;
-- `calls.rs`: the record, admission and answers;
-- `activity.rs`: item and turn activity (step 3);
-- `cause.rs`: the terminal cause, the strict policy and the drain (step 3).
+## What the host gives, and what stays with it
 
-The shared probe, launch anchor and supervisor (step 3) are a crate of their
-own, `crates/anchor` (`chirality-engine-anchor`), which a host depends on
-directly.
+The host gives:
 
-Each file stays under 600 lines. The engine shares none of the ordinary
-engine's structure (`Inner`, the store, `turns`, `calls`, the broadcast,
-`AppTools`, `Snapshot`, `Event`). It also does not use `protocol.rs`, whose
-types build `Value`s and tagged-enum buffers. The ordinary engine and
-`packages/ui` are untouched.
+- its launch of the supplier and the frame transport over it
+  (`frames::Frames`: a `FrameSource`, a `FrameSink` and the `Supplier`). The
+  host's source hands it each raw frame before the session reads it;
+- the work folder (absolute, UTF-8, at most 1,024 bytes);
+- one `Catalog`: a `ToolNamespace` and the handler each admitted call reaches
+  with its raw arguments (`mcp::RawToolCall`);
+- the `ContainedLimits`;
+- the project every admitted call runs under (`ProjectId`, 1 to 256 bytes).
+
+What stays the host's: its OS sandbox and any launch wrapper, how it proves
+the file it ran beyond what `IF-01` states, its model relay, admitting the
+session, what its tools' arguments mean, authorization and outcomes, and its
+own wording. The holds the contained host has not decided (`DEL-06-01`
+TBD-001 to TBD-004: a whole-frame lexical scan by the engine, a tool endpoint
+inside a deny-by-default sandbox, inspecting what the supplier offers its
+model, and requiring a sealed `Anchor` launch) are left open: the session
+reads frames with the same bounded decoding the separate engine had, and adds
+none of them.
+
+## The Codex session
 
 ```rust
-impl EmbeddedEngine { // not Clone; dropping it closes
-    pub fn new(config: EmbeddedConfig) -> Result<(EmbeddedEngine, EmbeddedEvents), EmbeddedError>;
-    pub const fn max_bytes(limits: &EmbeddedLimits) -> u64; // the host reserves this before `new`
-    pub async fn connect(&self) -> Result<(), EmbeddedError>;
-    pub async fn open_thread(&self, options: &ThreadOptions) -> Result<OpenedThread, EmbeddedError>;
-    pub async fn send_text(&self, text: &str) -> Result<TurnId, EmbeddedError>;
-    pub async fn interrupt(&self) -> Result<(), EmbeddedError>;
-    pub fn call_live(&self, call: &CallRef) -> bool;
-    pub fn answer(&self, call: &CallRef, success: bool, text: &str) -> Result<(), EmbeddedError>;
+impl ContainedCodex { // not Clone; dropping it closes
+    pub fn new(config: ContainedConfig) -> Result<(ContainedCodex, ContainedEvents), ContainedError>;
+    pub const fn max_bytes(limits: &ContainedLimits) -> u64; // the host reserves this before `new`
+    pub async fn connect(&self) -> Result<(), ContainedError>;          // starts the tool plane, writes `initialize`
+    pub async fn open_thread(&self, options: &ThreadOptions) -> Result<OpenedThread, ContainedError>;
+    pub async fn send_text(&self, text: &str) -> Result<TurnId, ContainedError>;
+    pub async fn interrupt(&self) -> Result<(), ContainedError>;
     pub fn remote_control(&self) -> Option<RemoteControl>;
-    pub fn finished(&self) -> Finished; // Future<Output = ()> + Clone + Send + 'static
-    pub fn close(&self);                 // idempotent; never lowers the cause
-    pub fn close_with_cause(&self, code: u32);                // step 3
-    pub fn terminal_cause(&self) -> Option<TerminationCause>; // step 3
+    pub fn finished(&self) -> Finished;      // Future: tasks ended, input and tool plane closed, charges released
+    pub fn close(&self);                     // idempotent; never lowers the cause
+    pub fn close_with_cause(&self, code: u32);
+    pub fn terminal_cause(&self) -> Option<TerminationCause>; // `None` while open
 }
-impl EmbeddedEvents {
-    pub async fn recv(&mut self) -> Option<EmbeddedEvent>; // None after `Closed`
-    pub fn try_recv(&mut self) -> Result<EmbeddedEvent, tokio::sync::mpsc::error::TryRecvError>;
-}
-pub struct EmbeddedConfig {
-    pub transport: HostTransport,
-    pub work_dir: PathBuf,
-    pub namespace: String,
-    pub namespace_description: String, // SWBPIPE's: "SWBPIPE tools."
-    pub tools: String,                 // the namespace's `tools` array as JSON, sent as is
-    pub limits: EmbeddedLimits,
-    pub policy: EmbeddedPolicy,        // step 3; `Permissive` is the engine of steps 1 and 2
-}
-pub struct HostTransport { // one message per frame, no newline
-    pub from_codex: tokio::sync::mpsc::Receiver<String>,
-    pub to_codex: tokio::sync::mpsc::Sender<String>,
-}
-pub struct EmbeddedLimits {   // `new` refuses values outside these ranges
-    pub pending_calls: u32,   // 1..=16
-    pub calls_per_turn: u32,  // 1..=1,024 requests from Codex, refused ones included
-    pub argument_bytes: u32,  // 1..=65,536 of a call's raw arguments
-    pub result_bytes: u32,    // 1..=65,536 of an answer's text, in UTF-8
-    pub event_bytes: u32,     // 256 KiB..=16 MiB of unread events' strings
-}
-pub enum EmbeddedError {
-    Invalid { reason: &'static str },     // nothing was written, and nothing changed
-    Codex { code: i64, message: String }, // a message over 1 KiB faults
-    Closed { cause: TerminationCause },   // step 3
-}
-pub enum Fault { InvalidFrame, RepeatedId, TooManyRequests, WrongTurn, OverBudget } // the transport's ends are `TransportEnd`
+pub struct ContainedConfig { pub frames: Frames, pub work_dir: PathBuf, pub catalog: Catalog, pub limits: ContainedLimits, pub project: ProjectId }
+pub enum ContainedError { Invalid { reason: &'static str }, Supplier { code: i64, message: String }, Closed { cause: TerminationCause } }
 ```
 
-`new` validates its input and keeps nothing it refuses:
-- `namespace` matches `^[a-zA-Z0-9_-]+$`, is at most 64 bytes, and is not
-  `mcp`, `mcp__…` or one of Codex's fourteen reserved names.
-- `namespace_description` is at most 1,024 characters.
-- `tools` is a JSON array of 1 to 64 objects. Each `name` matches the same
-  pattern, is at most 128 bytes, is unique, and is not `mcp…`. The array is
-  read with the visitors below.
-- `work_dir` is absolute, UTF-8, non-empty and at most 1,024 bytes.
-- Every string's capacity fits its bound (`tools` 128 KiB, the description
-  4 KiB), so a short string with a large capacity is refused.
+- `new` checks the limits, that the catalog's namespace is one the tool
+  plane serves (not the engine's `chirality`, not MCP's own, not Codex's own
+  `codex`) with at most 64 tools, and the work folder; it keeps nothing it
+  refuses. It reserves the event ring and the writer.
+- `connect` starts the tool plane for the catalog (`Bridge::start_contained`,
+  session-bound), then writes `initialize` with `experimentalApi`, which
+  `thread/start`'s `environments` needs; `initialized` follows its reply.
+- `open_thread` writes `thread/start`: the given model, provider and
+  instructions, the work folder, `ephemeral: true`, the policy,
+  `environments: []`, and in `config.mcp_servers` the tool plane as the one
+  MCP server, its URL and bearer, each catalog tool `approval_mode:
+  "approve"` (under `approvalPolicy: "never"` Codex refuses any tool not
+  approved). No `dynamicTools`.
+- `send_text` needs remote control `Disabled`, the thread open, no turn
+  running and nothing in flight; there is no steering and no queue. Its
+  turn's lease on the tool plane begins with its reply and ends with the
+  turn, so a call is admitted only in the running turn.
+- One method of each kind is in flight at a time; a caller that drops its
+  future leaves its method in flight until the reply comes and is discarded.
+- Frames to Codex are built in one writer and handed, one at a time, to the
+  host's sink by a task of the session's; a send that fails ends the session
+  (`Transport(OutputClosed)`), and a close ends a send still waiting.
+- One consumer reads Codex's frames, each handled before the next under the
+  session's locks, never awaiting; it hands its worker back after 32 frames.
 
-**Frames.** The host owns line framing, duplicate keys and numeric fidelity.
-Its 128 KiB includes the newline both ways, so a frame's text is at most
-131,071 bytes.
-
-A valid frame is one JSON object, nested at most 127 deep, that is exactly
-one of these:
-- a request: an `id` that is an integer or an identity, a `method` that is an
-  identity, optional object `params`, and no `result` or `error`;
-- a notification: a `method` that is an identity, optional object `params`,
-  and no `id`, `result` or `error`;
-- a response: an integer `id` in flight, no `method` or `params`, and exactly
-  one of `result` or an `error` with an integer `code` and a string
-  `message`.
-
-Other members are ignored, and anything else faults. An identity is a
-non-empty string of at most 256 bytes, unescaped, with no control
-characters, as SWBPIPE defines it. RPC ids, `callId`s, and thread, turn and
-item ids are identities: Codex passes a provider's `callId` through, and one
-with `"` or `\` arrives escaped.
-
-**Decoding** never unescapes through serde_json, and never uses
-`#[derive(Deserialize)]` on a frame.
-1. A pre-scan, allocation-free, checks the length and the depth. `new` runs
-   it on `tools` too.
-2. Hand-written visitors read every key and value as `&RawValue`
-   (`serde_json`'s `raw_value` feature, enabled in step 1).
-3. A key is matched on its raw text, so an escaped key matches nothing.
-4. An identity, `model`, `modelProvider`, `cwd` and an error's `message` are
-   unescaped by the engine's own decoder into a fixed stack buffer (256
-   bytes; 1,024 for `cwd` and `message`). The decoder handles `\"`, `\\`,
-   `\/`, the five control escapes and `\u` pairs, and stops at the buffer's
-   end. Only then is the string owned. A `message` may hold control
-   characters; an identity may not.
-5. Codex's own constants are taken only without escapes, since none
-   contains `"`, `\` or a control character. These are `method`, `item.type`,
-   `status.type`, `turn.status`, `approvalPolicy`, `sandbox.type` and remote
-   control's `status`; an escaped or unknown one is `Other`.
-6. Integers (`id`, `error.code`) are parsed from the raw text by the engine,
-   not by serde_json, whose `float_roundtrip` feature (enabled in SWBPIPE's
-   workspace) puts long digit runs in its scratch.
-7. A string out of bound faults when it is a frame's, reply's or turn's
-   required identity or an error's `message`, and is `Other` for a reported
-   fact. A `callId` out of bound makes its call `Refused`, as below.
-
-So serde_json's scratch holds only `ignore_value`'s nesting stack, at most
-127 bytes. The engine writes through one writer: a buffer of 131,071 bytes,
-allocated once, that refuses a frame past it without allocating.
-
-**One consumer.** The engine's one task, spawned in `connect`, takes each
-frame from `from_codex` and handles it before the next, never awaiting.
-Methods run in their caller's task.
-- Each method has one slot in the engine's state. A call holds the slot from
-  its request until its future takes the reply, or until the future is
-  dropped. The reply waits in the slot, not in a channel. So a method is in
-  flight while its reply is uncollected, and a second call is `Invalid`.
-- A caller that drops its future after the reply arrived frees the slot. One
-  that drops it before keeps the method in flight: the slot holds the RPC id
-  until the reply arrives, which is then discarded and frees the slot. So at
-  most four RPC ids are ever pending, one per slot.
-- **`connect`** writes `initialize` with `clientInfo` and `capabilities:
-  {experimentalApi: true}`, which `thread/start`'s `environments` needs. The
-  consumer writes `initialized` when it applies the reply. `connect` can be
-  called once; a second call is `Invalid`, even after a cancelled first one.
-  The same holds for `open_thread`.
-- **Replies.** A reply's effect is applied before its caller completes:
-  - the thread `thread/start` returned;
-  - the turn `turn/start` returned, which must have an identity `turn.id`
-    and `status: "inProgress"`, or the frame faults.
-- **A turn** runs from its reply to its `turn/completed`. It is not admitted
-  if `turn/completed` or `thread/closed` came first. A `turn/completed` still
-  `inProgress` faults.
-- **`send_text`** is `Invalid` unless all of these hold:
-  - the latest `RemoteControl` is `Disabled`;
-  - a thread is held and open;
-  - no turn runs;
-  - no call is pending;
-  - no RPC is in flight.
-
-  So there is no steering and no queue. A deadline for remote control is the
-  host's; `remote_control()` shows the state.
-- **`interrupt`** is `Invalid` unless a turn runs and no `turn/interrupt` is
-  in flight. It returns on Codex's reply.
-
-**Calls go through the stream.** The host answers them; there is no handler.
-- **The record.** Every request counts toward `calls_per_turn`. Before
-  dispatch, its RPC id and any valid `callId` go in the record, which is
-  preallocated. A repeat, or a request past the count, faults, even outside a
-  turn. A newly admitted turn clears the record.
-- **Admission.** An `item/tool/call` becomes `Call` only if all of these
-  hold:
-  - its `callId` is an identity;
-  - it names the namespace and one of its tools;
-  - it is in the running turn on the held thread;
-  - its `arguments` are present (`null` too, as its raw text) and within
-    `argument_bytes`;
-  - fewer than `pending_calls` are pending.
-- **Refusal.** Any other request, including a call without a valid `callId`,
-  becomes `Refused`. Then `{"id": …, "error": {"code": -32601, "message":
-  "not supported by this client"}}` is written.
-- **Generations.** Each admitted call's `CallRef` carries a generation the
-  engine issues, never repeated in a session. Codex may reuse an ended turn's
-  id, an RPC id and a `callId` in a later turn, and the record is cleared
-  between them, so the ids alone do not name a call; the generation does.
-- **Answers.** `answer` writes `{"id": …, "result": {"contentItems":
-  [{"type": "inputText", "text": …}], "success": …}}`.
-  - It is `Invalid` if the text is over `result_bytes`, or the encoded frame
-    is over 131,071 bytes; the call stays pending. A 65,515-byte text, for
-    example, makes a 65,710-byte line and is written.
-  - It is `Invalid` for a retired call, and writes nothing then. Close
-    retires every call, so after close a call the engine issued is
-    `Invalid` too; only a call it never issued is `Closed`.
-- **Retirement.** A call is retired by its answer, or by any of these:
-  - an `item/completed` of type `dynamicToolCall` whose `item.id` is its
-    `callId`, in the running turn;
-  - its turn's `turn/completed`;
-  - `thread/closed`;
-  - close.
-
-  On interrupt, Codex completes the call's item as `failed` before it
-  replies, and ignores a late answer.
-- **The host's check.** It calls `call_live` when it dequeues a `Call`,
-  before starting work. A call retired by then, for example by a Stop, is not
-  live, so the host never starts work on it. Work already started may end in
-  an `Invalid` answer.
-
-Calls are events in wire order, so the host never answers one it reads after
-an event that ends its session.
-
-**Events.**
+## Limits and the bound
 
 ```rust
-// All `Serialize` with `rename_all = "camelCase"`; `EmbeddedEvent` is tagged
-// `kind` (`rename_all_fields = "camelCase"`), `RpcId` untagged.
-pub enum EmbeddedEvent {
+pub struct ContainedLimits {
+    pub pending_calls: u32,  // 1..=16 calls running at once
+    pub calls_per_turn: u32, // pending_calls..=1,024
+    pub calls: u32,          // 1..=65,536 in the session's life
+    pub argument_bytes: u32, // 1..=65,536 of a call's raw arguments
+    pub response_bytes: u32, // 1,024..=65,536 of a call's encoded response
+    pub event_bytes: u32,    // 256 KiB..=16 MiB of unread events' strings
+    pub catalog_bytes: u32,  // 1 KiB..=128 KiB of the encoded catalog
+    pub connections: u32,    // 1..=32 tool-plane connections at once
+}
+```
+
+`ContainedLimits::max_bytes` is the most the session holds on every thread,
+computable before it starts. Each of the session's own buffers is charged
+to its ledger before it is allocated, at its class (the next power of two of
+at least 16 bytes); a charge past the session's rows, or a full event ring,
+ends the session with the memory-exhaustion cause
+(`Protocol(Fault::OverBudget)`). The event ring (`event_bytes / 512` slots of
+128 bytes) and the writer are allocated by `new` and never grow; the tool
+plane's record of request IDs, its one lease and the lease's map of running
+calls are reserved when it starts. The record keeps a text request ID by a
+keyed 128-bit digest, so every entry is one size: a repeated ID always
+matches, and two texts share a digest only with negligible probability,
+which refuses the later call and never admits a repeat. The tool plane's
+buffers are priced at their classes too.
+
+| Row | Bound | At the limits below |
+| --- | --- | --- |
+| The frame in hand | 128 KiB | 128 KiB |
+| The pending read of the next frame | 1 KiB | 1 KiB |
+| Decoding: nesting stacks and facts | 4 KiB | 4 KiB |
+| The event ring | class(`event_bytes` / 512 × 128) | 64 KiB |
+| Unread events' strings | `event_bytes` | 256 KiB |
+| Replies until collected, one slot per method | 4 × 4 KiB | 16 KiB |
+| The writer | 128 KiB | 128 KiB |
+| Fixed: control block, tasks, terminal slot, names | 64 KiB | 64 KiB |
+| Tool plane encoding | `connections` × (64 KiB + class(`argument_bytes` + 64 KiB) + class(`argument_bytes`) + class(max(`response_bytes`, `catalog_bytes` + 2 KiB))) | 2,048 KiB |
+| Tool plane catalog | class(`catalog_bytes`) + 16 KiB | 144 KiB |
+| Tool plane endpoint, lease and running calls | 32 KiB | 32 KiB |
+| Tool plane record | class(its table for `calls` IDs) | 128 KiB |
+| **Sum** | | **3,085,312 bytes** |
+
+(`pending_calls` 16, `calls_per_turn` 1,024, `calls` 1,024, `argument_bytes`
+and `response_bytes` 64 KiB, `event_bytes` 256 KiB, `catalog_bytes` 128 KiB,
+`connections` 4.) The host's own allocations are its own: the frames it has
+not handed over, its source's and sink's futures, and the catalog it built.
+
+## Frames
+
+The host owns line framing, duplicate keys and numeric fidelity. A frame's
+text is at most 131,071 bytes (128 KiB with its line ending) and nests at
+most 127 deep, and is exactly one of a request, a notification or a response
+to a request in flight; anything else is `Protocol(InvalidFrame)`. Decoding
+never unescapes through serde_json: keys are matched on their raw text, so
+an escaped key matches nothing; identities (ids, thread, turn and item ids,
+at most 256 bytes, no control characters) are unescaped into stack buffers;
+Codex's constants (`method`, `item.type`, statuses) are taken only without
+escapes. This is the separate engine's decoding, unchanged.
+
+## The catalog policy
+
+Anything outside the catalog ends the session at once with a typed cause,
+and the frame that ends it is neither published nor answered:
+
+| What Codex sent | Cause |
+| --- | --- |
+| An item that is another tool's or a built-in's (`ItemActivity::ForeignToolCall`, `BuiltInTool`) | `Boundary(ForeignOrBuiltInTool)` |
+| An item of a type Codex `0.174.0` does not have, or malformed `turn.items` | `Boundary(UnrecognizedToolActivity)` |
+| Any request to the client: an approval, `item/tool/requestUserInput`, any other | `Boundary(SupplierRequest)` |
+| A request the tool plane refused: an unknown method (`resources/*`), an unknown tool, arguments that are no object or over `argument_bytes`, no running turn, a call limit, a request ID used again, a response over `response_bytes` | `Boundary(BridgeRefusal(Refusal))` |
+| Remote control other than `disabled` | `Boundary(RemoteControlNotDisabled)` |
+| A plan, compaction or other known item that is no tool call | `StrictPolicy(OtherItem)` |
+| Another thread; an unmapped notification; `thread/closed`; a status other than `active` or `idle`; `error` not retried; `warning`; `configWarning`; the tool plane's server failing to start or another server | `StrictPolicy(…)`, naming which |
+
+The tool plane tells each refusal of a request bearing the session's bearer
+to the session's one cause owner; a call cancelled by its client or by the
+end of its turn is no refusal. A refusal after the session has closed raises
+nothing.
+
+Item classes at Codex `0.174.0` (`ItemActivity`): `userMessage`,
+`agentMessage`, `reasoning` are `Conversation`; an `mcpToolCall` of the
+catalog's server and one of its tools is `CatalogToolCall`; an `mcpToolCall`
+of server `codex` is `BuiltInTool(McpResource)`; any other `mcpToolCall`, and
+any `dynamicToolCall`, is `ForeignToolCall`; `commandExecution`,
+`fileChange`, `webSearch`, `imageView`, `imageGeneration`,
+`collabAgentToolCall` and `subAgentActivity`, `functionCallOutput` and any
+other `…ToolCall` are `BuiltInTool`; `plan`, `contextCompaction`, `sleep`,
+`hookPrompt`, `enteredReviewMode`, `exitedReviewMode` are `Other`; anything
+else is `UnrecognizedToolCall`. On `turn/started` and `turn/completed` the
+highest of `turn.items` is kept: the boundary kinds, then `Other`, then a
+catalog call, then conversation.
+
+## Events
+
+```rust
+pub enum ContainedEvent { // tagged `kind`
     RemoteControl { status: RemoteControl },
     Notification { method: Method, turn: Option<TurnId>, item: Option<ItemRef>,
                    activity: Option<ItemActivity>, status: Option<String>, json: String },
-    Call { call: CallRef, tool: String, arguments: Box<str> },
-    Refused { method: String, thread: Option<String>, reason: RefusalReason, json: String },
-    Unheld { method: String, thread: String, json: String },
-    Unmapped { method: String, thread: Option<String>, json: String },
     Closed { cause: TerminationCause },
 }
-pub struct CallRef { pub rpc_id: RpcId, pub call_id: String, pub turn: TurnId, pub generation: u64 }
-pub enum RpcId { Integer(i64), Text(String) }
-pub struct ItemRef { pub id: String, pub item_type: Option<String> } // deltas carry no type
-pub enum RemoteControl { Disabled, Connecting, Connected, Errored, Other }
 pub enum Method {
-    ThreadStarted, ThreadStatus, ThreadClosed, TokenUsage, RateLimits,
-    TurnStarted, TurnCompleted, ItemStarted, ItemCompleted,
-    AgentMessageDelta, ReasoningSummaryDelta, ReasoningSummaryPart, ReasoningDelta,
-    Retrying, Error, Warning, ConfigWarning,
+    ThreadStarted, ThreadStatus, TokenUsage, RateLimits, TurnStarted, TurnCompleted,
+    ItemStarted, ItemCompleted, AgentMessageDelta, ReasoningSummaryDelta,
+    ReasoningSummaryPart, ReasoningDelta, Retrying, McpServerStatus,
 }
 ```
 
-- `json` is `params` as sent, or `{}` when they are absent.
-- `arguments` is their raw text.
-- `method`, ids and `thread` are identities. `status` and `item_type` are at
-  most 64 bytes.
-- Only SWBPIPE's Rust host consumes these, so they have no ts-rs bindings.
+Events are in wire order; `json` is the notification's parameters as sent
+(`{}` when absent). An event is at most 128 bytes beside its strings.
+`Closed` comes last; events not read when the session closes go with it.
 
-Each frame from Codex gets the first of these that applies, and only it:
-1. **A fault:** an invalid frame, a repeated RPC id or `callId`, or a request
-   past the count.
-2. **A response:** its caller.
-3. **An admitted `item/tool/call`:** `Call`.
-4. **Any other request:** `Refused`.
-5. **A notification whose `threadId`, `thread.id` or `conversationId` is an
-   identity other than the held thread's** (or any, before one is held):
-   `Unheld`. A `null` is no thread.
-6. **`remoteControl/status/changed` with a string `status`:** `RemoteControl`
-   (`Other` for one the engine does not know).
-7. **A turn notification on the held thread naming a turn the turn rule
-   forbids:** a fault (`WrongTurn`). The turn rule admits only the running
-   turn, the last ended one, or, with a `turn/start` in flight, the first new
-   one.
-8. **A method below whose fields decode, with the thread as required:**
-   `Notification`.
-9. **Anything else:** `Unmapped`.
-
-| Method | From | Required besides `params` |
-| --- | --- | --- |
-| `ThreadStarted` | `thread/started` | `thread.id` = held |
-| `ThreadClosed` | `thread/closed` (revokes the thread) | `threadId` = held |
-| `ThreadStatus` | `thread/status/changed`, its only route (`idle` does not end the turn) | `threadId` = held, `status.type` |
-| `TokenUsage` | `thread/tokenUsage/updated` | `threadId` = held, `turnId` |
-| `RateLimits` | `account/rateLimits/updated` | none |
-| `TurnStarted`, `TurnCompleted` | `turn/started`, `turn/completed` | `threadId` = held, `turn.id`, `turn.status` |
-| `ItemStarted`, `ItemCompleted` | `item/started`, `item/completed` | `threadId` = held, `turnId`, `item.id`, `item.type` |
-| the deltas | `item/agentMessage/delta`, `item/reasoning/{summaryTextDelta, summaryPartAdded, textDelta}` | `threadId` = held, `turnId`, `itemId` |
-| `Retrying`, `Error` | `error`, by `willRetry` | `threadId` = held, `turnId` |
-| `Warning`, `ConfigWarning` | `warning`, `configWarning` | `threadId` held, `null` or absent |
-
-**SWBPIPE's rule**, which the host applies:
-- **These don't end the session:**
-  - `RemoteControl` `Disabled`;
-  - `ThreadStarted`, `TurnStarted`, `TurnCompleted`;
-  - `ThreadStatus` `active` or `idle`;
-  - `ItemStarted` and `ItemCompleted` of `userMessage`, `agentMessage`,
-    `reasoning` or `dynamicToolCall`;
-  - the deltas;
-  - `Call`;
-  - `TokenUsage`, `RateLimits`, `Retrying`.
-- **Exactly these end it:**
-  - any other `RemoteControl` or `ThreadStatus` status;
-  - `ThreadClosed`;
-  - `Error`;
-  - `Warning` and `ConfigWarning` (the recorded closed set is empty; the
-    code-mode-host warning is a `Warning`);
-  - any other item type;
-  - `Refused`, `Unheld`, `Unmapped`, `Closed`.
-
-**The thread.**
+## The terminal cause
 
 ```rust
-pub struct ThreadOptions {
-    pub model: Option<String>,
-    pub provider: Option<String>,
-    pub base_instructions: Option<String>,
-    pub policy: ThreadPolicy,
+pub enum TerminationCause {     // highest first
+    External(u32),              // the host's own, by its code
+    Boundary(BoundaryCause),
+    Protocol(Fault),            // these two rank equal; the first stays
+    StrictPolicy(PolicyViolation),
+    Transport(TransportEnd),    // InputEnded, OutputClosed
+    HostClosed,                 // close() or drop
 }
-pub struct ThreadPolicy { pub sandbox: SandboxMode, pub approval: ApprovalPolicy }
-pub enum SandboxMode { ReadOnly, WorkspaceWrite, DangerFullAccess }
-pub enum ApprovalPolicy { Untrusted, OnRequest, Never }
-
-/// Each as Codex reported it in the `thread/start` reply.
-pub struct OpenedThread {
-    pub thread: ThreadId,                  // result.thread.id, an identity, else a fault
-    pub approval_policy: Reported<String>, // result.approvalPolicy
-    pub sandbox_type: Reported<String>,    // result.sandbox.type
-    pub network_access: Reported<bool>,    // result.sandbox.networkAccess
-    pub ephemeral: Reported<bool>,         // result.thread.ephemeral
-    pub environments: Reported<u32>,       // result.thread.environments, counted, not kept
-    pub model: Reported<String>,           // result.model
-    pub model_provider: Reported<String>,  // result.modelProvider
-    pub cwd: Reported<String>,             // result.cwd
-}
-/// `Absent`: missing or `null`. `Other`: present but not of this type, a string
-/// over 256 bytes once unescaped (1,024 for `cwd`), or a constant with an escape.
-pub enum Reported<T> { Absent, Value(T), Other }
 ```
 
-- When `result.sandbox` is missing or `null`, both sandbox facts are
-  `Absent`; when it is not an object, both are `Other`.
-- `model`, `modelProvider` and `cwd` also appear under `result.thread`.
-- `thread/start` carries:
-  - `model`, `modelProvider` and `baseInstructions` when given;
-  - `cwd` (`work_dir`) and `ephemeral: true`;
-  - the policy's `sandbox` and `approvalPolicy`;
-  - `environments: []`;
-  - `dynamicTools: [{"type": "namespace", "name", "description", "tools"}]`.
-- Nothing else in the reply is kept.
+- One cause is latched, and replaced only by one of higher rank. So the
+  host's `close_with_cause` after another cause still wins, and a later
+  `close()` never lowers it.
+- `terminal_cause()` stays readable after close for as long as the handle
+  lives; `Closed` carries the cause at close, and a cause raised after it is
+  seen through `terminal_cause()`.
+- **The drain.** When the session ends because its transport did, the
+  frames Codex had already sent and the host's source has ready are read
+  first, without waiting (those the source had ready when the drain began,
+  as `FrameSource::ready_len` tells, or at most 1,024 when it cannot tell;
+  each charged and freed before the next, nothing published or written; a
+  line too long to be a frame is `Protocol(OverBudget)`, as it is when read
+  before), and the highest cause
+  among them is latched; it stops at one nothing from Codex outranks. So a
+  cause Codex stated just before its pipe closed, or as it exited, is not
+  lost to the end of the pipe.
+- **Closing ends the supplier's input**, before `connect` too: the session
+  closes the host's sink even while the host still holds it. Closed on a
+  thread with no runtime, it leaves that to `finished`, which ends the input
+  before it resolves.
 
-**Close and finished.** On the wire, close is the end of `to_codex`: the
-engine drops its only sender, and Codex exits at the end of its input. No RPC
-comes first. At the Tested Version, `thread/archive` refuses an ephemeral thread, and
-`thread/unsubscribe` leaves it loaded.
+## Codex at its Tested Version (0.174.0)
 
-The engine has two locks, always taken writer first, then state. Close, a
-fault, or a failed `try_send` inside any method or the consumer, runs the same
-close step with both locks held, so it never locks re-entrantly. The close
-step, synchronous and awaiting nothing:
-- marks the engine closed, so nothing more is published or written;
-- takes `to_codex` (before `connect`, the whole `HostTransport`);
-- for a `TransportEnd`, drains the frames already ready (step 3);
-- latches the highest cause;
-- fails pending callers with `Closed`, and retires every call;
-- drops these guards: the configuration, the writer buffer, the record, the
-  unread events, the event ring and `from_codex`;
-- aborts the consumer;
-- puts `Closed { cause }` in its own slot.
+Recorded in `crates/adapters/tests/fixtures/contained` (`contained_live.rs`
+records them from the Codex named by `CHIRALITY_TEST_CODEX`, launched through
+`Anchor` with `--strict-config app-server`, a scratch home, the configuration
+in `configuration.json` and a loopback stub model; `contained_recorded.rs`
+replays them):
 
-Once closed, the close step only raises the latched cause.
+- **The offer.** With the host's configuration turning Codex's features off,
+  the model is offered the catalog's namespace (`mcp__<namespace>`) and
+  Codex's three MCP-resource stubs, `list_mcp_resources`,
+  `list_mcp_resource_templates` and `read_mcp_resource`, and nothing else; no
+  `chirality` tool. Without `[tools.experimental_request_user_input]
+  enabled = false`, `request_user_input` is offered too.
+- **The resource stubs**, invoked, start an `mcpToolCall` item (server
+  `codex` for the two lists, the catalog's server for a read), and Codex
+  asks the tool plane, which refuses `resources/*` with −32601. For a list
+  the item comes first and ends the session
+  (`Boundary(ForeignOrBuiltInTool)`).
+- **`read_mcp_resource` races itself.** Codex sends its `item/started` on
+  stdout and its `resources/read` to the tool plane over HTTP concurrently,
+  and nothing orders the two channels: the recording shows the request
+  arriving first. The session latches whichever `Boundary` cause it sees
+  first, the item's `ForeignOrBuiltInTool` or the refusal's
+  `BridgeRefusal(UnknownMethod)`; the two rank equal, so the other never
+  replaces it. They stay distinct causes: a bridge refusal is reported as
+  one.
+- **A call Codex does not offer never runs.** A call naming another tool,
+  `request_user_input` in a turn that does not allow it included, is
+  answered to the model by Codex itself (`unsupported call: …`) and puts
+  nothing on the app-server wire, so the session cannot see it and stays
+  open. `request_user_input`, where Codex allows it, reaches the client as
+  `item/tool/requestUserInput` and ends the session.
+- **The tool plane** is discovered after `thread/start`
+  (`mcpServer/startupStatus/updated` `starting`, then `ready`): Codex's MCP
+  client sends `initialize` (`2025-06-18`), `notifications/initialized` and
+  `tools/list`, one connection each. A catalog call starts and completes an
+  `mcpToolCall` item around its `tools/call`. An interrupt withdraws the
+  turn's lease as it is written, as the standard session does at Stop: the
+  call still running is cancelled at once, before Codex ends the turn, and
+  the session stays open.
+- A stream cut short is `error` with `willRetry: true` (`Retrying`).
+- `thread/start` without `experimentalApi` is refused (`environments`), as
+  the separate engine found at `0.171.0`.
 
-Faults are fixed codes, never supplier text. A full or closed `to_codex`
-faults at the next `try_send`, so an idle loss is noticed at the next write.
+## The separate engine's checks, ported
 
-- **`finished()`** resolves once the consumer task has ended and every charge
-  outside the fixed row is released. The consumer drops the frame in hand
-  before it signals its end.
-  - The host can await `finished()` while holding an undrained
-    `EmbeddedEvents`. `Closed` stays readable without holding completion.
-  - The fixed row goes when the last of `EmbeddedEngine`, `EmbeddedEvents`
-    and `Finished` drops.
-- **Replies stay in their slots,** at most four of at most 4 KiB, until
-  their futures take them. Close empties the slots, so an unpolled caller
-  never holds `finished()`. Such a caller then gets `Closed`.
-- **Frames left in `from_codex`** are freed with the receiver, which the
-  state owns from `connect` and the close step drops.
-- **Frames in `to_codex`** are the host's. After `Closed` it discards them,
-  closes Codex's stdin, then waits for and reaps Codex. The engine's
-  completion does not cover that.
+Every scenario of `crates/embedded/tests` at the base commit (`872cf72`, `main`)
+maps to a check on the shared stack. The memory checks
+(`crates/adapters/tests/contained_memory.rs`, with `memory/`) count every
+allocation on every thread with a global allocator, at classes, from zero
+for each scenario: its peak stays within `max_bytes`; once the session has
+finished, at most its 64 KiB fixed row remains while its handles live, and
+nothing once every handle has dropped; after startup nothing reserved
+grows, and a call leaves nothing in its turn.
 
-**Memory.** Every byte the engine holds is charged before it is allocated,
-at SWBPIPE's prices. Each allocation costs its class, the next power of two
-of at least 16 bytes, with old plus new counted while it grows. A charge past
-`max_bytes(&limits)` faults. Who pays:
-- **A frame** is the host's until `recv` returns it. It is then the engine's,
-  at its capacity's class, until decoding ends; a capacity over 128 KiB
-  faults.
-- **Decoding** owns the nesting stack and its facts. Facts are at most
-  2,304 bytes of strings, for `open_thread`'s reply, and they move into the
-  event or reply.
-- **An event** is the engine's until `recv` returns it. It costs its strings'
-  classes against `event_bytes`, plus a slot in the event ring. The ring is a
-  preallocated buffer of `event_bytes / 512` slots of 128 bytes, charged once
-  at `new`, which never grows. A full ring faults.
-- **What the engine writes** is built in the writer buffer. The exact copy
-  sent is the engine's until `try_send` succeeds.
+| Base scenario | Ported check |
+| --- | --- |
+| `embedded_memory.rs` recorded text turns | the recorded text turns; a text turn, then another (no growth after startup) |
+| recorded retry | the recorded retry; a stream cut short, retried |
+| tools at depth 123 | a catalog at its bytes: the catalog no longer rides in a frame, so its JSON depth is not the frame's; its size is (`catalog_bytes`) |
+| validation's peak, refused configurations | refused configurations keep nothing, a catalog over its bytes refused at `connect` included. The separate engine parsed `tools` from JSON; `IF-14` takes typed tools, so no nesting stack is read at `new` |
+| close before connect | close before connect |
+| depth 127, then 128 | a notification at depth 127 (now `StrictPolicy(Unmapped)`: one policy), then 128 (`InvalidFrame`) |
+| escaped keys, identities and constants | the same frames; an escaped request id is `Boundary(SupplierRequest)`, since a contained session takes no request |
+| replies uncollected across repeated calls | replies uncollected across repeated interrupts |
+| the ring filled, drained and refilled | the same, with no growth after each drain |
+| close mid-turn with a caller waiting and events unread | the same |
+| close as Codex's input ends | the same |
+| close as the host's output closes | the same |
+| close as the host's output is full | no frame is copied into a channel the host could fill: the writer hands its one buffer to the host's sink and waits for it; a close ends that wait (`contained_codex.rs`, a send that never completes) |
+| close by dropping the engine mid-connect | close by dropping the session mid-connect |
+| `memory/calls.rs` recorded call, answered with 65,515 bytes | the recorded call; a call answered with the largest response |
+| recorded call, interrupted | the recorded interrupt; a call pending when the turn is interrupted |
+| calls pending and answered, at their largest | every call of `pending_calls` held pending together, with the widest arguments, before any is answered with the largest text; then a turn ended with them all pending (no growth after startup); and calls at once, turn after turn |
+| a full record of refused requests, then one more | the record full of the longest (256-byte) text request IDs, then one more (`BridgeRefusal(CallLimit)`): requests from Codex are refused by ending the session, so their record is the tool plane's; and a record of 65,536 of them at the smallest other limits |
+| `memory/step3.rs` turn items at depth 127 and 128 | the same; items around the turn and as the items now end the session (`OtherItem`, `UnrecognizedToolActivity`) |
+| turn items of every shape | the same shapes, each kept or ending the session by its class |
+| the drain: deep items, then a frame too deep | the same |
+| the drain: a boundary frame behind harmless ones | the same, with the frame after it left unread |
+| the drain as Codex's input ends | the same |
+| each strict close | each close of the catalog policy; a request is `Boundary(SupplierRequest)`, arguments over the bound `BridgeRefusal(InvalidArguments)` |
+| close_with_cause before and after close | the same |
+| `limits_props.rs` (both properties) | `contained_limits_props.rs`, over `IF-14`'s eight limits |
+| `embedded_recorded.rs` a text-only whole turn, then another | `contained_recorded.rs`, the recorded sessions told in wire order |
+| a stream cut short is retried | the same test |
+| a call answered whole | the same test; the call's arguments are the tool plane's (`mcp::RawToolCall`), not an event |
+| a call pending when the turn is interrupted | the same test: Codex ends the turn, the call is cancelled with its lease |
 
-| Charge | Bound | SWBPIPE |
-| --- | --- | --- |
-| The frame in hand | 128 KiB | 128 KiB |
-| Decoding: nesting stack and facts | 4 KiB | 4 KiB |
-| The event ring | class(`event_bytes` / 512 × 128) | 256 KiB |
-| Unread events' strings | `event_bytes` | 1,024 KiB (theirs to set) |
-| The record: preallocated 56-byte entries, and two identities per request | class(`calls_per_turn` × 56) + `calls_per_turn` × 512 | 576 KiB |
-| Replies until collected, one slot per method | 4 × 4 KiB | 16 KiB |
-| The writer buffer and one copy being sent | 2 × 128 KiB | 256 KiB |
-| Configuration until `open_thread` writes it: tools, description, `work_dir` | 128 + 4 + 1 KiB | 133 KiB |
-| Fixed: control block, consumer task, terminal slot, namespace, tool names | 64 KiB | 64 KiB |
-| **Sum** | | **2,457 KiB** (2,515,968 bytes) |
-
-Step 1's counting-allocator test drives adversarial frames down every path:
-- depth 127 and 128;
-- escaped keys, identities and constants;
-- replies left uncollected across repeated calls;
-- a ring filled, drained and refilled with different payload sizes;
-- close on every path, before and after `connect`.
-
-Step 2 adds calls to it:
-- the recorded call, answered with 65,515 bytes, and the recorded interrupt;
-- calls pending and answered at their largest arguments and text;
-- a full record of refused requests with 256-byte identities, then one more.
-
-It counts the engine's allocations at classes, old plus new, and fails above
-`max_bytes`. Another test checks that an event is at most 128 bytes (so a call's
-`arguments` are a `Box<str>`).
-
-**Established at 0.171.0.** These runs used scratch homes, plugins
-off, a loopback stub provider, `timeout` and a dummy relay variable. They used
-no credential and left nothing running.
-
-- **The exact launch** is SWBPIPE's, rebuilt from its source with
-  `--strict-config` (Seatbelt: `deny default`, `deny process-fork`, TCP only
-  to the stub). Codex ran turns and exited 0. Seatbelt logged no denied fork
-  or exec. That shows none was attempted, not that one would be harmless.
-- **`thread/start` needs two things** (review probes). Without
-  `experimentalApi`, it is refused with −32600 ("thread/start.environments
-  requires experimentalApi capability"). Without the namespace's
-  `description`, it is refused with −32600 ("missing field `description`").
-- **The recorded configuration** is SWBPIPE's file with three changes:
-  - a one-entry `model_catalog_json`, which replaces the bundled list;
-  - `[agents] enabled = false` in place of `multi_agent = false`;
-  - the two skills tables, off.
-
-  An entry needs `slug`, `display_name`, `supported_reasoning_levels`,
-  `shell_type`, `visibility`, `supported_in_api`, `priority`,
-  `support_verbosity`, `truncation_policy` and
-  `experimental_supported_tools`. It also needs an instruction source:
-  `base_instructions`, which SWBPIPE uses, or
-  `model_messages.instructions_template`. Without one, Codex stops before
-  initialising. The recorded entry adds `tool_mode: "direct"` and
-  `apply_patch_tool_type: null`.
-- **It offers the namespace only.** For `gpt-6.2-sol` (bundled) and
-  `swbpipe-relay-model` (not), every request's only tool was `swbpipe` with
-  SWBPIPE's seven, with no warning and no skills listed.
-  - `apply_patch_tool_type: "freeform"` adds `apply_patch`.
-  - `tool_mode: "code_mode"` adds the code-mode-host warning.
-  - SWBPIPE's file as it is warns that `[features].multi_agent` is
-    deprecated.
-
-  The namespace offer was recorded again at `0.174.0` in
-  `crates/embedded/fixtures/codex/swbpipe-namespace-offer.json` (sha256
-  `8aa988e336a7172f42914cc1b342ea81f354eff94e8e06efba34184194e876ac`), with
-  `builtIns: []` and `warnings: []`. The relay compares a request's other
-  tools with `builtIns`, and the namespace's names and descriptions with its
-  catalogue.
-- **Codex reduces the schemas it sends.** It drops length, range, pattern and
-  item-count bounds, turns `const` into `enum`, and replaces some nested
-  schemas with `{}`. `swbpipe_propose_operations` goes from 6,454 to 1,706
-  bytes of compact JSON. The host's own check of the arguments is what holds
-  them.
-- **A turn** goes in this order:
-  - `active` and `turn/started`;
-  - the items, and any call;
-  - token usage and rate limits;
-  - `idle`, then `turn/completed`.
-
-  A stream cut short adds `error` with `willRetry: true`, with no status
-  change. A failed stream gives `systemError`, then `error` with `willRetry:
-  false`.
-- **Close.** Ending Codex's stdin mid-turn exited 0 in 2.9–3.4 ms over five
-  runs, for this setup.
-- **Remote control: the variable's effect is unverified.** Without sign-in,
-  Codex reports `"disabled"` after its `initialize` reply, with the variable
-  or without.
-- **`--strict-config`** exits 1 on an unknown key or malformed TOML.
-
-**Not observed:**
-- the variable's effect, which needs a sign-in;
-- a `thread/closed` from Codex.
-
-## Step 3 — Shared containment & terminal-cause interface
-
-Designed with the owner (2026-12-03) for v0.4.0, and built: the probe and
-anchor (`chirality_engine_anchor`), the typed classifications, the
-opt-in policy, the terminal cause and the drain. A breaking change to the
-types of steps 1 and 2, with no deprecated forms kept. It moves into the
-engine what each contained host would otherwise rebuild, and adds no copy of
-supplier text. The classification, policy and cause types below
-(`RefusalReason`, `ItemActivity`, `BuiltInToolKind`, `EmbeddedPolicy`,
-`TerminationCause` and its parts, `AnchorError`) are `Copy` and hold fixed
-codes only. `Probe` and `Anchor` are not: they own a path, a string and an
-open file.
+## Verified launch (`IF-01`)
 
 **Shared probe, launch anchor and supervisor.** A crate of its own,
-`crates/anchor` (`chirality-engine-anchor`), which the ordinary engine and
-`crates/embedded` depend on, so contained hosts and the managed harnesses
+`crates/anchor` (`chirality-engine-anchor`), which the adapters, the managed
+installs and the desktop assembly depend on, so contained hosts and the managed harnesses
 (`docs/harnesses.md`) use the same code. Nothing in it is specific to a
 harness. Its modules: `probe.rs` (the anchor and the version probe), with
 `probe_unix.rs` and `probe_windows.rs` (anchoring on each platform);
@@ -745,278 +559,3 @@ pub enum AnchorError {
   (`docs/harnesses.md`), so ordinary writes fail without a deliberate
   change of mode. Windows enforces the guarantee for as long as the handle
   is held.
-
-**Codex's wire at its Tested Version (0.174.0).** Recorded in
-`crates/embedded/fixtures/codex/`:
-- `item/started` and `item/completed` of a `dynamicToolCall` carry
-  `item.namespace` (nullable) and `item.tool`. The request
-  `item/tool/call` carries `callId` equal to that `item.id`.
-- `turn/started` carries `turn.items: []` (`itemsView: "notLoaded"`).
-  A completed turn's `turn/completed` carries a summary
-  (`itemsView: "summary"`) that can omit the turn's tool calls; at the Tested Version
-  each of the four held the agent's message only. The interrupted turn's
-  `turn/completed` carries `itemsView: "notLoaded"` and `items: []`.
-- At the Tested Version, `Turn` requires `items` to be an array.
-
-So a turn's activity describes only the items its notification carries.
-Item notifications are what a strict host relies on.
-
-**Typed wire classifications.** The host never parses `json` again to learn
-what the engine already read. `size_of::<EmbeddedEvent>() <= 128` holds.
-
-```rust
-pub enum EmbeddedEvent {
-    Refused { method: String, thread: Option<String>, reason: RefusalReason, json: String },
-    Notification { method: Method, turn: Option<TurnId>, item: Option<ItemRef>,
-                   activity: Option<ItemActivity>, status: Option<String>, json: String },
-    Closed { cause: TerminationCause },
-    // the others as above
-}
-pub enum RefusalReason {
-    UnsupportedMethod,   // a request that is not `item/tool/call`
-    InvalidCallId,       // its `callId` is not an identity
-    MissingToolIdentity, // no `namespace` or `tool`
-    ForeignTool,         // another namespace, or a tool not in it
-    WrongContext,        // not the running turn on the held, open thread
-    MissingArguments,
-    ArgumentTooLarge,    // over `argument_bytes`
-    PendingLimit,        // `pending_calls` already pending
-}
-pub enum ItemActivity {
-    Conversation,
-    CatalogToolCall,
-    ForeignToolCall,
-    BuiltInTool(BuiltInToolKind),
-    UnrecognizedToolCall,
-    Other,
-}
-pub enum BuiltInToolKind {
-    Command, FileChange, Mcp, WebSearch, ImageView, ImageGeneration, Subagent, OtherToolCall,
-}
-```
-
-**Requests.** Each is recorded first, as built: a repeated identity or one
-request too many is `Protocol(RepeatedId)` or `Protocol(TooManyRequests)`,
-before any admission check. Then the checks run in the order
-`RefusalReason` lists them, and a refusal's reason is the first that fails.
-`UnsupportedMethod` comes before `InvalidCallId` on purpose: a request that
-is not a tool call is named as such, whatever its `callId`. (The built
-`admit` reaches the method test only with a valid `callId`; the order is a
-new diagnostic, and the refusal written is the same either way.)
-
-**Items.** Every type at the Tested Version is classified deliberately:
-
-| `item.type` at 0.174.0 | `ItemActivity` |
-| --- | --- |
-| `userMessage`, `agentMessage`, `reasoning` | `Conversation` |
-| `dynamicToolCall` with the configured `namespace` and one of its tools | `CatalogToolCall` |
-| `dynamicToolCall` with another or `null` namespace, or another tool | `ForeignToolCall` |
-| `commandExecution` | `BuiltInTool(Command)` |
-| `fileChange` | `BuiltInTool(FileChange)` |
-| `mcpToolCall` | `BuiltInTool(Mcp)` |
-| `webSearch` | `BuiltInTool(WebSearch)` |
-| `imageView` | `BuiltInTool(ImageView)` |
-| `imageGeneration` | `BuiltInTool(ImageGeneration)` |
-| `collabAgentToolCall`, `subAgentActivity` | `BuiltInTool(Subagent)` |
-| `functionCallOutput`; an unknown type ending in `ToolCall` | `BuiltInTool(OtherToolCall)` |
-| `plan`, `contextCompaction`, `sleep`, `hookPrompt`, `enteredReviewMode`, `exitedReviewMode` | `Other` |
-| any other type | `UnrecognizedToolCall` |
-
-- **On `item/started` and `item/completed`** `activity` is the item's. An
-  escaped or missing `item.type` there stays as built (`consumer.rs:520`):
-  the frame is `Unmapped`, which a strict host ends on.
-- **On `turn/started` and `turn/completed`** the scan reads every item in
-  `turn.items` independently and keeps the highest:
-  1. `ForeignToolCall`, `BuiltInTool`, `UnrecognizedToolCall` (the
-     boundary kinds), the first in wire order among them;
-  2. `Other`;
-  3. `CatalogToolCall`;
-  4. `Conversation`.
-
-  So a plan followed by a command is `BuiltInTool(Command)`. `items: []`
-  gives `None`. An omitted `items` key (no `items` in `turn`) gives `None`,
-  so a later turn summary that leaves the field out still reads. A present
-  `items` that is not an array, `null` included, is malformed and gives
-  `UnrecognizedToolCall`, as do an entry that is not an object and an entry
-  whose `type` is missing or escaped.
-- The scan reads `type` as a constant and a tool call's `namespace` and
-  `tool` into stack buffers, compared with the configured names; nothing is
-  unescaped through serde_json and nothing is allocated. It lives in its own
-  module (`activity.rs`), called from `consumer.rs`, which keeps that file
-  under 600 lines. An item's activity is classified the same way.
-
-**Opt-in policy.**
-
-```rust
-pub struct EmbeddedConfig {
-    pub policy: EmbeddedPolicy, // default `Permissive`
-    // the others as above
-}
-pub enum EmbeddedPolicy {
-    Permissive,
-    StrictCatalogOnly { require_remote_control_disabled: bool },
-}
-```
-
-`Permissive` is the built engine: every event goes to the host, which applies
-its own rule; a refused request is written to Codex as `-32601` and
-published as `Refused { reason }`. `StrictCatalogOnly` is SWBPIPE's rule
-above, applied by the consumer as each frame is classified, so a violation
-closes the engine at once with a typed cause:
-- `RemoteControl` other than `Disabled`, when
-  `require_remote_control_disabled`: `Boundary(RemoteControlNotDisabled)`.
-  With it `false`, such a status does not close the engine; `send_text`
-  still requires `Disabled`, as built.
-- an item or turn whose activity is `ForeignToolCall` or `BuiltInTool`:
-  `Boundary(ForeignOrBuiltInTool)`; `UnrecognizedToolCall`:
-  `Boundary(UnrecognizedToolActivity)`; `Other`:
-  `StrictPolicy(OtherItem)`.
-- a request refused as `ArgumentTooLarge`: `Boundary(ArgumentTooLarge)`;
-  refused for another reason: `StrictPolicy(Refused(reason))`.
-- any other ending event (`Unheld`, `Unmapped`, `ThreadClosed`, a status
-  other than `active` or `idle`, `Error`, `Warning`, `ConfigWarning`):
-  `StrictPolicy`, naming which.
-
-A strict close publishes nothing for the violating frame and writes nothing
-to Codex: a refused request is not answered with `-32601`, so no write can
-fail. The host reads only `Closed { cause }`, and Codex sees its input end.
-
-**The terminal cause.** `Option<Fault>` is replaced by one `TerminationCause`,
-latched once and only ever raised.
-
-```rust
-pub enum TerminationCause {     // highest first
-    External(u32),              // the host's own refusal, by its own code
-    Boundary(BoundaryCause),
-    Protocol(Fault),            // these two rank equal; the first stays
-    StrictPolicy(PolicyViolation),
-    Transport(TransportEnd),
-    HostClosed,                 // `close()` or drop
-}
-pub enum BoundaryCause { RemoteControlNotDisabled, ForeignOrBuiltInTool, UnrecognizedToolActivity, ArgumentTooLarge }
-pub enum PolicyViolation { Refused(RefusalReason), OtherItem, Unheld, Unmapped, ThreadClosed, ThreadStatus, Error, Warning, ConfigWarning }
-pub enum Fault { InvalidFrame, RepeatedId, TooManyRequests, WrongTurn, OverBudget }
-pub enum TransportEnd { InputEnded, OutputClosed, OutputFull }
-pub enum EmbeddedError {
-    Closed { cause: TerminationCause },
-    // `Invalid` and `Codex` as above
-}
-impl EmbeddedEngine {
-    pub fn close_with_cause(&self, code: u32); // closes, or raises the latched cause
-    pub fn terminal_cause(&self) -> Option<TerminationCause>; // `None` while open
-}
-```
-
-- A cause replaces the latched one only if it ranks higher. So
-  `close_with_cause` after `close()` (the person pressed Stop just after a
-  relay refused a model-facing tool offer) still records `External`, and a
-  later `close()` never lowers it.
-- `terminal_cause()` stays readable after close, for as long as the handle
-  lives. `Closed` carries the cause at close; a cause raised after `Closed`
-  was read is seen through `terminal_cause()`.
-- The latch and the two methods live in their own module (`cause.rs`), which
-  keeps `lib.rs` under 600 lines.
-
-**Draining at the end of the pipe.** A frame Codex sent just before it hung
-up must not be hidden by the end of its output.
-- **One owner.** `from_codex` moves into `State`
-  (`Option<mpsc::Receiver<String>>`) when `connect` takes the transport,
-  before `initialize` is written. The consumer polls it with `poll_fn`: each
-  poll takes both locks (writer, then state), calls `poll_recv`, and on a
-  frame handles it before releasing them. Nothing is awaited while a lock is
-  held, and no frame is ever held outside the locks. The consumer task keeps
-  only its end-of-task signal.
-- **Every path.** Any task that ends the engine with a `TransportEnd` runs
-  the drain inside `close_step`, with both locks held, never awaiting:
-  `OutputClosed` or
-  `OutputFull` from `connect` (a failed `initialize`), `open_thread`,
-  `send_text`, `interrupt`, `answer` or the consumer's own writes; and
-  `InputEnded` from the consumer. For `InputEnded`, `poll_recv` returning
-  `Ready(None)` means the channel is already empty, so that drain takes nothing; the
-  drain matters for an output fault while frames are still queued.
-- **Order in `close_step`.** It marks the engine closed and takes
-  `to_codex` first, so nothing more is admitted, published or written. Then
-  it drains, while the record, the thread, the turn and the configured names
-  are still held for classification. Then it latches the highest cause, and
-  only then drops the guards and the receiver (and with it any frame left)
-  and aborts the consumer.
-- **A finite set, never waiting.** The drain observes only the prefix of
-  the queue that is already ready. It reads `len()` once when it starts and
-  makes at most `min(len, max_capacity)` polls, each
-  `poll_recv(&mut Context::from_waker(Waker::noop()))`. Not `capacity()`:
-  that is the free slots, 0 on a full channel. The polls run inside one
-  poll of `tokio::task::coop::unconstrained`, so Tokio's cooperative budget
-  (128 polls a task) is off for the drain: a full 256-slot channel is not
-  cut short at its 128th frame by a spurious `Pending`. It does not call
-  `try_recv`: in the locked Tokio 1.54.1, `try_recv` can park the calling
-  thread while a concurrent sender finishes publishing a slot it reserved,
-  and `close_step` holds both engine locks. `Poll::Ready(Some(frame))` is
-  classified (below). `Poll::Pending`, whether the queue is empty or its
-  head slot is still being written by a sender, and `Poll::Ready(None)` end
-  the drain at once. So neither `close_step` nor `finished()` ever waits on
-  a sender, and a producer refilling the channel cannot extend the drain.
-  The frames read before the stop still count toward the cause; a frame
-  whose sender is still publishing it when the drain stops is never read.
-- **Classify only.** Each frame is charged one at a time, at its class, under
-  `FRAME_HAND`, decoded within the decoding row, and classified as above,
-  then freed before the next. Requests are recorded, so a repeat still
-  faults, and an admitted call counts as pending, so `pending_calls` and
-  retirement apply as they would have. A reply takes its slot's RPC id, so
-  a second reply to it faults. No `Call` is dispatched, no event published,
-  nothing written, no slot filled.
-- **The highest cause.** The drain keeps the highest-ranked cause it finds,
-  the first one of equal rank, and goes through every ready frame in its
-  set. It
-  may stop at the first `Boundary`, which nothing from Codex outranks. A
-  frame over `FRAME_HAND` or the budget raises `Protocol(OverBudget)`,
-  which outranks the `TransportEnd`, and ends the drain at that frame, even
-  when an earlier cause of equal rank stays latched.
-- **`finished()`** still resolves only once the consumer task has ended and
-  every charge outside the fixed row is released; each drained frame's
-  charge is released before `close_step` returns.
-
-**Memory.** No new allocation, and `max_bytes` does not change (2,515,968
-bytes for SWBPIPE's limits):
-- The event shape stays within 128 bytes: `Option<ItemActivity>` and
-  `RefusalReason` are a byte each, `TerminationCause` 8 bytes.
-- The turn scan runs `wire::pick` inside `wire::elements`, so two
-  serde_json scratch stacks are live at once. `Shared::handle` precharges
-  `VALIDATION_NESTING` (320 bytes, the same nested pattern `budget.rs`
-  prices for configuration) in place of `NESTING` (192 bytes) for every
-  frame, since a frame's route is known only once decoding begins. With the
-  facts' 2,304 bytes this stays inside the 4 KiB decoding row.
-- The latch is a few bytes in the fixed row.
-- The drain charges each frame as the consumer does, one at a time, and
-  releases it before the next.
-
-The counting-allocator test (`tests/memory/step3.rs`) adds:
-- deeply nested `turn.items` (depth 127 and 128, inside and around items),
-  in normal processing and in the drain;
-- `turn.items` with a plan followed by a command, `items: null`, a
-  non-array `items`, an omitted `items`, a non-object entry, and escaped or over-long types and tool names;
-- the drain on a caller's output failure (`OutputClosed`) with a boundary
-  frame queued behind harmless ones, and as Codex's input ends
-  (`InputEnded`);
-- each strict-policy close, with nothing written for a refused request;
-- `close_with_cause` before and after `close()`.
-
-The unit tests (`src/drain_tests.rs`) add the drain at `OutputFull` on the
-consumer's own write; on every caller path; a full 256-slot channel drained
-past Tokio's budget of 128 (a boundary frame at the 256th place is still
-classified); the stop at a head slot not yet published (`Poll::Pending`),
-driven deterministically through a source given a limit of 5 whose third
-poll is `Pending`, so the ready prefix is classified and the boundary frame
-queued behind it is never read; `close_step` and `finished()` returning
-while a concurrent sender holds a `reserve_owned()` permit; a boundary frame racing a caller's
-output fault on two threads (either order latches `Boundary`); a second reply
-to one RPC id, after an `interrupt` or a failed `initialized`, faulting; a
-burst of calls over `pending_calls` refused as it would be outside the drain;
-and an over-budget frame ending the drain while an earlier strict cause of
-equal rank stays latched.
-
-**What stays with the application.** The domain tool catalog, what its
-arguments mean, authorization and outcomes; OS sandboxing (Seatbelt);
-outbound model relays; credentials; and its own wording, including any
-checked or unchecked installation badge it shows. `probe`, `Anchor` and
-`TerminationCause` are not specific to Codex, so a contained session on
-another harness can use them when one is designed.

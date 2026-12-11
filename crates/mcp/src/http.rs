@@ -21,7 +21,7 @@ use tokio::time::timeout;
 
 use super::dispatch::Session;
 use super::protocol::{self, Reply};
-use super::{CONNECTIONS, invalid};
+use super::{Refusal, invalid};
 
 const RECEIVE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -61,7 +61,7 @@ pub(super) async fn serve(
             biased;
             _ = closing.wait_for(|closed| *closed) => break,
             _ = workers.join_next(), if !workers.is_empty() => {}
-            accepted = listener.accept(), if workers.len() < CONNECTIONS => {
+            accepted = listener.accept(), if workers.len() < server.session.connections => {
                 let Ok((stream, peer)) = accepted else { break };
                 if !peer.ip().is_loopback() { continue; }
                 let server = server.clone();
@@ -109,7 +109,17 @@ async fn read(mut body: Incoming, declared: Option<usize>, max: usize) -> std::r
 
 impl Server {
     async fn reply(&self, request: Request<Incoming>) -> Response<Full<Bytes>> {
+        let (reply, refusal) = self.answer(request).await;
+        if let Some(refusal) = refusal {
+            self.session.report(refusal);
+        }
+        reply
+    }
+
+    /// The response to `request`, and why it was refused when its bearer was the endpoint's.
+    async fn answer(&self, request: Request<Incoming>) -> (Response<Full<Bytes>>, Option<Refusal>) {
         let empty = |status| response(status, Bytes::new());
+        let refused = |status, refusal| (response(status, Bytes::new()), Some(refusal));
         let index = request
             .uri()
             .path_and_query()
@@ -118,41 +128,42 @@ impl Server {
             .and_then(|p| p.as_str().strip_prefix("/mcp/"))
             .and_then(|name| self.session.catalog.find(name));
         let Some(index) = index else {
-            return empty(StatusCode::NOT_FOUND);
+            return (empty(StatusCode::NOT_FOUND), None);
         };
         let headers = request.headers();
         if one(headers, HOST.as_str()) != Some(self.host.as_bytes())
             || headers.contains_key(ORIGIN) && one(headers, ORIGIN.as_str()) != Some(self.origin.as_bytes())
         {
-            return empty(StatusCode::FORBIDDEN);
+            return (empty(StatusCode::FORBIDDEN), None);
         }
         if one(headers, AUTHORIZATION.as_str()).is_none_or(|value| !bool::from(self.bearer.as_bytes().ct_eq(value))) {
-            return empty(StatusCode::UNAUTHORIZED);
+            return (empty(StatusCode::UNAUTHORIZED), None);
         }
         if request.method() != Method::POST {
             let mut result = empty(StatusCode::METHOD_NOT_ALLOWED);
             result
                 .headers_mut()
                 .insert(hyper::header::ALLOW, hyper::header::HeaderValue::from_static("POST"));
-            return result;
+            return (result, Some(Refusal::InvalidRequest));
         }
         if !one(headers, CONTENT_TYPE.as_str())
             .and_then(|v| std::str::from_utf8(v).ok())
             .and_then(|s| s.split(';').next())
             .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
         {
-            return empty(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            return refused(StatusCode::UNSUPPORTED_MEDIA_TYPE, Refusal::InvalidRequest);
         }
         let max = self.session.limits.body_bytes();
         let declared = request.body().size_hint().exact().map(|n| usize::try_from(n).unwrap_or(usize::MAX));
         if declared.is_some_and(|n| n > max) {
-            return empty(StatusCode::PAYLOAD_TOO_LARGE);
+            return refused(StatusCode::PAYLOAD_TOO_LARGE, Refusal::TooLarge);
         }
         // Read before the body: a lease begun after this does not admit the request.
         let issued_then = self.session.issued();
         let body = match timeout(RECEIVE_TIMEOUT, read(request.into_body(), declared, max)).await {
-            Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
-            Ok(Err(status)) => return empty(status),
+            Err(_) => return refused(StatusCode::REQUEST_TIMEOUT, Refusal::InvalidRequest),
+            Ok(Err(StatusCode::PAYLOAD_TOO_LARGE)) => return refused(StatusCode::PAYLOAD_TOO_LARGE, Refusal::TooLarge),
+            Ok(Err(status)) => return refused(status, Refusal::InvalidRequest),
             Ok(Ok(body)) => body,
         };
         let parsed = protocol::parse(&body);
@@ -162,8 +173,9 @@ impl Server {
             Ok(request) => protocol::run(&self.session, index, issued_then, request).await,
         };
         match reply {
-            Reply::Accepted => empty(StatusCode::ACCEPTED),
-            Reply::Json(bytes) => response(StatusCode::OK, Bytes::from(bytes)),
+            Reply::Accepted => (empty(StatusCode::ACCEPTED), None),
+            Reply::Json(bytes) => (response(StatusCode::OK, Bytes::from(bytes)), None),
+            Reply::Refused(bytes, refusal) => (response(StatusCode::OK, Bytes::from(bytes)), Some(refusal)),
         }
     }
 }

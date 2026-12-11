@@ -6,7 +6,6 @@
 
 pub use chirality_engine_mcp as mcp;
 pub use chirality_engine_core::*;
-pub use chirality_engine_embedded as embedded;
 
 #[cfg(test)]
 mod assembly;
@@ -145,16 +144,5 @@ fn in_runtime() -> Result<()> {
     match tokio::runtime::Handle::try_current() {
         Ok(_) => Ok(()),
         Err(_) => Err(EngineError::Invalid { message: "The engine must be made within a Tokio runtime.".into() }),
-    }
-}
-
-#[cfg(test)]
-mod embedded_reexport_tests {
-    use crate::embedded::{EmbeddedEngine, EmbeddedLimits};
-
-    #[test]
-    fn embedded_types_are_reexported() {
-        let limits = EmbeddedLimits { pending_calls: 1, calls_per_turn: 1, argument_bytes: 1024, result_bytes: 1024, event_bytes: 256 * 1024 };
-        assert!(EmbeddedEngine::max_bytes(&limits) > 0);
     }
 }

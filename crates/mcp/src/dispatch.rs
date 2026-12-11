@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use super::catalog::Catalog;
 use super::leases::Leases;
 use super::protocol::{Id, RpcError};
-use super::{Attribution, Limits, RawToolCall, Registration};
+use super::{Attribution, Limits, RawToolCall, Refusal, Registration, Reporter};
 
 /// A `tools/call` as its request said it, once its body has been dropped.
 pub(super) struct Call {
@@ -26,11 +26,24 @@ pub(super) struct Session {
     listed: Vec<AtomicBool>,
     pub catalog: Catalog,
     pub limits: Limits,
+    /// Connections served at once.
+    pub connections: usize,
     leases: Mutex<Leases>,
+    /// Told each refusal of an authenticated request (a contained endpoint's).
+    refused: Option<Reporter>,
 }
 
 impl Session {
     pub fn new(catalog: Catalog, limits: Limits, attribution: Attribution) -> Self {
+        Self::with(catalog, limits, super::CONNECTIONS, Leases::new(attribution), None)
+    }
+
+    /// A contained endpoint's session: its connections, its reserved record and its reporter.
+    pub fn contained(catalog: Catalog, limits: Limits, connections: usize, calls: usize, refused: Reporter) -> Self {
+        Self::with(catalog, limits, connections, Leases::reserved(Attribution::SessionBound, calls, limits.concurrent_calls), Some(refused))
+    }
+
+    fn with(catalog: Catalog, limits: Limits, connections: usize, leases: Leases, refused: Option<Reporter>) -> Self {
         let listed = catalog.offers.iter().map(|_| AtomicBool::new(false)).collect();
         let first = if catalog.offers.is_empty() { Registration::Discovered } else { Registration::Waiting };
         Self {
@@ -38,8 +51,21 @@ impl Session {
             listed,
             catalog,
             limits,
-            leases: Mutex::new(Leases::new(attribution)),
+            connections,
+            leases: Mutex::new(leases),
+            refused,
         }
+    }
+
+    /// Tells the reporter, if there is one, holding no lock of the session's.
+    pub fn report(&self, refusal: Refusal) {
+        if let Some(report) = &self.refused {
+            report(refusal);
+        }
+    }
+
+    pub fn hold(&self, thread: ThreadId) -> Result<()> {
+        self.leases.lock().unwrap().hold(thread)
     }
 
     pub fn attribution(&self) -> Attribution {
@@ -90,10 +116,10 @@ impl Session {
     pub async fn call(&self, index: usize, issued_then: u64, call: Call) -> std::result::Result<ToolOutput, RpcError> {
         let offer = &self.catalog.offers[index];
         if !offer.offers(&call.tool) {
-            return Err(RpcError::invalid("Unknown application tool."));
+            return Err(RpcError::invalid(Refusal::UnknownTool, "Unknown application tool."));
         }
         if call.arguments.get().len() > self.limits.argument_bytes || !call.arguments.get().starts_with('{') {
-            return Err(RpcError::invalid("Expected an argument object within the byte limit."));
+            return Err(RpcError::invalid(Refusal::InvalidArguments, "Expected an argument object within the byte limit."));
         }
         let admitted = self.leases.lock().unwrap().admit(call.named.as_deref(), index, &call.id, issued_then, &self.limits)?;
         let _running = Running {
@@ -117,7 +143,7 @@ impl Session {
         let work = std::panic::AssertUnwindSafe(async { (self.catalog.handler)(raw).await }).catch_unwind();
         tokio::select! {
             biased;
-            _ = stop.wait_for(|cancelled| *cancelled) => Err(RpcError::refused("The tool call has been cancelled.")),
+            _ = stop.wait_for(|cancelled| *cancelled) => Err(RpcError::cancelled()),
             output = tokio::time::timeout(self.limits.call_timeout, work) => Ok(match output {
                 Ok(Ok(result)) => result,
                 Ok(Err(_)) => ToolOutput::failure("The application tool handler panicked."),
