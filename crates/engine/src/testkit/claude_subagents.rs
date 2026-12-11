@@ -304,26 +304,56 @@ async fn record(root: &Path, case: Case) {
     std::fs::write(root.join(RECORDING), native.recording("claude-code.stream-json", "2.1.337", case.name(), files).text()).unwrap();
 }
 
-/// The recording of `case` played through the engine.
-async fn replayed(case: Case) -> (Seen, ThreadView) {
-    let scratch = Scratch::new();
-    let root = scratch.0.clone();
+/// In the replay's child: the recording of `case` played through the engine,
+/// every check made, and the interface's data from it written to `data.json`.
+async fn replay_here(root: &Path, case: Case) {
     let recording = Recording::read(&super::transcript::fixture_of("claude", case.name()));
-    let native = Native::replay(places(&root), &recording);
-    let (seen, history) = run(&root, case, None, &native, Some(&recording)).await;
+    let native = Native::replay(places(root), &recording);
+    let (seen, history) = run(root, case, None, &native, Some(&recording)).await;
     native.finish();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(native.failure(), None, "every recorded frame was sent, and none differed");
-    (seen, history)
-}
-
-/// The interface's replay data from the recording of `case`, as `interface_data` writes it.
-pub(super) async fn interface_data(name: &str) -> String {
-    let case = CASES.into_iter().find(|c| c.name() == name.trim_start_matches("claudeCode_")).expect("a case");
-    let (seen, _) = replayed(case).await;
+    check(case, &seen);
+    check_history(case, &seen, &history);
     let reads: Vec<Value> = seen.reads.iter().map(|(at, view)| json!({ "afterEvents": at, "view": view })).collect();
     let data = json!({ "before": seen.before, "events": seen.events, "after": seen.after, "reads": reads, "workflows": [], "instructions": {} });
-    super::conformance::interface::stable_data(&data.to_string())
+    let text = data.to_string().replace(&root.display().to_string(), "/work/run");
+    std::fs::write(root.join("data.json"), super::conformance::interface::stable_data(&text)).unwrap();
+}
+
+/// The recording of `case` replayed in a child of its own, whose Claude Code
+/// profile, where history is read after the restart, is the run's: the
+/// interface's data it wrote.
+async fn replayed(case: Case) -> String {
+    use chirality_engine_anchor::{Anchor, Pipe, SpawnSpec};
+    let scratch = Scratch::new();
+    let root = scratch.0.clone();
+    for folder in ["profile", "userhome", "tmp"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let test = std::env::current_exe().unwrap();
+    let name = format!("testkit::claude_subagents::replay_{}", case.name());
+    let args: Vec<&std::ffi::OsStr> = ["--ignored", "--exact", &name, "--nocapture"].map(std::ffi::OsStr::new).into();
+    let folder = |f: &str| root.join(f).into_os_string();
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
+        ("PATH".into(), "/usr/bin:/bin".into()),
+        ("HOME".into(), folder("userhome")),
+        ("TMPDIR".into(), folder("tmp")),
+        ("CLAUDE_CONFIG_DIR".into(), folder("profile")),
+        ("CHIRALITY_SUBAGENT_REPLAY".into(), root.clone().into_os_string()),
+    ];
+    let env: Vec<(&std::ffi::OsStr, Option<&std::ffi::OsStr>)> = env.iter().map(|(k, v)| (k.as_os_str(), Some(v.as_os_str()))).collect();
+    let spec = SpawnSpec { args: &args, env: &env, env_clear: true, current_dir: Some(&root), stdout: Pipe::Inherit, stderr: Pipe::Inherit, ..SpawnSpec::default() };
+    let child = Anchor::open(&test, None).unwrap().spawn(&spec).unwrap().stop_handle();
+    let exit = tokio::time::timeout(Duration::from_secs(120), child.exited()).await.expect("the replay finished in time");
+    assert!(exit.success(), "the replay of {} failed", case.name());
+    std::fs::read_to_string(root.join("data.json")).unwrap()
+}
+
+/// The interface's replay data from the recording `name`, as `interface_data` writes it.
+pub(super) async fn interface_data(name: &str) -> String {
+    let case = CASES.into_iter().find(|c| c.name() == name.trim_start_matches("claudeCode_")).expect("a case");
+    replayed(case).await
 }
 
 /// The names `interface_data` writes this module's data under.
@@ -333,23 +363,40 @@ pub(super) fn interface_names() -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_recorded_foreground_subagent_is_read_while_it_runs_and_after() {
-    let (seen, history) = replayed(Case::Foreground).await;
-    check(Case::Foreground, &seen);
-    check_history(Case::Foreground, &seen, &history);
+    replayed(Case::Foreground).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_recorded_subagent_stops_alone_and_its_parents_turn_goes_on() {
-    let (seen, history) = replayed(Case::Stop).await;
-    check(Case::Stop, &seen);
-    check_history(Case::Stop, &seen, &history);
+    replayed(Case::Stop).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_recorded_background_subagent_is_followed_after_its_turn_and_claude_codes_own_turn_is_told() {
-    let (seen, history) = replayed(Case::Background).await;
-    check(Case::Background, &seen);
-    check_history(Case::Background, &seen, &history);
+    replayed(Case::Background).await;
+}
+
+async fn replay_child(case: Case) {
+    let Some(root) = std::env::var_os("CHIRALITY_SUBAGENT_REPLAY").map(PathBuf::from) else { return };
+    replay_here(&root, case).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "runs only in the child a replay makes"]
+async fn replay_subagent_foreground() {
+    replay_child(Case::Foreground).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "runs only in the child a replay makes"]
+async fn replay_subagent_stop() {
+    replay_child(Case::Stop).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "runs only in the child a replay makes"]
+async fn replay_subagent_background() {
+    replay_child(Case::Background).await;
 }
 
 /// Records `fixtures/claude/subagent_*.ndjson` from the installed Claude

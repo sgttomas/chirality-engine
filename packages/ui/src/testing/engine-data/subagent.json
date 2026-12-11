@@ -245,7 +245,8 @@
             "approve",
             "question",
             "resume",
-            "fork"
+            "fork",
+            "stopSubagent"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -600,7 +601,8 @@
             "approve",
             "question",
             "resume",
-            "fork"
+            "fork",
+            "stopSubagent"
           ],
           "externalMcpAuth": true,
           "settings": [

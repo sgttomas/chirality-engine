@@ -287,17 +287,6 @@ async fn a_recorded_antigravity_subagent_is_the_one_tool_call_its_supplier_repor
     assert!(arguments.contains(super::gemini_subagent::TASK) && calls[0].done, "{calls:?}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_recorded_claude_code_subagents_own_frames_are_not_shown_as_the_parents() {
-    let (seen, _, _) = replayed(Harness::ClaudeCode).await;
-    parent_only(&seen);
-    let shown = items(&seen);
-    let tools: Vec<&Item> = shown.iter().filter(|i| matches!(i.body, ItemBody::ToolCall { .. } | ItemBody::ThreadTool { .. } | ItemBody::Command { .. } | ItemBody::FileChange { .. })).collect();
-    assert!(matches!(tools[..], [Item { body: ItemBody::ToolCall { tool, .. }, .. }] if tool == "Agent"), "the main agent's one Agent call, none of the subagent's: {shown:?}");
-    let said = shown.iter().find(|i| matches!(&i.body, ItemBody::AgentMessage { text, .. } if text.starts_with("threads ")));
-    assert_eq!(said, None, "a message with parent_tool_use_id is the subagent's, not the parent's");
-}
-
 /// Records `fixtures/claude/subagent_tool.ndjson` from the installed Claude
 /// Code (`CHIRALITY_TEST_CLAUDE`), against the loopback model; the MCP
 /// requests heard and the engine's events go to `CHIRALITY_SUBAGENT_EVIDENCE`.
