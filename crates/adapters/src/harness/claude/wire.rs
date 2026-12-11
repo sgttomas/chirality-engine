@@ -398,10 +398,7 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
                 Ok(TurnFrame::Message(frame)) => Some(frame),
                 _ => None,
             }),
-            Route::Between(between) => between.send(Between::Frame(frame)).err().and_then(|e| match e.0 {
-                Between::Frame(frame) => Some(frame),
-                Between::Turn(_) => None,
-            }),
+            Route::Between(between) => between.send(Between::Frame(frame)).err().and_then(|e| if let Between::Frame(frame) = e.0 { Some(frame) } else { None }),
             Route::Nowhere => Some(frame),
         };
         if let Some(frame) = orphan

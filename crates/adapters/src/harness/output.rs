@@ -140,12 +140,7 @@ impl TurnOutput {
             return Err(invalid("A turn is already running."));
         }
         // A resumed history may use different turn identifiers or have come from a prior engine.
-        let turn = loop {
-            let candidate = TurnId(next_id("turn"));
-            if !view.turns.iter().any(|t| t.id == candidate) {
-                break candidate;
-            }
-        };
+        let turn = std::iter::repeat_with(|| TurnId(next_id("turn"))).find(|candidate| !view.turns.iter().any(|t| t.id == *candidate)).expect("an unused turn id");
         view.ready.send_replace(false);
         view.turns.push(Turn {
             id: turn.clone(),
