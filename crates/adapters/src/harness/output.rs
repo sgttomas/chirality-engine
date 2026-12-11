@@ -484,6 +484,9 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(status(), ThreadStatus::NeedsApproval);
+        let later = out.host().begin_own().unwrap();
+        later.finish(TurnState::Completed, settled());
+        assert!(pending().is_some(), "a turn's end withdraws its own requests, not one asked between turns");
         withdrawn.abort();
         let _ = withdrawn.await;
         assert_eq!((status(), pending()), (ThreadStatus::Idle, None), "withdrawn by its supplier");
