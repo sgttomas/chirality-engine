@@ -71,7 +71,7 @@ async fn a_close_while_the_tool_plane_starts_closes_the_plane() {
         connect
     };
     closed_by_host(connect.await.unwrap());
-    assert!(session.shared.output.lock().unwrap().plane.is_none() && session.shared.lock_state().plane.is_none(), "no plane left open");
+    assert!(session.shared.lock_state().plane.is_none(), "the session holds no plane");
     tokio::time::timeout(std::time::Duration::from_secs(5), session.finished()).await.expect("finished");
 }
 

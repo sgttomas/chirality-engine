@@ -24,7 +24,7 @@ use crate::api::TurnId;
 pub use start::{ApprovalPolicy, ContainedConfig, OpenedThread, Reported, SandboxMode, ThreadOptions, ThreadPolicy};
 
 use shared::{Shared, State, Terminal, closed, invalid};
-use slots::{Reply, Slot};
+use slots::Slot;
 use start::Plane;
 
 /// Each method's slot.
@@ -122,7 +122,7 @@ impl ContainedCodex {
         let task = self.shared.ledger.task();
         let plane = Bridge::start_contained(&catalog.namespace, limits.plane(), contained, move |call: RawToolCall| handler(call)).await;
         drop(catalog);
-        let plane = plane.map_err(|_| invalid("the tool plane did not start"))?;
+        let plane = Arc::new(plane.map_err(|_| invalid("the tool plane did not start"))?);
         let wait = {
             let (out, mut st) = self.shared.lock();
             // Closed while the plane started: no writer task will close it.
@@ -130,9 +130,9 @@ impl ContainedCodex {
                 tokio::spawn(async move { plane.close().await; drop(task) });
                 return Err(closed(&st));
             }
-            st.plane = Some(plane);
+            st.plane = Some(plane.clone());
             // The writer task closes the plane however the session ends.
-            tokio::spawn(shared::write(self.shared.clone(), task));
+            tokio::spawn(shared::write(self.shared.clone(), task, plane));
             let source = st.source.take().ok_or(invalid("no transport"))?;
             st.reading = Some(Shared::read(source));
             st.consumer = Some(tokio::spawn(consumer::consume(self.shared.clone(), self.shared.ledger.task())));
@@ -143,10 +143,7 @@ impl ContainedCodex {
                 Ok(())
             })
         };
-        match wait.await?.await? {
-            Reply::Supplier { code, message } => Err(ContainedError::Supplier { code, message }),
-            _ => Ok(()),
-        }
+        wait.await?.await?.done().map(drop)
     }
 
     /// Starts the one ephemeral thread with the policy given, the tool plane
@@ -165,10 +162,8 @@ impl ContainedCodex {
             st.open_called = w.text().is_some();
             Ok(())
         });
-        match wait.await?.await? {
-            Reply::Opened(opened) => Ok(opened),
-            reply => Err(supplier(reply)),
-        }
+        let (opened, _) = wait.await?.await?.done()?;
+        Ok(opened.expect("a thread/start reply holds its thread"))
     }
 
     /// Starts a turn with `text`, only while remote control is `Disabled`, a
@@ -192,10 +187,8 @@ impl ContainedCodex {
             }
             Ok(())
         });
-        match wait.await?.await? {
-            Reply::Started(turn) => Ok(turn),
-            reply => Err(supplier(reply)),
-        }
+        let (_, started) = wait.await?.await?.done()?;
+        Ok(started.expect("a turn/start reply holds its turn"))
     }
 
     /// Asks Codex to stop the running turn; returns on Codex's reply.
@@ -207,10 +200,7 @@ impl ContainedCodex {
             w.raw(",\"turnId\":").string(turn.as_str()).raw("}}");
             Ok(())
         });
-        match wait.await?.await? {
-            Reply::Interrupted => Ok(()),
-            reply => Err(supplier(reply)),
-        }
+        wait.await?.await?.done().map(drop)
     }
 
     /// The latest remote-control status Codex reported.
@@ -281,11 +271,6 @@ impl Shared {
     }
 }
 
-/// A slot holds its own reply or the supplier's error; any other is a fault.
-fn supplier(reply: Reply) -> ContainedError {
-    let Reply::Supplier { code, message } = reply else { return ContainedError::Closed { cause: crate::contained::Fault::InvalidFrame.into() } };
-    ContainedError::Supplier { code, message }
-}
 
 #[cfg(test)]
 #[path = "mod_tests.rs"]

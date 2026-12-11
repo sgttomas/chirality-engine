@@ -24,24 +24,19 @@ impl Future for Wait<'_> {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         let mut st = this.shared.lock_state();
-        if st.closed {
-            this.done = true;
-            return Poll::Ready(Err(closed(&st)));
+        // The close step frees every slot as it closes, so a slot still
+        // waiting or ready means the session is open.
+        let slot = &mut st.slots[this.slot];
+        if let Slot::Waiting { waker, .. } = slot {
+            if !waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
+                *waker = Some(cx.waker().clone());
+            }
+            return Poll::Pending;
         }
-        match &mut st.slots[this.slot] {
-            Slot::Waiting { waker, .. } => {
-                if !waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
-                    *waker = Some(cx.waker().clone());
-                }
-                Poll::Pending
-            }
-            slot => {
-                this.done = true;
-                match std::mem::replace(slot, Slot::Free) {
-                    Slot::Ready { reply, .. } => Poll::Ready(Ok(reply)),
-                    _ => Poll::Ready(Err(closed(&st))),
-                }
-            }
+        this.done = true;
+        match std::mem::replace(slot, Slot::Free) {
+            Slot::Ready { reply, .. } => Poll::Ready(Ok(reply)),
+            _ => Poll::Ready(Err(closed(&st))),
         }
     }
 }
@@ -73,12 +68,21 @@ pub(crate) enum Slot {
     Ready { reply: Reply, _charge: Option<Charge> },
 }
 
+/// A method's reply: what it carries, or the supplier's error.
 pub(crate) enum Reply {
-    Connected,
-    Opened(OpenedThread),
-    Started(TurnId),
-    Interrupted,
+    /// A thread for `thread/start`, a turn for `turn/start`, nothing for the others.
+    Done { opened: Option<OpenedThread>, started: Option<TurnId> },
     Supplier { code: i64, message: String },
+}
+
+impl Reply {
+    /// What the method carries, or the supplier's error as the caller's.
+    pub(crate) fn done(self) -> Result<(Option<OpenedThread>, Option<TurnId>), ContainedError> {
+        match self {
+            Reply::Done { opened, started } => Ok((opened, started)),
+            Reply::Supplier { code, message } => Err(ContainedError::Supplier { code, message }),
+        }
+    }
 }
 
 impl Slot {

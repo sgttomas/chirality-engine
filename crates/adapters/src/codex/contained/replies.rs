@@ -33,17 +33,17 @@ pub(super) fn respond(cx: &mut Cx, id: i64, reply: Result<&RawValue, RpcError>) 
                 cx.out.initialized = true;
                 cx.queued.notify_one();
             }
-            (Reply::Connected, None)
+            (Reply::Done { opened: None, started: None }, None)
         }
         Ok(result) if slot == THREAD_START => {
             let (opened, charge) = opened(cx, result)?;
-            (Reply::Opened(opened), Some(charge))
+            (Reply::Done { opened: Some(opened), started: None }, Some(charge))
         }
         Ok(result) if slot == TURN_START => {
             let (turn, charge) = started(cx, result)?;
-            (Reply::Started(turn), Some(charge))
+            (Reply::Done { opened: None, started: Some(turn) }, Some(charge))
         }
-        Ok(_) => (Reply::Interrupted, None),
+        Ok(_) => (Reply::Done { opened: None, started: None }, None),
     };
     // Drained frames fill no slot: the close step fails every caller. The
     // reply is freed before its charge is released.

@@ -48,8 +48,6 @@ pub(crate) struct Output {
     pub(crate) initialized: bool,
     pub(crate) sink: Option<Arc<dyn FrameSink>>,
     pub(crate) closed: bool,
-    /// The tool plane, once the session has closed, for the writer task to close.
-    pub(crate) plane: Option<Bridge>,
     writer_charge: Option<Charge>,
 }
 
@@ -76,7 +74,7 @@ pub(crate) struct State {
     pub(crate) names: Names,
     pub(crate) work_dir: String,
     pub(crate) limits: ContainedLimits,
-    pub(crate) plane: Option<Bridge>,
+    pub(crate) plane: Option<Arc<Bridge>>,
     /// The running turn's lease on the tool plane.
     pub(crate) lease: Option<TurnLease>,
     pub(crate) connect_called: bool,
@@ -104,7 +102,7 @@ pub(crate) enum Terminal {
 impl Shared {
     pub(crate) fn new(state: State, ledger: Arc<Ledger>, sink: Arc<dyn FrameSink>) -> Result<Shared, Fault> {
         let charge = ledger.charge(class(crate::contained::limits::FRAME_TEXT as u64))?;
-        let output = Output { writer: Some(Writer::new()), frame: false, initialized: false, sink: Some(sink), closed: false, plane: None, writer_charge: Some(charge) };
+        let output = Output { writer: Some(Writer::new()), frame: false, initialized: false, sink: Some(sink), closed: false, writer_charge: Some(charge) };
         Ok(Shared { ledger, output: Mutex::new(output), state: Mutex::new(state), queued: Notify::new(), returned: Notify::new() })
     }
 
@@ -177,7 +175,8 @@ impl Shared {
             }
         }
         st.lease = None;
-        out.plane = st.plane.take();
+        // The writer task, which holds the plane too, closes it.
+        st.plane = None;
         out.sink = None;
         // The writer task frees it when it comes back from the sink.
         if out.writer.is_some() {
@@ -273,7 +272,7 @@ impl Shared {
 /// queued, holding no lock while it awaits the sink; a send that fails ends
 /// the session, and a close ends a send still waiting. Once the session has
 /// closed it ends the supplier's input and closes the tool plane.
-pub(crate) async fn write(shared: Arc<Shared>, task: Task) {
+pub(crate) async fn write(shared: Arc<Shared>, task: Task, plane: Arc<Bridge>) {
     const INITIALIZED: &[u8] = b"{\"method\":\"initialized\"}";
     let sink = shared.output.lock().unwrap_or_else(|e| e.into_inner()).sink.clone();
     while let Some(sink) = sink.as_ref() {
@@ -316,17 +315,15 @@ pub(crate) async fn write(shared: Arc<Shared>, task: Task) {
             shared.close_step(&mut out, &mut st, TransportEnd::OutputClosed.into());
         }
     }
-    let plane = {
+    {
         let mut out = shared.output.lock().unwrap_or_else(|e| e.into_inner());
         out.release_writer();
         out.sink = None;
-        out.plane.take()
-    };
+    }
     if let Some(sink) = sink {
         sink.close().await;
     }
-    // Spawned once the plane is held, so closing has handed it over.
-    if let Some(plane) = plane { plane.close().await }
+    plane.close().await;
     drop(task);
 }
 

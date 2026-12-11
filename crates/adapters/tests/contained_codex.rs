@@ -537,3 +537,47 @@ async fn a_turn_start_answered_with_another_turn_than_codex_told_is_a_fault() {
     let (started, ()) = tokio::join!(session.send_text("go"), early);
     assert_eq!(cause_of(started), TerminationCause::Protocol(Fault::WrongTurn));
 }
+
+/// Polls `call` once: it writes its request and waits in its slot.
+async fn polled_once<F: std::future::Future>(call: std::pin::Pin<&mut F>) {
+    tokio::select! {
+        biased;
+        _ = call => panic!("the call waits for its reply"),
+        () = std::future::ready(()) => {}
+    }
+}
+
+/// A caller that gives up once its reply has arrived frees the method's slot.
+#[tokio::test]
+async fn a_reply_its_caller_gave_up_on_frees_the_slot() {
+    let (session, _events, mut host) = connected().await;
+    {
+        let options = options();
+        let mut open = std::pin::pin!(session.open_thread(&options));
+        polled_once(open.as_mut()).await;
+        let start = host.written().await;
+        host.feed_taken(json!({"id": start["id"], "result": {"thread": {"id": THREAD}}}).to_string()).await;
+    }
+    // Nothing is in flight: the thread is held and a turn starts.
+    let reply = async {
+        let start = host.written().await;
+        host.feed(json!({"id": start["id"], "result": {"turn": {"id": "t", "status": "inProgress", "items": []}}}).to_string()).await;
+    };
+    let started = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(session.send_text("go"), reply).0 });
+    assert_eq!(started.await.expect("nothing was left in flight").unwrap(), TurnId("t".into()));
+}
+
+/// A caller that gives up after the session closed leaves nothing behind.
+#[tokio::test]
+async fn a_caller_that_gives_up_after_close_leaves_nothing_behind() {
+    let (session, _events, mut host) = connected().await;
+    {
+        let options = options();
+        let mut open = std::pin::pin!(session.open_thread(&options));
+        polled_once(open.as_mut()).await;
+        host.written().await;
+        session.close();
+    }
+    assert_eq!(session.terminal_cause(), Some(TerminationCause::HostClosed));
+    tokio::time::timeout(Duration::from_secs(5), session.finished()).await.expect("finished");
+}
