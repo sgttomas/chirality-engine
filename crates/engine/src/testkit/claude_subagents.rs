@@ -109,18 +109,16 @@ async fn scenario(engine: &Engine, root: &Path, case: Case) -> Seen {
     let mut events = engine.subscribe();
     seen.thread = Some(engine.start_thread(&project.id, Harness::ClaudeCode, message(case.ask()), unset()).await.unwrap());
     let thread = seen.thread().clone();
-    let (mut running, mut stopped) = (None, false);
+    let (mut running, mut stopped, mut asked) = (None, false, None);
     while seen.ended.len() < case.turns() {
         let next = tokio::time::timeout(Duration::from_secs(60), events.recv()).await.expect("an event in time").unwrap().event;
         seen.take(next.clone(), &mut running);
         match next {
-            Event::Pending { request } if request.thread == thread => {
-                if case == Case::Foreground {
-                    read(engine, &mut seen, &mut events, &mut running).await;
-                }
-                let Request::Choice { options, .. } = &request.request else { panic!("{request:?}") };
-                let allow = options.iter().find(|o| o.id == "allow").expect("an allow");
-                engine.answer(&request.id, Answer::Choice { id: allow.id.clone() }).await.unwrap();
+            Event::Pending { request } if request.thread == thread && case == Case::Foreground => asked = Some(request),
+            Event::Pending { request } if request.thread == thread => allow(engine, &request).await,
+            Event::Thread { thread: summary } if summary.id == thread && summary.status == ThreadStatus::NeedsApproval && asked.is_some() => {
+                read(engine, &mut seen, &mut events, &mut running).await;
+                allow(engine, &asked.take().unwrap()).await;
             }
             Event::Item { item: Item { body: ItemBody::NativeSubagent { id, status: NativeSubagentStatus::Running, .. }, .. }, .. } if case == Case::Stop && !stopped => {
                 stopped = true;
@@ -137,6 +135,12 @@ async fn scenario(engine: &Engine, root: &Path, case: Case) -> Seen {
     read(engine, &mut seen, &mut events, &mut running).await;
     seen.after = Some(engine.snapshot());
     seen
+}
+
+async fn allow(engine: &Engine, request: &PendingRequest) {
+    let Request::Choice { options, .. } = &request.request else { panic!("{request:?}") };
+    let allow = options.iter().find(|o| o.id == "allow").expect("an allow");
+    engine.answer(&request.id, Answer::Choice { id: allow.id.clone() }).await.unwrap();
 }
 
 /// The thread read once every event told so far is taken in.
