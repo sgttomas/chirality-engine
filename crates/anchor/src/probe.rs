@@ -1,4 +1,4 @@
-//! The shared executable probe and launch anchor (`docs/embedding.md`, Step 3).
+//! The shared executable probe and launch anchor (`docs/embedding.md`, Verified launch).
 //!
 //! [`Anchor::open`] opens an executable once, checks it is a regular file and
 //! hashes it from that open file; nothing runs before its digest is checked.

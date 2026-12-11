@@ -887,7 +887,7 @@ stays on disk until that application's process has exited.
    pruning and replacement restore write permission before removing. Then
    open the executable with
    `Anchor::open(staged_executable, Some(&derived_executable_digest))`
-   (`docs/embedding.md`, step 3), so nothing in it runs until it matches,
+   (`docs/embedding.md`, Verified launch), so nothing in it runs until it matches,
    and probe its version through that `Anchor`, with the staged `.in-use`
    leased. A version other than the channel's fails the update; `install`
    is unchanged.

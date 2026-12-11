@@ -1,0 +1,24 @@
+{
+  "codex": "0.174.0",
+  "source": "A contained host's configuration: SWBPIPE's, as recorded for the separate Codex contained engine at the base commit, its provider renamed; <root> and <port> stand for the run's own",
+  "model": "contained-model",
+  "config": "model_catalog_json = \"<root>/catalog.json\"\nmodel = \"<model>\"\nmodel_context_window = 100000\nmodel_provider = \"contained_relay\"\nmodel_reasoning_effort = \"low\"\nsandbox_mode = \"read-only\"\napproval_policy = \"never\"\ncli_auth_credentials_store = \"file\"\nweb_search = \"disabled\"\n[model_providers.contained_relay]\nname = \"Contained provider\"\nbase_url = \"http://127.0.0.1:<port>/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = false\nenv_key = \"CONTAINED_RELAY_CAPABILITY\"\n[analytics]\nenabled = false\n[features]\ngoals = false\nshell_tool = false\nshell_snapshot = false\nunified_exec = false\ncode_mode = false\ncode_mode_host = false\ndaemon_auto_start = false\napps = false\nplugins = false\nmemories = false\nbrowser_use = false\nbrowser_use_external = false\ncomputer_use = false\nimage_generation = false\nview_image = false\nskill_search = false\n[tools.experimental_request_user_input]\nenabled = false\n[agents]\nenabled = false\n[skills]\ninclude_instructions = false\n[skills.bundled]\nenabled = false\n",
+  "catalogueEntry": {
+    "slug": "<model>",
+    "display_name": "<model>",
+    "supported_reasoning_levels": [],
+    "shell_type": "disabled",
+    "visibility": "list",
+    "supported_in_api": true,
+    "priority": 0,
+    "support_verbosity": false,
+    "truncation_policy": {
+      "mode": "tokens",
+      "limit": 10000
+    },
+    "experimental_supported_tools": [],
+    "base_instructions": "You are the contained agent.",
+    "tool_mode": "direct",
+    "apply_patch_tool_type": null
+  }
+}

@@ -1,5 +1,5 @@
 //! Unix: the anchor holds a descriptor, and what runs is the inode behind it
-//! (`docs/embedding.md`, Step 3).
+//! (`docs/embedding.md`, Verified launch).
 
 use std::fs::File;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};

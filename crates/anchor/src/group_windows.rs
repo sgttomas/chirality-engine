@@ -1,7 +1,7 @@
 //! Process groups on Windows: a supplier starts suspended inside a job of its
 //! own, which the supervisor holds. Every process the supplier starts joins
 //! that job, ending the job ends them all, and Windows ends it too if this
-//! process dies (`docs/embedding.md`, Step 3).
+//! process dies (`docs/embedding.md`, Verified launch).
 
 use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};

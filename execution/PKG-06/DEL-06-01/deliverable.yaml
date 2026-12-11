@@ -14,10 +14,11 @@ needs:
   when: Before defining IF-14 over the frame transport.
 - from: DEL-02-01
   condition: >-
-    IF-13 harness ports and bounded event sink in crates/core (MOD-02), specifically the
-    contained-mode rule that bounded sink exhaustion is surfaced to TerminationCause rather
-    than waiting or dropping silently.
-  when: Before wiring IF-14 contained sessions over IF-13 and verifying memory/sink exhaustion.
+    The core types in crates/core (MOD-02) that IF-14 shares. A contained session keeps its
+    own Store-free bounded event ring in place of IF-13's EventSink and Gate, which hold the
+    desktop Store it must not construct (AC-003); the ring's exhaustion is surfaced to
+    TerminationCause rather than waiting or dropping silently.
+  when: Before defining IF-14 over the shared core types and verifying memory exhaustion.
 - from: DEL-05-01
   condition: >-
     crates/mcp (MOD-07) bounded encoding buffers with stated reservation, per-caller leases,
@@ -47,9 +48,16 @@ needs:
 code_paths:
 - Cargo.toml
 - Cargo.lock
+- crates/adapters/Cargo.toml
+- crates/adapters/src/lib.rs
 - crates/adapters/src/contained/**
 - crates/adapters/src/codex/**
+- crates/adapters/tests/contained*
+- crates/adapters/tests/memory/**
+- crates/adapters/tests/fixtures/contained/**
 - crates/mcp/src/**
 - crates/embedded/**
+- crates/engine/Cargo.toml
+- crates/engine/src/lib.rs
 - docs/embedding.md
 - execution/PRODUCT_STRUCTURE.md

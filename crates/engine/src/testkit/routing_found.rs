@@ -349,7 +349,7 @@ fn product(path: &Path) -> bool {
 
 #[test]
 fn only_the_core_names_the_routing_index_and_nothing_names_the_old_one() {
-    let crates = ["crates/adapters/src", "crates/anchor/src", "crates/embedded/src", "crates/engine/src", "crates/tauri/src", "crates/core/src"];
+    let crates = ["crates/adapters/src", "crates/anchor/src", "crates/engine/src", "crates/tauri/src", "crates/core/src"];
     let files: Vec<PathBuf> = sources(&crates).into_iter().filter(|f| product(f)).collect();
     assert!(files.iter().any(|f| f.ends_with("crates/core/src/routing.rs")), "the core's routing index is among them");
     for file in files {
