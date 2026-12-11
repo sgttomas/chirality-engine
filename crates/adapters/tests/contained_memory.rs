@@ -168,6 +168,17 @@ async fn scenarios(world: &World) {
     })
     .await;
 
+    // At the smallest limits a catalog far over its bytes is refused before
+    // it is encoded: nothing near its size is ever held.
+    let tight = ContainedLimits { pending_calls: 1, calls_per_turn: 1, calls: 1, argument_bytes: 1, response_bytes: 1024, event_bytes: 256 * 1024, catalog_bytes: 1024, connections: 1 };
+    scenario("a catalog far over its bytes, at the smallest limits", &tight, || async {
+        let s = session(tight, catalog(answering(), 350 * 1024), &world.supplier);
+        let connect = run(&s.session, |s| Box::pin(async move { s.connect().await }));
+        assert!(matches!(connect.await.unwrap(), Err(ContainedError::Invalid { .. })));
+        s.finish().await;
+    })
+    .await;
+
     scenario("close before connect", &LIMITS, || async {
         let s = world.session(LIMITS);
         s.finish().await;

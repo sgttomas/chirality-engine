@@ -9,7 +9,7 @@ use chirality_engine_core::api::*;
 use serde::Serialize;
 
 use super::dispatch::Session;
-use super::{Bridge, CONNECTION_BYTES, CONNECTIONS, Limits, RawToolCall, catalog, check_namespaces, invalid};
+use super::{Bridge, CONNECTION_BYTES, CONNECTIONS, Limits, RawHandler, RawToolCall, catalog, check_namespaces, invalid};
 
 /// Why the endpoint refused a request whose bearer was its own. A request
 /// with no or another bearer, to another path or from another host is
@@ -112,10 +112,8 @@ impl Bridge {
         check_namespaces(namespaces)?;
         contained.check()?;
         limits.check()?;
-        let catalog = catalog::Catalog::new(namespaces, Arc::new(move |call| Box::pin(handler(call))))?;
-        if catalog.offers[0].list.get().len() > contained.catalog_bytes {
-            return Err(invalid("The contained catalog exceeds its byte limit."));
-        }
+        let handler: RawHandler = Arc::new(move |call| Box::pin(handler(call)));
+        let catalog = catalog::Catalog::new(namespaces, handler, contained.catalog_bytes, "The contained catalog exceeds its byte limit.")?;
         let session = Session::contained(catalog, limits, contained.connections, contained.calls, contained.refused);
         Self::listen(namespaces, Arc::new(session)).await
     }

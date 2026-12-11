@@ -277,7 +277,7 @@ impl Bridge {
     /// engine's own, the engine's given only by it.
     async fn bind(namespaces: &[ToolNamespace], attribution: Attribution, limits: Limits, handler: RawHandler) -> Result<Self> {
         limits.check()?;
-        let catalog = catalog::Catalog::new(namespaces, handler)?;
+        let catalog = catalog::Catalog::new(namespaces, handler, catalog::CATALOG_BYTES, "An MCP catalog exceeds 1 MiB.")?;
         Self::listen(namespaces, Arc::new(Session::new(catalog, limits, attribution))).await
     }
 

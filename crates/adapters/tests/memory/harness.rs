@@ -393,6 +393,18 @@ pub async fn replay(world_supplier: &Supplier, codex: &Codex, scenario: &str, ca
         let path = format!("{}/tests/fixtures/contained/{scenario}.ndjson", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
     });
+    // A call reaches the handler before Codex goes on, as it did live.
+    let reached = host(|| Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+    let catalog = host(|| {
+        let (inner, reached) = (catalog.handler.clone(), reached.clone());
+        Catalog {
+            namespace: catalog.namespace,
+            handler: Arc::new(move |call: RawToolCall| -> ToolFuture {
+                reached.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                inner(call)
+            }),
+        }
+    });
     let mut s = session(super::LIMITS, catalog, world_supplier);
     let mut driven = host(Vec::new);
     let mut requests = host(Vec::new);
@@ -428,8 +440,14 @@ pub async fn replay(world_supplier: &Supplier, codex: &Codex, scenario: &str, ca
             }
             "mcp_request" => {
                 let plane = s.plane.clone().unwrap();
+                let before = reached.load(std::sync::atomic::Ordering::SeqCst);
                 let posted = codex.post(&plane, || entry["request"].to_string());
                 host(|| requests.push((entry["seq"].clone(), posted)));
+                if host(|| entry["request"]["method"] == "tools/call") {
+                    while reached.load(std::sync::atomic::Ordering::SeqCst) == before {
+                        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    }
+                }
             }
             "mcp_response" => {
                 let at = host(|| requests.iter().position(|(seq, _)| *seq == entry["seq"]).unwrap());
