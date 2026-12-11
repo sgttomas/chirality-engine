@@ -21,6 +21,9 @@ use crate::contained::{Catalog, ContainedError, ContainedEvent, ContainedLimits,
 use crate::frames::{FrameError, FrameSink, FrameSource, Supplier};
 use crate::mcp::{Bridge, TurnLease};
 
+/// The most frames a drain reads from a source that cannot tell how many it has ready.
+pub(crate) const DRAIN_FRAMES: usize = 1024;
+
 /// The next frame of the host's source, owning the source while it waits.
 pub(crate) type Read = Pin<Box<dyn Future<Output = (Box<dyn FrameSource>, Result<Vec<u8>, FrameError>)> + Send>>;
 
@@ -46,6 +49,8 @@ pub(crate) struct Output {
     pub(crate) sink: Option<Arc<dyn FrameSink>>,
     pub(crate) closed: bool,
     writer_charge: Option<Charge>,
+    /// A sink closed outside a runtime, and its task, for `finished` to close.
+    pub(crate) pending_close: Option<(Arc<dyn FrameSink>, Task)>,
 }
 
 impl Output {
@@ -100,7 +105,7 @@ pub(crate) enum Terminal {
 impl Shared {
     pub(crate) fn new(state: State, ledger: Arc<Ledger>, sink: Arc<dyn FrameSink>) -> Result<Shared, Fault> {
         let charge = ledger.charge(class(crate::contained::limits::FRAME_TEXT as u64))?;
-        let output = Output { writer: Some(Writer::new()), frame: false, initialized: false, sink: Some(sink), closed: false, writer_charge: Some(charge) };
+        let output = Output { writer: Some(Writer::new()), frame: false, initialized: false, sink: Some(sink), closed: false, writer_charge: Some(charge), pending_close: None };
         Ok(Shared { ledger, output: Mutex::new(output), state: Mutex::new(state), queued: Notify::new(), returned: Notify::new() })
     }
 
@@ -178,14 +183,11 @@ impl Shared {
         // A sink no writer task has taken: the session ends the supplier's input itself.
         if let Some(sink) = out.sink.take() {
             let task = self.ledger.task();
-            let close = async move {
-                sink.close().await;
-                drop(task);
-            };
             match tokio::runtime::Handle::try_current() {
-                Ok(runtime) => drop(runtime.spawn(close)),
-                // Outside a runtime, as from a drop on a thread of the host's.
-                Err(_) => drop(pin!(close).poll(&mut Context::from_waker(Waker::noop()))),
+                Ok(runtime) => drop(runtime.spawn(close(sink, task))),
+                // Outside a runtime, as from a drop on a thread of the host's:
+                // `finished` closes it, and its task holds the session unfinished.
+                Err(_) => out.pending_close = Some((sink, task)),
             }
         }
         // The writer task frees it when it comes back from the sink.
@@ -193,6 +195,7 @@ impl Shared {
             out.release_writer();
         }
         st.catalog = None;
+        st.project = ProjectId(String::new());
         st.ring = None;
         st.reading = None;
         st.read_row = None;
@@ -248,6 +251,9 @@ impl Shared {
     /// found, and stops at one nothing from the supplier outranks.
     fn drain(&self, out: &mut Output, st: &mut State, latched: &mut Option<TerminationCause>) {
         let drained = pin!(tokio::task::coop::unconstrained(poll_fn(|cx| {
+            // The frames after the first that the source had ready then: those
+            // that come while the drain reads are not read.
+            let mut left: Option<usize> = None;
             loop {
                 let Some(mut read) = st.reading.take() else { break };
                 let Poll::Ready((source, frame)) = read.as_mut().poll(cx) else {
@@ -255,6 +261,8 @@ impl Shared {
                     break;
                 };
                 drop(read);
+                let after = left.map_or_else(|| source.ready_len().unwrap_or(DRAIN_FRAMES - 1), |n| n - 1);
+                left = Some(after);
                 let frame = match frame {
                     Ok(frame) => frame,
                     Err(FrameError::TooLong) => {
@@ -270,6 +278,9 @@ impl Shared {
                     if cause.ends_drain() {
                         break;
                     }
+                }
+                if after == 0 {
+                    break;
                 }
             }
             Poll::Ready(())
@@ -359,4 +370,10 @@ pub(crate) fn invalid(reason: &'static str) -> ContainedError {
 
 pub(crate) fn closed(st: &State) -> ContainedError {
     ContainedError::Closed { cause: st.cause.unwrap_or(TerminationCause::HostClosed) }
+}
+
+/// Ends the supplier's input, then the task that held the session unfinished.
+pub(crate) async fn close(sink: Arc<dyn FrameSink>, task: Task) {
+    sink.close().await;
+    drop(task);
 }

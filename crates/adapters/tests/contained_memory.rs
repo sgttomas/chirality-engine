@@ -179,6 +179,18 @@ async fn scenarios(world: &World) {
     })
     .await;
 
+    scenario("a project with spare capacity keeps only its bytes", &LIMITS, || async {
+        let (mut config, h) = harness::config(LIMITS, catalog(answering(), 16), &world.supplier, "/scratch/work");
+        let project = meter::session(|| {
+            let mut project = String::with_capacity(65_536);
+            project.push('p');
+            chirality_engine_core::api::ProjectId(project)
+        });
+        host(|| drop(std::mem::replace(&mut config.project, project)));
+        harness::session_of(config, h).finish().await;
+    })
+    .await;
+
     scenario("close before connect", &LIMITS, || async {
         let s = world.session(LIMITS);
         s.finish().await;

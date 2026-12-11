@@ -19,7 +19,7 @@ use crate::contained::budget::Ledger;
 use crate::contained::{ContainedError, ContainedEvent, ContainedLimits, Finished, RemoteControl, TerminationCause};
 use crate::frames::Frames;
 use crate::mcp::{Bridge, Contained, RawToolCall};
-use crate::api::TurnId;
+use crate::api::{ProjectId, TurnId};
 
 pub use start::{ApprovalPolicy, ContainedConfig, OpenedThread, Reported, SandboxMode, ThreadOptions, ThreadPolicy};
 
@@ -52,12 +52,14 @@ impl ContainedCodex {
         if !(1..=256).contains(&project.0.len()) {
             return Err(invalid("the project is empty or over 256 bytes"));
         }
+        // Its bytes alone: the host's string may hold more than it says.
+        let project = ProjectId(project.0.as_str().to_owned());
         let names = start::names(&catalog.namespace).map_err(invalid)?;
         let work_dir = start::work_dir(&work_dir).map_err(invalid)?.to_owned();
         let ledger = Ledger::new(limits.session_bytes(), limits.event_bytes as u64);
-        let over = |_| invalid("limits exceed the budget");
-        let ring = crate::contained::budget::Ring::new(&ledger, limits.ring_slots() as usize).map_err(over)?;
-        let read_row = ledger.charge(crate::contained::budget::class(crate::contained::limits::READ)).map_err(over)?;
+        // A ledger of these limits' session rows holds its ring and its read row.
+        let ring = crate::contained::budget::Ring::new(&ledger, limits.ring_slots() as usize).expect("the ring's row");
+        let read_row = ledger.charge(crate::contained::budget::class(crate::contained::limits::READ)).expect("the read's row");
         let Frames { source, sink, supplier } = frames;
         let state = State {
             closed: false,
@@ -86,7 +88,7 @@ impl ContainedCodex {
             terminal: Terminal::Open,
             consumer: None,
         };
-        let shared = Arc::new(Shared::new(state, ledger, sink).map_err(over)?);
+        let shared = Arc::new(Shared::new(state, ledger, sink).expect("the writer's row"));
         Ok((ContainedCodex { shared: shared.clone() }, ContainedEvents { shared }))
     }
 
@@ -115,11 +117,7 @@ impl ContainedCodex {
             connections: limits.connections as usize,
             calls: limits.calls as usize,
             catalog_bytes: limits.catalog_bytes as usize,
-            refused: Arc::new(move |refusal| {
-                if let Some(shared) = reported.upgrade() {
-                    shared.refused(refusal);
-                }
-            }),
+            refused: reporter(reported),
         };
         let handler = catalog.handler.clone();
         // The plane's task, from its start until a task closes it.
@@ -204,9 +202,7 @@ impl ContainedCodex {
             w.raw(",\"turnId\":").string(turn.as_str()).raw("}}");
             // Its calls are refused, and those running cancelled, from the Stop
             // on, not from Codex's end of the turn.
-            if w.text().is_some() {
-                st.lease = None;
-            }
+            st.lease = None;
             Ok(())
         });
         wait.await?.await?.done().map(drop)
@@ -221,7 +217,9 @@ impl ContainedCodex {
     /// the tool plane are closed, and every charge outside the fixed row is
     /// released.
     pub fn finished(&self) -> Finished {
-        Finished::new(self.shared.clone(), self.shared.ledger.clone())
+        let closing = self.shared.output.lock().unwrap_or_else(|e| e.into_inner()).pending_close.take();
+        let closing = closing.map(|(sink, task)| -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> { Box::pin(shared::close(sink, task)) });
+        Finished::new(self.shared.clone(), self.shared.ledger.clone(), closing)
     }
 
     /// Closes: ends the supplier's input and the tool plane, fails pending
@@ -280,6 +278,15 @@ impl Shared {
     }
 }
 
+
+/// Tells the session each refusal of the tool plane's, while the session lives.
+fn reporter(session: std::sync::Weak<Shared>) -> crate::mcp::Reporter {
+    Arc::new(move |refusal| {
+        if let Some(shared) = session.upgrade() {
+            shared.refused(refusal);
+        }
+    })
+}
 
 #[cfg(test)]
 #[path = "mod_tests.rs"]

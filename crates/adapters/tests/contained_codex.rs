@@ -334,7 +334,9 @@ const ENDED: &str = "<ended>";
 
 /// The host stops taking frames while Codex's are queued and not yet read:
 /// they are classified before the cause is latched.
-async fn drained(queued: Vec<String>) -> TerminationCause {
+/// The cause and how many queued frames were left unread, the source's
+/// ready count `report`ed as the test sets it.
+async fn drain_with(queued: &[String], report: Option<Option<usize>>) -> (TerminationCause, usize) {
     let (frames, host) = scripted(3, false);
     let (session, mut events) = ContainedCodex::new(config(frames, catalog())).unwrap();
     let session = Arc::new(session);
@@ -354,7 +356,8 @@ async fn drained(queued: Vec<String>) -> TerminationCause {
     host.feed(json!({"id": start["id"], "result": {"thread": {"id": THREAD}}}).to_string()).await;
     open.await.unwrap().unwrap();
     // Codex's frames, sent and not yet read when the host stops taking frames.
-    for frame in &queued {
+    *host.report.lock().unwrap() = report;
+    for frame in queued {
         match frame.as_str() {
             TOO_LONG => host.fail_behind(FrameError::TooLong),
             ENDED => host.fail_behind(FrameError::Ended),
@@ -367,6 +370,11 @@ async fn drained(queued: Vec<String>) -> TerminationCause {
     let cause = closed(&mut events).await;
     assert_eq!(cause_of(sent), cause);
     let left = host.behind.lock().unwrap().len();
+    (cause, left)
+}
+
+async fn drained(queued: Vec<String>) -> TerminationCause {
+    let (cause, left) = drain_with(&queued, None).await;
     // Every frame up to one nothing from Codex outranks is read.
     let read = queued.iter().position(|f| f.contains("requestUserInput") || f == ENDED).map_or(queued.len(), |at| at + 1);
     assert_eq!(left, queued.len() - read, "{queued:?}");
@@ -687,19 +695,39 @@ async fn a_close_before_connect_ends_the_suppliers_input() {
     drop(kept);
 }
 
-/// The same, closed by a drop on a thread with no runtime.
+/// A sink whose close yields once before it ends the supplier's input.
+struct Yielding(Arc<dyn chirality_engine_adapters::frames::FrameSink>);
+
+#[async_trait::async_trait]
+impl chirality_engine_adapters::frames::FrameSink for Yielding {
+    async fn send(&self, frame: &[u8]) -> Result<(), FrameError> {
+        self.0.send(frame).await
+    }
+
+    async fn close(&self) {
+        tokio::task::yield_now().await;
+        self.0.close().await;
+    }
+}
+
+/// Closed on a thread with no runtime, the session leaves ending the
+/// supplier's input to `finished`, which does not resolve before it has.
 #[test]
-fn a_drop_outside_a_runtime_ends_the_suppliers_input() {
+fn a_close_outside_a_runtime_is_ended_before_finished_resolves() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let (session, events, mut host, kept) = runtime.block_on(async {
-        let (frames, host) = frames();
+        let (mut frames, host) = frames();
         let kept = frames.sink.clone();
+        frames.sink = Arc::new(Yielding(kept.clone()));
         let (session, events) = ContainedCodex::new(config(frames, catalog())).unwrap();
-        (session, events, host, kept)
+        (Arc::new(session), events, host, kept)
     });
-    std::thread::spawn(move || drop((session, events))).join().unwrap();
-    assert!(matches!(host.from_session.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)));
-    drop((kept, host, runtime));
+    let closing = session.clone();
+    std::thread::spawn(move || closing.close()).join().unwrap();
+    assert!(matches!(host.from_session.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)), "not yet ended");
+    runtime.block_on(async { tokio::time::timeout(Duration::from_secs(5), session.finished()).await.expect("finished") });
+    assert!(matches!(host.from_session.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)), "ended first");
+    drop((session, events, kept, host, runtime));
 }
 
 /// The drain stops where the source ends: a frame after its end is not read.
@@ -709,4 +737,46 @@ async fn the_drain_stops_at_the_sources_end() {
     let (output, policy) = (TerminationCause::Transport(TransportEnd::OutputClosed), TerminationCause::StrictPolicy(PolicyViolation::Warning));
     assert_eq!(drained(vec![ENDED.into(), warning.clone()]).await, output);
     assert_eq!(drained(vec![warning, ENDED.into()]).await, policy);
+}
+
+/// The drain reads only what the source had ready when it began: a frame
+/// that comes while it reads is left, so nothing keeps it reading.
+#[tokio::test]
+async fn the_drain_reads_what_was_ready_when_it_began() {
+    let harmless = r#"{"method":"account/rateLimits/updated"}"#.to_string();
+    let warning = json!({"method": "warning", "params": {"threadId": THREAD, "message": "w"}}).to_string();
+    // Ready then: the first frame alone, the warning came after.
+    let (cause, left) = drain_with(&[harmless.clone(), warning], Some(Some(0))).await;
+    assert_eq!((cause, left), (TerminationCause::Transport(TransportEnd::OutputClosed), 1));
+    // A source that cannot tell is read for at most 1,024 frames.
+    let (cause, left) = drain_with(&vec![harmless; 2000], Some(None)).await;
+    assert_eq!((cause, left), (TerminationCause::Transport(TransportEnd::OutputClosed), 2000 - 1024));
+}
+
+/// `initialize`'s reply, read in the drain, fills no slot and starts nothing.
+#[tokio::test]
+async fn an_initialize_reply_read_in_the_drain_starts_nothing() {
+    let (frames, host) = scripted(0, false);
+    let (session, mut events) = ContainedCodex::new(config(frames, catalog())).unwrap();
+    host.queue_behind(json!({"id": 1, "result": {}}).to_string());
+    let output = TerminationCause::Transport(TransportEnd::OutputClosed);
+    assert_eq!(cause_of(session.connect().await), output);
+    assert_eq!(closed(&mut events).await, output);
+    assert!(host.behind.lock().unwrap().is_empty(), "the reply was read");
+    assert_eq!(host.sink.refused.load(Ordering::SeqCst), 1, "and nothing followed initialize");
+}
+
+/// Codex telling an earlier turn's end again, while the next runs, changes nothing.
+#[tokio::test]
+async fn an_earlier_turns_end_told_again_leaves_the_running_turn() {
+    let (session, _events, mut host, _) = opened(catalog()).await;
+    let completed = |turn: &str| json!({"threadId": THREAD, "turn": {"id": turn, "status": "completed", "items": []}});
+    turn(&session, &mut host, "turn-1").await;
+    host.feed_taken(json!({"method": "turn/completed", "params": completed("turn-1")}).to_string()).await;
+    turn(&session, &mut host, "turn-2").await;
+    host.feed_taken(json!({"method": "turn/completed", "params": completed("turn-1")}).to_string()).await;
+    assert_eq!(session.terminal_cause(), None);
+    let (stopped, request) = tokio::join!(session.interrupt(), host.reply(json!({})));
+    stopped.unwrap();
+    assert_eq!(request["params"]["turnId"], "turn-2", "turn-2 still runs");
 }

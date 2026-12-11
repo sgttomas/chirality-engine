@@ -48,6 +48,10 @@ impl FrameSource for Source {
     async fn next(&mut self) -> std::result::Result<Vec<u8>, FrameError> {
         self.0.recv().await.ok_or(FrameError::Ended)
     }
+
+    fn ready_len(&self) -> Option<usize> {
+        Some(self.0.len())
+    }
 }
 
 pub struct Sink(pub Mutex<Option<mpsc::Sender<Vec<u8>>>>);
@@ -253,7 +257,10 @@ impl Plane {
 /// What a scripted source has ready that wakes no one.
 pub type Behind = Arc<Mutex<std::collections::VecDeque<std::result::Result<Vec<u8>, FrameError>>>>;
 
-pub struct Scripted(pub mpsc::Receiver<std::result::Result<Vec<u8>, FrameError>>, pub Behind);
+/// What a scripted source says it has ready, when a test sets it.
+pub type Report = Arc<Mutex<Option<Option<usize>>>>;
+
+pub struct Scripted(pub mpsc::Receiver<std::result::Result<Vec<u8>, FrameError>>, pub Behind, pub Report);
 
 impl FrameSource for Scripted {
     fn next<'a, 'b>(&'a mut self) -> std::pin::Pin<Box<dyn std::future::Future<Output = std::result::Result<Vec<u8>, FrameError>> + Send + 'b>>
@@ -267,6 +274,12 @@ impl FrameSource for Scripted {
             }
             self.0.poll_recv(cx).map(|frame| frame.unwrap_or(Err(FrameError::Ended)))
         }))
+    }
+
+    /// What is queued, or what the test set.
+    fn ready_len(&self) -> Option<usize> {
+        let set = *self.2.lock().unwrap();
+        set.unwrap_or_else(|| Some(self.1.lock().unwrap().len() + self.0.len()))
     }
 }
 
@@ -306,6 +319,7 @@ impl FrameSink for Failing {
 pub struct Scripting {
     pub to_session: mpsc::Sender<std::result::Result<Vec<u8>, FrameError>>,
     pub behind: Behind,
+    pub report: Report,
     pub sink: Arc<Failing>,
     pub process: Double,
 }
@@ -316,8 +330,9 @@ pub fn scripted(takes: usize, hangs: bool) -> (Frames, Scripting) {
     let behind = Behind::default();
     let sink = Arc::new(Failing { taken: Mutex::new(Vec::new()), takes, hangs, refused: Default::default() });
     let (child, process) = SupervisedChild::double().unwrap();
-    let frames = Frames { source: Box::new(Scripted(from_host, behind.clone())), sink: sink.clone(), supplier: Supplier::new(child.stop_handle(), None) };
-    (frames, Scripting { to_session, behind, sink, process })
+    let report = Report::default();
+    let frames = Frames { source: Box::new(Scripted(from_host, behind.clone(), report.clone())), sink: sink.clone(), supplier: Supplier::new(child.stop_handle(), None) };
+    (frames, Scripting { to_session, behind, report, sink, process })
 }
 
 impl Scripting {

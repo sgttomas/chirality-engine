@@ -31,6 +31,12 @@ pub enum FrameError {
 pub trait FrameSource: Send {
     /// The next frame; [`FrameError::Ended`] after the last.
     async fn next(&mut self) -> Result<Vec<u8>, FrameError>;
+
+    /// How many frames are ready now, when the source can tell; a contained
+    /// session's drain reads no more than these.
+    fn ready_len(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Frames to a supplier.

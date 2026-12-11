@@ -54,7 +54,7 @@ impl ContainedCodex { // not Clone; dropping it closes
     pub fn close_with_cause(&self, code: u32);
     pub fn terminal_cause(&self) -> Option<TerminationCause>; // `None` while open
 }
-pub struct ContainedConfig { pub frames: Frames, pub work_dir: PathBuf, pub catalog: Catalog, pub limits: ContainedLimits }
+pub struct ContainedConfig { pub frames: Frames, pub work_dir: PathBuf, pub catalog: Catalog, pub limits: ContainedLimits, pub project: ProjectId }
 pub enum ContainedError { Invalid { reason: &'static str }, Supplier { code: i64, message: String }, Closed { cause: TerminationCause } }
 ```
 
@@ -219,14 +219,18 @@ pub enum TerminationCause {     // highest first
   seen through `terminal_cause()`.
 - **The drain.** When the session ends because its transport did, the
   frames Codex had already sent and the host's source has ready are read
-  first, without waiting (every one ready, each charged and freed before the
-  next, nothing published or written; a line too long to be a frame is
-  `Protocol(OverBudget)`, as it is when read before), and the highest cause
+  first, without waiting (those the source had ready when the drain began,
+  as `FrameSource::ready_len` tells, or at most 1,024 when it cannot tell;
+  each charged and freed before the next, nothing published or written; a
+  line too long to be a frame is `Protocol(OverBudget)`, as it is when read
+  before), and the highest cause
   among them is latched; it stops at one nothing from Codex outranks. So a
   cause Codex stated just before its pipe closed, or as it exited, is not
   lost to the end of the pipe.
 - **Closing ends the supplier's input**, before `connect` too: the session
-  closes the host's sink even while the host still holds it.
+  closes the host's sink even while the host still holds it. Closed on a
+  thread with no runtime, it leaves that to `finished`, which ends the input
+  before it resolves.
 
 ## Codex at its Tested Version (0.174.0)
 

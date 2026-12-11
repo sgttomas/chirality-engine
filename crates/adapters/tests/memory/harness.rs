@@ -149,6 +149,11 @@ pub fn config(limits: ContainedLimits, catalog: Catalog, supplier: &Supplier, wo
 /// A session over channels, its supplier `supplier`, made as the session.
 pub fn session(limits: ContainedLimits, catalog: Catalog, supplier: &Supplier) -> Session {
     let (config, host_side) = config(limits, catalog, supplier, "/scratch/work");
+    session_of(config, host_side)
+}
+
+/// The session `config` makes, with the host's side of its frames.
+pub fn session_of(config: ContainedConfig, host_side: Host) -> Session {
     let (session, events) = meter::session(|| ContainedCodex::new(config)).unwrap();
     Session { session: host(|| Arc::new(session)), events, host: host_side, plane: None, ended: None }
 }

@@ -214,18 +214,20 @@ pub struct Finished {
     _session: Arc<dyn Send + Sync>,
     ledger: Arc<Ledger>,
     notified: Pin<Box<OwnedNotified>>,
+    /// Work its session left for the first to await it, holding a task of the ledger's.
+    closing: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl Finished {
-    pub(crate) fn new(session: Arc<dyn Send + Sync>, ledger: Arc<Ledger>) -> Finished {
+    pub(crate) fn new(session: Arc<dyn Send + Sync>, ledger: Arc<Ledger>, closing: Option<Pin<Box<dyn Future<Output = ()> + Send>>>) -> Finished {
         let notified = Box::pin(ledger.notify.clone().notified_owned());
-        Finished { _session: session, ledger, notified }
+        Finished { _session: session, ledger, notified, closing }
     }
 }
 
 impl Clone for Finished {
     fn clone(&self) -> Finished {
-        Finished::new(self._session.clone(), self.ledger.clone())
+        Finished::new(self._session.clone(), self.ledger.clone(), None)
     }
 }
 
@@ -233,6 +235,10 @@ impl Future for Finished {
     type Output = ();
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if let Some(closing) = self.closing.as_mut() {
+            std::task::ready!(closing.as_mut().poll(cx));
+            self.closing = None;
+        }
         // Registered before the check, so a finish between the two still wakes it.
         self.notified.as_mut().enable();
         if self.ledger.is_finished() {
@@ -256,7 +262,7 @@ mod tests {
     async fn a_finished_clone_resolves_with_its_original() {
         let ledger = Ledger::new(FIXED + 4096, 1024);
         let charge = ledger.charge(16).unwrap();
-        let finished = Finished::new(Arc::new(()), ledger.clone());
+        let finished = Finished::new(Arc::new(()), ledger.clone(), None);
         let clone = finished.clone();
         let waiting = tokio::spawn(async move { tokio::join!(finished, clone) });
         tokio::task::yield_now().await;

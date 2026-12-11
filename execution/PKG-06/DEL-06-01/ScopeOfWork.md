@@ -35,7 +35,7 @@ It serves SOW-027, SOW-030, SOW-038 and SOW-039 under OBJ-006 and OBJ-007
 **Terms.**
 
 - *Contained session.* A session under IF-14: the host's catalog only, bounded memory, typed refusals and item classes, and one `TerminationCause`. It is a mode of an adapter, not a separate engine.
-- *Shared stack.* The engine's types, IF-13 (harness ports), IF-01 (`Anchor` and the launcher seam), IF-10 (`mcp::Bridge`) and the adapters in MOD-09.
+- *Shared stack.* The core types of MOD-02, IF-01 (`Anchor` and the launcher seam), IF-10 (`mcp::Bridge`) and the adapters in MOD-09. A contained session keeps its own `Store`-free bounded event ring in place of IF-13's `EventSink` and `Gate`, which hold the desktop `Store`.
 - *Desktop parts bypassed.* The core's `Store`, the snapshot, numbered events and the `chirality` namespace. A contained session uses none of them.
 - *Catalog.* The tools the host gives the session. Anything outside it, including an unavoidable supplier built-in when it is invoked, ends the session.
 - *Unavoidable built-in.* A tool the supplier still offers after every restriction. On Codex `0.174.0` with features disabled: the three MCP-resource stubs `list_mcp_resources`, `list_mcp_resource_templates` and `read_mcp_resource`, which `mcp::Bridge` refuses with `-32601`. `request_user_input` is not offered once `[tools.experimental_request_user_input] enabled = false`.

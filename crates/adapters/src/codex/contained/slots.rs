@@ -119,3 +119,21 @@ impl Slot {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reply that comes before its caller first waited is held for it; only
+    /// a waiting slot gives up its id.
+    #[test]
+    fn a_slot_holds_a_reply_its_caller_has_not_yet_awaited() {
+        let mut slot = Slot::waiting(7);
+        assert!(slot.waits_for(7));
+        slot.fill(Reply::Done { opened: None, started: None }, None);
+        assert!(matches!(slot, Slot::Ready { reply: Reply::Done { .. }, .. }));
+        let mut free = Slot::Free;
+        free.take_id();
+        assert!(matches!(free, Slot::Free) && !free.waits_for(7));
+    }
+}
