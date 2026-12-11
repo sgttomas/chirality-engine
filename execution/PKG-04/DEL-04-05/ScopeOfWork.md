@@ -44,7 +44,7 @@ subagents, §4, §8 phase 4, §14).
 
 **Boundary.**
 
-- **CLM-001** — Capability flags, by which the adapter declares `fork` and subagent controls, are `DEL-02-03`'s. Recording the routing index entry for an engine-created fork is `DEL-02-02`'s. Refusing a nested `assign` from a subagent is `DEL-02-04`'s. Attributing a subagent's tool call to its caller at the tool plane is `DEL-05-01`'s. The conformance runner and its frame replay are `DEL-04-02`'s. Codex subagents and fork, carried by the Codex adapter, are `DEL-04-03`'s. Showing subagents, fork and diffs in the interface parts is `DEL-07-03`'s. Contained mode on these harnesses is `DEL-06-02`'s.
+- **CLM-001** — Capability flags, by which the adapter declares `fork` and subagent controls, are `DEL-02-03`'s. Recording the routing index entry for an engine-created fork is `DEL-02-02`'s. Refusing a nested `assign` from a subagent is `DEL-02-04`'s. Attributing a subagent's tool call to its caller at the tool plane is `DEL-05-01`'s. The conformance runner and its frame replay are `DEL-04-02`'s. Codex subagents and fork, carried by the Codex adapter, are `DEL-04-03`'s. Showing subagents, fork and diffs in the interface parts is `DEL-07-03`'s. Contained mode on these harnesses is `DEL-06-02`'s. Three extensions of those parts are this deliverable's, approved by the integrator (PR #77): where an unsent Claude Code fork was forked (`ForkPoint`, a thread and a message id) kept in `DEL-02-02`'s routing index, since Claude Code keeps a fork only once it is sent a message; the `forks` and `source` steps in `DEL-04-02`'s conformance runner, which `fork.json` needs; and the native subagent item and `stop_subagent` on `IF-03`, `IF-13` and `IF-07` (`crates/tauri`, `packages/ui/src/engine`; no interface part).
 - **CLM-002** — Where direct verification shows that Claude Code does not offer one of fork at a message, a subagent's read or a subagent's Stop, that action is not declared or offered, and the gap is reported to the owner. Nothing the supplier does not expose is synthesized.
 
 ## Completion and Reliance Basis — Epistemology
@@ -57,7 +57,7 @@ subagents, §4, §8 phase 4, §14).
 - **REQ-004** — The Antigravity adapter shows `invoke_subagent` as one tool call item with the supplier's own status and result, and declares no subagent read or Stop and no `fork` it has not verified.
 - **REQ-005** — No adapter emits a subagent item, child thread, nested event or capability that its supplier's frames do not carry (`PRD/REQ-011`).
 - **REQ-006** — Each behaviour has recorded frames at its harness's Tested Version and replay data written by the engine's export, both checked in pull requests by replay and by the `interface_data` comparison.
-- **REQ-007** — This deliverable shall perform no act owned by another deliverable: capability flags (`DEL-02-03`), the routing index (`DEL-02-02`), nested `assign` refusal (`DEL-02-04`), tool-plane attribution (`DEL-05-01`), the conformance runner (`DEL-04-02`), Codex subagents and fork (`DEL-04-03`), the interface parts (`DEL-07-03`) and contained mode (`DEL-06-02`) are each cited to its owner in CLM-001.
+- **REQ-007** — This deliverable shall perform no act owned by another deliverable: capability flags (`DEL-02-03`), the routing index (`DEL-02-02`), nested `assign` refusal (`DEL-02-04`), tool-plane attribution (`DEL-05-01`), the conformance runner (`DEL-04-02`), Codex subagents and fork (`DEL-04-03`), the interface parts (`DEL-07-03`) and contained mode (`DEL-06-02`) are each cited to its owner in CLM-001, save the three extensions CLM-001 names as this deliverable's.
 
 ### Acceptance criteria
 
@@ -68,7 +68,7 @@ subagents, §4, §8 phase 4, §14).
 - **AC-005** — In replay of frames recorded from Antigravity `1.5.22`, `invoke_subagent` appears as one tool call item; what Antigravity sends on the parent's session is shown as that session's, and no synthesized subagent item or child thread is produced.
 - **AC-006** — `interface_data` passes with replay data for each behaviour above, and fails when the committed data differs from what the adapters produce.
 - **AC-007** — Each harness declares only actions verified directly at its Tested Version; any of fork, read or Stop that verification did not show is undeclared and reported to the owner.
-- **AC-008** — The delivering diff makes no change owned by another deliverable in CLM-001.
+- **AC-008** — The delivering diff makes no change owned by another deliverable in CLM-001 beyond the three extensions CLM-001 names as this deliverable's.
 
 ## Production and Verification Method — Praxeology
 
@@ -87,7 +87,7 @@ subagents, §4, §8 phase 4, §14).
 - **VER-005** — AC-005, executable check: observes the items the Antigravity adapter emits from recorded `invoke_subagent` frames and what follows on the parent's session; a second item for the call, a synthesized subagent item or a child thread fails.
 - **VER-006** — AC-006, executable check: observes `interface_data` on current data and on a scratch copy with one adapter's output altered; stale replay data fails.
 - **VER-007** — AC-007, judgment by the independent reviewer: reads each harness's declared actions against the recorded live runs, running them at the reviewed commit; a declared action with no direct verification fails.
-- **VER-008** — AC-008, judgment by the independent reviewer: reads the diff against CLM-001; a change to the capability flag mechanism or to the interface parts fails.
+- **VER-008** — AC-008, judgment by the independent reviewer: reads the diff against CLM-001; a change to the capability flag mechanism or to the interface parts, or to another deliverable's part beyond the three named extensions, fails.
 
 ## Governing Values and Decisions — Axiology
 

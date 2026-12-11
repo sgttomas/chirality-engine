@@ -66,6 +66,9 @@ struct State {
     older: HashMap<ThreadId, HashMap<TurnId, Option<Origin>>>,
     /// Each thread's last turn told to start.
     last: HashMap<ThreadId, TurnId>,
+    /// Turns their suppliers began by themselves beside a delivery or a turn
+    /// the queue holds the thread for: their ends free nothing and owe nothing.
+    beside: HashMap<ThreadId, Vec<TurnId>>,
     tokens: u64,
 }
 
@@ -189,16 +192,20 @@ impl TurnQueue {
         state.phases.insert(thread.clone(), Phase::Running(Some(turn.clone()), origin));
     }
 
-    /// The thread's turn `turn` started, which its supplier began by itself: a
-    /// delivery under way, or due, keeps its origin for the turn it starts, and
-    /// the thread stays taken by it; otherwise as [`TurnQueue::started`].
+    /// The thread's turn `turn` started, which its supplier began by itself:
+    /// a delivery due, under way or accepted, or a turn running, keeps the
+    /// thread and its origin, and this turn's end frees nothing; on a thread
+    /// otherwise idle, as [`TurnQueue::started`].
     pub fn supplier_started(&self, thread: &ThreadId, turn: &TurnId) {
         let mut state = self.lock();
         match state.phases.get(thread) {
-            Some(Phase::Delivering(..) | Phase::Due) => {
+            None | Some(Phase::Running(None, None)) => Self::begun(&mut state, thread, turn),
+            Some(_) => {
                 state.last.insert(thread.clone(), turn.clone());
+                let beside = state.beside.entry(thread.clone()).or_default();
+                beside.retain(|t| t != turn);
+                beside.push(turn.clone());
             }
-            _ => Self::begun(&mut state, thread, turn),
         }
     }
 
@@ -214,6 +221,11 @@ impl TurnQueue {
     /// report: the one whose message started it; none when the person or a report did.
     pub fn ended(&self, thread: &ThreadId, turn: &TurnId) -> Option<ThreadId> {
         let mut state = self.lock();
+        let beside = state.beside.get_mut(thread).and_then(|turns| turns.iter().position(|t| t == turn).map(|at| turns.remove(at)));
+        state.beside.retain(|_, turns| !turns.is_empty());
+        if beside.is_some() {
+            return None;
+        }
         let older = state.older.get_mut(thread).and_then(|older| older.remove(turn));
         state.older.retain(|_, older| !older.is_empty());
         let still_older = state.older.contains_key(thread);
@@ -257,9 +269,13 @@ impl TurnQueue {
         if let Some(Phase::Delivering(at, origin)) = state.phases.get(thread).cloned()
             && at == token
         {
-            match accepted {
-                true => state.phases.insert(thread.clone(), Phase::Running(None, Some(origin))),
-                false => {
+            // Refused while a turn its supplier began runs: that turn holds the thread, and its end frees it.
+            let beside = (!accepted).then(|| state.beside.get_mut(thread).and_then(Vec::pop)).flatten();
+            state.beside.retain(|_, turns| !turns.is_empty());
+            match (accepted, beside) {
+                (true, _) => state.phases.insert(thread.clone(), Phase::Running(None, Some(origin))),
+                (false, Some(turn)) => state.phases.insert(thread.clone(), Phase::Running(Some(turn), None)),
+                (false, None) => {
                     state.phases.remove(thread);
                     self.due(&mut state, thread);
                     None
@@ -298,6 +314,7 @@ impl TurnQueue {
         state.waiting.remove(thread);
         state.phases.remove(thread);
         state.older.remove(thread);
+        state.beside.remove(thread);
         state.last.remove(thread);
         let sender = Sender::Thread(thread.clone());
         state.waiting.retain(|_, waiting| {

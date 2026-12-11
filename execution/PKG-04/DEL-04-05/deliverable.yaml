@@ -55,6 +55,7 @@ code_paths:
 - crates/adapters/src/harness/port.rs
 - crates/adapters/src/harness/mod.rs
 - crates/adapters/src/harness/native_store.rs
+- crates/adapters/src/harness/start.rs
 - crates/engine/fixtures/**
 - crates/engine/src/testkit/conformance/**
 - crates/engine/src/testkit/native_subagents.rs

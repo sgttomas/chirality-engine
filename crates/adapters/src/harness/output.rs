@@ -92,13 +92,23 @@ pub struct Live {
 }
 
 impl Live {
+    /// Whether a turn runs: the last, or one its supplier began beside the engine's.
     pub fn running(&self) -> bool {
-        self.turns.last().is_some_and(|t| t.state == TurnState::Running)
+        self.turns.iter().rev().any(|t| t.state == TurnState::Running)
     }
 
-    /// Whether the turn running is one its supplier began by itself, which no message began.
+    /// Whether a turn its supplier began by itself, which no message began, runs.
     pub fn supplier_running(&self) -> bool {
-        self.running() && self.turns.last().is_some_and(|t| !matches!(t.items.first(), Some(Item { body: ItemBody::UserMessage { .. }, .. })))
+        self.turns.iter().rev().any(|t| t.state == TurnState::Running && !matches!(t.items.first(), Some(Item { body: ItemBody::UserMessage { .. }, .. })))
+    }
+
+    /// Whether a turn a message began runs.
+    pub fn engine_running(&self) -> bool {
+        self.turns.iter().rev().any(|t| t.state == TurnState::Running && matches!(t.items.first(), Some(Item { body: ItemBody::UserMessage { .. }, .. })))
+    }
+
+    fn runs(&self, turn: &TurnId) -> bool {
+        self.turns.iter().rev().any(|t| &t.id == turn && t.state == TurnState::Running)
     }
 }
 
@@ -147,19 +157,23 @@ impl TurnOutput {
                 from: None,
             },
         };
-        Self::begin_with(Host { store, live, replies, thread }, Some(item))
+        Self::begin_with(Host { store, live, replies, thread }, Some(item), false)
     }
 
-    /// A turn that begins with `first`, or, one its supplier began, with nothing the person sent.
-    fn begin_with(host: Host, first: Option<Item>) -> Result<Self> {
+    /// A turn that begins with `first`, or, one its supplier began, with
+    /// nothing the person sent; `beside` the engine's turn running, one its
+    /// supplier began first though the engine's began before it was told.
+    fn begin_with(host: Host, first: Option<Item>, beside: bool) -> Result<Self> {
         let Host { store, live, replies, thread } = host;
         let mut view = live.lock().unwrap();
-        if view.running() {
+        if view.running() != beside {
             return Err(invalid("A turn is already running."));
         }
         // A resumed history may use different turn identifiers or have come from a prior engine.
         let turn = std::iter::repeat_with(|| TurnId(next_id("turn"))).find(|candidate| !view.turns.iter().any(|t| t.id == *candidate)).expect("an unused turn id");
-        view.ready.send_replace(false);
+        if !beside {
+            view.ready.send_replace(false);
+        }
         view.turns.push(Turn {
             id: turn.clone(),
             items: first.iter().cloned().collect(),
@@ -188,7 +202,13 @@ impl TurnOutput {
     }
 
     fn current<'a>(&self, view: &'a mut Live) -> Option<&'a mut Turn> {
-        view.turns.last_mut().filter(|t| t.id == self.turn && t.state == TurnState::Running)
+        view.turns.iter_mut().rev().find(|t| t.id == self.turn && t.state == TurnState::Running)
+    }
+
+    /// Its supplier has made the thread this turn is in, a fork until now:
+    /// where it was forked is its supplier's to keep from now on.
+    pub fn made(&self) {
+        self.store.fork_point(&self.thread, None);
     }
 
     /// Called by a supplier after its prompt has gone to the runtime; a Stop can now target it.
@@ -300,10 +320,13 @@ impl TurnOutput {
         });
         let open = waiting(&replies, &self.thread);
         drop(replies);
+        let still = view.running();
         self.store.change_native(&self.thread, |t| {
             t.settings = Some(settings);
             t.status = match (open, &state) {
                 (Some(open), _) => open,
+                // The engine's turn its supplier began this one beside goes on.
+                _ if still => ThreadStatus::Working,
                 (None, TurnState::Failed { message }) => ThreadStatus::Failed { message: message.clone() },
                 (None, _) => ThreadStatus::Idle,
             };
@@ -348,14 +371,6 @@ impl Host {
         &self.thread
     }
 
-    /// Once no turn of the thread runs, every event of the last one told: what
-    /// its supplier says after that turn is told after it.
-    pub async fn idle(&self) {
-        let mut changed = self.live.lock().unwrap().ready.subscribe();
-        // The live view owns the sender, so while it is held here the wait can end only by a change.
-        while self.live.lock().unwrap().running() && changed.changed().await.is_ok() {}
-    }
-
     /// Each change of whether the thread's turn can be stopped, begun or ended.
     pub fn changes(&self) -> tokio::sync::watch::Receiver<bool> {
         self.live.lock().unwrap().ready.subscribe()
@@ -363,15 +378,20 @@ impl Host {
 
     /// A turn its supplier began by itself; none while another runs.
     pub fn begin_own(&self) -> Result<TurnOutput> {
-        TurnOutput::begin_with(self.clone(), None)
+        TurnOutput::begin_with(self.clone(), None, false)
     }
 
-    /// The turn of the thread that runs now, if one does: what a supplier
-    /// says of a turn it began as that one began is told in it.
-    pub fn running(&self) -> Option<TurnOutput> {
-        let view = self.live.lock().unwrap();
-        let turn = view.turns.last().filter(|t| t.state == TurnState::Running)?.id.clone();
-        Some(TurnOutput { store: self.store.clone(), live: self.live.clone(), replies: self.replies.clone(), thread: self.thread.clone(), turn })
+    /// A turn its supplier began by itself before the engine's turn running
+    /// now, which its supplier runs after it; none unless that one runs.
+    pub fn begin_own_beside(&self) -> Result<TurnOutput> {
+        TurnOutput::begin_with(self.clone(), None, true)
+    }
+
+    /// Once the turn `turn` no longer runs, whichever turn runs then: what its
+    /// supplier says after that turn's end is told after it.
+    pub async fn told(&self, turn: Option<&TurnId>) {
+        let mut changed = self.changes();
+        while turn.is_some_and(|turn| self.live.lock().unwrap().runs(turn)) && changed.changed().await.is_ok() {}
     }
 
     /// `request` asked of the person, withdrawn when `turn` ends, or, asked
@@ -385,7 +405,7 @@ impl Host {
         let (tx, rx) = oneshot::channel();
         {
             let view = self.live.lock().unwrap();
-            if turn.as_ref().is_some_and(|turn| view.turns.last().is_none_or(|t| &t.id != turn || t.state != TurnState::Running)) {
+            if turn.as_ref().is_some_and(|turn| !view.runs(turn)) {
                 return Err(invalid("This turn has ended."));
             }
             self.replies.0.lock().unwrap().insert(id.clone(), (self.thread.clone(), turn, request.clone(), tx));
@@ -480,6 +500,54 @@ mod tests {
         host.begin_own().unwrap();
         let view = live.lock().unwrap();
         assert!(view.running() && view.turns[1].items.is_empty(), "a turn no one sent a message to");
+    }
+
+    /// A turn its supplier began beside the engine's ends on its own: the
+    /// engine's goes on, its thread working, and once it ends the thread is idle.
+    #[test]
+    fn a_turn_its_supplier_began_beside_the_engines_ends_on_its_own() {
+        let id = ThreadId("claudeCode:t".into());
+        let (core, store, live, replies) = opened(&id);
+        let message = Message { text: "Go.".into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        let engine = TurnOutput::begin(store, live.clone(), replies, id.clone(), message).unwrap();
+        let host = engine.host();
+        assert!(host.begin_own().is_err() && engine.host().begin_own_beside().is_ok_and(|own| {
+            own.item(said("o", "Its own."));
+            own.finish(TurnState::Failed { message: "It broke.".into() }, settled());
+            true
+        }));
+        assert_eq!(core.summary(&id).unwrap().status, ThreadStatus::Working, "the engine's turn goes on");
+        let running = { let view = live.lock().unwrap(); (view.engine_running(), view.supplier_running()) };
+        assert_eq!(running, (true, false));
+        engine.item(said("m", "Mine."));
+        engine.finish(TurnState::Completed, settled());
+        let view = live.lock().unwrap();
+        assert_eq!((view.turns[0].items[1].clone(), view.turns[1].items[0].clone()), (said("m", "Mine."), said("o", "Its own.")));
+        drop(view);
+        assert_eq!(core.summary(&id).unwrap().status, ThreadStatus::Idle);
+        assert!(TurnOutput::begin_with(host, None, true).is_err(), "none beside when nothing runs");
+    }
+
+    /// A request withdrawn between turns leaves a status that is not a wait on the person as it is.
+    #[tokio::test]
+    async fn a_request_withdrawn_leaves_a_failed_thread_failed() {
+        let id = ThreadId("claudeCode:t".into());
+        let (core, store, live, replies) = opened(&id);
+        let message = Message { text: "Go.".into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+        let out = TurnOutput::begin(store.clone(), live, replies.clone(), id.clone(), message).unwrap();
+        out.finish(TurnState::Completed, settled());
+        let asked = tokio::spawn({
+            let host = out.host();
+            async move { host.ask(Request::Choice { title: "Allow?".into(), detail: None, options: Vec::new() }).await }
+        });
+        while replies.pending().is_none() {
+            tokio::task::yield_now().await;
+        }
+        let failed = ThreadStatus::Failed { message: "It broke.".into() };
+        store.change_native(&id, |t| t.status = failed.clone());
+        asked.abort();
+        let _ = asked.await;
+        assert_eq!((core.summary(&id).unwrap().status, replies.pending()), (failed, None));
     }
 
     /// A turn its supplier began by itself is told as one: a delivery under way stays the queue's.

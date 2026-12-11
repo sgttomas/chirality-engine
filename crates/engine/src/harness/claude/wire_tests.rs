@@ -264,7 +264,7 @@ async fn a_result_before_the_engines_message_begins_is_not_its_turns() {
     let mut between = conn.between();
     let mut turn = conn.turn("mine").unwrap();
     supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
-    let Some(Between::Frame(frame)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("not told between turns") };
+    let Some(Between::Frame(frame, _)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("not told between turns") };
     assert_eq!(frame.kind, "result");
     supplier.say(&json!({"type": "command_lifecycle", "command_uuid": "mine", "state": "started"}));
     supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
@@ -324,4 +324,25 @@ async fn a_message_sent_while_claude_code_runs_its_own_turn_is_the_turn_after_it
     sent.unwrap();
     let cancelled = tokio::time::timeout(Duration::from_secs(5), waiting.recv()).await.unwrap();
     assert!(matches!(cancelled, Some(Ok(TurnFrame::Cancelled))), "cancelled where it waited");
+}
+
+/// What Claude Code says between turns names the turn whose result came last, as the engine names it.
+#[tokio::test]
+async fn a_frame_between_turns_names_the_turn_it_came_after() {
+    let (conn, supplier) = connection();
+    let mut between = conn.between();
+    let mut next = async || tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap().unwrap();
+    let _mine = conn.turn_of("mine", Some(TurnId("turn-mine".into()))).unwrap();
+    supplier.say(&json!({"type": "command_lifecycle", "command_uuid": "mine", "state": "started"}));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    supplier.say(&json!({"type": "system", "subtype": "task_progress"}));
+    let Between::Frame(_, after) = next().await else { panic!("a frame") };
+    assert_eq!(after, Some(TurnId("turn-mine".into())));
+    supplier.say(&json!({"type": "system", "subtype": "init"}));
+    let Between::Turn(_own) = next().await else { panic!("a turn of its own") };
+    conn.own_is(TurnId("turn-own".into()));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    supplier.say(&json!({"type": "system", "subtype": "task_progress"}));
+    let Between::Frame(_, after) = next().await else { panic!("a frame") };
+    assert_eq!(after, Some(TurnId("turn-own".into())));
 }

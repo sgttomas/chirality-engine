@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::invalid;
 use crate::frames::{self, FrameError, FrameSink, FrameSource, Frames, Supplier};
 use crate::installed::Launchable;
-use crate::{ToolPolicy, EngineError, Result};
+use crate::{ToolPolicy, EngineError, Result, TurnId};
 use chirality_engine_anchor::{Pipe, SpawnSpec};
 
 /// The most one stream-json message may hold.
@@ -81,7 +81,8 @@ impl Frame {
 /// turn Claude Code began by itself, whose frames follow on their own channel.
 #[allow(clippy::large_enum_variant, reason = "frames pass one at a time; boxing each would allocate for nothing")]
 pub enum Between {
-    Frame(Frame),
+    /// A frame, with the turn whose end it came after, as the engine names it, where known.
+    Frame(Frame, Option<TurnId>),
     Turn(mpsc::Receiver<Result<TurnFrame>>),
 }
 
@@ -135,6 +136,8 @@ pub struct ActiveTurn {
     channel: mpsc::Sender<Result<TurnFrame>>,
     /// Set once Claude Code has begun this turn; until then a result is another turn's.
     begun: bool,
+    /// The engine's name for it, once it has one.
+    live: Option<TurnId>,
 }
 
 #[derive(Default)]
@@ -143,6 +146,8 @@ pub struct Dispatch {
     pub turn: Option<ActiveTurn>,
     /// The engine's turn sent while one Claude Code began by itself runs: Claude Code begins it after that one.
     next: Option<ActiveTurn>,
+    /// The turn whose result Claude Code sent last, as the engine names it.
+    last_ended: Option<TurnId>,
     ended: Option<EngineError>,
     /// Where what Claude Code says while no turn of the engine's runs goes; refused, without it.
     between: Option<mpsc::UnboundedSender<Between>>,
@@ -151,7 +156,7 @@ pub struct Dispatch {
 /// Where the reader sends a frame.
 enum Route {
     Turn(mpsc::Sender<Result<TurnFrame>>),
-    Between(mpsc::UnboundedSender<Between>),
+    Between(mpsc::UnboundedSender<Between>, Option<TurnId>),
     Nowhere,
 }
 pub struct Connection {
@@ -248,6 +253,13 @@ impl Connection {
         rx
     }
 
+    /// The turn Claude Code began by itself that runs now is the engine's `live`.
+    pub fn own_is(&self, live: TurnId) {
+        if let Some(own) = self.state.lock().unwrap().turn.as_mut().filter(|t| t.prompt.is_empty()) {
+            own.live = Some(live);
+        }
+    }
+
     /// Whether the engine's turn waits behind one Claude Code began by itself.
     pub fn sent_behind(&self) -> bool {
         self.state.lock().unwrap().next.is_some()
@@ -273,12 +285,17 @@ impl Connection {
     }
 
     pub fn turn(&self, prompt: &str) -> Result<mpsc::Receiver<Result<TurnFrame>>> {
+        self.turn_of(prompt, None)
+    }
+
+    /// The engine's turn `live` whose message is `prompt`: its frames from Claude Code.
+    pub fn turn_of(&self, prompt: &str, live: Option<TurnId>) -> Result<mpsc::Receiver<Result<TurnFrame>>> {
         let mut state = self.state.lock().unwrap();
         if let Some(error) = &state.ended {
             return Err(error.clone());
         }
         let (tx, rx) = mpsc::channel(32);
-        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false };
+        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, live };
         match &state.turn {
             None => state.turn = Some(turn),
             Some(own) if own.prompt.is_empty() && state.next.is_none() => state.next = Some(turn),
@@ -343,16 +360,17 @@ fn routed(state: &mut Dispatch, frame: &Frame) -> Route {
             return Route::Turn(turn.channel.clone());
         }
         if turn.begun {
-            let ended = std::mem::replace(&mut state.turn, state.next.take());
-            return Route::Turn(ended.unwrap().channel);
+            let ended = std::mem::replace(&mut state.turn, state.next.take()).unwrap();
+            state.last_ended = ended.live;
+            return Route::Turn(ended.channel);
         }
     }
     let Some(between) = state.between.clone() else { return Route::Nowhere };
     if state.turn.is_some() || frame.kind != "system" || frame.subtype.as_deref() != Some("init") {
-        return Route::Between(between);
+        return Route::Between(between, state.last_ended.clone());
     }
     let (tx, rx) = mpsc::channel(32);
-    state.turn = Some(ActiveTurn { prompt: String::new(), channel: tx.clone(), begun: true });
+    state.turn = Some(ActiveTurn { prompt: String::new(), channel: tx.clone(), begun: true, live: None });
     let _ = between.send(Between::Turn(rx));
     Route::Turn(tx)
 }
@@ -409,7 +427,7 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
                 Ok(TurnFrame::Message(frame)) => Some(frame),
                 _ => None,
             }),
-            Route::Between(between) => between.send(Between::Frame(frame)).err().and_then(|e| if let Between::Frame(frame) = e.0 { Some(frame) } else { None }),
+            Route::Between(between, after) => between.send(Between::Frame(frame, after)).err().and_then(|e| if let Between::Frame(frame, _) = e.0 { Some(frame) } else { None }),
             Route::Nowhere => Some(frame),
         };
         if let Some(frame) = orphan

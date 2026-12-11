@@ -350,8 +350,8 @@ through a turn that has ended launches `--resume <thread's session>
 <fork's session>`, and leaves the thread forked as it was. Claude Code keeps
 the fork only once it is sent a message. Until then the routing index keeps
 where it was forked (`ForkPoint`: the thread and the message's id, nothing
-said), and after a restart the fork reads its source's conversation through
-that message. Antigravity `1.5.22`'s ACP offers no fork.
+said), cleared as Claude Code makes the fork; after a restart a fork not yet
+made reads its source's conversation through that message. Antigravity `1.5.22`'s ACP offers no fork.
 
 What each supplier sends about its own subagents at its Tested Version, and
 what the engine shows:
@@ -371,7 +371,9 @@ ended holds no turn: a message sent meanwhile starts its own. When the
 subagent finishes, Claude Code starts a turn of its own, shown as a turn with
 no message from the person (`StreamEvent::SupplierTurnStarted`), which a
 message sent meanwhile waits behind; one Claude Code begins as the engine's
-message begins is told in that message's turn. A foreground subagent's last
+message begins is a turn of its own beside the engine's, ending as it says
+before the engine's turn, which Claude Code runs after it. A request Claude
+Code withdraws before the engine has taken it in is never asked. A foreground subagent's last
 message comes only as its result.
 
 #### Access ceiling

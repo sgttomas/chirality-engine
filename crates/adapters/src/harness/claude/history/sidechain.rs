@@ -16,7 +16,8 @@ use crate::{Item, NativeSubagentStatus, Turn};
 /// and each one's own files, by its id.
 pub struct Kept<'a> {
     pub agent_of: &'a dyn Fn(&str) -> Option<String>,
-    pub read: &'a dyn Fn(&str) -> Option<Sidechain>,
+    /// A subagent's own files, by its id and the call that started it.
+    pub read: &'a dyn Fn(&str, &str) -> Option<Sidechain>,
 }
 
 /// What a subagent's own files hold: what it said and did, and whether the person stopped it.
@@ -77,7 +78,7 @@ pub(super) fn place(turns: &mut [Turn], agents: HashMap<String, Agent>, kept: &K
         // A stopped subagent's call result names no subagent; its own files name the call.
         let Some(task) = agent.task.clone().or_else(|| (kept.agent_of)(&call)) else { continue };
         let task = &task;
-        let own = (kept.read)(task).unwrap_or(Sidechain { items: Vec::new(), stopped: false });
+        let own = (kept.read)(task, &call).unwrap_or(Sidechain { items: Vec::new(), stopped: false });
         // Its files say the person stopped it, whatever its call's interrupted result says; with no end kept, it ended with its process.
         let status = if own.stopped { NativeSubagentStatus::Stopped } else { agent.status.unwrap_or(NativeSubagentStatus::Failed) };
         if let Some(item) = from_history(&agent.block, task, own.items, status, agent.result)
@@ -122,6 +123,13 @@ pub fn calls(names: Vec<String>, open: impl Fn(&str) -> std::io::Result<std::fs:
         }
     }
     calls
+}
+
+/// The call that started the subagent `agent`, as its own files in the folder `open` opens say.
+pub fn call_of(agent: &str, open: impl Fn(&str) -> std::io::Result<std::fs::File>) -> Option<String> {
+    let mut meta = String::new();
+    open(&format!("agent-{agent}.meta.json")).ok()?.read_to_string(&mut meta).ok()?;
+    serde_json::from_str::<Value>(&meta).ok()?["toolUseId"].as_str().map(String::from)
 }
 
 /// The subagent `agent`'s files in the session's folder, which `open` opens by name.
@@ -183,7 +191,7 @@ mod tests {
         let call = json!({"type":"tool_use","id":"toolu_a","name":"Agent","input":{"prompt":"Do it"}});
         let mut agent = Agent::new(&call, (3, 1));
         agent.task = Some("abc".into());
-        let kept = Kept { agent_of: &|_| None, read: &|_| None };
+        let kept = Kept { agent_of: &|_| None, read: &|_, _| None };
         let mut turns: Vec<Turn> = Vec::new();
         place(&mut turns, HashMap::from([("toolu_a".to_owned(), agent)]), &kept);
         assert!(turns.is_empty());

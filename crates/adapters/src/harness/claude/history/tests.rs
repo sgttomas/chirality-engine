@@ -2,7 +2,7 @@ use super::*;
 use crate::NativeSubagentStatus;
 
 fn none() -> Kept<'static> {
-    Kept { agent_of: &|_| None, read: &|_| None }
+    Kept { agent_of: &|_| None, read: &|_, _| None }
 }
 use serde_json::json;
 
@@ -174,7 +174,7 @@ fn a_subagent_that_ended_in_a_later_turn_is_read_as_it_ended() {
     rows.push(json!({"type":"attachment","uuid":"queued","parentUuid":"u2","sessionId":"native","cwd":"/p","attachment":{"type":"queued_command","prompt":told("completed")}}));
     rows.push(json!({"type":"attachment","uuid":"other","parentUuid":"queued","sessionId":"native","cwd":"/p","attachment":{"type":"queued_command"}}));
     let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
-    let read = |_: &str| Some(sidechain::Sidechain { items: Vec::new(), stopped: false });
+    let read = |_: &str, _: &str| Some(sidechain::Sidechain { items: Vec::new(), stopped: false });
     let (turns, _) = project_rows(text.as_bytes(), "/p", "native", &Kept { agent_of: &|_| None, read: &read }).unwrap();
     assert_eq!(subagent(&turns), (NativeSubagentStatus::Completed, Some("It is done.".into()), 0));
 }
@@ -190,11 +190,69 @@ fn a_fork_reads_its_sources_subagents_beside_its_source() {
     fs::write(project.join("source.jsonl"), "").unwrap();
     let sub = json!({"type":"assistant","message":{"content":[{"type":"text","text":"Its own words."}]}});
     fs::write(project.join("source/subagents/agent-abc.jsonl"), sub.to_string()).unwrap();
+    fs::write(project.join("source/subagents/agent-abc.meta.json"), json!({"toolUseId":"toolu_bg"}).to_string()).unwrap();
     let mut rows = launched();
     rows[2]["toolUseResult"] = json!({"agentId":"abc","status":"completed","content":[{"type":"text","text":"Done."}]});
     let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
     fs::write(project.join("native.jsonl"), text).unwrap();
     let (turns, _) = read_in(&base.join("profile"), "key", "/p", "native").unwrap();
     assert_eq!(subagent(&turns), (NativeSubagentStatus::Completed, Some("Done.".into()), 1));
+    fs::remove_dir_all(base).unwrap();
+}
+
+fn joined(rows: &[Value]) -> String {
+    rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")
+}
+
+/// Only the branch Claude Code resumes tells how a subagent ended: one a discarded branch says failed stays completed.
+#[test]
+fn review_only_the_selected_branches_queued_completion_is_reloaded() {
+    let mut rows = launched();
+    let attach = |id: &str, parent: &str, status: &str| json!({"type":"attachment","uuid":id,"parentUuid":parent,"sessionId":"native","cwd":"/p","attachment":{"type":"queued_command","prompt":told(status)}});
+    rows.push(attach("selected-notice", "waiting", "completed"));
+    rows.push(attach("abandoned-notice", "waiting", "failed"));
+    rows.push(msg("selected-reply", Some("selected-notice"), "assistant", json!([{"type":"text","text":"Reply on selected branch"}])));
+    let (turns, _) = project_rows(joined(&rows).as_bytes(), "/p", "native", &none()).unwrap();
+    assert_eq!(subagent(&turns).0, NativeSubagentStatus::Completed);
+}
+
+/// A result only a discarded branch holds is not the current branch's.
+#[test]
+fn review_discarded_branch_result_stays_off_the_current_branch() {
+    let mut rows = launched();
+    let prompt = told("completed").replace("It is done.", "EXCLUSIVELY_IN_ABANDONED_BRANCH");
+    rows.push(json!({"type":"attachment","uuid":"discarded","parentUuid":"waiting","sessionId":"native","cwd":"/p","attachment":{"type":"queued_command","prompt":prompt}}));
+    rows.push(msg("selected-turn", Some("waiting"), "user", json!("Continue from waiting.")));
+    rows.push(msg("selected-reply", Some("selected-turn"), "assistant", json!([{"type":"text","text":"Current reply."}])));
+    let (turns, _) = project_rows(joined(&rows).as_bytes(), "/p", "native", &none()).unwrap();
+    assert_ne!(subagent(&turns).1.as_deref(), Some("EXCLUSIVELY_IN_ABANDONED_BRANCH"));
+}
+
+/// Beside other sessions, a subagent's conversation is read only from the one
+/// whose files say the call started it: another's of the same name is not.
+#[test]
+fn a_subagent_is_read_beside_another_session_only_where_its_call_started_it() {
+    use std::fs;
+    let base = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let project = base.join("profile/projects/key");
+    let said = |text: &str| json!({"type":"assistant","message":{"content":[{"type":"text","text":text}]}}).to_string();
+    for (session, call, text) in [("other", "toolu_other", "Not its words."), ("source", "toolu_bg", "Its own words.")] {
+        fs::create_dir_all(project.join(format!("{session}/subagents"))).unwrap();
+        fs::write(project.join(format!("{session}/subagents/agent-abc.jsonl")), said(text)).unwrap();
+        fs::write(project.join(format!("{session}/subagents/agent-abc.meta.json")), json!({"toolUseId": call}).to_string()).unwrap();
+    }
+    let mut rows = launched();
+    rows[2]["toolUseResult"] = json!({"agentId":"abc","status":"completed","content":[{"type":"text","text":"Done."}]});
+    fs::write(project.join("native.jsonl"), joined(&rows)).unwrap();
+    let (turns, _) = read_in(&base.join("profile"), "key", "/p", "native").unwrap();
+    let items = turns.iter().flat_map(|t| &t.items).find_map(|i| match &i.body {
+        ItemBody::NativeSubagent { items, .. } => Some(items.clone()),
+        _ => None,
+    });
+    let texts: Vec<_> = items.unwrap().into_iter().filter_map(|i| if let ItemBody::AgentMessage { text, .. } = i.body { Some(text) } else { None }).collect();
+    assert_eq!(texts, ["Its own words."]);
+    fs::remove_dir_all(project.join("source")).unwrap();
+    let (turns, _) = read_in(&base.join("profile"), "key", "/p", "native").unwrap();
+    assert_eq!(subagent(&turns).2, 0, "another call's subagent of the same name is not this one's");
     fs::remove_dir_all(base).unwrap();
 }

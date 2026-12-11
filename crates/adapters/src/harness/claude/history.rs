@@ -40,11 +40,18 @@ pub(super) fn read(project: &Path, id: &str) -> Result<(Vec<Turn>, Cuts)> {
 fn read_in(profile: &Path, key: &str, project_name: &str, id: &str) -> Result<(Vec<Turn>, Cuts)> {
     let file = open_in(profile, &["projects", key, &format!("{id}.jsonl")]).map_err(|e| invalid(format!("Cannot read the Claude Code conversation: {e}")))?;
     let folder = ["projects", key, id, "subagents"];
-    let sessions = list_in(profile, &["projects", key]);
-    let elsewhere = |name: &str| sessions.iter().filter(|s| *s != id && !s.contains('.')).find_map(|s| open_in(profile, &["projects", key, s, "subagents", name]).ok());
-    let open = |name: &str| open_in(profile, &[&folder[..], &[name]].concat()).or_else(|missing| elsewhere(name).ok_or(missing));
+    let open = |name: &str| open_in(profile, &[&folder[..], &[name]].concat());
     let calls = sidechain::calls(list_in(profile, &folder), open);
-    let (agent_of, read) = (|call: &str| calls.get(call).cloned(), |agent: &str| sidechain::read(agent, open));
+    let sessions = list_in(profile, &["projects", key]);
+    // Elsewhere, only the subagent whose own files say the call started it.
+    let elsewhere = |agent: &str, call: &str| {
+        sessions.iter().filter(|s| *s != id && !s.contains('.')).find_map(|s| {
+            let open = |name: &str| open_in(profile, &["projects", key, s.as_str(), "subagents", name]);
+            (sidechain::call_of(agent, open).as_deref() == Some(call)).then(|| sidechain::read(agent, open)).flatten()
+        })
+    };
+    let agent_of = |call: &str| calls.get(call).cloned();
+    let read = |agent: &str, call: &str| sidechain::read(agent, open).or_else(|| elsewhere(agent, call));
     project_rows(BufReader::new(file), project_name, id, &Kept { agent_of: &agent_of, read: &read })
 }
 
@@ -372,8 +379,8 @@ fn visible_turns(rows: &[Row], main: Vec<usize>) -> Projection {
             projection.finish_results(row, &tool_ids);
         }
     }
-    // A subagent that ended while its parent's turn ran is told in that turn, as a command Claude Code queued.
-    for row in rows.iter().filter(|r| r.attachment["type"] == "queued_command") {
+    // A subagent that ended while its parent's turn ran is told in that turn, as a command Claude Code queued, on the branch resumed.
+    for (_, row) in rows.iter().enumerate().filter(|(n, r)| main_ids.contains(n) && r.attachment["type"] == "queued_command") {
         sidechain::notified(&mut projection.agents, row.attachment["prompt"].as_str().unwrap_or_default());
     }
     projection

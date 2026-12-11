@@ -49,8 +49,9 @@ async fn a_fork_never_sent_a_message_outlasts_a_restart_and_is_made_once_sent() 
 async fn isolated_fork_restart() {
     let root = PathBuf::from(std::env::var_os(ROOT).expect("the run's folder"));
     let mut recording = Recording::read(&super::recorded(Harness::ClaudeCode, "fork"));
-    recording.sessions.truncate(2);
-    let (engine, native) = fork_refusals::engine(&root, Some(&Recording { sessions: recording.sessions.clone(), files: Vec::new() })).await;
+    recording.sessions.truncate(3);
+    let sessions = |range: std::ops::Range<usize>| Recording { sessions: recording.sessions[range].to_vec(), files: Vec::new() };
+    let (engine, native) = fork_refusals::engine(&root, Some(&sessions(0..2))).await;
     let native = native.unwrap();
     let project = engine.add_project(root.join("project")).await.unwrap();
     let mut events = engine.subscribe();
@@ -73,7 +74,7 @@ async fn isolated_fork_restart() {
     }
 
     recording.restore(&places(&root), 1);
-    let (engine, native) = fork_refusals::engine(&root, Some(&Recording { sessions: recording.sessions[1..].to_vec(), files: Vec::new() })).await;
+    let (engine, native) = fork_refusals::engine(&root, Some(&sessions(1..2))).await;
     let native = native.unwrap();
     let listed = engine.snapshot().threads.into_iter().find(|t| t.id == fork).expect("the fork is listed after a restart");
     assert_eq!(listed.forked_from.as_ref(), Some(&thread));
@@ -83,10 +84,23 @@ async fn isolated_fork_restart() {
     let mut events = engine.subscribe();
     drive::send(&engine, &fork, message("STUB[forked] Go on from the first."), &settings(&engine)).await.unwrap();
     assert_eq!(ended(&mut events, &fork).await, TurnState::Completed);
+    // As Claude Code makes the fork, before any shutdown, the index lets go of where it was forked.
+    let made = routed(&root);
+    let routes: serde_json::Value = serde_json::from_str(&made).unwrap();
+    let route = routes["threads"].as_array().unwrap().iter().find(|r| r["native"] == native_id(&fork)).cloned().unwrap();
+    assert_eq!(route.get("fork"), None, "Claude Code keeps the fork now");
+    let forked = bodies(&engine.read_thread(&fork).await.unwrap().turns);
     engine.shutdown().await;
     assert_eq!(native.failure(), None, "Claude Code made the fork from its source at the message");
     native.finish();
-    let routes: serde_json::Value = serde_json::from_str(&routed(&root)).unwrap();
-    let route = routes["threads"].as_array().unwrap().iter().find(|r| r["native"] == native_id(&fork)).cloned().unwrap();
-    assert_eq!(route.get("fork"), None, "Claude Code keeps the fork now");
+
+    // An engine that stopped with no shutdown at all leaves the index as it was then: the fork opens as Claude Code keeps it.
+    std::fs::write(root.join("state/routing.json"), made).unwrap();
+    let (engine, native) = fork_refusals::engine(&root, Some(&sessions(2..3))).await;
+    let native = native.unwrap();
+    let again = engine.read_thread(&fork).await.unwrap();
+    assert_eq!((again.turns.len(), bodies(&again.turns)), (2, forked), "both its turns, read again");
+    engine.shutdown().await;
+    assert_eq!(native.failure(), None, "Claude Code resumed the fork it keeps");
+    native.finish();
 }

@@ -264,9 +264,9 @@ async fn a_turn_of_claude_codes_own_after_a_stopped_one_fails_as_it_says() {
 }
 
 /// A turn Claude Code begins by itself as the engine's message begins its
-/// own is told in the engine's turn, which Claude Code runs after it.
+/// own is a turn of its own beside the engine's, which Claude Code runs after it.
 #[tokio::test]
-async fn a_turn_claude_code_begins_as_the_engines_begins_is_told_in_the_engines() {
+async fn a_turn_claude_code_begins_as_the_engines_begins_is_its_own_beside_it() {
     let (session, mut cli, store) = opened().await;
     let live = Arc::new(Mutex::new(Live { turns: Vec::new(), ready: tokio::sync::watch::channel(false).0 }));
     let first = next_turn(&session, &store, &Arc::default(), &live);
@@ -291,8 +291,8 @@ async fn a_turn_claude_code_begins_as_the_engines_begins_is_told_in_the_engines(
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), running).await.expect("the engine's turn ended").unwrap(), Ok(TurnState::Completed));
     mine.finish(TurnState::Completed, settled());
     let view = live.lock().unwrap();
-    let texts: Vec<_> = view.turns[1].items.iter().filter_map(|i| if let ItemBody::AgentMessage { text, .. } = &i.body { Some(text.as_str()) } else { None }).collect();
-    assert_eq!((view.turns.len(), texts), (2, vec!["Its own.", "Mine."]), "no turn of its own, and nothing lost");
+    let texts = |n: usize| -> Vec<&str> { view.turns[n].items.iter().filter_map(|i| if let ItemBody::AgentMessage { text, .. } = &i.body { Some(text.as_str()) } else { None }).collect() };
+    assert_eq!((view.turns.len(), texts(1), texts(2)), (3, vec!["Mine."], vec!["Its own."]), "each its own, and nothing lost");
 }
 
 /// The person's message sent while Claude Code runs the second of two turns
@@ -344,4 +344,169 @@ async fn a_message_sent_while_claude_code_runs_turns_of_its_own_reaches_it_after
     let queued = cli.next().await.unwrap();
     assert_eq!((&queued["type"], &queued["message"]["content"]), (&json!("user"), &json!("queued")), "Claude Code is sent the message");
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), sending).await.expect("sent").unwrap(), Ok(()));
+}
+
+/// A request Claude Code asks between turns and withdraws as the next turn
+/// begins leaves nothing waiting on the person, however the two cross.
+#[tokio::test]
+async fn review_cancel_at_next_turn_start_leaves_no_request() {
+    let (session, mut cli, store, core) = observed().await;
+    let replies = Arc::new(Replies::default());
+    let live = Arc::new(Mutex::new(Live { turns: Vec::new(), ready: tokio::sync::watch::channel(false).0 }));
+    let first = next_turn(&session, &store, &replies, &live);
+    let running = sent(&session, &mut cli, first.clone()).await;
+    cli.say(&ended("success"));
+    cli.say(&subagent_asked("between-at-handoff"));
+    assert_eq!(running.await.unwrap(), Ok(TurnState::Completed));
+    cli.taken().await;
+    first.finish(TurnState::Completed, settled());
+    let next = next_turn(&session, &store, &replies, &live);
+    let running = sent(&session, &mut cli, next.clone()).await;
+    cli.say(&withdrawn("between-at-handoff"));
+    cli.say(&ended("success"));
+    assert_eq!(running.await.unwrap(), Ok(TurnState::Completed));
+    next.finish(TurnState::Completed, settled());
+    cli.taken().await;
+    assert!(core.snapshot().pending.is_empty(), "nothing waits on the person");
+    assert_eq!(core.summary(&thread()).unwrap().status, ThreadStatus::Idle);
+}
+
+/// A turn Claude Code began by itself as the engine's began is told as its
+/// own, failing as it says, before the engine's turn it ran first.
+#[tokio::test]
+async fn review_racing_supplier_failure_is_told_before_successful_person_turn() {
+    let (session, mut cli, store, core) = observed().await;
+    let mut events = core.subscribe();
+    let live = Arc::new(Mutex::new(Live { turns: Vec::new(), ready: tokio::sync::watch::channel(false).0 }));
+    let first = next_turn(&session, &store, &Arc::default(), &live);
+    let running = sent(&session, &mut cli, first.clone()).await;
+    cli.say(&ended("success"));
+    running.await.unwrap().unwrap();
+    first.finish(TurnState::Completed, settled());
+    let mine = next_turn(&session, &store, &Arc::default(), &live);
+    cli.say(&json!({"type":"system","subtype":"init"}));
+    cli.taken().await;
+    let running = tokio::spawn({
+        let (session, mine) = (session.clone(), mine.clone());
+        async move { session.prompt("go".into(), Selections::new(), mine).await }
+    });
+    let user = cli.next().await.unwrap();
+    cli.say(&said("supplier-only"));
+    cli.say(&ended("error_during_execution"));
+    cli.say(&json!({"type":"user","uuid":user["uuid"],"message":{"role":"user","content":"go"}}));
+    cli.say(&said("person-only"));
+    cli.say(&ended("success"));
+    let result = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap().unwrap();
+    mine.finish(result, settled());
+    let states: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).filter_map(|n| match n.event {
+        Event::TurnEnded { state, .. } => Some(state),
+        _ => None,
+    }).collect();
+    assert_eq!(states, [TurnState::Completed, TurnState::Failed { message: "It broke.".into() }, TurnState::Completed]);
+    assert_eq!(core.summary(&thread()).unwrap().status, ThreadStatus::Idle);
+}
+
+/// A turn that ends while its question is open leaves its thread waiting on the answer until it closes.
+#[tokio::test]
+async fn review_finish_with_open_question_keeps_needs_answer_until_closed() {
+    let (session, _cli, store, core) = observed().await;
+    let replies = Arc::new(Replies::default());
+    let out = turn(&session, &store, &replies);
+    let asked = tokio::spawn({
+        let host = out.host();
+        async move { host.ask(Request::Form { title: "Question".into(), fields: vec![] }).await }
+    });
+    waiting(&replies, true).await;
+    out.finish(TurnState::Completed, settled());
+    assert_eq!(core.summary(&thread()).unwrap().status, ThreadStatus::NeedsAnswer);
+    asked.abort();
+    let _ = asked.await;
+    assert!(core.snapshot().pending.is_empty());
+}
+
+/// The person's message sent as Claude Code begins a turn of its own, after
+/// the message was looked at and before its turn began, waits for that turn and reaches Claude Code.
+#[tokio::test]
+async fn a_message_sent_as_claude_code_begins_a_turn_of_its_own_waits_for_it() {
+    use chirality_engine_core::ports::HarnessAdapter;
+    let natives = crate::testkit::ceiling::Natives::new();
+    let (frames, mut cli) = stand_in();
+    natives.given.frames.lock().unwrap().push_back(frames);
+    let adapter = natives.adapter(Harness::ClaudeCode);
+    let mut events = natives.events.subscribe();
+    let message = |text: &str| Message { text: text.into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
+    let settings = TurnSettings { access: Access::Unknown, values: Default::default() };
+    let opening = tokio::spawn({
+        let (adapter, project) = (natives.adapter(Harness::ClaudeCode), natives.project.id.clone());
+        let (message, settings) = (message("first"), settings.clone());
+        async move { adapter.open(&project, message, settings).await }
+    });
+    let request = cli.next().await.unwrap();
+    cli.say(&initialized(&request));
+    let user = cli.next().await.unwrap();
+    let thread = opening.await.unwrap().unwrap();
+    cli.say(&json!({"type":"user","uuid":user["uuid"],"message":{"role":"user","content":"first"}}));
+    cli.say(&ended("success"));
+    let mut next = async || events.recv().await.unwrap().event;
+    while !matches!(next().await, Event::TurnEnded { .. }) {}
+    let accepting = TurnSettings { access: Access::Unknown, values: [("permissionMode".to_string(), "acceptEdits".to_string())].into() };
+    let sending = tokio::spawn({
+        let thread = thread.clone();
+        async move { adapter.prompt(&thread, message("second"), accepting).await }
+    });
+    let asked = cli.next().await.unwrap();
+    assert_eq!(asked["request"]["subtype"], "set_permission_mode");
+    cli.say(&json!({"type":"system","subtype":"init"}));
+    while !matches!(next().await, Event::TurnStarted { .. }) {}
+    cli.say(&json!({"type":"control_response","response":{"subtype":"success","request_id":asked["request_id"],"response":{"mode":"acceptEdits"}}}));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!sending.is_finished(), "it waits for Claude Code's own turn");
+    cli.say(&said("Its own."));
+    cli.say(&ended("success"));
+    let sent = cli.next().await.unwrap();
+    assert_eq!((&sent["type"], &sent["message"]["content"]), (&json!("user"), &json!("second")), "Claude Code is sent the message");
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), sending).await.expect("sent").unwrap(), Ok(()));
+}
+
+/// A request Claude Code asks as a turn ends reaches the person while the
+/// next turn runs, not once that one has ended too.
+#[tokio::test]
+async fn a_request_asked_as_a_turn_ends_reaches_the_person_while_the_next_runs() {
+    let (session, mut cli, store, _core) = observed().await;
+    let replies = Arc::new(Replies::default());
+    let live = Arc::new(Mutex::new(Live { turns: Vec::new(), ready: tokio::sync::watch::channel(false).0 }));
+    let first = next_turn(&session, &store, &replies, &live);
+    let running = sent(&session, &mut cli, first.clone()).await;
+    cli.say(&ended("success"));
+    assert_eq!(running.await.unwrap(), Ok(TurnState::Completed));
+    let next = {
+        cli.say(&subagent_asked("asked-at-the-end"));
+        cli.taken().await;
+        first.finish(TurnState::Completed, settled());
+        next_turn(&session, &store, &replies, &live)
+    };
+    let running = sent(&session, &mut cli, next.clone()).await;
+    let asked = waiting(&replies, true).await.expect("asked while the next turn runs");
+    replies.answer(&asked, Answer::Choice { id: "allow".into() }).unwrap();
+    assert_eq!(cli.next().await.unwrap()["response"]["request_id"], "asked-at-the-end");
+    cli.say(&ended("success"));
+    assert_eq!(running.await.unwrap(), Ok(TurnState::Completed));
+    next.finish(TurnState::Completed, settled());
+}
+
+/// A request Claude Code withdraws before it is taken in is never asked.
+#[tokio::test]
+async fn a_request_withdrawn_before_it_is_taken_in_is_never_asked() {
+    let (session, mut cli, store, core) = observed().await;
+    let replies = Arc::new(Replies::default());
+    let first = turn(&session, &store, &replies);
+    let running = sent(&session, &mut cli, first.clone()).await;
+    cli.say(&withdrawn("late"));
+    cli.say(&ended("success"));
+    assert_eq!(running.await.unwrap(), Ok(TurnState::Completed));
+    first.finish(TurnState::Completed, settled());
+    cli.say(&subagent_asked("late"));
+    cli.say(&asked("after"));
+    let after = waiting(&replies, true).await.unwrap();
+    assert_eq!(core.snapshot().pending.iter().map(|p| p.id.clone()).collect::<Vec<_>>(), [after], "only the request still asked");
 }

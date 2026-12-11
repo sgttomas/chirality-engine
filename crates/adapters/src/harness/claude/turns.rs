@@ -15,6 +15,9 @@ use crate::harness::output::{Asker, Host};
 use crate::harness::{TurnOutput, current_settings, invalid};
 use crate::{Result, TurnState};
 
+/// How many withdrawals of requests not taken in are remembered.
+const WITHDRAWN: usize = 64;
+
 impl Session {
     /// The turn `out` over its frames `rx`, to its end.
     pub(super) async fn run(&self, mut rx: mpsc::Receiver<Result<TurnFrame>>, out: &TurnOutput) -> Result<TurnState> {
@@ -43,6 +46,7 @@ impl Session {
                         out.started();
                         if let Some(kept) = &self.kept {
                             kept.store(true, Ordering::Release);
+                            out.made();
                         }
                     }
                     self.options.lock().unwrap().observe(&frame);
@@ -63,6 +67,13 @@ impl Session {
         if handlers.contains_key(&id) {
             return Err(invalid("Claude Code reused a pending request ID."));
         }
+        // Withdrawn before it was taken in: nothing to ask, nor to answer.
+        let mut withdrawn = self.withdrawn.lock().unwrap();
+        if let Some(at) = withdrawn.iter().position(|w| *w == id) {
+            withdrawn.remove(at);
+            return Ok(());
+        }
+        drop(withdrawn);
         let sender = self.conn.writer.clone();
         let reply_to = id.clone();
         let work = tokio::spawn(async move {
@@ -90,10 +101,19 @@ impl Session {
         Ok(())
     }
 
-    /// Claude Code withdrew its request `frame` names, wherever it was asked.
+    /// Claude Code withdrew its request `frame` names, wherever it was asked;
+    /// one not taken in yet is not asked when it is.
     fn cancel(&self, frame: &Frame) {
-        let removed = frame.request_id.as_ref().and_then(|id| self.handlers.lock().unwrap().remove(id));
-        removed.into_iter().for_each(|(_, task)| task.abort());
+        let Some(id) = &frame.request_id else { return };
+        let Some((_, task)) = self.handlers.lock().unwrap().remove(id) else {
+            let mut withdrawn = self.withdrawn.lock().unwrap();
+            withdrawn.push_back(id.clone());
+            // A withdrawal of a request already answered leaves this; the oldest go.
+            let excess = withdrawn.len().saturating_sub(WITHDRAWN);
+            withdrawn.drain(..excess);
+            return;
+        };
+        task.abort();
     }
 
     /// A turn Claude Code began by itself, on the thread the engine last sent
@@ -104,19 +124,15 @@ impl Session {
         self.interrupted.store(false, Ordering::Release);
         let mut changes = thread.host.changes();
         let out = loop {
-            if let Ok(out) = thread.host.begin_own() {
+            // The engine's message, begun as Claude Code began this turn, waits behind it: this one runs beside it, first.
+            let begun = if self.conn.sent_behind() { thread.host.begin_own_beside() } else { thread.host.begin_own() };
+            if let Ok(out) = begun {
                 break out;
-            }
-            // The engine's message, begun as Claude Code began this turn, waits behind it: this turn is told in that message's.
-            if self.conn.sent_behind()
-                && let Some(running) = thread.host.running()
-            {
-                let _ = self.run(rx, &running).await;
-                return;
             }
             // Else the turn before is still being told; with its thread's view gone, nothing is.
             let Ok(()) = changes.changed().await else { return };
         };
+        self.conn.own_is(out.turn_id().clone());
         out.started();
         let lease = thread.tools.as_ref().and_then(|tools| tools.begin(thread.host.thread().clone(), out.turn_id().clone(), thread.project.clone()).ok());
         let state = self.run(rx, &out).await.unwrap_or_else(|error| TurnState::Failed { message: error.to_string() });
@@ -171,11 +187,11 @@ pub(super) async fn between(session: Weak<Session>, mut rx: mpsc::UnboundedRecei
         match next {
             // It waits for the turn before itself, or is told in the engine's turn waiting behind it.
             Between::Turn(turn) => session.own_turn(turn).await,
-            Between::Frame(frame) => {
-                // The turn before told whole first: a frame Claude Code sends after its result is told after it.
+            Between::Frame(frame, after) => {
+                // The turn it came after told whole first: a frame Claude Code sends after a result is told after it.
                 let host: Option<Host> = session.thread.lock().unwrap().as_ref().map(|t| t.host.clone());
                 if let Some(host) = host {
-                    host.idle().await;
+                    host.told(after.as_ref()).await;
                 }
                 session.between(frame);
             }

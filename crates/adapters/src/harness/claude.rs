@@ -52,6 +52,8 @@ struct Session {
     /// The task answering each of Claude Code's requests, in a turn or between
     /// turns, by its request id, with the number it was begun as.
     handlers: Mutex<HashMap<String, (u64, AbortHandle)>>,
+    /// Requests Claude Code withdrew before they were taken in, newest last.
+    withdrawn: Mutex<std::collections::VecDeque<String>>,
     generation: AtomicU64,
     me: Weak<Session>,
 }
@@ -205,6 +207,7 @@ async fn session(
     let session = Arc::new_cyclic(|me| Session {
         me: me.clone(),
         handlers: Mutex::default(),
+        withdrawn: Mutex::default(),
         generation: AtomicU64::new(0),
         id,
         options,
@@ -259,7 +262,7 @@ impl NativeSession for Session {
     async fn prompt(&self, input: String, settings: Selections, out: TurnOutput) -> Result<TurnState> {
         self.configure(settings).await?;
         let prompt_id = Uuid::new_v4().to_string();
-        let rx = self.conn.turn(&prompt_id)?;
+        let rx = self.conn.turn_of(&prompt_id, Some(out.turn_id().clone()))?;
         self.interrupted.store(false, Ordering::Release);
         let frame = json!({"type":"user","uuid":prompt_id,"session_id":self.id,"message":{"role":"user","content":input},"parent_tool_use_id":null});
         if let Err(error) = self.conn.writer.send(frame).await {

@@ -405,7 +405,7 @@ impl Harnesses {
             output::supplier_idle(&live).await;
         };
         let open = entry.as_mut().unwrap();
-        if open.live.lock().unwrap().running() {
+        if open.live.lock().unwrap().engine_running() {
             return Err(invalid("A turn is already running."));
         }
         // Validate settings before creating a visible thread. The adapter updates its native
@@ -413,7 +413,7 @@ impl Harnesses {
         let options = if settings.is_empty() {
             open.session.options()
         } else {
-            slot.during(open.session.configure(settings)).await?
+            slot.during(open.session.configure(settings.clone())).await?
         };
         let applied = current_settings(&options);
         // A thread its assigner bounds starts only once its supplier reports a level within.
@@ -461,7 +461,17 @@ impl Harnesses {
             }
         }
         self.seen.record(&id, &open.session);
-        let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
+        let out = match TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message.clone()) {
+            Ok(out) => out,
+            // Its supplier began a turn of its own after it was looked at: this one begins once that
+            // ends, sent again; a turn the engine began is refused as it is looked at again.
+            Err(_) => {
+                let live = open.live.clone();
+                drop(entry);
+                output::supplier_idle(&live).await;
+                return Box::pin(self.send_within(project, harness, thread, message, settings, input, ceiling)).await;
+            }
+        };
         open.session.hosted(NativeThread { host: out.host(), tools: open.tools.clone(), project: project.clone() });
         let session = open.session.clone();
         let mut completion = completion::Completion::new(out.clone(), session.clone(), id.clone());

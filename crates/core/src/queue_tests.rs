@@ -349,3 +349,38 @@ fn a_turn_its_supplier_began_takes_no_delivery_and_a_request_after_the_last_turn
     assert_eq!(claimed(&queue, &mut rx).map(|(text, ..)| text), Some("two".into()));
     assert!(!TurnQueue::new().settled(&id("r")), "no turn told: nothing is known settled");
 }
+
+/// A delivery its supplier accepted before telling its turn's start keeps
+/// its origin through a turn its supplier began first: the delivered turn owes the report.
+#[test]
+fn review_accepted_delivery_has_its_own_report_after_a_supplier_start() {
+    let queue = TurnQueue::new();
+    let (receiver, sender) = (id("receiver"), id("sender"));
+    let (_, token) = queue.offer(queued("receiver", Sender::Thread(sender.clone()), Delivery::Message, "sent"), false).unwrap();
+    queue.delivered(&receiver, token, true);
+    let (own, delivered) = (TurnId("supplier".into()), TurnId("delivered".into()));
+    queue.supplier_started(&receiver, &own);
+    assert!(!queue.settled(&receiver));
+    let supplier_report = queue.ended(&receiver, &own);
+    queue.started(&receiver, &delivered);
+    assert_eq!((supplier_report, queue.ended(&receiver, &delivered)), (None, Some(sender)));
+    assert!(queue.settled(&receiver));
+}
+
+/// A delivery its supplier refused while a turn it began by itself runs
+/// leaves the thread to that turn: what waits comes due once it ends.
+#[test]
+fn a_delivery_refused_beside_a_supplier_turn_leaves_the_thread_to_that_turn() {
+    let queue = TurnQueue::new();
+    let mut rx = queue.deliveries().unwrap();
+    let r = id("r");
+    let (_, token) = queue.offer(queued("r", Sender::Person, Delivery::Message, "one"), false).unwrap();
+    let own = TurnId("own".into());
+    queue.supplier_started(&r, &own);
+    assert!(queue.offer(queued("r", Sender::Person, Delivery::Message, "two"), false).is_none());
+    queue.delivered(&r, token, false);
+    assert_eq!(claimed(&queue, &mut rx), None, "the supplier's turn holds the thread");
+    assert!(!queue.settled(&r));
+    assert_eq!(queue.ended(&r, &own), None);
+    assert_eq!(claimed(&queue, &mut rx).map(|(text, ..)| text), Some("two".into()), "its end frees it");
+}
