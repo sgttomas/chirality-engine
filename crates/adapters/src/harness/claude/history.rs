@@ -2,7 +2,7 @@
 //! The CLI resumes the session. Its JSONL transcript supplies the visible
 //! history because stream-json replays only newly sent user messages.
 use crate::harness::{invalid, user_message};
-use sidechain::{Agent, Sidechain};
+use sidechain::{Agent, Kept};
 use crate::{Item, ItemBody, ItemId, Result, ToolCallStatus, Turn, TurnId, TurnState};
 use serde::Deserialize;
 use serde_json::Value;
@@ -32,8 +32,11 @@ pub(super) fn read(project: &Path, id: &str) -> Result<(Vec<Turn>, Cuts)> {
     let project_name = normalized(project_name);
     let key = custom_key.unwrap_or_else(|| project_key(&project_name));
     let file = open_in(&profile, &["projects", &key, &format!("{id}.jsonl")]).map_err(|e| invalid(format!("Cannot read the Claude Code conversation: {e}")))?;
-    let subagent = |agent: &str| sidechain::read(agent, |name| open_in(&profile, &["projects", &key, id, "subagents", name]));
-    project_rows(BufReader::new(file), &project_name, id, &subagent)
+    let folder = ["projects", key.as_str(), id, "subagents"];
+    let open = |name: &str| open_in(&profile, &[&folder[..], &[name]].concat());
+    let calls = sidechain::calls(list_in(&profile, &folder), open);
+    let (agent_of, read) = (|call: &str| calls.get(call).cloned(), |agent: &str| sidechain::read(agent, open));
+    project_rows(BufReader::new(file), &project_name, id, &Kept { agent_of: &agent_of, read: &read })
 }
 
 #[cfg(target_os = "macos")]
@@ -88,6 +91,21 @@ fn project_key(project: &str) -> String {
         key.extend(suffix.into_iter().rev());
     }
     key
+}
+
+/// The names in the folder at `path` under the profile, none where it cannot be read.
+#[cfg(unix)]
+fn list_in(profile: &Path, path: &[&str]) -> Vec<String> {
+    use rustix::fs::{Dir, Mode, OFlags, open, openat};
+    let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let opened = open(profile, dir, Mode::empty()).and_then(|base| path.iter().try_fold(base, |at, folder| openat(&at, *folder, dir | OFlags::NOFOLLOW, Mode::empty())));
+    let Ok(Ok(entries)) = opened.map(Dir::new) else { return Vec::new() };
+    entries.filter_map(|e| e.ok()?.file_name().to_str().ok().map(String::from)).collect()
+}
+#[cfg(not(unix))]
+fn list_in(profile: &Path, path: &[&str]) -> Vec<String> {
+    let folder = path.iter().fold(profile.to_path_buf(), |at, part| at.join(part));
+    std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect()
 }
 
 /// The file at `path` under the profile, its last part a file and the others folders.
@@ -177,7 +195,7 @@ struct Segment {
 }
 
 /// The conversation's turns, each subagent's read by `subagent` from its id.
-fn project_rows(mut reader: impl BufRead, project: &str, session: &str, subagent: &dyn Fn(&str) -> Option<Sidechain>) -> Result<(Vec<Turn>, Cuts)> {
+fn project_rows(mut reader: impl BufRead, project: &str, session: &str, kept: &Kept) -> Result<(Vec<Turn>, Cuts)> {
     let mut rows = Vec::new();
     let mut positions = HashMap::new();
     let mut initial_project_seen = false;
@@ -217,7 +235,7 @@ fn project_rows(mut reader: impl BufRead, project: &str, session: &str, subagent
     let parents = relink(&rows, &positions);
     let main = active_branch(&rows, &parents)?;
     let mut projection = visible_turns(&rows, main);
-    sidechain::place(&mut projection.turns, std::mem::take(&mut projection.agents), subagent);
+    sidechain::place(&mut projection.turns, std::mem::take(&mut projection.agents), kept);
     Ok((projection.turns, projection.cuts))
 }
 

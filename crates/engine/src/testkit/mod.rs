@@ -17,6 +17,9 @@ mod antigravity;
 mod claude;
 mod claude_model;
 mod claude_subagent;
+#[cfg(unix)]
+mod claude_subagents;
+mod claude_subagents_model;
 mod gemini_subagent;
 mod heard;
 mod native_subagents;

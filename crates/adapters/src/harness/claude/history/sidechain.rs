@@ -12,6 +12,13 @@ use crate::harness::claude::projection::{finish_tool, message_items};
 use crate::harness::claude::subagents::from_history;
 use crate::{Item, NativeSubagentStatus, Turn};
 
+/// What Claude Code keeps of a session's subagents: which call started each,
+/// and each one's own files, by its id.
+pub struct Kept<'a> {
+    pub agent_of: &'a dyn Fn(&str) -> Option<String>,
+    pub read: &'a dyn Fn(&str) -> Option<Sidechain>,
+}
+
 /// What a subagent's own files hold: what it said and did, and whether the person stopped it.
 pub struct Sidechain {
     pub items: Vec<Item>,
@@ -64,14 +71,15 @@ pub(super) fn notified(agents: &mut HashMap<String, Agent>, text: &str) {
 }
 
 /// Each call that started a subagent made its item in `turns`, from what
-/// `sidechain` reads of the subagent by its id. A subagent whose end is not
-/// kept ended with the process that ran it, unless the person stopped it.
-pub(super) fn place(turns: &mut [Turn], agents: HashMap<String, Agent>, sidechain: &dyn Fn(&str) -> Option<Sidechain>) {
-    for agent in agents.into_values() {
-        let Some(task) = &agent.task else { continue };
-        let own = sidechain(task).unwrap_or(Sidechain { items: Vec::new(), stopped: false });
-        let fallback = if own.stopped { NativeSubagentStatus::Stopped } else { NativeSubagentStatus::Failed };
-        let status = agent.status.unwrap_or(fallback);
+/// `kept` reads of the subagent by its id.
+pub(super) fn place(turns: &mut [Turn], agents: HashMap<String, Agent>, kept: &Kept) {
+    for (call, agent) in agents {
+        // A stopped subagent's call result names no subagent; its own files name the call.
+        let Some(task) = agent.task.clone().or_else(|| (kept.agent_of)(&call)) else { continue };
+        let task = &task;
+        let own = (kept.read)(task).unwrap_or(Sidechain { items: Vec::new(), stopped: false });
+        // Its files say the person stopped it, whatever its call's interrupted result says; with no end kept, it ended with its process.
+        let status = if own.stopped { NativeSubagentStatus::Stopped } else { agent.status.unwrap_or(NativeSubagentStatus::Failed) };
         if let Some(item) = from_history(&agent.block, task, own.items, status, agent.result)
             && let Some(slot) = turns.get_mut(agent.at.0).and_then(|t| t.items.get_mut(agent.at.1))
         {
@@ -99,6 +107,21 @@ pub fn items(reader: impl BufRead) -> Vec<Item> {
         }
     }
     items
+}
+
+/// The subagent each call started, from the `agent-<id>.meta.json` files `names` lists, which `open` opens.
+pub fn calls(names: Vec<String>, open: impl Fn(&str) -> std::io::Result<std::fs::File>) -> HashMap<String, String> {
+    let mut calls = HashMap::new();
+    for name in names {
+        let Some(agent) = name.strip_prefix("agent-").and_then(|n| n.strip_suffix(".meta.json")) else { continue };
+        let mut meta = String::new();
+        if open(&name).is_ok_and(|mut f| f.read_to_string(&mut meta).is_ok())
+            && let Some(call) = serde_json::from_str::<Value>(&meta).ok().and_then(|m| m["toolUseId"].as_str().map(String::from))
+        {
+            calls.insert(call, agent.to_owned());
+        }
+    }
+    calls
 }
 
 /// The subagent `agent`'s files in the session's folder, which `open` opens by name.

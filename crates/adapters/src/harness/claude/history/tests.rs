@@ -1,4 +1,8 @@
 use super::*;
+
+fn none() -> Kept<'static> {
+    Kept { agent_of: &|_| None, read: &|_| None }
+}
 use serde_json::json;
 
 fn msg(id: &str, parent: Option<&str>, kind: &str, content: Value) -> Value {
@@ -7,7 +11,7 @@ fn msg(id: &str, parent: Option<&str>, kind: &str, content: Value) -> Value {
 
 fn project(rows: &[Value]) -> Result<Vec<Turn>> {
     let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
-    project_rows(text.as_bytes(), "/p", "native", &|_| None).map(|(turns, _)| turns)
+    project_rows(text.as_bytes(), "/p", "native", &none()).map(|(turns, _)| turns)
 }
 
 #[test]
@@ -111,7 +115,7 @@ fn a_fork_through_a_turn_is_cut_at_the_last_message_of_its_reply_on_the_resumed_
     let second = msg("second", Some("synthetic"), "user", json!("Two"));
     let rows = [first, call, sibling, result, reply, beside, synthetic, second];
     let text = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
-    let (turns, cuts) = project_rows(text.as_bytes(), "/p", "native", &|_| None).unwrap();
+    let (turns, cuts) = project_rows(text.as_bytes(), "/p", "native", &none()).unwrap();
     assert_eq!(turns.len(), 2);
     assert_eq!(cuts.get(&TurnId("first".into())).map(String::as_str), Some("reply"), "the reply's last message, not a sibling block or a synthetic one");
     assert_eq!(cuts.get(&TurnId("second".into())), None, "a turn with no reply has nowhere to cut");

@@ -326,6 +326,17 @@ impl Host {
         &self.thread
     }
 
+    /// Once no turn of the thread runs, every event of the last one told: what
+    /// its supplier says after that turn is told after it.
+    pub async fn idle(&self) {
+        let mut changed = self.live.lock().unwrap().ready.subscribe();
+        while self.live.lock().unwrap().running() {
+            if changed.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
     /// A turn its supplier began by itself; none while another runs.
     pub fn begin_own(&self) -> Result<TurnOutput> {
         TurnOutput::begin_with(self.clone(), None)

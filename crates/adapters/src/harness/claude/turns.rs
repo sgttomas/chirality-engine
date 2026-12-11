@@ -158,6 +158,11 @@ pub(super) async fn between(session: Weak<Session>, mut rx: mpsc::UnboundedRecei
             }
         };
         let (Some(next), Some(session)) = (next, session.upgrade()) else { break };
+        // The turn before told whole first: a frame Claude Code sends after its result is told after it.
+        let host = session.thread.lock().unwrap().as_ref().map(|t| t.host.clone());
+        if let Some(host) = host {
+            host.idle().await;
+        }
         match next {
             Between::Turn(turn) => session.own_turn(turn).await,
             Between::Frame(frame) => session.between(frame, &mut requests, &mut handlers),
