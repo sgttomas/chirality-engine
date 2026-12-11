@@ -25,7 +25,8 @@ The host gives:
 - the work folder (absolute, UTF-8, at most 1,024 bytes);
 - one `Catalog`: a `ToolNamespace` and the handler each admitted call reaches
   with its raw arguments (`mcp::RawToolCall`);
-- the `ContainedLimits`.
+- the `ContainedLimits`;
+- the project every admitted call runs under (`ProjectId`, 1 to 256 bytes).
 
 What stays the host's: its OS sandbox and any launch wrapper, how it proves
 the file it ran beyond what `IF-01` states, its model relay, admitting the
@@ -104,7 +105,12 @@ at least 16 bytes); a charge past the session's rows, or a full event ring,
 ends the session with the memory-exhaustion cause
 (`Protocol(Fault::OverBudget)`). The event ring (`event_bytes / 512` slots of
 128 bytes) and the writer are allocated by `new` and never grow; the tool
-plane's record of request IDs and its one lease are reserved when it starts.
+plane's record of request IDs, its one lease and the lease's map of running
+calls are reserved when it starts. The record keeps a text request ID by a
+keyed 128-bit digest, so every entry is one size: a repeated ID always
+matches, and two texts share a digest only with negligible probability,
+which refuses the later call and never admits a repeat. The tool plane's
+buffers are priced at their classes too.
 
 | Row | Bound | At the limits below |
 | --- | --- | --- |
@@ -116,11 +122,11 @@ plane's record of request IDs and its one lease are reserved when it starts.
 | Replies until collected, one slot per method | 4 × 4 KiB | 16 KiB |
 | The writer | 128 KiB | 128 KiB |
 | Fixed: control block, tasks, terminal slot, names | 64 KiB | 64 KiB |
-| Tool plane encoding | `connections` × (64 KiB + 2 × `argument_bytes` + 64 KiB + max(`response_bytes`, `catalog_bytes` + 2 KiB)) | 1,544 KiB |
-| Tool plane catalog | `catalog_bytes` + 16 KiB | 144 KiB |
-| Tool plane endpoint and lease | 32 KiB | 32 KiB |
-| Tool plane record | its table for `calls` IDs + `calls` × 256 | 370 KiB |
-| **Sum** | | **2,817,040 bytes** |
+| Tool plane encoding | `connections` × (64 KiB + class(`argument_bytes` + 64 KiB) + class(`argument_bytes`) + class(max(`response_bytes`, `catalog_bytes` + 2 KiB))) | 2,048 KiB |
+| Tool plane catalog | class(`catalog_bytes`) + 16 KiB | 144 KiB |
+| Tool plane endpoint, lease and running calls | 32 KiB | 32 KiB |
+| Tool plane record | class(its table for `calls` IDs) | 128 KiB |
+| **Sum** | | **3,085,312 bytes** |
 
 (`pending_calls` 16, `calls_per_turn` 1,024, `calls` 1,024, `argument_bytes`
 and `response_bytes` 64 KiB, `event_bytes` 256 KiB, `catalog_bytes` 128 KiB,
@@ -213,11 +219,14 @@ pub enum TerminationCause {     // highest first
   seen through `terminal_cause()`.
 - **The drain.** When the session ends because its transport did, the
   frames Codex had already sent and the host's source has ready are read
-  first, without waiting (at most 256, each charged and freed before the
-  next, nothing published or written), and the highest cause among them is
-  latched; it stops at one nothing from Codex outranks. So a cause Codex
-  stated just before its pipe closed, or as it exited, is not lost to the end
-  of the pipe.
+  first, without waiting (every one ready, each charged and freed before the
+  next, nothing published or written; a line too long to be a frame is
+  `Protocol(OverBudget)`, as it is when read before), and the highest cause
+  among them is latched; it stops at one nothing from Codex outranks. So a
+  cause Codex stated just before its pipe closed, or as it exited, is not
+  lost to the end of the pipe.
+- **Closing ends the supplier's input**, before `connect` too: the session
+  closes the host's sink even while the host still holds it.
 
 ## Codex at its Tested Version (0.174.0)
 
@@ -256,21 +265,24 @@ replays them):
   (`mcpServer/startupStatus/updated` `starting`, then `ready`): Codex's MCP
   client sends `initialize` (`2025-06-18`), `notifications/initialized` and
   `tools/list`, one connection each. A catalog call starts and completes an
-  `mcpToolCall` item around its `tools/call`. An interrupt ends the turn
-  first; the call still running is cancelled with its lease, and the session
-  stays open.
+  `mcpToolCall` item around its `tools/call`. An interrupt withdraws the
+  turn's lease as it is written, as the standard session does at Stop: the
+  call still running is cancelled at once, before Codex ends the turn, and
+  the session stays open.
 - A stream cut short is `error` with `willRetry: true` (`Retrying`).
 - `thread/start` without `experimentalApi` is refused (`environments`), as
   the separate engine found at `0.171.0`.
 
 ## The separate engine's checks, ported
 
-Every scenario of `crates/embedded/tests` at the base commit (`3ecccb4`)
+Every scenario of `crates/embedded/tests` at the base commit (`872cf72`, `main`)
 maps to a check on the shared stack. The memory checks
 (`crates/adapters/tests/contained_memory.rs`, with `memory/`) count every
 allocation on every thread with a global allocator, at classes, from zero
-for each scenario: its peak stays within `max_bytes`, nothing remains once
-every handle has dropped, and, after startup, nothing reserved grows.
+for each scenario: its peak stays within `max_bytes`; once the session has
+finished, at most its 64 KiB fixed row remains while its handles live, and
+nothing once every handle has dropped; after startup nothing reserved
+grows, and a call leaves nothing in its turn.
 
 | Base scenario | Ported check |
 | --- | --- |
@@ -290,8 +302,8 @@ every handle has dropped, and, after startup, nothing reserved grows.
 | close by dropping the engine mid-connect | close by dropping the session mid-connect |
 | `memory/calls.rs` recorded call, answered with 65,515 bytes | the recorded call; a call answered with the largest response |
 | recorded call, interrupted | the recorded interrupt; a call pending when the turn is interrupted |
-| calls pending and answered, at their largest | calls at once, at their largest, turn after turn (no growth after startup) |
-| a full record of refused requests, then one more | the record of request IDs full, then one more (`BridgeRefusal(CallLimit)`): requests from Codex are refused by ending the session, so their record is the tool plane's |
+| calls pending and answered, at their largest | every call of `pending_calls` held pending together, with the widest arguments, before any is answered with the largest text; then a turn ended with them all pending (no growth after startup); and calls at once, turn after turn |
+| a full record of refused requests, then one more | the record full of the longest (256-byte) text request IDs, then one more (`BridgeRefusal(CallLimit)`): requests from Codex are refused by ending the session, so their record is the tool plane's; and a record of 65,536 of them at the smallest other limits |
 | `memory/step3.rs` turn items at depth 127 and 128 | the same; items around the turn and as the items now end the session (`OtherItem`, `UnrecognizedToolActivity`) |
 | turn items of every shape | the same shapes, each kept or ending the session by its class |
 | the drain: deep items, then a frame too deep | the same |
@@ -543,4 +555,3 @@ pub enum AnchorError {
   (`docs/harnesses.md`), so ordinary writes fail without a deliberate
   change of mode. Windows enforces the guarantee for as long as the handle
   is held.
-
