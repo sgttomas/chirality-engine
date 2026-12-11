@@ -1,4 +1,4 @@
-//! Claude Code's own subagents through the engine (`DEL-04-05`), recorded
+//! Claude Code's own subagents through the engine, recorded
 //! from Claude Code 2.1.337 against the loopback model of
 //! `claude_subagents_model`, and replayed in every run:
 //!
