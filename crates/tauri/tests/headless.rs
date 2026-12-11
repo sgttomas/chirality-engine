@@ -121,6 +121,8 @@ fn restricted_claude_requires_the_desktops_catalog() {
     let start = json!({"project": project.id, "harness": "claudeCode", "message": message, "settings": {"access": "ask", "values": {}}});
     let error = call(&webview, "engine:start_thread", start).unwrap_err();
     assert!(matches!(serde_json::from_value::<EngineError>(error).unwrap(), EngineError::Invalid { message } if message.contains("requires application tools")), "the one start reaches Claude Code");
+    let unknown = call(&webview, "engine:stop_subagent", json!({"thread": "claudeCode:no-such-thread", "subagent": "task"})).unwrap_err();
+    assert!(matches!(serde_json::from_value::<EngineError>(unknown).unwrap(), EngineError::NotFound { .. }), "the engine's own answer, carried back");
     for command in ["engine:sign_in", "engine:cancel_sign_in", "engine:sign_out"] {
         let refused = serde_json::from_value::<EngineError>(call(&webview, command, json!({"harness": "claudeCode"})).unwrap_err()).unwrap();
         assert_eq!(refused, EngineError::unsupported(Harness::ClaudeCode, HarnessAction::SignIn), "{command} names Claude Code, which does not declare sign-in");
@@ -183,8 +185,6 @@ fn the_interface_reaches_the_real_engine_without_a_window() {
     }
     assert!(call(&webview, "engine:read_workflow", json!({ "project": "no-such-project", "workflow": own.id })).is_err());
     assert!(call(&webview, "engine:read_thread", json!({ "thread": "no-such-thread" })).is_err());
-    let unknown = call(&webview, "engine:stop_subagent", json!({ "thread": "claudeCode:no-such-thread", "subagent": "task" })).unwrap_err();
-    assert!(serde_json::from_value::<EngineError>(unknown).is_ok(), "the engine's own refusal, carried back");
     assert_eq!(call(&webview, "project_count", json!({})).unwrap(), json!(1), "the application's own command");
     assert_eq!(call(&webview, "snapshot", json!({})).unwrap(), json!("the application's snapshot"), "named like an engine method");
     assert!(call(&webview, "not_a_command", json!({})).is_err());

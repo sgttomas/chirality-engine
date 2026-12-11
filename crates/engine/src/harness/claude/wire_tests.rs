@@ -255,3 +255,33 @@ async fn a_restricted_session_refuses_another_tool_server() {
     assert_eq!(refused.err().map(|e| e.to_string()), Some("Claude Code found an additional tool server in restricted mode.".into()));
     bridge.close().await;
 }
+
+/// A result Claude Code tells before the engine's message has begun its turn
+/// is another turn's: it goes between turns and leaves the engine's turn running.
+#[tokio::test]
+async fn a_result_before_the_engines_message_begins_is_not_its_turns() {
+    let (conn, supplier) = connection();
+    let mut between = conn.between();
+    let mut turn = conn.turn("mine").unwrap();
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    let Some(Between::Frame(frame)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("not told between turns") };
+    assert_eq!(frame.kind, "result");
+    supplier.say(&json!({"type": "command_lifecycle", "command_uuid": "mine", "state": "started"}));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    let mut kinds = Vec::new();
+    while let Ok(Some(Ok(TurnFrame::Message(frame)))) = tokio::time::timeout(Duration::from_secs(5), turn.recv()).await {
+        kinds.push(frame.kind);
+    }
+    assert_eq!(kinds, ["command_lifecycle", "result"], "the turn's own result ends it");
+    drop(supplier);
+}
+
+/// With no one to take what Claude Code says between turns, its request is refused.
+#[tokio::test]
+async fn a_request_between_turns_no_one_takes_is_refused() {
+    let (conn, mut supplier) = connection();
+    drop(conn.between());
+    supplier.say(&json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool"}}));
+    let refused = supplier.next().await.unwrap();
+    assert_eq!(refused["response"]["error"], "No active Claude Code turn.");
+}

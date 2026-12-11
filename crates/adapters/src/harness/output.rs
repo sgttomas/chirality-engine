@@ -160,13 +160,9 @@ impl TurnOutput {
             thread: thread.clone(),
             turn: turn.clone(),
         });
-        if let Some(item) = first {
-            store.emit(StreamEvent::Item {
-                thread: thread.clone(),
-                turn: turn.clone(),
-                item,
-            });
-        }
+        // A turn its supplier began has no first item.
+        let told = first.map(|item| StreamEvent::Item { thread: thread.clone(), turn: turn.clone(), item });
+        told.into_iter().for_each(|event| store.emit(event));
         drop(view);
         Ok(Self {
             store,
@@ -381,9 +377,8 @@ impl Drop for OpenRequest<'_> {
         let mut replies = host.replies.0.lock().unwrap();
         replies.remove(&self.id);
         host.store.resolve_native(&host.thread, &self.id);
-        let waiting = replies.values().filter(|(thread, _, _, _)| *thread == host.thread).map(|(_, _, r, _)| {
-            if matches!(r, Request::Form { .. } | Request::Question { .. }) { ThreadStatus::NeedsAnswer } else { ThreadStatus::NeedsApproval }
-        });
+        let need = |r: &Request| if matches!(r, Request::Form { .. } | Request::Question { .. }) { ThreadStatus::NeedsAnswer } else { ThreadStatus::NeedsApproval };
+        let waiting = replies.values().filter(|(thread, _, _, _)| *thread == host.thread).map(|(_, _, r, _)| need(r));
         let status = waiting.min_by_key(|s| matches!(s, ThreadStatus::NeedsAnswer)).or_else(|| view.running().then_some(ThreadStatus::Working));
         // A turn that has ended told its own status; one asked between turns leaves its thread as it found it.
         host.store.change_native(&host.thread, |t| {

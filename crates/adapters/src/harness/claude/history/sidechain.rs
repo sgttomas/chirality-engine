@@ -135,3 +135,33 @@ pub fn read(agent: &str, open: impl Fn(&str) -> std::io::Result<std::fs::File>) 
         && serde_json::from_str::<Value>(&meta).is_ok_and(|m| m["stoppedByUser"] == true);
     Some(Sidechain { items, stopped })
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_notification_tells_how_its_subagent_ended_and_an_unknown_end_changes_nothing() {
+        let call = json!({"type":"tool_use","id":"toolu_a","name":"Agent","input":{"prompt":"Do it"}});
+        let mut agents = HashMap::from([("toolu_a".to_owned(), Agent::new(&call, (0, 1)))]);
+        let told = |status: &str| format!("<task-notification>\n<tool-use-id>toolu_a</tool-use-id>\n<status>{status}</status>\n</task-notification>");
+        for (status, now) in [("killed", NativeSubagentStatus::Stopped), ("failed", NativeSubagentStatus::Failed), ("pending", NativeSubagentStatus::Failed)] {
+            notified(&mut agents, &told(status));
+            assert_eq!(agents["toolu_a"].status, Some(now), "{status}");
+        }
+        notified(&mut agents, "<task-notification><tool-use-id>toolu_other</tool-use-id></task-notification>");
+    }
+
+    #[test]
+    fn a_subagent_id_that_could_name_another_file_is_not_read() {
+        let opened = std::cell::Cell::new(false);
+        assert!(read("../a", |_| {
+            opened.set(true);
+            Err(std::io::Error::other("not opened"))
+        })
+        .is_none());
+        assert!(!opened.get());
+    }
+}
