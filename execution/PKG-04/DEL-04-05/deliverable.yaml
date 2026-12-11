@@ -30,6 +30,18 @@ needs:
     tool-call frames.
   when: When recording Antigravity subagent frames.
 code_paths:
+- crates/core/src/api.rs
+- crates/core/src/api/subagent.rs
+- crates/core/src/api/harness.rs
+- crates/core/src/ports.rs
+- crates/core/src/engine.rs
+- crates/tauri/src/commands.rs
+- crates/tauri/src/lib.rs
+- crates/tauri/permissions/engine.toml
+- packages/ui/src/engine/**
+- packages/ui/src/fake/engine.ts
+- crates/adapters/src/harness/adapter.rs
+- crates/adapters/src/harness/output.rs
 - crates/adapters/src/harness/claude.rs
 - crates/adapters/src/harness/claude/**
 - crates/adapters/src/harness/antigravity.rs
@@ -39,5 +51,7 @@ code_paths:
 - crates/engine/fixtures/**
 - crates/engine/src/testkit/conformance/**
 - crates/engine/src/testkit/native_subagents.rs
+- crates/engine/src/testkit/claude_subagents.rs
+- crates/engine/src/testkit/claude_subagents_model.rs
 - packages/ui/src/testing/engine-data/**
 - docs/harnesses.md

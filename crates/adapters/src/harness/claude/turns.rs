@@ -50,9 +50,8 @@ impl Session {
             let TurnFrame::Message(frame) = frame else {
                 return Ok(TurnState::Interrupted);
             };
-            // The agent's own message, which a fork through this turn ends with if it is the last.
-            if frame.kind == "assistant" && frame.parent_tool_use_id.is_none() && let Some(uuid) = &frame.uuid {
-                self.cuts.lock().unwrap().insert(out.turn_id().clone(), uuid.clone());
+            if let Some(uuid) = cut(&frame) {
+                self.cuts.lock().unwrap().insert(out.turn_id().clone(), uuid.to_owned());
             }
             match frame.kind.as_str() {
                 "control_request" => {
@@ -135,6 +134,12 @@ impl Session {
     }
 }
 
+/// The message `frame` is when it is the agent's own, which a fork through its
+/// turn ends with if it is the last; a subagent's message never is.
+fn cut(frame: &Frame) -> Option<&str> {
+    frame.uuid.as_deref().filter(|_| frame.kind == "assistant" && frame.parent_tool_use_id.is_none())
+}
+
 fn cancel(frame: &Frame, handlers: &mut HashMap<String, AbortHandle>) {
     if let Some(id) = &frame.request_id
         && let Some(task) = handlers.remove(id)
@@ -167,5 +172,18 @@ pub(super) async fn between(session: Weak<Session>, mut rx: mpsc::UnboundedRecei
             Between::Turn(turn) => session.own_turn(turn).await,
             Between::Frame(frame) => session.between(frame, &mut requests, &mut handlers),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_agents_own_message_is_where_a_fork_is_cut() {
+        let frame = |value: serde_json::Value| serde_json::from_value::<Frame>(value).unwrap();
+        assert_eq!(cut(&frame(json!({"type":"assistant","uuid":"own","message":{}}))), Some("own"));
+        assert_eq!(cut(&frame(json!({"type":"assistant","uuid":"sub","parent_tool_use_id":"toolu_agent","message":{}}))), None, "a subagent's message");
+        assert_eq!(cut(&frame(json!({"type":"user","uuid":"result","message":{}}))), None);
     }
 }

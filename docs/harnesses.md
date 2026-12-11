@@ -359,14 +359,15 @@ what the engine shows:
 | Harness | The supplier sends | The engine shows |
 | --- | --- | --- |
 | Codex | Each subagent as a thread of its own | The subagent's thread under its parent, read, followed and stopped like any thread |
-| Claude Code | The `Agent` tool call, `system/task_*` frames naming the task and that tool call, and the subagent's own messages marked with `parent_tool_use_id`. `stop_task` stops one running subagent, and the parent's turn goes on | The `Agent` tool call. The subagent's own messages are not shown as the parent's |
-| Antigravity | `invoke_subagent` as one tool call, completed when the subagent starts. The subagent's tool calls and their approvals arrive on the parent's session, its text does not. ACP has no request to stop a subagent | That tool call, and the subagent's tool calls and approvals as the parent session's |
+| Claude Code | The `Agent` tool call, `system/task_*` frames naming the task and that tool call, and the subagent's own messages marked with `parent_tool_use_id`; its own conversation in `<session>/subagents/agent-<id>.jsonl`. `stop_task` stops one running subagent, and the parent's turn goes on | One `ItemBody::NativeSubagent` in place of the `Agent` call: its task, status, what it has sent so far (the newest within `NATIVE_SUBAGENT_ITEMS` and `NATIVE_SUBAGENT_BYTES`) and its result, changed as each frame arrives and read again from history. `Engine::stop_subagent` stops it (`HarnessAction::StopSubagent`) |
+| Antigravity | `invoke_subagent` as one tool call, completed when the subagent starts. The subagent's tool calls and their approvals arrive on the parent's session, its text does not. ACP has no request to stop a subagent: `session/cancel` ends the parent's turn and the subagent with it. `session/load` of the subagent's conversation, the prefix of its tool calls' ids, gives its tool calls | That tool call, and the subagent's tool calls and approvals as the parent session's |
 
-At `2.1.337` Claude Code runs a subagent in the background unless the
-model asks otherwise. The parent's turn then ends while the subagent
-works, and Claude Code starts a turn of its own when it finishes. The
-engine shows neither, and refuses a request Claude Code makes between
-turns.
+At `2.1.337` Claude Code runs a subagent in the background unless the model
+asks otherwise. The parent's turn can then end while the subagent works: the
+subagent's item goes on changing in that turn, a request it makes reaches the
+person as any other, and when it finishes Claude Code starts a turn of its
+own, shown as a turn with no message from the person. A foreground
+subagent's last message comes only as its result.
 
 #### Access ceiling
 
