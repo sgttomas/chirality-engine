@@ -132,6 +132,9 @@ mod tests {
         assert!(slot.waits_for(7));
         slot.fill(Reply::Done { opened: None, started: None }, None);
         assert!(matches!(slot, Slot::Ready { reply: Reply::Done { .. }, .. }));
+        let mut taken = Slot::waiting(7);
+        taken.take_id();
+        assert!(matches!(taken, Slot::Waiting { id: None, .. }) && !taken.waits_for(7), "a matched reply's id is taken");
         let mut free = Slot::Free;
         free.take_id();
         assert!(matches!(free, Slot::Free) && !free.waits_for(7));
