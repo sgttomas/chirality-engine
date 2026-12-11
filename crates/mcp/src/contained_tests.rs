@@ -5,7 +5,7 @@ use serde_json::json;
 use tokio::sync::Notify;
 
 use super::*;
-use crate::{Attribution, ENVELOPE_BYTES};
+use crate::Attribution;
 use crate::tests::{address, begin, call_by, example, path, post, post_at, rpc};
 
 type Told = Arc<Mutex<Vec<Refusal>>>;

@@ -329,6 +329,8 @@ async fn a_frame_the_supplier_does_not_take_ends_the_session_and_close_ends_a_wa
 
 /// In a queue for [`drained`], a line too long to be a frame.
 const TOO_LONG: &str = "<too long>";
+/// In a queue for [`drained`], the source's end.
+const ENDED: &str = "<ended>";
 
 /// The host stops taking frames while Codex's are queued and not yet read:
 /// they are classified before the cause is latched.
@@ -355,6 +357,7 @@ async fn drained(queued: Vec<String>) -> TerminationCause {
     for frame in &queued {
         match frame.as_str() {
             TOO_LONG => host.fail_behind(FrameError::TooLong),
+            ENDED => host.fail_behind(FrameError::Ended),
             _ => host.queue_behind(frame.clone()),
         }
     }
@@ -365,7 +368,7 @@ async fn drained(queued: Vec<String>) -> TerminationCause {
     assert_eq!(cause_of(sent), cause);
     let left = host.behind.lock().unwrap().len();
     // Every frame up to one nothing from Codex outranks is read.
-    let read = queued.iter().position(|f| f.contains("requestUserInput")).map_or(queued.len(), |at| at + 1);
+    let read = queued.iter().position(|f| f.contains("requestUserInput") || f == ENDED).map_or(queued.len(), |at| at + 1);
     assert_eq!(left, queued.len() - read, "{queued:?}");
     cause
 }
@@ -697,4 +700,13 @@ fn a_drop_outside_a_runtime_ends_the_suppliers_input() {
     std::thread::spawn(move || drop((session, events))).join().unwrap();
     assert!(matches!(host.from_session.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)));
     drop((kept, host, runtime));
+}
+
+/// The drain stops where the source ends: a frame after its end is not read.
+#[tokio::test]
+async fn the_drain_stops_at_the_sources_end() {
+    let warning = json!({"method": "warning", "params": {"threadId": THREAD, "message": "w"}}).to_string();
+    let (output, policy) = (TerminationCause::Transport(TransportEnd::OutputClosed), TerminationCause::StrictPolicy(PolicyViolation::Warning));
+    assert_eq!(drained(vec![ENDED.into(), warning.clone()]).await, output);
+    assert_eq!(drained(vec![warning, ENDED.into()]).await, policy);
 }

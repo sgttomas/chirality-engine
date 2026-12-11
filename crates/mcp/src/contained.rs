@@ -80,13 +80,7 @@ pub const REQUEST_ID_BYTES: usize = 256;
 
 /// What an allocation of `bytes` takes: the next power of two of at least 16.
 const fn class(bytes: usize) -> usize {
-    if bytes == 0 {
-        0
-    } else if bytes <= 16 {
-        16
-    } else {
-        bytes.next_power_of_two()
-    }
+    if bytes <= 16 { 16 } else { bytes.next_power_of_two() }
 }
 
 /// The most a contained endpoint's record of `calls` request IDs holds: its

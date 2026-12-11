@@ -250,7 +250,10 @@ impl Plane {
 /// A source playing what a test gives it, errors included. Frames put
 /// [`Scripting::behind`] wake no one: only a poll that does not wait (the
 /// drain), or one the next fed frame wakes, finds them, first.
-pub struct Scripted(pub mpsc::Receiver<std::result::Result<Vec<u8>, FrameError>>, pub Arc<Mutex<std::collections::VecDeque<std::result::Result<Vec<u8>, FrameError>>>>);
+/// What a scripted source has ready that wakes no one.
+pub type Behind = Arc<Mutex<std::collections::VecDeque<std::result::Result<Vec<u8>, FrameError>>>>;
+
+pub struct Scripted(pub mpsc::Receiver<std::result::Result<Vec<u8>, FrameError>>, pub Behind);
 
 impl FrameSource for Scripted {
     fn next<'a, 'b>(&'a mut self) -> std::pin::Pin<Box<dyn std::future::Future<Output = std::result::Result<Vec<u8>, FrameError>> + Send + 'b>>
@@ -302,7 +305,7 @@ impl FrameSink for Failing {
 
 pub struct Scripting {
     pub to_session: mpsc::Sender<std::result::Result<Vec<u8>, FrameError>>,
-    pub behind: Arc<Mutex<std::collections::VecDeque<std::result::Result<Vec<u8>, FrameError>>>>,
+    pub behind: Behind,
     pub sink: Arc<Failing>,
     pub process: Double,
 }
@@ -310,7 +313,7 @@ pub struct Scripting {
 /// A transport over [`Scripted`] and [`Failing`].
 pub fn scripted(takes: usize, hangs: bool) -> (Frames, Scripting) {
     let (to_session, from_host) = mpsc::channel(256);
-    let behind = Arc::<Mutex<std::collections::VecDeque<std::result::Result<Vec<u8>, FrameError>>>>::default();
+    let behind = Behind::default();
     let sink = Arc::new(Failing { taken: Mutex::new(Vec::new()), takes, hangs, refused: Default::default() });
     let (child, process) = SupervisedChild::double().unwrap();
     let frames = Frames { source: Box::new(Scripted(from_host, behind.clone())), sink: sink.clone(), supplier: Supplier::new(child.stop_handle(), None) };
