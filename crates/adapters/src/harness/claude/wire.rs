@@ -421,4 +421,3 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
         let _ = tx.channel.send(Err(error)).await;
     }
 }
-
