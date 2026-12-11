@@ -131,7 +131,7 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 29,
+    "seq": 27,
     "threads": [
       {
         "assignedBy": null,
@@ -490,24 +490,6 @@
       "type": "item"
     },
     {
-      "item": {
-        "body": {
-          "id": "a8079e7f6f3314a69",
-          "items": [],
-          "kind": "nativeSubagent",
-          "omitted": 0,
-          "result": null,
-          "status": "running",
-          "task": "SUB_LATE"
-        },
-        "done": false,
-        "id": "claude-tool-toolu_main_agent"
-      },
-      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
-      "turn": "turn-1",
-      "type": "item"
-    },
-    {
       "item": "claude-msg_subagents_8-0",
       "kind": "agentMessage",
       "text": "Main carried on.",
@@ -523,24 +505,6 @@
         },
         "done": true,
         "id": "claude-msg_subagents_8-0"
-      },
-      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
-      "turn": "turn-1",
-      "type": "item"
-    },
-    {
-      "item": {
-        "body": {
-          "id": "a8079e7f6f3314a69",
-          "items": [],
-          "kind": "nativeSubagent",
-          "omitted": 0,
-          "result": null,
-          "status": "running",
-          "task": "SUB_LATE"
-        },
-        "done": true,
-        "id": "claude-tool-toolu_main_agent"
       },
       "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
       "turn": "turn-1",
@@ -927,9 +891,9 @@
   "instructions": {},
   "reads": [
     {
-      "afterEvents": 29,
+      "afterEvents": 27,
       "view": {
-        "seq": 29,
+        "seq": 27,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,

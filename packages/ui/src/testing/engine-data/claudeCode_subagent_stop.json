@@ -131,7 +131,7 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 15,
+    "seq": 14,
     "threads": [
       {
         "assignedBy": null,
@@ -526,24 +526,6 @@
       "type": "item"
     },
     {
-      "item": {
-        "body": {
-          "id": "aea405ac401adbfbc",
-          "items": [],
-          "kind": "nativeSubagent",
-          "omitted": 0,
-          "result": null,
-          "status": "stopped",
-          "task": "SUB_HOLD"
-        },
-        "done": true,
-        "id": "claude-tool-toolu_main_agent"
-      },
-      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
-      "turn": "turn-1",
-      "type": "item"
-    },
-    {
       "item": "claude-msg_subagents_6-0",
       "kind": "agentMessage",
       "text": "Main carried on.",
@@ -601,9 +583,9 @@
   "instructions": {},
   "reads": [
     {
-      "afterEvents": 15,
+      "afterEvents": 14,
       "view": {
-        "seq": 15,
+        "seq": 14,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,
