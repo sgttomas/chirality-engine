@@ -13,8 +13,8 @@ use crate::queue::{Delivery, Queued, Sender};
 use crate::sink::{EventSink, SinkMode, StreamEvent, Update};
 
 /// A session harness whose turns run until the test ends them, which keeps every call it is given.
-struct Turns {
-    sink: EventSink,
+pub(super) struct Turns {
+    pub(super) sink: EventSink,
     declared: HarnessCapabilities,
     calls: Mutex<Vec<String>>,
     /// Each turn begun, as the supplier's history holds it.
@@ -25,7 +25,7 @@ struct Turns {
     slow: Mutex<Duration>,
 }
 
-fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
+pub(super) fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
     ThreadSummary {
         id: thread.clone(),
         harness: Harness::ClaudeCode,
@@ -52,12 +52,12 @@ impl Turns {
         (failing.first().is_some_and(|(k, _)| *k == kind)).then(|| failing.remove(0).1)
     }
 
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
 
     /// A turn begins with the message: the thread works.
-    fn begin(&self, thread: &ThreadId, text: &str) {
+    pub(super) fn begin(&self, thread: &ThreadId, text: &str) {
         let turn = TurnId(text.into());
         let body = ItemBody::UserMessage { text: text.into(), attachments: vec![], workflow: None, threads: vec![], from: None };
         let item = Item { id: ItemId(text.into()), body, done: true };
@@ -67,7 +67,7 @@ impl Turns {
     }
 
     /// The thread's running turn ends.
-    fn end(&self, thread: &ThreadId, text: &str) {
+    pub(super) fn end(&self, thread: &ThreadId, text: &str) {
         let (turn, state) = (TurnId(text.into()), TurnState::Completed);
         self.sink.commit(vec![Update::Thread(summary(thread, ThreadStatus::Idle)), Update::Stream(StreamEvent::TurnEnded { thread: thread.clone(), turn, state })]).unwrap();
     }
@@ -171,7 +171,7 @@ impl HarnessAdapter for Turns {
     async fn project_removed(&self, _project: &ProjectId) {}
 }
 
-fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, std::path::PathBuf) {
+pub(super) fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, std::path::PathBuf) {
     let (config, root) = config(name);
     let gate = Gate::empty();
     let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval: false, external_mcp_auth: false };
@@ -181,16 +181,16 @@ fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, 
     (engine, turns, root)
 }
 
-fn message(text: &str) -> Message {
+pub(super) fn message(text: &str) -> Message {
     Message { text: text.into(), attachments: vec![], workflow: None, threads: vec![] }
 }
 
-async fn send(engine: &Engine, thread: &ThreadId, text: &str) {
+pub(super) async fn send(engine: &Engine, thread: &ThreadId, text: &str) {
     engine.send(thread, message(text), any_settings()).await.unwrap();
 }
 
 /// Waits until the adapter has been given `calls`, in order.
-async fn given(turns: &Turns, calls: &[&str]) {
+pub(super) async fn given(turns: &Turns, calls: &[&str]) {
     let waited = tokio::time::timeout(Duration::from_secs(5), async {
         while turns.calls() != calls {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -199,7 +199,7 @@ async fn given(turns: &Turns, calls: &[&str]) {
     assert!(waited.await.is_ok(), "given {:?}, not {calls:?}", turns.calls());
 }
 
-const WITHOUT_STEER: [HarnessAction; 3] = [HarnessAction::Send, HarnessAction::Stop, HarnessAction::Question];
+pub(super) const WITHOUT_STEER: [HarnessAction; 3] = [HarnessAction::Send, HarnessAction::Stop, HarnessAction::Question];
 
 #[tokio::test]
 async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_reaches_it() {

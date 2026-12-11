@@ -95,6 +95,24 @@ impl Live {
     pub fn running(&self) -> bool {
         self.turns.last().is_some_and(|t| t.state == TurnState::Running)
     }
+
+    /// Whether the turn running is one its supplier began by itself, which no message began.
+    pub fn supplier_running(&self) -> bool {
+        self.running() && self.turns.last().is_some_and(|t| !matches!(t.items.first(), Some(Item { body: ItemBody::UserMessage { .. }, .. })))
+    }
+}
+
+/// Once no turn its supplier began by itself runs in `live`: a message then begins a turn of its own.
+pub async fn supplier_idle(live: &Mutex<Live>) {
+    let mut changed = live.lock().unwrap().ready.subscribe();
+    // The live view owns the sender, so while it is held here the wait can end only by a change.
+    while live.lock().unwrap().supplier_running() && changed.changed().await.is_ok() {}
+}
+
+/// What the person must answer on `thread` among `replies`, most needed first: none when nothing waits.
+fn waiting(replies: &HashMap<RequestId, Reply>, thread: &ThreadId) -> Option<ThreadStatus> {
+    let need = |r: &Request| if matches!(r, Request::Form { .. } | Request::Question { .. }) { ThreadStatus::NeedsAnswer } else { ThreadStatus::NeedsApproval };
+    replies.values().filter(|(t, _, _, _)| t == thread).map(|(_, _, r, _)| need(r)).min_by_key(|s| matches!(s, ThreadStatus::NeedsAnswer))
 }
 
 #[derive(Clone)]
@@ -151,10 +169,11 @@ impl TurnOutput {
             t.status = ThreadStatus::Working;
             t.updated_at = now();
         });
-        store.emit(StreamEvent::TurnStarted {
-            thread: thread.clone(),
-            turn: turn.clone(),
-        });
+        let started = match first {
+            Some(_) => StreamEvent::TurnStarted { thread: thread.clone(), turn: turn.clone() },
+            None => StreamEvent::SupplierTurnStarted { thread: thread.clone(), turn: turn.clone() },
+        };
+        store.emit(started);
         // A turn its supplier began has no first item.
         let told = first.map(|item| StreamEvent::Item { thread: thread.clone(), turn: turn.clone(), item });
         told.into_iter().for_each(|event| store.emit(event));
@@ -258,7 +277,9 @@ impl TurnOutput {
         let mut view = self.live.lock().unwrap();
         let Some(turn) = self.current(&mut view) else { return };
         turn.state = state.clone();
-        for item in turn.items.iter_mut().filter(|item| !item.done) {
+        // A subagent its supplier still runs goes on after the turn that started it.
+        let unfinished = |item: &Item| !item.done && !matches!(item.body, ItemBody::NativeSubagent { status: NativeSubagentStatus::Running, .. });
+        for item in turn.items.iter_mut().filter(|item| unfinished(item)) {
             item.done = true;
             self.store.emit(StreamEvent::Item {
                 thread: self.thread.clone(),
@@ -268,7 +289,8 @@ impl TurnOutput {
         }
         view.ready.send_replace(true);
         // A process may exit before answering or withdrawing a request; one asked between turns is not this turn's.
-        self.replies.0.lock().unwrap().retain(|id, (thread, turn, _, _)| {
+        let mut replies = self.replies.0.lock().unwrap();
+        replies.retain(|id, (thread, turn, _, _)| {
             if *thread == self.thread && turn.as_ref() == Some(&self.turn) {
                 self.store.resolve_native(thread, id);
                 false
@@ -276,11 +298,14 @@ impl TurnOutput {
                 true
             }
         });
+        let open = waiting(&replies, &self.thread);
+        drop(replies);
         self.store.change_native(&self.thread, |t| {
             t.settings = Some(settings);
-            t.status = match &state {
-                TurnState::Failed { message } => ThreadStatus::Failed { message: message.clone() },
-                _ => ThreadStatus::Idle,
+            t.status = match (open, &state) {
+                (Some(open), _) => open,
+                (None, TurnState::Failed { message }) => ThreadStatus::Failed { message: message.clone() },
+                (None, _) => ThreadStatus::Idle,
             };
             t.unread = true;
             t.updated_at = now();
@@ -331,9 +356,22 @@ impl Host {
         while self.live.lock().unwrap().running() && changed.changed().await.is_ok() {}
     }
 
+    /// Each change of whether the thread's turn can be stopped, begun or ended.
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.live.lock().unwrap().ready.subscribe()
+    }
+
     /// A turn its supplier began by itself; none while another runs.
     pub fn begin_own(&self) -> Result<TurnOutput> {
         TurnOutput::begin_with(self.clone(), None)
+    }
+
+    /// The turn of the thread that runs now, if one does: what a supplier
+    /// says of a turn it began as that one began is told in it.
+    pub fn running(&self) -> Option<TurnOutput> {
+        let view = self.live.lock().unwrap();
+        let turn = view.turns.last().filter(|t| t.state == TurnState::Running)?.id.clone();
+        Some(TurnOutput { store: self.store.clone(), live: self.live.clone(), replies: self.replies.clone(), thread: self.thread.clone(), turn })
     }
 
     /// `request` asked of the person, withdrawn when `turn` ends, or, asked
@@ -372,9 +410,7 @@ impl Drop for OpenRequest<'_> {
         let mut replies = host.replies.0.lock().unwrap();
         replies.remove(&self.id);
         host.store.resolve_native(&host.thread, &self.id);
-        let need = |r: &Request| if matches!(r, Request::Form { .. } | Request::Question { .. }) { ThreadStatus::NeedsAnswer } else { ThreadStatus::NeedsApproval };
-        let waiting = replies.values().filter(|(thread, _, _, _)| *thread == host.thread).map(|(_, _, r, _)| need(r));
-        let status = waiting.min_by_key(|s| matches!(s, ThreadStatus::NeedsAnswer)).or_else(|| view.running().then_some(ThreadStatus::Working));
+        let status = waiting(&replies, &host.thread).or_else(|| view.running().then_some(ThreadStatus::Working));
         // A turn that has ended told its own status; one asked between turns leaves its thread as it found it.
         host.store.change_native(&host.thread, |t| {
             if let Some(status) = status {

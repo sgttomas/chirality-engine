@@ -394,7 +394,16 @@ impl Harnesses {
     ) -> Result<ThreadId> {
         let key = self.key(&project, harness, thread.as_ref())?;
         let slot = self.slot(&key)?;
-        let mut entry = self.opened(&slot, &key).await?;
+        // A message sent while its supplier runs a turn it began by itself begins its own once that ends.
+        let mut entry = loop {
+            let entry = self.opened(&slot, &key).await?;
+            let live = entry.as_ref().unwrap().live.clone();
+            if !live.lock().unwrap().supplier_running() {
+                break entry;
+            }
+            drop(entry);
+            output::supplier_idle(&live).await;
+        };
         let open = entry.as_mut().unwrap();
         if open.live.lock().unwrap().running() {
             return Err(invalid("A turn is already running."));

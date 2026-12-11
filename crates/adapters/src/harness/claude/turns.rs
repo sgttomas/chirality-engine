@@ -2,42 +2,25 @@
 //! did, and what Claude Code says between turns: its subagents' frames, and
 //! its requests, which reach the person as any other.
 
-use std::collections::HashMap;
 use std::sync::Weak;
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
 use tokio::sync::mpsc;
-use tokio::task::{AbortHandle, JoinSet};
 
 use super::projection::Projection;
 use super::wire::{Between, Frame, TurnFrame};
 use super::{Session, permissions};
-use crate::harness::output::Asker;
+use crate::harness::output::{Asker, Host};
 use crate::harness::{TurnOutput, current_settings, invalid};
 use crate::{Result, TurnState};
-
-type Requests = JoinSet<(String, Result<()>)>;
 
 impl Session {
     /// The turn `out` over its frames `rx`, to its end.
     pub(super) async fn run(&self, mut rx: mpsc::Receiver<Result<TurnFrame>>, out: &TurnOutput) -> Result<TurnState> {
         let mut projection = Projection::new(self.subagents.clone());
-        let mut requests = Requests::new();
-        let mut handlers = HashMap::<String, AbortHandle>::new();
         loop {
-            let frame = tokio::select! {
-                frame = rx.recv() => frame.ok_or_else(|| invalid("Claude Code stopped before completing the turn."))??,
-                reply = requests.join_next(), if !requests.is_empty() => {
-                    let Some((id, sent)) = answered(reply) else { continue };
-                    handlers.remove(&id);
-                    if let Err(error) = sent {
-                        self.conn.close().await;
-                        return Err(error);
-                    }
-                    continue;
-                }
-            };
+            let frame = rx.recv().await.ok_or_else(|| invalid("Claude Code stopped before completing the turn."))??;
             out.ready().await;
             let TurnFrame::Message(frame) = frame else {
                 return Ok(TurnState::Interrupted);
@@ -47,12 +30,14 @@ impl Session {
             }
             match frame.kind.as_str() {
                 "control_request" => {
-                    if let Err(error) = self.request(frame, Asker::Turn(out.clone()), &mut requests, &mut handlers) {
+                    // A subagent's request outlasts the turn that started it: it is its thread's until answered or withdrawn.
+                    let asker = if frame.request.get("agent_id").is_some() { Asker::Between(out.host()) } else { Asker::Turn(out.clone()) };
+                    if let Err(error) = self.request(frame, asker) {
                         self.conn.close().await;
                         return Err(error);
                     }
                 }
-                "control_cancel_request" => cancel(&frame, &mut handlers),
+                "control_cancel_request" => self.cancel(&frame),
                 "system" if matches!(frame.subtype.as_deref(), Some("init" | "status")) => {
                     if frame.subtype.as_deref() == Some("init") && self.awaiting_first_init.swap(false, Ordering::AcqRel) {
                         out.started();
@@ -68,15 +53,19 @@ impl Session {
         }
     }
 
-    /// Answers Claude Code's request `frame` once `asker`'s person has; a request ID still pending is refused.
-    fn request(&self, frame: Frame, asker: Asker, requests: &mut Requests, handlers: &mut HashMap<String, AbortHandle>) -> Result<()> {
+    /// Answers Claude Code's request `frame` once `asker`'s person has, in a
+    /// task the session keeps until the answer is sent or Claude Code withdraws
+    /// the request; a request ID still pending is refused. An answer that
+    /// cannot be sent ends the session.
+    fn request(&self, frame: Frame, asker: Asker) -> Result<()> {
         let Some(id) = frame.request_id else { return Ok(()) };
+        let mut handlers = self.handlers.lock().unwrap();
         if handlers.contains_key(&id) {
             return Err(invalid("Claude Code reused a pending request ID."));
         }
         let sender = self.conn.writer.clone();
-        let key = id.clone();
-        let task = requests.spawn(async move {
+        let reply_to = id.clone();
+        let work = tokio::spawn(async move {
             let result = if frame.request["subtype"] == "can_use_tool" {
                 // Refuse an unsupported or withdrawn request at the supplier boundary.
                 let answer = permissions::reply(&frame.request, asker).await.unwrap_or_else(|e| json!({"behavior":"deny","message":e.to_string()}));
@@ -84,18 +73,52 @@ impl Session {
             } else {
                 Err(invalid("Unsupported Claude Code control request."))
             };
-            let sent = sender.reply(&id, result).await;
-            (id, sent)
+            let sent = sender.reply(&reply_to, result).await;
+            (reply_to, sent)
         });
-        handlers.insert(key, task);
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        handlers.insert(id.clone(), (generation, work.abort_handle()));
+        let session = self.me.clone();
+        tokio::spawn(async move {
+            let end = answered(Some(work.await));
+            let Some(session) = session.upgrade() else { return };
+            session.handlers.lock().unwrap().retain(|key, (at, _)| *key != id || *at != generation);
+            if let Some((_, Err(error))) = end {
+                session.conn.fail(error).await;
+            }
+        });
         Ok(())
     }
 
+    /// Claude Code withdrew its request `frame` names, wherever it was asked.
+    fn cancel(&self, frame: &Frame) {
+        let removed = frame.request_id.as_ref().and_then(|id| self.handlers.lock().unwrap().remove(id));
+        removed.into_iter().for_each(|(_, task)| task.abort());
+    }
+
     /// A turn Claude Code began by itself, on the thread the engine last sent
-    /// through, with that thread's tools admitted while it runs.
+    /// through, with that thread's tools admitted while it runs. Begun as the
+    /// engine's own turn begins, what it says is told in that turn.
     async fn own_turn(&self, rx: mpsc::Receiver<Result<TurnFrame>>) {
         let Some(thread) = self.thread.lock().unwrap().clone() else { return };
-        let Ok(out) = thread.host.begin_own() else { return };
+        self.interrupted.store(false, Ordering::Release);
+        let mut changes = thread.host.changes();
+        let out = loop {
+            if let Ok(out) = thread.host.begin_own() {
+                break out;
+            }
+            // The engine's message, begun as Claude Code began this turn, waits behind it: this turn is told in that message's.
+            if self.conn.sent_behind()
+                && let Some(running) = thread.host.running()
+            {
+                let _ = self.run(rx, &running).await;
+                return;
+            }
+            // Else the turn before is still being told.
+            if changes.changed().await.is_err() {
+                return;
+            }
+        };
         out.started();
         let lease = thread.tools.as_ref().and_then(|tools| tools.begin(thread.host.thread().clone(), out.turn_id().clone(), thread.project.clone()).ok());
         let state = self.run(rx, &out).await.unwrap_or_else(|error| TurnState::Failed { message: error.to_string() });
@@ -104,21 +127,21 @@ impl Session {
     }
 
     /// Something Claude Code said between turns: a subagent's frame, or a request for the person.
-    fn between(&self, frame: Frame, requests: &mut Requests, handlers: &mut HashMap<String, AbortHandle>) {
+    fn between(&self, frame: Frame) {
         match frame.kind.as_str() {
             "control_request" => {
                 let host = self.thread.lock().unwrap().as_ref().map(|t| t.host.clone());
                 match host {
                     Some(host) => {
-                        let _ = self.request(frame, Asker::Between(host), requests, handlers);
+                        let _ = self.request(frame, Asker::Between(host));
                     }
                     None => {
                         let (sender, id) = (self.conn.writer.clone(), frame.request_id.unwrap_or_default());
-                        requests.spawn(async move { (id.clone(), sender.reply(&id, Err(invalid("No active Claude Code turn."))).await) });
+                        tokio::spawn(async move { sender.reply(&id, Err(invalid("No active Claude Code turn."))).await });
                     }
                 }
             }
-            "control_cancel_request" => cancel(&frame, handlers),
+            "control_cancel_request" => self.cancel(&frame),
             _ => {
                 self.subagents.lock().unwrap().frame(&frame);
             }
@@ -142,37 +165,21 @@ fn answered(end: Option<std::result::Result<(String, Result<()>), tokio::task::J
     }
 }
 
-fn cancel(frame: &Frame, handlers: &mut HashMap<String, AbortHandle>) {
-    if let Some(id) = &frame.request_id
-        && let Some(task) = handlers.remove(id)
-    {
-        task.abort();
-    }
-}
-
 /// What Claude Code says between turns, for as long as the session lasts.
 pub(super) async fn between(session: Weak<Session>, mut rx: mpsc::UnboundedReceiver<Between>) {
-    let mut requests = Requests::new();
-    let mut handlers = HashMap::new();
-    loop {
-        let next = tokio::select! {
-            next = rx.recv() => next,
-            done = requests.join_next(), if !requests.is_empty() => {
-                if let Some((id, _)) = answered(done) {
-                    handlers.remove(&id);
-                }
-                continue;
-            }
-        };
-        let (Some(next), Some(session)) = (next, session.upgrade()) else { break };
-        // The turn before told whole first: a frame Claude Code sends after its result is told after it.
-        let host = session.thread.lock().unwrap().as_ref().map(|t| t.host.clone());
-        if let Some(host) = host {
-            host.idle().await;
-        }
+    while let Some(next) = rx.recv().await {
+        let Some(session) = session.upgrade() else { break };
         match next {
+            // It waits for the turn before itself, or is told in the engine's turn waiting behind it.
             Between::Turn(turn) => session.own_turn(turn).await,
-            Between::Frame(frame) => session.between(frame, &mut requests, &mut handlers),
+            Between::Frame(frame) => {
+                // The turn before told whole first: a frame Claude Code sends after its result is told after it.
+                let host: Option<Host> = session.thread.lock().unwrap().as_ref().map(|t| t.host.clone());
+                if let Some(host) = host {
+                    host.idle().await;
+                }
+                session.between(frame);
+            }
         }
     }
 }

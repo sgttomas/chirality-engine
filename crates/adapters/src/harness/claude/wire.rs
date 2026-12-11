@@ -141,6 +141,8 @@ pub struct ActiveTurn {
 pub struct Dispatch {
     controls: HashMap<String, Control>,
     pub turn: Option<ActiveTurn>,
+    /// The engine's turn sent while one Claude Code began by itself runs: Claude Code begins it after that one.
+    next: Option<ActiveTurn>,
     ended: Option<EngineError>,
     /// Where what Claude Code says while no turn of the engine's runs goes; refused, without it.
     between: Option<mpsc::UnboundedSender<Between>>,
@@ -246,6 +248,11 @@ impl Connection {
         rx
     }
 
+    /// Whether the engine's turn waits behind one Claude Code began by itself.
+    pub fn sent_behind(&self) -> bool {
+        self.state.lock().unwrap().next.is_some()
+    }
+
     /// Resolves once the child has been reaped.
     pub fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
         self.supplier.reaped()
@@ -259,20 +266,24 @@ impl Connection {
         self.supplier.end(self.writer.0.close()).await;
     }
 
+    /// Ends the connection with `error`, which every turn it routes to is told, then the process.
+    pub async fn fail(&self, error: EngineError) {
+        ended(&self.state, error).await;
+        self.close().await;
+    }
+
     pub fn turn(&self, prompt: &str) -> Result<mpsc::Receiver<Result<TurnFrame>>> {
         let mut state = self.state.lock().unwrap();
         if let Some(error) = &state.ended {
             return Err(error.clone());
         }
-        if state.turn.is_some() {
-            return Err(invalid("Claude Code is already running a turn."));
-        }
         let (tx, rx) = mpsc::channel(32);
-        state.turn = Some(ActiveTurn {
-            prompt: prompt.to_owned(),
-            channel: tx,
-            begun: false,
-        });
+        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false };
+        match &state.turn {
+            None => state.turn = Some(turn),
+            Some(own) if own.prompt.is_empty() && state.next.is_none() => state.next = Some(turn),
+            Some(_) => return Err(invalid("Claude Code is already running a turn.")),
+        }
         Ok(rx)
     }
 
@@ -332,7 +343,8 @@ fn routed(state: &mut Dispatch, frame: &Frame) -> Route {
             return Route::Turn(turn.channel.clone());
         }
         if turn.begun {
-            return Route::Turn(state.turn.take().unwrap().channel);
+            let ended = std::mem::replace(&mut state.turn, state.next.take());
+            return Route::Turn(ended.unwrap().channel);
         }
     }
     let Some(between) = state.between.clone() else { return Route::Nowhere };
@@ -371,13 +383,12 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
                     let result = if reply.subtype == "success" {
                         if let Some(mark) = control.interrupted {
                             mark.store(true, Ordering::Release);
-                            if let Some(turn) = &state.turn
-                                && reply.response["cancelled"]
-                                    .as_array()
-                                    .is_some_and(|list| list.iter().any(|id| id.as_str() == Some(&turn.prompt)))
-                            {
-                                cancelled = state.turn.take();
-                            }
+                            let listed = |turn: &Option<ActiveTurn>| {
+                                let cancelled = reply.response["cancelled"].as_array();
+                                turn.as_ref().is_some_and(|turn| cancelled.is_some_and(|list| list.iter().any(|id| id.as_str() == Some(&turn.prompt))))
+                            };
+                            // A turn sent behind one Claude Code began is cancelled where it waits.
+                            cancelled = if listed(&state.next) { state.next.take() } else if listed(&state.turn) { state.turn.take() } else { None };
                         }
                         Ok(reply.response)
                     } else {
@@ -409,15 +420,20 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
             break e;
         }
     };
+    ended(&state, error).await;
+}
+
+/// The connection ended with `error`: every control waiting and every turn it routes to is told.
+async fn ended(state: &Mutex<Dispatch>, error: EngineError) {
     let tx = {
         let mut state = state.lock().unwrap();
         state.ended = Some(error.clone());
         for (_, request) in state.controls.drain() {
             let _ = request.answer.send(Err(error.clone()));
         }
-        state.turn.take()
+        [state.turn.take(), state.next.take()]
     };
-    if let Some(tx) = tx {
-        let _ = tx.channel.send(Err(error)).await;
+    for tx in tx.into_iter().flatten() {
+        let _ = tx.channel.send(Err(error.clone())).await;
     }
 }

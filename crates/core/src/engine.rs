@@ -79,9 +79,14 @@ impl Core {
         TurnSettings { access, ..own }
     }
 
-    /// Whether the thread's supplier says a turn of it runs.
+    /// Whether the thread's supplier says a turn of it runs. One that asks the
+    /// person something once its last turn has ended asks between turns.
     pub(crate) fn working(&self, thread: &ThreadId) -> bool {
-        self.store.summary(thread).is_some_and(|s| matches!(s.status, ThreadStatus::Working | ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer))
+        self.store.summary(thread).is_some_and(|s| match s.status {
+            ThreadStatus::Working => true,
+            ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer => !self.store.turns().settled(thread),
+            _ => false,
+        })
     }
 
     /// A message from another thread its supplier refused, told on the receiving thread.
@@ -539,6 +544,10 @@ mod tests;
 #[cfg(test)]
 #[path = "engine_queue_tests.rs"]
 mod queue_tests;
+
+#[cfg(test)]
+#[path = "engine_between_tests.rs"]
+mod between_tests;
 
 #[cfg(test)]
 #[path = "engine_neutral_tests.rs"]

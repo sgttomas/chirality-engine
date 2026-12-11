@@ -338,6 +338,7 @@ impl Store {
     fn turned(&self, state: &mut State, event: &mut StreamEvent) {
         match event {
             StreamEvent::TurnStarted { thread, turn } => self.turns.started(thread, turn),
+            StreamEvent::SupplierTurnStarted { thread, turn } => self.turns.supplier_started(thread, turn),
             StreamEvent::TurnEnded { thread, turn, state: ending } => {
                 let owed = self.turns.ended(thread, turn);
                 state.owed.remove(thread);

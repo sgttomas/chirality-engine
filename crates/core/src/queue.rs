@@ -173,7 +173,10 @@ impl TurnQueue {
     /// started it, if one did, whether or not its supplier's acceptance came
     /// first. One that starts while another still runs leaves that one older.
     pub fn started(&self, thread: &ThreadId, turn: &TurnId) {
-        let mut state = self.lock();
+        Self::begun(&mut self.lock(), thread, turn);
+    }
+
+    fn begun(state: &mut State, thread: &ThreadId, turn: &TurnId) {
         state.last.insert(thread.clone(), turn.clone());
         let origin = match state.phases.remove(thread) {
             Some(Phase::Running(Some(running), origin)) if &running != turn => {
@@ -184,6 +187,26 @@ impl TurnQueue {
             _ => None,
         };
         state.phases.insert(thread.clone(), Phase::Running(Some(turn.clone()), origin));
+    }
+
+    /// The thread's turn `turn` started, which its supplier began by itself: a
+    /// delivery under way, or due, keeps its origin for the turn it starts, and
+    /// the thread stays taken by it; otherwise as [`TurnQueue::started`].
+    pub fn supplier_started(&self, thread: &ThreadId, turn: &TurnId) {
+        let mut state = self.lock();
+        match state.phases.get(thread) {
+            Some(Phase::Delivering(..) | Phase::Due) => {
+                state.last.insert(thread.clone(), turn.clone());
+            }
+            _ => Self::begun(&mut state, thread, turn),
+        }
+    }
+
+    /// Whether the thread's last turn told to start has ended, with nothing
+    /// under way since: a request its supplier asks now is not a turn's.
+    pub fn settled(&self, thread: &ThreadId) -> bool {
+        let state = self.lock();
+        state.last.contains_key(thread) && !state.phases.contains_key(thread)
     }
 
     /// The thread's turn `turn` ended: unless a newer one still runs, the next

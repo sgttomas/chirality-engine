@@ -113,7 +113,7 @@ impl NativeStore {
 
     pub fn emit(&self, event: StreamEvent) {
         let thread = match &event {
-            StreamEvent::TurnStarted { thread, .. } | StreamEvent::TurnEnded { thread, .. } | StreamEvent::Item { thread, .. } | StreamEvent::ItemDelta { thread, .. } => thread.clone(),
+            StreamEvent::TurnStarted { thread, .. } | StreamEvent::SupplierTurnStarted { thread, .. } | StreamEvent::TurnEnded { thread, .. } | StreamEvent::Item { thread, .. } | StreamEvent::ItemDelta { thread, .. } => thread.clone(),
         };
         let mut state = self.state.lock().unwrap();
         self.commit(&mut state, owner(&thread), vec![Update::Stream(event)]);

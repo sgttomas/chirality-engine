@@ -285,3 +285,43 @@ async fn a_request_between_turns_no_one_takes_is_refused() {
     let refused = supplier.next().await.unwrap();
     assert_eq!(refused["response"]["error"], "No active Claude Code turn.");
 }
+
+/// The engine's message sent while Claude Code runs a turn it began by itself
+/// is its next turn, which a Stop can cancel where it waits; a third is refused.
+#[tokio::test]
+async fn a_message_sent_while_claude_code_runs_its_own_turn_is_the_turn_after_it() {
+    let (conn, mut supplier) = connection();
+    let mut between = conn.between();
+    supplier.say(&json!({"type": "system", "subtype": "init"}));
+    let Some(Between::Turn(mut own)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("no turn of its own") };
+    let mut mine = conn.turn("mine").expect("sent behind Claude Code's own turn");
+    assert_eq!(conn.turn("third").err(), Some(EngineError::Invalid { message: "Claude Code is already running a turn.".into() }));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    let kinds = |rx: &mut tokio::sync::mpsc::Receiver<_>| {
+        let mut kinds = Vec::new();
+        while let Ok(Ok(TurnFrame::Message(frame))) = rx.try_recv() {
+            kinds.push(frame.kind);
+        }
+        kinds
+    };
+    supplier.taken().await;
+    assert_eq!(kinds(&mut own), ["system", "result"], "its own turn's result ends its own turn");
+    supplier.say(&json!({"type": "command_lifecycle", "command_uuid": "mine", "state": "started"}));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    supplier.taken().await;
+    assert_eq!(kinds(&mut mine), ["command_lifecycle", "result"], "then the engine's");
+
+    supplier.say(&json!({"type": "system", "subtype": "init"}));
+    let Some(Between::Turn(_own)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("no turn of its own") };
+    let mut waiting = conn.turn("waiting").unwrap();
+    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let control = conn.control(json!({"subtype": "interrupt", "cancel_queued": true}), Some(stopped));
+    let answered = async {
+        let asked = supplier.next().await.unwrap();
+        supplier.say(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": asked["request_id"], "response": {"cancelled": ["waiting"]}}}));
+    };
+    let (sent, ()) = tokio::join!(control, answered);
+    sent.unwrap();
+    let cancelled = tokio::time::timeout(Duration::from_secs(5), waiting.recv()).await.unwrap();
+    assert!(matches!(cancelled, Some(Ok(TurnFrame::Cancelled))), "cancelled where it waited");
+}

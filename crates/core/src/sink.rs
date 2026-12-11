@@ -47,6 +47,8 @@ pub enum Update {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StreamEvent {
     TurnStarted { thread: ThreadId, turn: TurnId },
+    /// A turn its supplier began by itself, which no message the engine sent started.
+    SupplierTurnStarted { thread: ThreadId, turn: TurnId },
     TurnEnded { thread: ThreadId, turn: TurnId, state: TurnState },
     Item { thread: ThreadId, turn: TurnId, item: Item },
     ItemDelta { thread: ThreadId, turn: TurnId, item: ItemId, kind: TextKind, text: String },
@@ -55,7 +57,7 @@ pub enum StreamEvent {
 impl From<StreamEvent> for Event {
     fn from(event: StreamEvent) -> Event {
         match event {
-            StreamEvent::TurnStarted { thread, turn } => Event::TurnStarted { thread, turn },
+            StreamEvent::TurnStarted { thread, turn } | StreamEvent::SupplierTurnStarted { thread, turn } => Event::TurnStarted { thread, turn },
             StreamEvent::TurnEnded { thread, turn, state } => Event::TurnEnded { thread, turn, state },
             StreamEvent::Item { thread, turn, item } => Event::Item { thread, turn, item },
             StreamEvent::ItemDelta { thread, turn, item, kind, text } => Event::ItemDelta { thread, turn, item, kind, text },

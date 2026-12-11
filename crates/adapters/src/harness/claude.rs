@@ -14,8 +14,10 @@ reached! {
 
 use serde_json::json;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use tokio::task::AbortHandle;
 use uuid::Uuid;
 
 use super::{NativeSession, NativeThread, Selections, TurnOutput, invalid};
@@ -47,6 +49,20 @@ struct Session {
     subagents: Arc<Mutex<Subagents>>,
     /// The thread it last ran a turn for, which a turn Claude Code begins by itself is told in.
     thread: Mutex<Option<NativeThread>>,
+    /// The task answering each of Claude Code's requests, in a turn or between
+    /// turns, by its request id, with the number it was begun as.
+    handlers: Mutex<HashMap<String, (u64, AbortHandle)>>,
+    generation: AtomicU64,
+    me: Weak<Session>,
+}
+
+impl Drop for Session {
+    /// A request still waiting on the person ends with its session.
+    fn drop(&mut self) {
+        for (_, (_, task)) in self.handlers.get_mut().unwrap().drain() {
+            task.abort();
+        }
+    }
 }
 
 /// A session forked from another at a message, which Claude Code keeps only
@@ -175,9 +191,13 @@ async fn session(
             names.apply(item);
         }
     }
-    let session = Arc::new(Session {
+    let options = Mutex::new(Options::new(reply)?);
+    let session = Arc::new_cyclic(|me| Session {
+        me: me.clone(),
+        handlers: Mutex::default(),
+        generation: AtomicU64::new(0),
         id,
-        options: Mutex::new(Options::new(reply)?),
+        options,
         conn,
         catalog_names,
         history: Mutex::new(history),

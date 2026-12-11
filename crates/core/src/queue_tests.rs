@@ -322,3 +322,30 @@ fn a_turn_found_running_leaves_a_delivery_under_way_as_it_is() {
     queue.delivered(&id("r"), token, false);
     assert!(queue.offer(queued("r", Sender::Person, Delivery::Message, "next"), false).is_some(), "the refused delivery freed the thread");
 }
+
+/// A turn its supplier began by itself while a delivery waits or is under way
+/// owes nothing and frees nothing: the delivered message's own turn owes its report.
+#[test]
+fn a_turn_its_supplier_began_takes_no_delivery_and_a_request_after_the_last_turn_is_no_turns() {
+    let (queue, mut rx) = running("r");
+    let own = TurnId("own".into());
+    assert!(!queue.settled(&id("r")), "a turn runs");
+    assert!(queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "one"), false).is_none());
+    assert_eq!(queue.ended(&id("r"), &turn()), None);
+    queue.supplier_started(&id("r"), &own);
+    let (text, _, token) = claimed(&queue, &mut rx).expect("still due");
+    assert_eq!(text, "one");
+    queue.supplier_started(&id("r"), &own);
+    assert_eq!(queue.ended(&id("r"), &own), None, "the supplier's own turn owes no report");
+    assert_eq!(claimed(&queue, &mut rx), None, "and frees nothing while the delivery is under way");
+    queue.started(&id("r"), &turn());
+    queue.delivered(&id("r"), token, true);
+    assert_eq!(queue.ended(&id("r"), &turn()), Some(id("a")), "the delivered message's turn owes the report");
+    assert!(queue.settled(&id("r")), "its last turn ended: a request now is asked between turns");
+    queue.supplier_started(&id("r"), &own);
+    assert!(!queue.settled(&id("r")), "a turn of the supplier's own, with nothing under way, takes the thread");
+    assert!(queue.offer(queued("r", Sender::Person, Delivery::Message, "two"), false).is_none());
+    assert_eq!(queue.ended(&id("r"), &own), None);
+    assert_eq!(claimed(&queue, &mut rx).map(|(text, ..)| text), Some("two".into()));
+    assert!(!TurnQueue::new().settled(&id("r")), "no turn told: nothing is known settled");
+}
