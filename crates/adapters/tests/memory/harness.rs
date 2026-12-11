@@ -142,7 +142,7 @@ pub fn config(limits: ContainedLimits, catalog: Catalog, supplier: &Supplier, wo
         let (to_host, from_session) = mpsc::channel(512);
         let (behind, refused) = (Arc::<Mutex<VecDeque<Vec<u8>>>>::default(), Arc::new(AtomicUsize::new(0)));
         let frames = Frames { source: Box::new(Source(from_host, behind.clone())), sink: Arc::new(Sink(Mutex::new(Some(to_host)), refused.clone())), supplier: supplier.clone() };
-        (ContainedConfig { frames, work_dir: work_dir.into(), catalog, limits }, Host { to_session, from_session, behind, refused })
+        (ContainedConfig { frames, work_dir: work_dir.into(), catalog, limits, project: chirality_engine_core::api::ProjectId("project".into()) }, Host { to_session, from_session, behind, refused })
     })
 }
 

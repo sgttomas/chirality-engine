@@ -77,7 +77,7 @@ async fn start(name: &str, limits: ContainedLimits, script: Script, answer: Answ
             }
         })
     });
-    let config = ContainedConfig { frames, work_dir: root.join("work"), catalog: Catalog { namespace, handler }, limits };
+    let config = ContainedConfig { frames, work_dir: root.join("work"), catalog: Catalog { namespace, handler }, limits, project: chirality_engine_core::api::ProjectId("project".into()) };
     let (session, mut events) = ContainedCodex::new(config).unwrap();
     session.connect().await.expect("Codex initializes");
     let opened = session.open_thread(&options()).await.expect("the thread starts");

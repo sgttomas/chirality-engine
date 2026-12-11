@@ -47,8 +47,11 @@ impl ContainedCodex {
     /// The session over the host's transport, once its input is valid;
     /// nothing refused is kept. Its ring and writer are reserved now.
     pub fn new(config: ContainedConfig) -> Result<(ContainedCodex, ContainedEvents), ContainedError> {
-        let ContainedConfig { frames, work_dir, catalog, limits } = config;
+        let ContainedConfig { frames, work_dir, catalog, limits, project } = config;
         limits.check().map_err(invalid)?;
+        if !(1..=256).contains(&project.0.len()) {
+            return Err(invalid("the project is empty or over 256 bytes"));
+        }
         let names = start::names(&catalog.namespace).map_err(invalid)?;
         let work_dir = start::work_dir(&work_dir).map_err(invalid)?.to_owned();
         let ledger = Ledger::new(limits.session_bytes(), limits.event_bytes as u64);
@@ -66,6 +69,7 @@ impl ContainedCodex {
             catalog: Some(catalog),
             names,
             work_dir,
+            project,
             limits,
             plane: None,
             lease: None,
@@ -198,6 +202,11 @@ impl ContainedCodex {
             let turn = st.turns.running.as_ref().ok_or(invalid("no turn runs"))?;
             w.raw("{\"id\":").integer(id).raw(",\"method\":\"turn/interrupt\",\"params\":{\"threadId\":").string(thread.id.as_str());
             w.raw(",\"turnId\":").string(turn.as_str()).raw("}}");
+            // Its calls are refused, and those running cancelled, from the Stop
+            // on, not from Codex's end of the turn.
+            if w.text().is_some() {
+                st.lease = None;
+            }
             Ok(())
         });
         wait.await?.await?.done().map(drop)

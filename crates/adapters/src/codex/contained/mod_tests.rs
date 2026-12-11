@@ -34,7 +34,7 @@ fn session() -> (ContainedCodex, ContainedEvents) {
     let catalog = Catalog { namespace, handler: Arc::new(|_: RawToolCall| Box::pin(async { ToolOutput::text("") })) };
     assert!(format!("{catalog:?}").starts_with("Catalog { namespace: ToolNamespace { name: \"contained\""), "the handler is not shown");
     let limits = ContainedLimits { pending_calls: 1, calls_per_turn: 1, calls: 1, argument_bytes: 1024, response_bytes: 1024, event_bytes: 256 * 1024, catalog_bytes: 4096, connections: 1 };
-    ContainedCodex::new(ContainedConfig { frames, work_dir: "/w".into(), catalog, limits }).unwrap()
+    ContainedCodex::new(ContainedConfig { frames, work_dir: "/w".into(), catalog, limits, project: crate::api::ProjectId("p".into()) }).unwrap()
 }
 
 fn closed_by_host(result: Result<(), ContainedError>) {

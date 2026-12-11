@@ -11,7 +11,7 @@ use chirality_engine_adapters::codex::contained::*;
 use chirality_engine_adapters::contained::*;
 use chirality_engine_adapters::frames::FrameError;
 use chirality_engine_adapters::mcp::Refusal;
-use chirality_engine_core::api::TurnId;
+use chirality_engine_core::api::{ProjectId, TurnId};
 use contained_support::*;
 use serde_json::{Value, json};
 
@@ -57,12 +57,15 @@ async fn a_catalog_call_runs_in_its_turn_and_a_call_after_it_ends_the_session() 
 
 #[tokio::test]
 async fn new_keeps_nothing_it_refuses() {
-    let refused = |limits: ContainedLimits, namespace: &str, work_dir: &str| {
+    let refused_with = |limits: ContainedLimits, namespace: &str, work_dir: &str, project: &str| {
         let (frames, _host) = frames();
         let mut catalog = catalog();
         catalog.namespace.name = namespace.into();
-        invalid(ContainedCodex::new(ContainedConfig { frames, work_dir: work_dir.into(), catalog, limits }).map(drop))
+        invalid(ContainedCodex::new(ContainedConfig { frames, work_dir: work_dir.into(), catalog, limits, project: ProjectId(project.into()) }).map(drop))
     };
+    let refused = |limits: ContainedLimits, namespace: &str, work_dir: &str| refused_with(limits, namespace, work_dir, PROJECT);
+    assert_eq!(refused_with(LIMITS, NAMESPACE, "/w", ""), "the project is empty or over 256 bytes");
+    assert_eq!(refused_with(LIMITS, NAMESPACE, "/w", &"p".repeat(257)), "the project is empty or over 256 bytes");
     assert_eq!(refused(ContainedLimits { connections: 0, ..LIMITS }, NAMESPACE, "/w"), "a limit is out of range");
     assert_eq!(refused(LIMITS, "codex", "/w"), "the catalog's namespace is Codex's own, or it has over 64 tools");
     assert_eq!(refused(LIMITS, "chirality", "/w"), "the catalog is not one the tool plane serves");
@@ -580,4 +583,68 @@ async fn a_caller_that_gives_up_after_close_leaves_nothing_behind() {
     }
     assert_eq!(session.terminal_cause(), Some(TerminationCause::HostClosed));
     tokio::time::timeout(Duration::from_secs(5), session.finished()).await.expect("finished");
+}
+
+/// Each admitted call runs under the project the host configured.
+#[tokio::test]
+async fn a_call_runs_under_the_configured_project() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut catalog = catalog();
+    let record = seen.clone();
+    catalog.handler = Arc::new(move |call: chirality_engine_adapters::mcp::RawToolCall| {
+        record.lock().unwrap().push(call.project.clone());
+        Box::pin(async { chirality_engine_core::api::ToolOutput::text("done") })
+    });
+    let (session, _events, mut host, start) = opened(catalog).await;
+    turn(&session, &mut host, "turn-1").await;
+    let answer = Plane::of(&start).call(2, "solve", json!({})).await;
+    assert_eq!(answer["result"]["content"][0]["text"], "done", "{answer}");
+    assert_eq!(*seen.lock().unwrap(), [ProjectId(PROJECT.into())]);
+}
+
+/// Set when the handler's future is dropped.
+struct Dropped(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for Dropped {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A Stop cancels the running calls at once: a pending handler is dropped
+/// once Codex answers the interrupt, before it ends the turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_cancels_the_running_calls_before_the_turn_ends() {
+    let (entered, dropped) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let mut catalog = catalog();
+    let (seen, gone) = (entered.clone(), dropped.clone());
+    catalog.handler = Arc::new(move |_| {
+        seen.store(true, Ordering::SeqCst);
+        let held = Dropped(gone.clone());
+        Box::pin(async move {
+            let _held = held;
+            std::future::pending().await
+        })
+    });
+    let (session, _events, mut host, start) = opened(catalog).await;
+    turn(&session, &mut host, "turn-1").await;
+    let plane = Plane::of(&start);
+    let call = tokio::spawn(async move { plane.call(2, "solve", json!({})).await });
+    while !entered.load(Ordering::SeqCst) {
+        tokio::task::yield_now().await;
+    }
+    let (stopped, ()) = tokio::join!(session.interrupt(), async {
+        host.reply(json!({})).await;
+    });
+    stopped.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !dropped.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the pending handler is dropped at the Stop");
+    let answer = tokio::time::timeout(Duration::from_secs(5), call).await.expect("answered").unwrap();
+    assert_eq!(answer["error"]["code"], -32000, "{answer}");
+    assert_eq!(session.terminal_cause(), None, "a cancelled call is no refusal");
 }

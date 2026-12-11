@@ -89,7 +89,7 @@ pub async fn replay(scenario: &str, limits: ContainedLimits) -> Replayed {
     let answers = !entries.iter().any(|e| e["type"] == "mcp_response" && e["response"]["error"]["message"] == "The tool call has been cancelled.");
     let calls = Arc::new(Mutex::new(0));
     let (transport, mut host) = frames();
-    let config = ContainedConfig { frames: transport, work_dir: "/scratch/work".into(), catalog: catalog(answers, calls.clone()), limits };
+    let config = ContainedConfig { frames: transport, work_dir: "/scratch/work".into(), catalog: catalog(answers, calls.clone()), limits, project: ProjectId("project".into()) };
     let (session, mut events) = ContainedCodex::new(config).unwrap();
     let session = Arc::new(session);
     let seen: Arc<Mutex<Vec<ContainedEvent>>> = Arc::default();

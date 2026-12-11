@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::api::{ThreadId, ToolNamespace};
+use crate::api::{ProjectId, ThreadId, ToolNamespace};
 use crate::contained::wire::Writer;
 use crate::contained::{Catalog, ContainedLimits};
 use crate::frames::Frames;
@@ -16,6 +16,8 @@ pub struct ContainedConfig {
     pub work_dir: PathBuf,
     pub catalog: Catalog,
     pub limits: ContainedLimits,
+    /// The project every admitted call runs under: 1 to 256 bytes.
+    pub project: ProjectId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

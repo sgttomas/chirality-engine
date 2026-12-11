@@ -84,8 +84,11 @@ pub fn catalog() -> Catalog {
     Catalog { namespace, handler: Arc::new(|call: RawToolCall| Box::pin(async move { ToolOutput::text(format!("{} {}", call.tool, call.arguments.get())) })) }
 }
 
+/// The project every scripted session runs under.
+pub const PROJECT: &str = "project-7";
+
 pub fn config(frames: Frames, catalog: Catalog) -> ContainedConfig {
-    ContainedConfig { frames, work_dir: "/scratch/work".into(), catalog, limits: LIMITS }
+    ContainedConfig { frames, work_dir: "/scratch/work".into(), catalog, limits: LIMITS, project: ProjectId(PROJECT.into()) }
 }
 
 pub fn options() -> ThreadOptions {

@@ -73,6 +73,7 @@ pub(crate) struct State {
     pub(crate) catalog: Option<Catalog>,
     pub(crate) names: Names,
     pub(crate) work_dir: String,
+    pub(crate) project: ProjectId,
     pub(crate) limits: ContainedLimits,
     pub(crate) plane: Option<Arc<Bridge>>,
     /// The running turn's lease on the tool plane.
@@ -264,7 +265,7 @@ impl Shared {
 
     /// Hands the tool plane a turn's lease: its calls are admitted until it ends.
     pub(crate) fn begin(st: &mut State, thread: &str, turn: &str) {
-        st.lease = st.plane.as_ref().and_then(|plane| plane.begin(ThreadId(thread.to_owned()), TurnId(turn.to_owned()), ProjectId(String::new())).ok());
+        st.lease = st.plane.as_ref().and_then(|plane| plane.begin(ThreadId(thread.to_owned()), TurnId(turn.to_owned()), st.project.clone()).ok());
     }
 }
 
