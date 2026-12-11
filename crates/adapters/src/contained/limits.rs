@@ -144,6 +144,10 @@ mod tests {
         assert_eq!(LIMITS.plane_bytes(), plane);
         assert_eq!(LIMITS.max_bytes(), session + plane);
         assert_eq!((NESTING, SCAN_NESTING), (192, 320));
+        // A catalog row, and the encoding that lists it, at their classes.
+        let odd = ContainedLimits { catalog_bytes: 96 * 1024 + 1, ..LIMITS };
+        let plane = 4 * (64 + 128 + 64 + 128) * KIB + 128 * KIB + mcp::ENDPOINT_BYTES as u64 + mcp::record_bytes(1024) as u64 + CATALOG_NAMES;
+        assert_eq!(odd.plane_bytes(), plane);
     }
 
     #[test]
