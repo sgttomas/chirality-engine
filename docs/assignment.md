@@ -149,18 +149,21 @@ parent thread's, as every call on that session is.
 ## Access
 
 An assigned thread never starts above its assigner's access. The assigner's
-access is what its harness's adapter reports (`HarnessAdapter::access_ceiling`,
-`IF-13`), and none reported is no more than read only. The new thread is opened
-on its own harness within that ceiling (`HarnessAdapter::open_bounded`): at the
-level the call asks for where that is within it, else at the most its harness
-offers within it; a harness with no level within the ceiling refuses it, and no
-thread is started. At their Tested Versions:
+adapter supplies the ceiling for the call through `assignment_ceiling` (`IF-13`).
+The target adapter's `open_assigned` keeps the requested level if it fits,
+otherwise choosing the highest level it can establish is within the ceiling.
+An unknown ceiling permits at most read only. If no level is demonstrably
+within the ceiling, the assignment is refused before a thread starts.
+At their Tested Versions:
 
 - Codex starts at read only, workspace write or full access, whichever is
   within the ceiling, and runs its first turn only once Codex reports it
   started within it. Every later turn of the thread keeps the same bounded
   grants.
-- Claude Code starts in a permission mode within the ceiling.
+- An assigned Claude Code thread starts at most in `acceptEdits`. A person
+  can choose Full access for an assigning Claude Code turn in a standard
+  session. The adapter verifies the grant on that command and its live tool
+  lease before opening an Antigravity worker and again before its brief.
 - Antigravity has no mode known to stay within a ceiling below full access, so
   an assignment to it from a thread below full access is refused.
 
@@ -194,4 +197,3 @@ as failed where its history can still be read, and otherwise as not made. The se
 it sent it; the interface shows the sender's current title. A `read` cursor
 whose turn is gone (the thread reverted under it) is refused. A report not made
 is said in the turn only until the thread is read again (no supplier keeps it).
-An assignment to Antigravity needs an assigner at full access.

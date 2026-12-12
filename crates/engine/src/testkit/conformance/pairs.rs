@@ -52,10 +52,10 @@ pub fn refused(from: Harness, to: Harness) -> bool {
 }
 
 impl Case {
-    /// Every ordered pair of harnesses, each with itself too, then each harness's asked call.
+    /// Both the ordinary refusal and the explicit full-access case run for Claude Code to Antigravity.
     pub fn all() -> Vec<Case> {
         let pairs = Harness::ALL.into_iter().flat_map(|from| Harness::ALL.into_iter().map(move |to| if refused(from, to) { Case::Refused(from, to) } else { Case::Pair(from, to) }));
-        pairs.chain(Harness::ALL.map(Case::Asked)).collect()
+        pairs.chain([Case::Pair(Harness::ClaudeCode, Harness::Antigravity)]).chain(Harness::ALL.map(Case::Asked)).collect()
     }
 
     /// An explicit selection runs separately from the ordinary launch and its refusal.
@@ -75,7 +75,7 @@ impl Case {
     }
 
     fn of(name: &str) -> Case {
-        Case::all().into_iter().chain([Case::Pair(Harness::ClaudeCode, Harness::Antigravity)]).find(|c| c.name() == name).unwrap_or_else(|| panic!("no case is named {name}"))
+        Case::all().into_iter().find(|c| c.name() == name).unwrap_or_else(|| panic!("no case is named {name}"))
     }
 
     /// The harness the run starts its first thread on.

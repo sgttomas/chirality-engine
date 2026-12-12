@@ -333,26 +333,11 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     // The title the call gave, on every harness; its brief is never kept.
     assert_eq!((worker.harness, worker.title.as_deref()), (to, Some("Piles")));
     index_holds_title_alone(root, "as the thread is made");
-    // As each harness reports its own thread's access.
-    let ceiling = if explicit {
-        // A report may already have begun a later turn in manual mode.
-        let recording = if supplies.live {
-            supplies.native.as_ref().unwrap().sessions(&mut Scrubber::new(places(root)), |h| (protocol_of(h).into(), super::super::tested(h).into()), "assign")
-        } else {
-            Recording::read(&root.join("recording.ndjson"))
-        };
-        let frames = recording.sessions.iter().find(|s| protocol(s) == protocol_of(from)).unwrap();
-        let init = frames.iter().find_map(|e| match e {
-            Entry::EmitInbound { frame, .. } if frame["type"] == "system" && frame["subtype"] == "init" => Some(frame),
-            _ => None,
-        }).expect("Claude Code initialized the assigning turn");
-        assert_eq!(init["permissionMode"], "bypassPermissions");
-        Access::FullAccess
-    } else {
-        engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown)
-    };
     let started = engine.harness_adapter(to).access_ceiling(&worker.id).unwrap_or(Access::Unknown);
-    assert!(started.within(ceiling), "started at {started:?} under {ceiling:?}");
+    if !explicit {
+        let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
+        assert!(started.within(ceiling), "started at {started:?} under {ceiling:?}");
+    }
     let worker = worker.id;
     let by_lead = |report| Some((lead.clone(), report));
     let from_worker = |report| Some((worker.clone(), report));
@@ -394,6 +379,25 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
         false => assert_eq!(asked, calls, "Antigravity asks the person before each call"),
     }
     assert_eq!(*person.unanswered.lock().unwrap(), Vec::<RequestId>::new(), "only the person answers");
+    if explicit {
+        // A report can start a later turn before the test sees the assigning turn end.
+        let recording = if supplies.live {
+            supplies.native.as_ref().unwrap().sessions(&mut Scrubber::new(places(root)), |h| (protocol_of(h).into(), super::super::tested(h).into()), "assign")
+        } else {
+            Recording::read(&root.join("recording.ndjson"))
+        };
+        let sessions = |h| recording.sessions.iter().filter(move |s| protocol(s) == protocol_of(h)).flatten();
+        let modes: Vec<_> = sessions(from).filter_map(|e| match e {
+            Entry::EmitInbound { frame, .. } if frame["type"] == "system" && frame["subtype"] == "init" => Some(&frame["permissionMode"]),
+            _ => None,
+        }).collect();
+        assert_eq!(modes.len(), heard, "Claude Code initialized each turn");
+        assert_eq!(modes[0], "bypassPermissions", "the assigning turn was explicitly authorized");
+        assert_eq!(started, Access::Unknown, "Antigravity does not attest its preset");
+        assert!(started.within(Access::FullAccess), "worker at {started:?} exceeded the confirmed grant");
+        assert!(modes[1..].iter().all(|mode| **mode == "default"), "a later turn inherited full access");
+        assert!(sessions(to).any(|e| matches!(e, Entry::EmitInbound { frame, .. } if frame["result"]["modes"]["currentModeId"] == "default")));
+    }
     index_holds_title_alone(root, "after the close");
     let scenario = format!("{}-{}", super::super::child::key(from), super::super::child::key(to));
     finish(root, engine, supplies, &scenario).await;
