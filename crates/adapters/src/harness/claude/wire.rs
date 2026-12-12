@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-use super::invalid;
+use super::{access::{BYPASS, Launch}, invalid};
 use crate::frames::{self, FrameError, FrameSink, FrameSource, Frames, Supplier};
 use crate::installed::Launchable;
-use crate::{ToolPolicy, EngineError, Result, TurnId};
+use crate::{EngineError, Result, TurnId};
 use chirality_engine_anchor::{Pipe, SpawnSpec};
 
 /// The most one stream-json message may hold.
@@ -131,11 +131,44 @@ pub enum TurnFrame {
     Cancelled,
 }
 
+/// A session-wide mode change alone cannot authorize a turn. Only the first
+/// init after Claude starts our command can confirm full access for that turn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grant {
+    Waiting,
+    Started,
+    Full,
+    Denied,
+}
+
+impl Grant {
+    fn observe(&mut self, frame: &Frame, prompt: &str) {
+        if frame.parent_tool_use_id.is_some() {
+            return;
+        }
+        let command = frame.kind == "command_lifecycle" && frame.command_uuid.as_deref() == Some(prompt);
+        if command && frame.state == "started" && frame.session_id.is_some() && *self == Self::Waiting {
+            *self = Self::Started;
+        } else if command && frame.state == "completed" {
+            *self = Self::Denied;
+        } else if frame.kind == "system" {
+            let full = frame.permission_mode.as_deref() == Some(BYPASS) && frame.session_id.is_some();
+            match frame.subtype.as_deref() {
+                Some("init") if full && *self == Self::Started => *self = Self::Full,
+                Some("init") => *self = Self::Denied,
+                Some("status") if frame.permission_mode.is_some() && !full => *self = Self::Denied,
+                _ => {}
+            }
+        }
+    }
+}
+
 pub struct ActiveTurn {
     prompt: String,
     channel: mpsc::Sender<Result<TurnFrame>>,
     /// Set once Claude Code has begun this turn; until then a result is another turn's.
     begun: bool,
+    grant: Grant,
     /// The engine's name for it, once it has one.
     live: Option<TurnId>,
 }
@@ -180,12 +213,13 @@ pub enum Begin<'a> {
 /// Launches Claude Code for the session `id`, and gives its frames.
 /// `approved`: the application's tools Claude Code runs with no prompt, by
 /// the names it calls them (`mcp__<namespace>__<tool>`).
-pub fn launch(launch: Launchable, cwd: &Path, id: &str, begin: Begin<'_>, app_tools: bool, approved: &[String], policy: ToolPolicy) -> Result<Frames> {
+pub fn launch(launch: Launchable, cwd: &Path, id: &str, begin: Begin<'_>, app_tools: bool, approved: &[String], mode: impl Into<Launch>) -> Result<Frames> {
+    let mode = mode.into();
     let approved = approved.join(",");
-    let args = arguments(id, begin, app_tools, &approved, policy)?;
+    let args = arguments(id, begin, app_tools, &approved, mode)?;
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
     let mut env: Vec<(&OsStr, Option<&OsStr>)> = Vec::new();
-    if policy == ToolPolicy::ApplicationCatalog {
+    if mode == Launch::Restricted {
         env.push((OsStr::new("ENABLE_TOOL_SEARCH"), Some(OsStr::new("false"))));
     }
     if launch.managed() {
@@ -198,8 +232,11 @@ pub fn launch(launch: Launchable, cwd: &Path, id: &str, begin: Begin<'_>, app_to
 }
 
 /// Claude Code's arguments for the session `id`, begun as `begin`.
-fn arguments<'a>(id: &'a str, begin: Begin<'a>, app_tools: bool, approved: &'a str, policy: ToolPolicy) -> Result<Vec<&'a str>> {
+fn arguments<'a>(id: &'a str, begin: Begin<'a>, app_tools: bool, approved: &'a str, mode: Launch) -> Result<Vec<&'a str>> {
     let mut args = Vec::new();
+    if mode == Launch::AllowBypass {
+        args.push("--allow-dangerously-skip-permissions");
+    }
     if app_tools {
         // The MCP endpoint and its authorization header arrive in initialize on stdin.
         args.push("--await-initialize");
@@ -207,7 +244,7 @@ fn arguments<'a>(id: &'a str, begin: Begin<'a>, app_tools: bool, approved: &'a s
     if !approved.is_empty() {
         args.extend(["--allowedTools", approved]);
     }
-    if policy == ToolPolicy::ApplicationCatalog {
+    if mode == Launch::Restricted {
         if !app_tools {
             return Err(invalid("Claude Code needs an application tool catalog for restricted mode."));
         }
@@ -260,6 +297,11 @@ impl Connection {
         }
     }
 
+    pub fn full_access(&self, turn: &TurnId) -> bool {
+        let state = self.state.lock().unwrap();
+        state.ended.is_none() && state.turn.as_ref().is_some_and(|t| t.live.as_ref() == Some(turn) && t.grant == Grant::Full)
+    }
+
     /// Whether the engine's turn waits behind one Claude Code began by itself.
     pub fn sent_behind(&self) -> bool {
         self.state.lock().unwrap().next.is_some()
@@ -295,7 +337,7 @@ impl Connection {
             return Err(error.clone());
         }
         let (tx, rx) = mpsc::channel(32);
-        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, live };
+        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, grant: Grant::Waiting, live };
         match &state.turn {
             None => state.turn = Some(turn),
             Some(own) if own.prompt.is_empty() && state.next.is_none() => state.next = Some(turn),
@@ -356,6 +398,7 @@ impl Drop for Pending<'_> {
 fn routed(state: &mut Dispatch, frame: &Frame) -> Route {
     if let Some(turn) = &mut state.turn {
         turn.begun |= frame.begins(&turn.prompt);
+        turn.grant.observe(frame, &turn.prompt);
         if frame.kind != "result" {
             return Route::Turn(turn.channel.clone());
         }
@@ -370,7 +413,7 @@ fn routed(state: &mut Dispatch, frame: &Frame) -> Route {
         return Route::Between(between, state.last_ended.clone());
     }
     let (tx, rx) = mpsc::channel(32);
-    state.turn = Some(ActiveTurn { prompt: String::new(), channel: tx.clone(), begun: true, live: None });
+    state.turn = Some(ActiveTurn { prompt: String::new(), channel: tx.clone(), begun: true, grant: Grant::Denied, live: None });
     let _ = between.send(Between::Turn(rx));
     Route::Turn(tx)
 }
@@ -453,5 +496,52 @@ async fn ended(state: &Mutex<Dispatch>, error: EngineError) {
     };
     for tx in tx.into_iter().flatten() {
         let _ = tx.channel.send(Err(error.clone())).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ToolPolicy;
+
+    #[test]
+    fn only_an_explicit_standard_launch_allows_switching_and_all_start_manual() {
+        for policy in [ToolPolicy::Standard, ToolPolicy::ApplicationCatalog] {
+            for selected in [true, false] {
+                let args = arguments("session", Begin::New, true, "", Launch::for_policy(policy, selected)).unwrap();
+                assert!(args.windows(2).any(|w| w == ["--permission-mode", "manual"]));
+                assert_eq!(args.contains(&"--allow-dangerously-skip-permissions"), selected && policy == ToolPolicy::Standard);
+                assert_eq!(args.contains(&"--restricted"), policy == ToolPolicy::ApplicationCatalog);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_started_command_and_its_first_init_can_confirm_full_access() {
+        let start = json!({"type":"command_lifecycle","state":"started","command_uuid":"prompt","session_id":"session"});
+        let init = json!({"type":"system","subtype":"init","permissionMode":BYPASS,"session_id":"session"});
+        let full = |frames: Vec<Value>| {
+            let mut grant = Grant::Waiting;
+            for frame in frames {
+                grant.observe(&serde_json::from_value(frame).unwrap(), "prompt");
+            }
+            grant == Grant::Full
+        };
+        assert!(full(vec![start.clone(), init.clone()]));
+        assert!(!full(vec![init.clone()]));
+        for (key, value) in [("command_uuid", json!("other")), ("session_id", Value::Null), ("state", json!("queued"))] {
+            let mut changed = start.clone();
+            changed[key] = value;
+            assert!(!full(vec![changed, init.clone()]));
+        }
+        for (key, value) in [("permissionMode", Value::Null), ("permissionMode", json!("default")), ("session_id", Value::Null), ("parent_tool_use_id", json!("task"))] {
+            let mut changed = init.clone();
+            changed[key] = value;
+            assert!(!full(vec![start.clone(), changed]));
+        }
+        let lower = json!({"type":"system","subtype":"status","permissionMode":"plan","session_id":"session"});
+        assert!(!full(vec![start.clone(), init.clone(), lower, init.clone()]));
+        let completed = json!({"type":"command_lifecycle","state":"completed","command_uuid":"prompt"});
+        assert!(!full(vec![start, init, completed]));
     }
 }

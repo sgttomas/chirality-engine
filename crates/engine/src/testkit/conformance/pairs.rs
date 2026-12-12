@@ -46,17 +46,24 @@ const REFUSED: &str = "refused-";
 
 /// Whether a thread on `from` is refused an assignment to `to`: Antigravity
 /// reports no mode's grants, so only a ceiling of full access holds one of
-/// its threads, and neither an Antigravity thread nor a Claude Code thread in
-/// the modes the adapter offers reports full access.
+/// its threads. An ordinary Claude Code launch stays in manual mode.
 pub fn refused(from: Harness, to: Harness) -> bool {
     to == Harness::Antigravity && from != Harness::Codex
 }
 
 impl Case {
-    /// Every ordered pair of harnesses, each with itself too, then each harness's asked call.
+    /// Both the ordinary refusal and the explicit full-access case run for Claude Code to Antigravity.
     pub fn all() -> Vec<Case> {
         let pairs = Harness::ALL.into_iter().flat_map(|from| Harness::ALL.into_iter().map(move |to| if refused(from, to) { Case::Refused(from, to) } else { Case::Pair(from, to) }));
-        pairs.chain(Harness::ALL.map(Case::Asked)).collect()
+        pairs.chain([Case::Pair(Harness::ClaudeCode, Harness::Antigravity)]).chain(Harness::ALL.map(Case::Asked)).collect()
+    }
+
+    /// An explicit selection runs separately from the ordinary launch and its refusal.
+    fn selected() -> Vec<Case> {
+        match std::env::var("CHIRALITY_PAIR_ONLY") {
+            Ok(name) => vec![Case::of(&name)],
+            Err(_) => Case::all(),
+        }
     }
 
     fn name(self) -> String {
@@ -89,10 +96,6 @@ impl Case {
         super::scenario::folder().join("pairs").join(format!("{}.ndjson", self.name()))
     }
 
-    fn chosen(self) -> bool {
-        std::env::var("CHIRALITY_PAIR_ONLY").ok().is_none_or(|only| only == self.name())
-    }
-
     /// What each thread's stub model does, by the key its message carries.
     fn scenario(self) -> serde_json::Value {
         match self {
@@ -109,6 +112,15 @@ impl Case {
         std::fs::write(&path, self.scenario().to_string()).unwrap();
         path
     }
+}
+
+#[test]
+fn the_explicit_claude_code_case_and_the_ordinary_refusal_have_separate_recordings() {
+    let selected = Case::of("claudeCode-antigravity");
+    let ordinary = Case::of("refused-claudeCode-antigravity");
+    assert!(matches!(selected, Case::Pair(Harness::ClaudeCode, Harness::Antigravity)));
+    assert!(matches!(ordinary, Case::Refused(Harness::ClaudeCode, Harness::Antigravity)));
+    assert_ne!(selected.recorded(), ordinary.recorded());
 }
 
 /// What each thread's stub model does, by the key its message carries: the
@@ -137,7 +149,7 @@ pub fn scenario(to: Harness) -> serde_json::Value {
 async fn assignment_pairs() {
     let mut runs = tokio::task::JoinSet::new();
     let limit = std::sync::Arc::new(tokio::sync::Semaphore::new(3));
-    for case in Case::all().into_iter().filter(|c| c.chosen()) {
+    for case in Case::selected() {
         let limit = limit.clone();
         runs.spawn(async move {
             let _held = limit.acquire().await.unwrap();
@@ -156,7 +168,7 @@ async fn assignment_pairs() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn live_assignment_pairs() {
     let mut report = Vec::new();
-    for case in Case::all().into_iter().filter(|c| c.chosen()) {
+    for case in Case::selected() {
         let Some(binaries) = case.harnesses().into_iter().map(|h| live_binary(h).map(|b| (h, b))).collect::<Option<Vec<(Harness, PathBuf)>>>() else { continue };
         let live: Vec<(Harness, &Path)> = binaries.iter().map(|(h, b)| (*h, b.as_path())).collect();
         let path = case.scenario_file();

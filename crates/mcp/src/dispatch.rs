@@ -80,6 +80,10 @@ impl Session {
         self.leases.lock().unwrap().withdraw(thread, generation);
     }
 
+    pub fn active(&self, thread: &ThreadId, turn: &TurnId, project: &ProjectId) -> bool {
+        self.leases.lock().unwrap().active(thread, turn, project)
+    }
+
     pub fn deactivate(&self) {
         self.leases.lock().unwrap().deactivate();
     }

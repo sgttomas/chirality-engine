@@ -76,7 +76,7 @@ impl Core {
     pub(crate) fn receiving(&self, thread: &ThreadId) -> TurnSettings {
         let own = self.store.summary(thread).and_then(|s| s.settings).unwrap_or(TurnSettings { access: Access::Unknown, values: Default::default() });
         let access = if own.access == Access::Unknown { Access::ReadOnly } else { own.access };
-        TurnSettings { access, ..own }
+        self.adapter(crate::ports::owner(thread)).delivery_settings(TurnSettings { access, ..own })
     }
 
     /// Whether the thread's supplier says a turn of it runs. One that asks the

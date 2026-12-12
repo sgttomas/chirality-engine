@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use super::Harnesses;
 use crate::api::*;
 use crate::installed::unusable;
-use crate::ports::{HarnessAdapter, History};
+use crate::ports::{AssignmentCeiling, HarnessAdapter, History};
 
 /// What a session harness's threads offer: no mid-turn steer, so a message
 /// sent while a turn runs waits for it in the core. Claude Code pre-approves
@@ -44,7 +44,7 @@ impl NativeAdapter {
     }
 
     /// Sends in a task of its own, so a caller that stops waiting does not stop the send halfway.
-    async fn send(&self, project: ProjectId, thread: Option<ThreadId>, message: Message, settings: TurnSettings, ceiling: Option<Access>) -> Result<ThreadId> {
+    async fn send(&self, project: ProjectId, thread: Option<ThreadId>, message: Message, settings: TurnSettings, ceiling: Option<AssignmentCeiling>) -> Result<ThreadId> {
         let (harnesses, harness, roots) = (self.harnesses.clone(), self.harness, self.workflow_roots.clone());
         let task = tokio::spawn(async move {
             let input = super::prompt(&roots, || harnesses.find_project(&project), &message)?;
@@ -84,7 +84,21 @@ impl HarnessAdapter for NativeAdapter {
     /// within `ceiling`; otherwise its turn starts only once the supplier
     /// reports the level it was set to (`super::selections`).
     async fn open_bounded(&self, project: &ProjectId, message: Message, settings: TurnSettings, ceiling: Access) -> Result<ThreadId> {
-        let values = super::selections::bounded(self.harness, &settings, ceiling).ok_or_else(|| EngineError::access_ceiling(self.harness, ceiling))?;
+        self.open_assigned(project, message, settings, ceiling.into()).await
+    }
+
+    fn delivery_settings(&self, mut saved: TurnSettings) -> TurnSettings {
+        super::selections::forget_full_access(&mut saved.values);
+        saved
+    }
+
+    fn assignment_ceiling(&self, call: &ToolCall) -> AssignmentCeiling {
+        self.harnesses.assignment_ceiling(call)
+    }
+
+    async fn open_assigned(&self, project: &ProjectId, message: Message, settings: TurnSettings, ceiling: AssignmentCeiling) -> Result<ThreadId> {
+        ceiling.check(self.harness)?;
+        let values = super::selections::bounded(self.harness, &settings, ceiling.level).ok_or_else(|| EngineError::access_ceiling(self.harness, ceiling.level))?;
         self.send(project.clone(), None, message, TurnSettings { values, ..settings }, Some(ceiling)).await
     }
 

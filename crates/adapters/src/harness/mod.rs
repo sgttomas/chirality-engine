@@ -28,8 +28,9 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use crate::api::*;
-use crate::mcp::{Attribution, Bridge};
+use crate::mcp::Bridge;
 use crate::ports::owner;
+use selections::Opening;
 use crate::sink::Fence;
 use chirality_engine_core::now;
 use adapter::{NativeSession, NativeThread};
@@ -219,7 +220,7 @@ impl Harnesses {
         Ok(registry.slots.entry(key.clone()).or_default().clone())
     }
 
-    async fn opened<'a>(&self, slot: &'a Slot, key: &Key) -> Result<tokio::sync::MutexGuard<'a, Option<Open>>> {
+    async fn opened<'a>(&self, slot: &'a Slot, key: &Key, opening: Opening) -> Result<tokio::sync::MutexGuard<'a, Option<Open>>> {
         // Decided from the declared flag before any header is asked for, endpoint started or supplier launched.
         crate::external::refuse(&self.external, key.harness, port::capabilities(key.harness).external_mcp_auth)?;
         let mut entry = slot.open.lock().await;
@@ -233,12 +234,24 @@ impl Harnesses {
         {
             return Err(invalid("This session is no longer selected."));
         }
-        if entry
-            .as_ref()
-            .is_some_and(|open| !open.session.alive() && !open.live.lock().unwrap().running())
-            && let Some(dead) = entry.take()
+        let bypass = opening == Opening::FullAccess;
+        if bypass && self.config.get(key.harness).tools != ToolPolicy::Standard {
+            return Err(invalid("Full access is unavailable in a restricted session."));
+        }
+        let mut draft = None;
+        if let Some(open) = entry.as_ref()
+            && !open.live.lock().unwrap().running()
+            && (!open.session.alive() || opening.reopen(open.session.as_ref()))
         {
-            dead.close().await;
+            if open.session.alive() {
+                if !open.session.can_reopen() {
+                    return Err(invalid("Wait for Claude Code's work to end before changing access."));
+                }
+                if key.thread.is_none() {
+                    draft = Some(current_settings(&open.session.options()).values);
+                }
+            }
+            entry.take().unwrap().close().await;
         }
         if entry.is_none() {
             // A shutdown or project removal while the first check runs ends the wait, and nothing is checked again.
@@ -259,7 +272,7 @@ impl Harnesses {
                 }
             }
             let starting = self.runtimes.starting(key.harness);
-            match self.open(slot, key).await {
+            match self.open(slot, key, bypass, draft).await {
                 Ok(mut open) => {
                     // Counted until its process ends, even with no call to notice; its endpoint ends with it.
                     let (exited, tools) = (open.session.exited(), open.tools.clone());
@@ -281,51 +294,6 @@ impl Harnesses {
         Ok(entry)
     }
 
-    /// A new session for the key, its saved settings applied.
-    async fn open(&self, slot: &Slot, key: &Key) -> Result<Open> {
-        let record = key.thread.as_ref().map(|id| self.record(id)).transpose()?;
-        let native = key.thread.as_ref().and_then(|id| id.0.split_once(':')).map(|(_, native)| native);
-        let project = self.project(&key.project)?;
-        // The restricted launch is the application's catalog alone.
-        let catalog = (self.config.get(key.harness).tools == ToolPolicy::ApplicationCatalog).then(|| self.served.as_ref().and_then(|s| s.application_tools().cloned()));
-        let tools = match (&self.served, catalog) {
-            (Some(served), None) => Some(Arc::new(slot.during(Bridge::serve(served, Attribution::SessionBound)).await?)),
-            (_, Some(Some(app))) => Some(Arc::new(slot.during(Bridge::start(Arc::new(app), Attribution::SessionBound)).await?)),
-            (None, None) | (_, Some(None)) => None,
-        };
-        let fork = key.thread.as_ref().and_then(|id| self.unkept(id));
-        let connected = slot
-            .during(self.connect(key.harness, &project, native, fork.as_deref(), tools.as_deref().map(Bridge::endpoint)))
-            .await;
-        let session = match connected {
-            Ok(session) => session,
-            Err(error) => {
-                if let Some(tools) = tools {
-                    tools.close().await;
-                }
-                return Err(error);
-            }
-        };
-        let open = Open {
-            tools,
-            live: Arc::new(Mutex::new(Live {
-                turns: session.take_history(),
-                ready: tokio::sync::watch::channel(false).0,
-            })),
-            session,
-            worker: None,
-            running: None,
-        };
-        if *slot.closed.borrow() || native.is_some_and(|id| id != open.session.id()) {
-            open.close().await;
-            return Err(invalid("The requested session could not be opened."));
-        }
-        match record.and_then(|r| r.settings) {
-            Some(saved) => selections::restore(slot, open, saved.values).await,
-            None => Ok(open),
-        }
-    }
-
     pub async fn options(
         &self,
         project: &ProjectId,
@@ -335,7 +303,8 @@ impl Harnesses {
     ) -> Result<Vec<HarnessOption>> {
         let key = self.key(project, harness, thread)?;
         let slot = self.slot(&key)?;
-        let entry = self.opened(&slot, &key).await?;
+        let opening = Opening::for_settings(harness, settings.as_ref());
+        let entry = self.opened(&slot, &key, opening).await?;
         let open = entry.as_ref().unwrap();
         match settings.filter(|s| !s.is_empty()) {
             Some(settings) => {
@@ -359,7 +328,7 @@ impl Harnesses {
         let r = self.record(id)?;
         let key = self.key(&r.project, owner(id), Some(id))?;
         let slot = self.slot(&key)?;
-        let entry = self.opened(&slot, &key).await?;
+        let entry = self.opened(&slot, &key, Opening::Current).await?;
         let live = entry.as_ref().unwrap().live.lock().unwrap();
         let taken = (live.turns.clone(), self.store.fence(owner(id)));
         drop(live);
@@ -382,21 +351,23 @@ impl Harnesses {
 
     /// [`Harnesses::send`], its turn starting only where the supplier reports a level within `ceiling`.
     #[allow(clippy::too_many_arguments, reason = "a send's own six and the ceiling it is bounded by")]
-    pub async fn send_within(
+    async fn send_within(
         &self,
         project: ProjectId,
         harness: Harness,
         thread: Option<ThreadId>,
         message: Message,
-        settings: Selections,
+        mut settings: Selections,
         input: String,
-        ceiling: Option<Access>,
+        ceiling: Option<crate::ports::AssignmentCeiling>,
     ) -> Result<ThreadId> {
         let key = self.key(&project, harness, thread.as_ref())?;
         let slot = self.slot(&key)?;
+        let opening = if ceiling.is_some() { Opening::Assigned } else { Opening::for_settings(harness, Some(&settings)) };
+        let bypass = opening == Opening::FullAccess;
         // A message sent while its supplier runs a turn it began by itself begins its own once that ends.
         let mut entry = loop {
-            let entry = self.opened(&slot, &key).await?;
+            let entry = self.opened(&slot, &key, opening).await?;
             let live = entry.as_ref().unwrap().live.clone();
             if !live.lock().unwrap().supplier_running() {
                 break entry;
@@ -408,6 +379,9 @@ impl Harnesses {
         if open.live.lock().unwrap().engine_running() {
             return Err(invalid("A turn is already running."));
         }
+        if harness == Harness::ClaudeCode && !bypass && selections::shows_bypass(&open.session.options()) {
+            settings.entry(claude::access::OPTION.into()).or_insert_with(|| "default".into());
+        }
         // Validate settings before creating a visible thread. The adapter updates its native
         // session, so the turn below starts with exactly this selection.
         let options = if settings.is_empty() {
@@ -417,9 +391,17 @@ impl Harnesses {
         };
         let applied = current_settings(&options);
         // A thread its assigner bounds starts only once its supplier reports a level within.
-        if let Some(ceiling) = ceiling.filter(|c| !selections::admits(harness, open.session.as_ref(), *c)) {
+        if let Some(bound) = &ceiling
+            && let Err(error) = selections::check(harness, open.session.as_ref(), bound)
+        {
             entry.take().unwrap().close().await;
-            return Err(EngineError::access_ceiling(harness, ceiling));
+            return Err(error);
+        }
+        if harness == Harness::ClaudeCode && selections::shows_bypass(&options)
+            && (!bypass || open.session.confirmed_options().is_none())
+        {
+            entry.take().unwrap().close().await;
+            return Err(invalid("Claude Code reported full access without a confirmed selection."));
         }
         let id = thread
             .clone()

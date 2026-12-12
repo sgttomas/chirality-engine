@@ -329,6 +329,11 @@ impl Bridge {
         })
     }
 
+    /// Whether the very turn that made a call still holds its lease.
+    pub fn active(&self, thread: &ThreadId, turn: &TurnId, project: &ProjectId) -> bool {
+        self.session.active(thread, turn, project)
+    }
+
     /// Withdraws every lease, including handlers awaiting a result.
     pub fn deactivate(&self) {
         self.session.deactivate();

@@ -17,9 +17,16 @@ needs:
 code_paths:
 - crates/adapters/src/ceiling.rs
 - crates/adapters/src/codex/**
+- crates/adapters/src/harness/adapter.rs
+- crates/adapters/src/harness/claude.rs
 - crates/adapters/src/harness/claude/**
 - crates/adapters/src/harness/antigravity/**
+- crates/adapters/src/harness/fork.rs
 - crates/adapters/src/harness/mod.rs
+- crates/adapters/src/harness/start.rs
 - crates/adapters/src/harness/selections.rs
 - crates/adapters/src/harness/port.rs
 - crates/adapters/src/lib.rs
+- crates/engine/src/ceiling_claude_tests.rs
+- crates/engine/src/testkit/ceiling.rs
+- docs/harnesses.md

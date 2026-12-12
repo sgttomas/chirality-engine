@@ -384,7 +384,15 @@ Code it is the mode its supplier last reported on the thread's open session:
 `Unknown` before it has reported one, including when its `initialize` names
 none, and once that session has gone or its supplier has ended. Otherwise it
 is `Unknown`.
-`HarnessAdapter::open_bounded` opens an assigned thread at a level of its
+
+For a Claude Code assignment at Full access, `assignment_ceiling` binds the
+grant to the current session, thread, project and turn. The person must select
+`bypassPermissions` in a standard session. Claude Code must confirm the
+selection and report it on the command that started the turn. A message from
+another thread, a report, a fork or a restored setting cannot select it.
+An assigned Claude Code worker never starts in that mode.
+
+`HarnessAdapter::open_assigned` opens an assigned thread at a level of its
 own harness that stays within that ceiling, keeping a selected level that
 does, and otherwise taking the most that does. Where none does it returns
 `EngineError::AccessCeiling` and starts no supplier. The thread's first turn
@@ -408,7 +416,9 @@ levels at its Tested Version:
 
 Antigravity's modes ask "per your permission settings": the person's saved
 preset, which `agy acp` takes no session setting for and does not report.
-So no Antigravity mode is known to stay within a ceiling below full access.
+Two sessions reporting `default` can differ on whether a workspace read
+requires approval. No Antigravity mode is known to stay within a ceiling
+below full access.
 An assigned thread starts at:
 
 | Ceiling | Codex | Claude Code | Antigravity |

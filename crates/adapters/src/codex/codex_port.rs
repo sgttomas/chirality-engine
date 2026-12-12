@@ -9,7 +9,7 @@ use async_trait::async_trait;
 
 use crate::api::*;
 use crate::codex_settings::{self, CodexSettings};
-use crate::ports::{HarnessAdapter, History, TurnsPage};
+use crate::ports::{AssignmentCeiling, HarnessAdapter, History, TurnsPage};
 use crate::session::Inner;
 
 /// What a Codex thread offers. A tool is pre-approved by its own
@@ -57,8 +57,13 @@ impl HarnessAdapter for CodexAdapter {
     /// at the most within it: never refused, as Codex's read only is within
     /// every ceiling.
     async fn open_bounded(&self, project: &ProjectId, message: Message, settings: TurnSettings, ceiling: Access) -> Result<ThreadId> {
+        self.open_assigned(project, message, settings, ceiling.into()).await
+    }
+
+    async fn open_assigned(&self, project: &ProjectId, message: Message, settings: TurnSettings, ceiling: AssignmentCeiling) -> Result<ThreadId> {
+        ceiling.check(Harness::Codex)?;
         let requested = Some(settings.access).filter(|a| *a != Access::Unknown);
-        let access = crate::ceiling::start(&crate::codex::access::OFFERED, requested, ceiling).unwrap_or(Access::ReadOnly);
+        let access = crate::ceiling::start(&crate::codex::access::OFFERED, requested, ceiling.level).unwrap_or(Access::ReadOnly);
         self.ready().await?;
         self.0.start_bounded(project, message, CodexSettings { access, ..CodexSettings::of(&settings) }, ceiling).await
     }
