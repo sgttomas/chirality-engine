@@ -2,7 +2,9 @@
 //! installs the harness and starts a thread. The second starts a fresh engine
 //! on that state and changes releases while another thread is streaming.
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,8 +16,8 @@ use super::{child, drive, interface, observe, recorded, run, tested};
 use crate::harness::install::{Installs, target};
 use crate::testkit::harness::{Run, Tape, text};
 use crate::testkit::managed::{failed, settled, until};
-use crate::testkit::minimum_versions::{offer, prints};
-use crate::testkit::releases::{Reply, Server};
+use crate::testkit::minimum_versions::{folder_name, offer_binary, prints};
+use crate::testkit::releases::{Reply, Server, tool};
 use crate::testkit::transcript::Entry;
 use crate::transport::Connector;
 use crate::{Engine, Reach, api::*};
@@ -27,7 +29,7 @@ const CASE: &str = "testkit::conformance::lifecycle::isolated_lifecycle";
 pub(crate) async fn data(harness: Harness) -> [(String, String); 2] {
     let restart = recorded(harness, "restart");
     let stop = recorded(harness, "stop");
-    let result = child::run_on(&[harness], "lifecycle", &restart, &[], Some(&stop), CASE).await;
+    let result = child::run_prepared(&[harness], "lifecycle", &restart, &[], Some(&stop), CASE, |root| prepare(root, harness)).await;
     assert!(result.passed && result.observed.holds(), "{harness:?}: {}\n{}", result.observed.summary(), result.log);
     let [first, fresh]: [serde_json::Value; 2] = serde_json::from_str(&result.export.unwrap()).unwrap();
     let key = child::key(harness);
@@ -70,6 +72,29 @@ fn distinct(entries: &[Entry]) -> Vec<Entry> {
     serde_json::from_str(&text).unwrap()
 }
 
+fn versions(harness: Harness) -> (&'static str, &'static str) {
+    match harness {
+        Harness::Codex => ("0.174.2", "0.173.0"),
+        Harness::ClaudeCode => ("2.1.338", "2.1.336"),
+        Harness::Antigravity => ("1.5.23", "1.5.21"),
+    }
+}
+
+// The compiler belongs to fixture setup. Only the engine and its test
+// releases run in the child with the file-access observer.
+fn prepare(root: &Path, harness: Harness) -> OsString {
+    let (newer, old) = versions(harness);
+    let releases = root.join("releases");
+    fs::create_dir(&releases).unwrap();
+    for version in [old, tested(harness), newer] {
+        fs::write(releases.join(version), tool(&prints(harness, version), "")).unwrap();
+    }
+    crate::harness::managed::install(&root.join("prior"), harness, old, &prints(harness, old), None);
+    let empty = root.join("empty-bin");
+    fs::create_dir(&empty).unwrap();
+    empty.into_os_string()
+}
+
 struct Site {
     root: PathBuf,
     config: EngineConfig,
@@ -82,11 +107,7 @@ struct Site {
 
 impl Site {
     async fn new(harness: Harness, root: PathBuf) -> Self {
-        let (newer, old) = match harness {
-            Harness::Codex => ("0.174.2", "0.173.0"),
-            Harness::ClaudeCode => ("2.1.338", "2.1.336"),
-            Harness::Antigravity => ("1.5.23", "1.5.21"),
-        };
+        let (newer, old) = versions(harness);
         let mut config = Run { root: root.clone() }.config(None, None);
         config.harnesses.managed_dir = Some(root.join("managed"));
         Self { root, config, server: Server::start().await, harness, version: tested(harness), newer, old }
@@ -190,7 +211,11 @@ impl Site {
         // An older application leaves an incompatible active release. Check
         // it first without a newer release, then with one.
         self.publish(self.old);
-        crate::harness::managed::install(&self.root.join("managed"), h, self.old, &prints(h, self.old), None);
+        let prior = self.root.join("prior").join(folder_name(h));
+        let active = self.root.join("managed").join(folder_name(h));
+        for file in [self.old, "active.json"] {
+            fs::rename(prior.join(file), active.join(file)).unwrap();
+        }
         engine.check_harness_updates().await.unwrap();
         assert!(matches!(self.state(engine).install, InstallState::Incompatible { update_available: None, .. }));
         self.publish(self.version);
@@ -229,7 +254,8 @@ impl Site {
     }
 
     fn publish(&self, version: &str) {
-        offer(&self.server, self.harness, version, version);
+        let binary = fs::read(self.root.join("releases").join(version)).unwrap();
+        offer_binary(&self.server, self.harness, version, &binary);
     }
 
     // Keep the channel's declared size independent of the local C compiler.
