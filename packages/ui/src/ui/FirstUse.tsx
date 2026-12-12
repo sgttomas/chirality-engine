@@ -1,11 +1,14 @@
 import type { ReactNode } from "react";
 
-import { accountOf, harnessNames, harnessState, installText, isReady, readyHarnesses } from "../state/harness";
+import { accountOf, harnessNames, harnessState, installText, readyHarnesses, supports } from "../state/harness";
 import { useStore, useStoreHandle } from "../state/store";
 import { HarnessActions } from "./Harnesses";
+import { SignIn } from "./SignIn";
 import "./styles/first-use.css";
 
-/** Each harness's state; with one ready, sign in with ChatGPT when Codex is ready, add a project folder, start. */
+export { SignIn };
+
+/** Install and sign in with a supplier, then choose a project folder. */
 export function FirstUse({ brand = "Chirality" }: { brand?: ReactNode }) {
   const store = useStoreHandle();
   const snapshot = useStore((s) => s.model!.snapshot);
@@ -18,7 +21,7 @@ export function FirstUse({ brand = "Chirality" }: { brand?: ReactNode }) {
 
   const addProject = () => void store.addProjectFolder();
   const steps: { title: string; state: "done" | "current" | ""; body?: ReactNode }[] = [];
-  if (codexReady) steps.push({ title: "Sign in with ChatGPT", state: signedIn ? "done" : canAdd ? "" : "current", body: <SignIn /> });
+  if (codexReady && supports(snapshot, "codex", "signIn")) steps.push({ title: "Sign in with ChatGPT", state: signedIn ? "done" : canAdd ? "" : "current", body: <SignIn /> });
   steps.push({
     title: "Add a project folder",
     state: canAdd ? "current" : "",
@@ -63,36 +66,9 @@ export function HarnessList() {
         <li key={h.harness} className={h.install.state === "ready" ? "ready" : ""}>
           <span className="first-use-harness">{harnessNames[h.harness]}</span>
           <span className="faint">{installText(h)}</span>
-          <HarnessActions state={h} />
+          <HarnessActions state={h} showAccount={h.harness !== "codex"} />
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Sign in with ChatGPT through Codex: the button, the page to finish it on, or who is signed in.
- * Enabled once Codex is installed, before it has started. */
-export function SignIn() {
-  const store = useStoreHandle();
-  const account = useStore((s) => accountOf(s.model!.snapshot, "codex"));
-  const installed = useStore((s) => isReady(s.model!.snapshot, "codex"));
-  if (account.state === "signedIn") return <div className="faint">{account.email ?? "Signed in"}</div>;
-  if (account.state === "signingIn")
-    return (
-      <div className="first-use-actions">
-        <button className="primary" onClick={() => store.attempt(() => store.host.openUrl(account.url))}>
-          Open sign-in page
-        </button>
-        <button className="quiet" onClick={() => store.attempt(() => store.engine.cancelSignIn("codex"))}>
-          Cancel
-        </button>
-      </div>
-    );
-  return (
-    <div className="first-use-actions">
-      <button className="primary" disabled={!installed} onClick={() => store.attempt(() => store.engine.signIn("codex"))}>
-        Sign in
-      </button>
-    </div>
   );
 }

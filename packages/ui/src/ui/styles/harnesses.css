@@ -10,3 +10,4 @@
 :where(.chirality) .nav-harnesses { position: relative; }
 :where(.chirality) .nav-harnesses-button { width: 100%; display: flex; align-items: center; gap: 8px; justify-content: flex-start; padding: 6px 8px; }
 :where(.chirality) .nav-harnesses-menu { bottom: calc(100% + 4px); left: 0; min-width: 260px; }
+:where(.chirality) .harness-actions .first-use-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }

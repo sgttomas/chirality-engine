@@ -132,7 +132,7 @@ impl Connection {
             } else if frame.id.as_ref().and_then(Value::as_u64) == Some(id) {
                 if let Some(error) = frame.error {
                     return Err(if error.code == -32000 && error.message.to_lowercase().contains("authenticat") {
-                        invalid("Sign in with agy acp --login in a terminal, then try again.")
+                        invalid("Sign in to Antigravity in Harnesses, then try again.")
                     } else {
                         invalid(error.message)
                     });
@@ -236,7 +236,7 @@ async fn next_frame(source: &mut dyn FrameSource) -> Result<Frame> {
         Err(FrameError::Io(e)) => return Err(invalid(e.to_string())),
     };
     if bytes.starts_with(b"Open the following link to authenticate the ACP server:") {
-        return Err(invalid("Sign in with agy acp --login in a terminal, then try again."));
+        return Err(invalid("Sign in to Antigravity in Harnesses, then try again."));
     }
     serde_json::from_slice(&bytes).map_err(|_| invalid("Antigravity sent an invalid ACP frame"))
 }

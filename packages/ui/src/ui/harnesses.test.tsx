@@ -293,7 +293,7 @@ it("keeps Retry for a native start that failed, and recovers with it", async () 
   const data = engineData("antigravity");
   const states = harnessStates(["antigravity"]);
   const transport = new ReplayTransport({ ...data, before: { ...data.before, harnesses: states } });
-  const message = "Sign in with agy acp --login in a terminal, then try again.";
+  const message = "Sign in to Antigravity in Harnesses, then try again.";
   transport.refuse.set("harness_options", { kind: "invalid", message });
   const { store } = await mount(transport.client);
   if (!store.get().project) await act(async () => void transport.play((e) => e.type === "projects"));

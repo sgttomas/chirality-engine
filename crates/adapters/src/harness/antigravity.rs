@@ -18,6 +18,7 @@ use tokio::task::JoinSet;
 use super::{NativeSession, Selections, TurnOutput};
 use crate::api::*;
 use crate::frames::Frames;
+use crate::installed::Launchable;
 use super::start::{Servers, Start};
 use crate::external::Wired;
 use crate::mcp::Endpoint;
@@ -41,6 +42,33 @@ struct Session {
 #[cfg(feature = "testkit")]
 pub use wire::launch;
 
+/// A separate ACP connection without a project, agent definition or tool servers.
+pub(super) fn login_connection(launch: Launchable) -> Result<Connection> {
+    let cwd = launch.path.parent().ok_or_else(|| invalid("Missing Antigravity directory."))?.to_owned();
+    wire::launch(launch, &cwd, None).map(Connection::over)
+}
+
+/// Only the advertised browser flow. No API key, terminal challenge or
+/// supplier diagnostic is relayed to the host.
+pub(super) async fn authenticate(conn: &Connection) -> bool {
+    let Ok(hello) = conn.setup("initialize", initialize(), |_| Ok(())).await else { return false };
+    let browser = |m: &Value| m["id"] == "oauth-personal" && (m.get("type").is_none() || m["type"] == "agent");
+    if hello["protocolVersion"] != 1 || !hello["authMethods"].as_array().is_some_and(|methods| methods.iter().any(browser)) {
+        return false;
+    }
+    conn.call("authenticate", json!({"methodId": "oauth-personal"}), || {}, || std::future::ready(()), |_| Ok(()))
+        .await
+        .is_ok_and(|result| result.is_object())
+}
+
+fn initialize() -> Value {
+    json!({
+        "protocolVersion":1,
+        "clientInfo":{"name":"chirality-engine","version":env!("CARGO_PKG_VERSION")},
+        "clientCapabilities":{"elicitation":{"form":{}}}
+    })
+}
+
 /// Its servers take no header of the application's: one that would is
 /// refused before the session opens (`external_mcp_auth`).
 pub async fn open(
@@ -61,17 +89,7 @@ pub async fn open(
 /// A session in `project` over Antigravity's frames: a new one, or `resume` loaded.
 pub async fn over(frames: Frames, project: &Project, resume: Option<&str>, endpoint: Option<&Endpoint>, external: &[Wired]) -> Result<Arc<dyn NativeSession>> {
     let conn = Connection::over(frames);
-    let initialized = conn
-        .setup(
-            "initialize",
-            json!({
-                "protocolVersion":1,
-                "clientInfo":{"name":"chirality-engine","version":env!("CARGO_PKG_VERSION")},
-                "clientCapabilities":{"elicitation":{"form":{}}}
-            }),
-            |_| Ok(()),
-        )
-        .await?;
+    let initialized = conn.setup("initialize", initialize(), |_| Ok(())).await?;
     if initialized["protocolVersion"].as_u64() != Some(1) {
         return Err(invalid("Antigravity does not support ACP version 1"));
     }

@@ -28,7 +28,7 @@ pub(crate) fn capabilities(harness: Harness) -> HarnessCapabilities {
         _ => (HarnessSetting::Mode, false, false, vec![]),
     };
     let settings = vec![HarnessSetting::Model, HarnessSetting::Effort, own];
-    let actions = [Send, Stop, Approve, Question, Resume].into_iter().chain(fork).collect();
+    let actions = [Send, Stop, Approve, Question, Resume, SignIn].into_iter().chain(fork).collect();
     HarnessCapabilities { actions, settings, tool_pre_approval, external_mcp_auth }
 }
 
@@ -132,6 +132,15 @@ impl HarnessAdapter for NativeAdapter {
 
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<()> {
         self.harnesses.answer(request, answer)
+    }
+
+    async fn sign_in(&self) -> Result<()> {
+        self.harnesses.sign_in(self.harness).await
+    }
+
+    async fn cancel_sign_in(&self) -> Result<()> {
+        self.harnesses.cancel_sign_in(self.harness).await;
+        Ok(())
     }
 
     fn mark_read(&self, thread: &ThreadId) {

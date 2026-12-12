@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Account, Harness, HarnessState, Snapshot } from "../engine/types";
 import { harnessStates } from "../fake/harnesses";
@@ -27,7 +27,11 @@ const harnessList = () => within(screen.getByRole("list", { name: "Harnesses" })
 
 describe("first use", () => {
   it("cancels a Codex sign-in under way and offers it again", async () => {
-    await mount(engineWith(harnessStates(["codex"]), { account: { state: "signingIn", url: "https://auth.example.invalid/sign-in" } }));
+    const { store } = await mount(engineWith(harnessStates(["codex"]), { account: { state: "signingIn", url: "https://auth.example.invalid/sign-in" } }));
+    const open = vi.spyOn(store.host, "openUrl");
+    await userEvent.click(screen.getByRole("button", { name: "Open sign-in page" }));
+    expect(open).toHaveBeenCalledWith("https://auth.example.invalid/sign-in");
+    open.mockRestore();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await settle();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
@@ -91,6 +95,17 @@ describe("a returning person", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
     await settle();
     expect(store.get().model!.snapshot.harnesses[0].account.state).toBe("signedOut");
+  });
+
+  it("keeps appearance settings but withholds sign-out when it is undeclared", async () => {
+    const states = harnessStates(["codex"]);
+    const caps = states[0].capabilities;
+    states[0].capabilities = { ...caps, actions: caps.actions.filter((action) => action !== "signOut") };
+    const account = { state: "signedIn" as const, email: "person@example.com", plan: null };
+    await mount(engineWith(states, { project: true, account }));
+    await userEvent.click(screen.getByRole("button", { name: /person@example\.com/ }));
+    expect(screen.getByRole("group", { name: "Appearance" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Sign out" })).toBeNull();
   });
 
   it("opens straight into the workspace while Codex starts", async () => {

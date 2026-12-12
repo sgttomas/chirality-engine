@@ -87,7 +87,12 @@ fn prepare(root: &Path, harness: Harness) -> OsString {
     let releases = root.join("releases");
     fs::create_dir(&releases).unwrap();
     for version in [old, tested(harness), newer] {
-        fs::write(releases.join(version), tool(&prints(harness, version), "")).unwrap();
+        let release = if harness != Harness::Codex && version == tested(harness) {
+            crate::testkit::sign_in::executable(root, harness, version, "success")
+        } else {
+            tool(&prints(harness, version), "")
+        };
+        fs::write(releases.join(version), release).unwrap();
     }
     crate::harness::managed::install(&root.join("prior"), harness, old, &prints(harness, old), None);
     let empty = root.join("empty-bin");
@@ -141,12 +146,19 @@ impl Site {
             let kept = &before.threads[0];
             assert_eq!((&kept.id, &kept.project, kept.harness), (&previous.id, &previous.project, self.harness));
             assert_eq!(before.projects[0].id, kept.project);
+            if native.is_some() {
+                assert_eq!(self.state(&engine).account, Account::Unknown);
+                engine.sign_in(self.harness).await.unwrap();
+            }
             kept.project.clone()
         } else {
             assert!(before.projects.is_empty() && before.harnesses.iter().all(|h| h.managed && h.install == InstallState::NotInstalled));
             self.first_install(&engine, &mut tape).await;
             if let Some(codex) = &mut codex {
                 codex.apply(&engine, self).await;
+            } else {
+                engine.sign_in(self.harness).await.unwrap();
+                assert_eq!(self.state(&engine).account, Account::SignedIn { email: None, plan: None });
             }
             engine.add_project(self.root.join("project")).await.unwrap().id
         };
@@ -338,4 +350,30 @@ async fn ended(rx: &mut broadcast::Receiver<Numbered>, expected: TurnState) {
         }
         _ => false,
     }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_in_refreshes_the_idle_draft_before_sending_on_both_suppliers() {
+    for h in [Harness::ClaudeCode, Harness::Antigravity] {
+        let (dir, engine) = crate::testkit::sign_in::installed(h, "success").await;
+        let project = engine.add_project(dir.0.join("project")).await.unwrap().id;
+        let first = Recording::read(&recorded(h, "stop")).sessions.remove(0);
+        let prompts: Vec<_> = first.iter().enumerate().filter_map(|(i, entry)| match entry {
+            Entry::ExpectOutbound { label, .. } if matches!(label.as_str(), "user" | "session/prompt") => Some(i),
+            _ => None,
+        }).collect();
+        let sessions = vec![first[..prompts[0]].to_vec(), first[..prompts[1]].to_vec()];
+        let native = Native::replay(run::places(&dir.0), &Recording { sessions, files: vec![] });
+        assert!(engine.inner().harnesses.suppliers.set(native.clone()).is_ok());
+        let before = engine.harness_options(&project, h, None, None).await.unwrap();
+        assert!(!before.is_empty());
+        engine.sign_in(h).await.unwrap();
+        assert_eq!(engine.harness_options(&project, h, None, None).await.unwrap(), before);
+        native.finish();
+        let mut events = engine.subscribe();
+        drive::start(h, &engine, &project, text("STUB[greet] Say hello."), &drive::default_settings(h, &engine)).await.unwrap();
+        ended(&mut events, TurnState::Completed).await;
+        engine.shutdown().await;
+        assert_eq!(native.failure(), None);
+    }
 }

@@ -144,7 +144,8 @@ describe("the harnesses view", () => {
     const own = { ...readyInstall("claudeCode"), updateAvailable: "2.1.338", rollbackVersion: "2.1.300" };
     const engine = engineWith(harnessStates([], { claudeCode: { managed: false, install: own }, antigravity: { managed: false } }));
     await mount(engine, <Harnesses />);
-    for (const name of ["Antigravity", "Claude Code"]) expect(row(name).queryByRole("button")).not.toBeInTheDocument();
+    expect(row("Antigravity").queryByRole("button")).not.toBeInTheDocument();
+    expect(row("Claude Code").getByRole("button")).toHaveAccessibleName("Sign in to Claude Code");
     expect(row("Codex").getByRole("button", { name: "Install Codex" })).toBeInTheDocument();
   });
 

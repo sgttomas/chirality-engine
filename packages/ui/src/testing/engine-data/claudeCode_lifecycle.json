@@ -19,7 +19,8 @@
             "revert",
             "rename",
             "archive",
-            "signIn"
+            "signIn",
+            "signOut"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -54,7 +55,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -81,7 +83,9 @@
       },
       {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -90,6 +94,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -129,7 +134,7 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 21,
+    "seq": 23,
     "threads": [
       {
         "assignedBy": null,
@@ -175,7 +180,8 @@
             "revert",
             "rename",
             "archive",
-            "signIn"
+            "signIn",
+            "signOut"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -210,7 +216,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -246,6 +253,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -291,6 +299,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -335,6 +344,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -379,6 +389,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -419,6 +430,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -462,6 +474,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -506,6 +519,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -551,6 +565,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -596,6 +611,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -641,6 +657,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -685,6 +702,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -732,6 +750,99 @@
             "approve",
             "question",
             "resume",
+            "signIn",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/run/managed/claude-code/2.1.337/claude",
+          "rollbackVersion": "2.1.336",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": true,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "browserSignIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "signIn",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/run/managed/claude-code/2.1.337/claude",
+          "rollbackVersion": "2.1.336",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": true,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -777,7 +888,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -786,6 +899,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -821,7 +935,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -830,6 +946,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -967,9 +1084,9 @@
   "instructions": {},
   "reads": [
     {
-      "afterEvents": 21,
+      "afterEvents": 23,
       "view": {
-        "seq": 21,
+        "seq": 23,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,

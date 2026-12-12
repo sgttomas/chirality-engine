@@ -90,13 +90,13 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const live = !!thread && isLive(state) && (busy || !supplierMenu);
   const unavailable = live ? null : installProblem(state);
   const checking = !live && state?.install.state === "checking";
-  const nativeOptions = useHarnessOptions(project, thread, harness, supplierMenu && !busy && !unavailable && !checking);
   const steer = supports(snapshot, harness, "steer");
   const canAttach = supports(snapshot, harness, "attach");
   const canMention = supports(snapshot, harness, "mention");
   const problem = unavailable ?? (supplierMenu ? null : runtimeProblem(state));
   const account = accountOf(snapshot, harness).state;
-  const needsSignIn = supports(snapshot, harness, "signIn") && !problem && (account === "signedOut" || account === "signingIn");
+  const needsSignIn = supports(snapshot, harness, "signIn") && !problem && (account === "signedOut" || account === "signingIn" || account === "browserSignIn");
+  const nativeOptions = useHarnessOptions(project, thread, harness, supplierMenu && !busy && !unavailable && !checking && !needsSignIn);
   const [wanted, setSettings] = useState(() => summary?.settings ?? remembered());
   const settings = resolveSettings(models, wanted);
   const offersSend = supports(snapshot, harness, "send");
@@ -303,8 +303,8 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
           <WorkflowPicker workflows={workflows} picked={workflow} onPick={(w) => select(w, keep)} onOpen={() => void store.refreshWorkflows(project)} />
           {problem ? <span role="alert">{problem}</span>
             : checking ? <span className="faint" role="status">Checking…</span>
+            : needsSignIn ? <SignIn harness={harness} />
             : supplierMenu ? !busy && <HarnessControls {...nativeOptions} />
-            : needsSignIn ? <SignIn />
             : <Controls models={models} settings={settings} onChange={choose} />}
           <span className="composer-spacer" />
           {running && (!steer || !ready) && supports(snapshot, harness, "stop") && (

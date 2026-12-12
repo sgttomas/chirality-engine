@@ -209,7 +209,7 @@ pub enum HarnessSetting {
 
 /// `Steer`: a message sent while a turn runs joins that turn. Without it, the
 /// message waits for the turn to end and starts a turn of its own. `SignIn`:
-/// the engine signs the person in and out with the supplier's own account flow.
+/// the supplier offers interactive sign-in and cancellation. Signing out is separate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -229,6 +229,7 @@ pub enum HarnessAction {
     Rename,
     Archive,
     SignIn,
+    SignOut,
 }
 
 impl HarnessAction {
@@ -249,6 +250,7 @@ impl HarnessAction {
             Self::Rename => "rename",
             Self::Archive => "archive",
             Self::SignIn => "sign-in",
+            Self::SignOut => "sign-out",
         }
     }
 }
