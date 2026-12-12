@@ -1,5 +1,6 @@
-//! The thin end-to-end path, stages one and two: one turn of the recorded
-//! `text_turn` Codex transcript through the engine (`MOD-02`), and its events,
+//! The thin end-to-end path, stages one and two: the typed client starts
+//! the first recorded `app_tool` turn through IPC. The engine (`MOD-02`) admits
+//! the application tool over loopback. Check the events,
 //! snapshot and thread read through the Tauri adapter (`MOD-04`) headless.
 //! Each stage prints `thin-path: <stage> ok` once it holds;
 //! `.github/scripts/thin-path.mjs` reads them, and hands the data the adapter
@@ -7,16 +8,18 @@
 //!
 //! Its own harness (`harness = false`): the engine launches this executable as
 //! its Codex, which answers `--version` with the Tested Version and, as `app-server`,
-//! plays the transcript's frames back over stdio. No Codex, model or network.
+//! plays the transcript's frames back over stdio. No installed Codex, live model or outside connection.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
-    Access, EngineConfig, Event, Harness, HarnessConfig, HarnessesConfig, ItemBody, Message, Numbered, Snapshot, ThreadId, ThreadView, TurnSettings, TurnState,
+    AppTool, AppTools, EngineConfig, Event, Harness, HarnessConfig, HarnessesConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadView,
+    ToolApproval, ToolCall, ToolCallStatus, ToolNamespace, ToolOutput, TurnState,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
 use serde_json::{Value, json};
@@ -25,11 +28,13 @@ use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_
 use tauri::webview::InvokeRequest;
 use tauri::{Listener, WebviewWindow, WebviewWindowBuilder};
 
+#[path = "../../engine/src/testkit/mcp_replay.rs"]
+mod mcp_replay;
+
 const NAME: &str = "the_thin_path";
-const TRANSCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/fixtures/codex/text_turn.ndjson");
-/// What the recorded turn was sent, and what the stub model answered.
-const SENT: &str = "STUB[hello] go";
-const ANSWER: &str = "Hello from the stub.";
+const TRANSCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/fixtures/codex/app_tool.ndjson");
+const RESULT: &str = "The estimate of 120 checks out.";
+const ANSWER: &str = "Done: The estimate of 120 checks out.";
 const PROJECT_VAR: &str = "THIN_PATH_PROJECT";
 const ROOT_VAR: &str = "THIN_PATH_ROOT";
 
@@ -38,7 +43,7 @@ fn main() {
     if args.iter().any(|a| a == "--version") {
         println!("codex-cli 0.174.0");
     } else if args.iter().any(|a| a == "app-server") {
-        play_transcript();
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(play_transcript());
     } else if args.iter().any(|a| a == "--list") {
         println!("{NAME}: test");
     } else if args.iter().any(|a| a == "--ignored") || !selected(&args) {
@@ -82,9 +87,10 @@ fn same_kind(expected: &Value, actual: &Value) -> bool {
     }
 }
 
-/// Plays `text_turn` as Codex sent it: each expected frame is waited for, and
+/// Plays `app_tool` as Codex sent it: each expected frame is waited for, and
 /// each of Codex's frames written with the run's paths and the engine's ids.
-fn play_transcript() {
+async fn play_transcript() {
+    let mut plane = mcp_replay::Plane::default();
     let text = std::fs::read_to_string(TRANSCRIPT).expect("the recorded transcript");
     let var = |name: &str| std::env::var(name).unwrap_or_default();
     let places = [("<codex-home>", var("CODEX_HOME")), ("<project>", var(PROJECT_VAR)), ("<root>", var(ROOT_VAR))];
@@ -93,13 +99,14 @@ fn play_transcript() {
     let mut stdout = std::io::stdout().lock();
     let mut received: VecDeque<Value> = VecDeque::new();
     let mut ids: HashMap<String, Value> = HashMap::new();
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let entry: Value = serde_json::from_str(line).expect("a transcript entry");
+    let entries: Vec<Value> = text.lines().filter(|l| !l.trim().is_empty()).map(|line| serde_json::from_str(line).expect("a transcript entry")).collect();
+    for (index, entry) in entries.iter().enumerate() {
         let frame = entry["frame"].clone();
         match entry["type"].as_str() {
             Some("expect_outbound") => loop {
                 if let Some(at) = received.iter().position(|f| same_kind(&frame, f)) {
                     let actual = received.remove(at).unwrap();
+                    plane.sent(&actual);
                     if is_request(&frame) {
                         ids.insert(frame["id"].to_string(), actual["id"].clone());
                     }
@@ -121,7 +128,13 @@ fn play_transcript() {
                 {
                     out["id"] = id.clone();
                 }
+                plane.before(&out).await.expect("the application answered as recorded");
                 writeln!(stdout, "{out}").and_then(|()| stdout.flush()).expect("the engine reads");
+                plane.ready(&out).await.expect("discovery");
+                if mcp_replay::starts_call(&out) {
+                    let upcoming: Vec<Value> = entries[index + 1..].iter().filter(|e| e["type"] == "emit_inbound").map(|e| e["frame"].clone()).collect();
+                    plane.after(&out, &upcoming);
+                }
             }
             Some("runtime_exit") => return,
             _ => {}
@@ -150,7 +163,26 @@ fn call(webview: &WebviewWindow<MockRuntime>, cmd: &str, args: Value) -> Result<
     get_ipc_response(webview, request).map(|body| body.deserialize::<Value>().unwrap())
 }
 
-fn config(codex: PathBuf, root: &Path) -> EngineConfig {
+/// Send the typed client's actual request to the headless Tauri window.
+fn start(webview: &WebviewWindow<MockRuntime>, project: &Project) -> ThreadId {
+    let mut client = Command::new("node")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/client.mts"))
+        .arg(&project.id.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("Node 24 runs the interface client");
+    let mut line = String::new();
+    BufReader::new(client.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let request: Value = serde_json::from_str(&line).expect("the client's invocation");
+    assert_eq!(request["command"], "engine:start_thread");
+    let answer = call(webview, request["command"].as_str().unwrap(), request["args"].clone()).expect("IPC start");
+    writeln!(client.stdin.take().unwrap(), "{answer}").unwrap();
+    assert!(client.wait().unwrap().success(), "the client received the thread");
+    serde_json::from_value(answer).unwrap()
+}
+
+fn config(codex: PathBuf, root: &Path, calls: Arc<Mutex<Vec<ToolCall>>>) -> EngineConfig {
     EngineConfig {
         harnesses: HarnessesConfig {
             managed_dir: Some(root.join("managed-harnesses")),
@@ -159,7 +191,26 @@ fn config(codex: PathBuf, root: &Path) -> EngineConfig {
         },
         state_dir: root.join("state"),
         workflow_roots: Vec::new(),
-        tools: None,
+        tools: Some(AppTools {
+            namespaces: vec![ToolNamespace {
+                name: "estimate".into(),
+                description: "The project's estimate.".into(),
+                tools: vec![AppTool {
+                    name: "check_estimate".into(),
+                    description: "Check the total.".into(),
+                    input_schema: json!({"type":"object", "properties":{"total":{"type":"number"}}, "required":["total"]}),
+                    approval: ToolApproval::PreApproved,
+                }],
+            }],
+            handler: Arc::new(move |call: ToolCall| {
+                let calls = calls.clone();
+                async move {
+                    let total = call.arguments_json().unwrap()["total"].as_u64().unwrap();
+                    calls.lock().unwrap().push(call);
+                    ToolOutput::text(format!("The estimate of {total} checks out."))
+                }
+            }),
+        }),
         external: Vec::new(),
     }
 }
@@ -196,9 +247,11 @@ fn the_thin_path() {
         std::env::set_var(ROOT_VAR, &root);
     }
     let codex = std::env::current_exe().unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
     let app = mock_builder().plugin(plugin({
         let root = root.clone();
-        move |_| Ok(config(codex, &root))
+        let calls = calls.clone();
+        move |_| Ok(config(codex, &root, calls))
     }))
     .invoke_handler(commands(|_| false))
     .build(mock_context(noop_assets()))
@@ -213,10 +266,8 @@ fn the_thin_path() {
     let mut events = engine.subscribe();
     let before = engine.snapshot();
     let ipc_before = call(&webview, "engine:snapshot", json!({}));
-    let project = tauri::async_runtime::block_on(engine.add_project(project_dir.clone())).expect("mod02-engine: the project is added");
-    let message = Message { text: SENT.into(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
-    let settings = TurnSettings { access: Access::Ask, values: [("model".to_string(), "gpt-6.2-sol".to_string()), ("effort".to_string(), "low".to_string())].into() };
-    let thread: ThreadId = tauri::async_runtime::block_on(engine.start_thread(&project.id, Harness::Codex, message, settings)).expect("mod02-engine: the thread starts");
+    let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({ "path": project_dir })).unwrap()).unwrap();
+    let thread = start(&webview, &project);
     let mut numbered: Vec<Numbered> = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(30);
     let ended = tauri::async_runtime::block_on(async {
@@ -258,6 +309,19 @@ fn the_thin_path() {
     let ipc_view: Value = call(&webview, "engine:read_thread", json!({ "thread": thread })).expect("mod04-tauri: engine:read_thread");
     let read: ThreadView = serde_json::from_value(ipc_view.clone()).expect("mod04-tauri: a thread view");
     assert_eq!(agent_text(&read), ANSWER, "mod04-tauri: the thread read");
+    let [turn] = &read.turns[..] else { panic!("one recorded turn") };
+    {
+        let calls = calls.lock().unwrap();
+        let [call] = &calls[..] else { panic!("one call admitted through the tool plane, got {}", calls.len()) };
+        assert_eq!((&call.project, &call.thread, &call.turn), (&project.id, &thread, &turn.id));
+        assert_eq!((call.namespace.as_deref(), call.tool.as_str()), (Some("estimate"), "check_estimate"));
+        assert_eq!(call.arguments_json().unwrap(), json!({"total":120}));
+        assert!(call.item.0.starts_with("mcp-"));
+    }
+    assert!(turn.items.iter().any(|i| i.done && matches!(&i.body,
+        ItemBody::ToolCall { server: Some(ns), tool, status: ToolCallStatus::Completed, result: Some(result), .. }
+            if ns == "estimate" && tool == "check_estimate" && result == RESULT)));
+    println!("thin-path: EngineClient start_thread via Tauri IPC, estimate.check_estimate admitted");
     assert_eq!(read.turns.last().map(|t| t.state.clone()), Some(TurnState::Completed), "mod04-tauri: the turn read");
     // Settle: what the read and the turn's end set off is numbered, forwarded and marked too.
     std::thread::sleep(Duration::from_millis(2500));
@@ -283,7 +347,7 @@ fn the_thin_path() {
         let reads_at = carried.iter().filter(|v| v["seq"].as_u64() <= Some(read.seq)).count();
         let data = json!({
             "before": serde_json::to_value(&ipc_before).unwrap(),
-            "events": carried.iter().map(|v| v["event"].clone()).collect::<Vec<_>>(),
+            "frames": sent.iter().filter(|v| v["seq"].as_u64().or_else(|| v["last"].as_u64()).is_some_and(|seq| seq >= first && seq <= after.seq)).collect::<Vec<_>>(),
             "after": ipc_after,
             "reads": [{ "afterEvents": reads_at, "view": ipc_view }],
             "workflows": [],
