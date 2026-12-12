@@ -6,7 +6,7 @@ import { ConversationScope, useProjectRoot, useStore } from "../state";
 import { draftKey } from "../state/drafts";
 import { fakeEngine, mount, notices, settle } from "../testing/render";
 import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
-import { useNotifications } from "./notify";
+import { noticeFor, useNotifications } from "./notify";
 import { Conversation } from "./Conversation";
 import { EngineRegion } from "./EngineRegion";
 import { Composer } from "./composer/Composer";
@@ -152,4 +152,16 @@ it.each([true, false])("considers mounted conversations for desktop notices when
   } finally {
     focus.mockRestore();
   }
+});
+
+it("keeps a child's approval quiet when its parent is the default selection", async () => {
+  const replay = signedIn("subagent");
+  const { store } = await mount(replay.client, <Location />);
+  await act(async () => void replay.play((e) => e.type === "pending"));
+  const request = replay.data.events.find((e) => e.type === "thread" && e.thread.status.state === "needsApproval");
+  if (request?.type !== "thread" || !request.thread.subagent) throw new Error("Missing child approval");
+  expect(noticeFor(request, store.get(), true)).toBeTruthy();
+  await act(() => store.selectThread(request.thread.subagent!.parent));
+  expect(noticeFor(request, store.get(), true)).toBeNull();
+  expect(noticeFor(request, store.get(), false)).toBeTruthy();
 });
