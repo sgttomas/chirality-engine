@@ -63,6 +63,9 @@ fn act(script: &Script, request: &str, output: Option<&str>, done: usize) -> Act
     if !script.needs.iter().all(|need| request.contains(need.as_str())) {
         return Act::Say("Something this turn needs is missing.".into());
     }
+    if script.lacks.iter().any(|gone| request.contains(gone.as_str())) {
+        return Act::Say("Something this turn should not see is there.".into());
+    }
     match (&script.run, &script.ask, &script.hold) {
         (Some(command), _, _) => Act::Run(command.clone()),
         (_, Some(questions), _) => Act::Ask(questions.clone()),
@@ -339,6 +342,9 @@ mod tests {
         let needs = Script { needs: vec!["earlier".into()], say: Some("Here.".into()), ..Script::default() };
         assert_eq!(act(&needs, "the earlier turn", None, 0), Act::Say("Here.".into()));
         assert_eq!(act(&needs, "nothing", None, 0), Act::Say("Something this turn needs is missing.".into()));
+        let lacks = Script { needs: vec!["kept".into()], lacks: vec!["dropped".into()], say: Some("Here.".into()), ..Script::default() };
+        assert_eq!(act(&lacks, "the kept turn", None, 0), Act::Say("Here.".into()));
+        assert_eq!(act(&lacks, "the kept turn and the dropped one", None, 0), Act::Say("Something this turn should not see is there.".into()));
         assert_eq!(key("STUB[a] then STUB[b] go"), Some("b"));
         let calls = Script { calls: vec![Call { tool: "threads".into(), arguments: json!({}) }, Call { tool: "read".into(), arguments: json!({"thread": "$assigned"}) }], say: Some("Read.".into()), ..Script::default() };
         assert_eq!(act(&calls, "go", None, 0), Act::Call(0, calls.calls[0].clone()));

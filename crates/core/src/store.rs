@@ -245,6 +245,11 @@ impl Store {
         self.routes.get().map(|r| r.recorded(project)).unwrap_or_default()
     }
 
+    /// The points the threads in `project` whose suppliers have not made them yet were forked at.
+    pub fn forks(&self, project: &ProjectId) -> Vec<(Harness, ThreadId, crate::sink::ForkPoint)> {
+        self.routes.get().map(|r| r.forks(project)).unwrap_or_default()
+    }
+
     /// What a harness's threads offer, as its adapter declares it; told with its next change.
     pub fn declare(&self, harness: Harness, capabilities: HarnessCapabilities) {
         self.state.lock().unwrap().harnesses[harness as usize].capabilities = capabilities;
@@ -338,6 +343,7 @@ impl Store {
     fn turned(&self, state: &mut State, event: &mut StreamEvent) {
         match event {
             StreamEvent::TurnStarted { thread, turn } => self.turns.started(thread, turn),
+            StreamEvent::SupplierTurnStarted { thread, turn } => self.turns.supplier_started(thread, turn),
             StreamEvent::TurnEnded { thread, turn, state: ending } => {
                 let owed = self.turns.ended(thread, turn);
                 state.owed.remove(thread);
@@ -419,6 +425,11 @@ impl Store {
                 Update::Fence(id) => {
                     let at = state.seq;
                     state.fences.insert(id, at);
+                }
+                Update::Fork(thread, point) => {
+                    if state.threads.get(&thread).is_some_and(|(_, t)| has(&state, &t.project)) {
+                        routing.push(Change::Fork(thread, point));
+                    }
                 }
             }
         }

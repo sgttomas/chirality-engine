@@ -35,7 +35,7 @@ pub fn fixture(path: &str) -> PathBuf {
 /// how many suppliers the session manager started.
 #[derive(Default)]
 pub struct Given {
-    frames: Mutex<VecDeque<Frames>>,
+    pub frames: Mutex<VecDeque<Frames>>,
     pub started: AtomicUsize,
     session: Mutex<Option<String>>,
 }

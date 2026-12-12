@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 pub const ASK: &str = "Delegate the threads";
-const TASK: &str = "CHIRALITY_SUBAGENT_TASK";
+pub const TASK: &str = "CHIRALITY_SUBAGENT_TASK";
 
 /// The subagent has said what the engine's tools answered.
 static DONE: AtomicBool = AtomicBool::new(false);

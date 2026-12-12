@@ -169,7 +169,7 @@ describe("the client", () => {
       ["check_harness_updates", undefined],
       ...["install_harness", "update_harness", "cancel_harness_install", "rollback_harness", "apply_harness_update"].map((c) => [c, { harness: "codex" }]),
     ]);
-    expect(engineCommands).toHaveLength(26);
+    expect(engineCommands).toHaveLength(27);
   });
 
   it("names the harness for every harness's account, thread and options", async () => {
@@ -192,5 +192,18 @@ describe("the client", () => {
       ["harness_options", { project: "p", harness: "antigravity", thread: null, settings }],
       ["send", { thread: "t", message, settings }],
     ]);
+  });
+
+  it("stops one subagent of a thread by its supplier's id", async () => {
+    const calls: [string, unknown][] = [];
+    const transport: Transport = { invoke: async (command, args) => void calls.push([command, args]) as never, listen: async () => () => {} };
+    await createEngineClient(transport).stopSubagent("t", "a7de76fa10f78a90c");
+    expect(calls).toEqual([["stop_subagent", { thread: "t", subagent: "a7de76fa10f78a90c" }]]);
+    const engine = fakeEngine();
+    await expect(engine.stopSubagent("missing")).rejects.toEqual({ kind: "notFound", what: "thread missing" });
+    const project = (await engine.snapshot()).projects[0].id;
+    const thread = await engine.startThread(project, "codex", { text: "Go.", attachments: [], workflow: null, threads: [] }, { access: "ask", values: {} });
+    const refused = { kind: "unsupported", harness: "codex", action: "stopSubagent", message: "Codex does not offer stop-subagent." };
+    await expect(engine.stopSubagent(thread)).rejects.toEqual(refused);
   });
 });

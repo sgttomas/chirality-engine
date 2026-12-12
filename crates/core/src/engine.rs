@@ -79,9 +79,14 @@ impl Core {
         TurnSettings { access, ..own }
     }
 
-    /// Whether the thread's supplier says a turn of it runs.
+    /// Whether the thread's supplier says a turn of it runs. One that asks the
+    /// person something once its last turn has ended asks between turns.
     pub(crate) fn working(&self, thread: &ThreadId) -> bool {
-        self.store.summary(thread).is_some_and(|s| matches!(s.status, ThreadStatus::Working | ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer))
+        self.store.summary(thread).is_some_and(|s| match s.status {
+            ThreadStatus::Working => true,
+            ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer => !self.store.turns().settled(thread),
+            _ => false,
+        })
     }
 
     /// A message from another thread its supplier refused, told on the receiving thread.
@@ -123,10 +128,11 @@ impl Engine {
 
     /// Tells each adapter its threads in `project`, as the routing index recorded them.
     pub(crate) fn take_recorded(&self, project: &ProjectId) {
-        let recorded = self.core().store.recorded(project);
+        let (recorded, forks) = (self.core().store.recorded(project), self.core().store.forks(project));
         for adapter in self.core().adapters.iter() {
             let threads = recorded.iter().filter(|(h, _)| *h == adapter.harness()).map(|(_, t)| t.clone()).collect();
             adapter.recorded(threads);
+            adapter.forks(forks.iter().filter(|(h, _, _)| *h == adapter.harness()).map(|(_, t, p)| (t.clone(), p.clone())).collect());
         }
     }
 
@@ -479,6 +485,12 @@ impl Engine {
         self.flushed(self.offering(thread, HarnessAction::Stop)?.interrupt(thread).await).await
     }
 
+    /// Stops one of the harness's own subagents in the thread, by its supplier's
+    /// id ([`ItemBody::NativeSubagent`]); the thread's turn goes on.
+    pub async fn stop_subagent(&self, thread: &ThreadId, subagent: &str) -> Result<()> {
+        self.flushed(self.offering(thread, HarnessAction::StopSubagent)?.stop_subagent(thread, subagent).await).await
+    }
+
     /// A new thread holding this one's history up to and including `through`.
     pub async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
         self.flushed(self.offering(thread, HarnessAction::Fork)?.fork(thread, through).await).await
@@ -533,6 +545,10 @@ mod tests;
 #[cfg(test)]
 #[path = "engine_queue_tests.rs"]
 mod queue_tests;
+
+#[cfg(test)]
+#[path = "engine_between_tests.rs"]
+mod between_tests;
 
 #[cfg(test)]
 #[path = "engine_neutral_tests.rs"]

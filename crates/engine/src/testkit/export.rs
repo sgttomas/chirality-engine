@@ -3,7 +3,9 @@
 //! after, each thread view the scenario read with the number of events
 //! before it, the workflows the engine finds in the scenario's project, and each one's
 //! instructions as the engine reads them. Claude Code's and Antigravity's come from
-//! their recorded interface flows (`conformance::interface`). `interface_data` checks
+//! their recorded interface flows (`conformance::interface`), and Antigravity's
+//! subagent and Claude Code's from their recorded frames (`native_subagents`,
+//! `claude_subagents`). `interface_data` checks
 //! the committed files still match, for every harness; `CHIRALITY_EXPORT=1` writes them again.
 
 use std::collections::HashMap;
@@ -189,14 +191,26 @@ async fn interface_data() {
             same_as_committed(&path, &data);
         }
     }
+    // Claude Code's and Antigravity's flows, and each harness's recorded subagents.
     #[cfg(unix)]
-    for harness in [crate::api::Harness::ClaudeCode, crate::api::Harness::Antigravity] {
+    {
         use super::conformance::interface;
-        let (data, path) = (interface::data(harness).await, interface::data_path(harness));
-        if write {
-            std::fs::write(&path, data).unwrap();
-        } else {
-            same_as_committed(&path, &data);
+        let mut written = Vec::new();
+        for harness in [crate::api::Harness::ClaudeCode, crate::api::Harness::Antigravity] {
+            for flow in interface::flows(harness) {
+                written.push((interface::data(harness, &flow).await, interface::data_path(&flow)));
+            }
+        }
+        written.push((super::native_subagents::interface_data().await, out_dir().join("antigravity_subagent.json")));
+        for name in super::claude_subagents::interface_names() {
+            written.push((super::claude_subagents::interface_data(&name).await, out_dir().join(format!("{name}.json"))));
+        }
+        for (data, path) in written {
+            if write {
+                std::fs::write(&path, data).unwrap();
+            } else {
+                same_as_committed(&path, &data);
+            }
         }
     }
 }

@@ -13,8 +13,8 @@ use crate::queue::{Delivery, Queued, Sender};
 use crate::sink::{EventSink, SinkMode, StreamEvent, Update};
 
 /// A session harness whose turns run until the test ends them, which keeps every call it is given.
-struct Turns {
-    sink: EventSink,
+pub(super) struct Turns {
+    pub(super) sink: EventSink,
     declared: HarnessCapabilities,
     calls: Mutex<Vec<String>>,
     /// Each turn begun, as the supplier's history holds it.
@@ -25,7 +25,7 @@ struct Turns {
     slow: Mutex<Duration>,
 }
 
-fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
+pub(super) fn summary(thread: &ThreadId, status: ThreadStatus) -> ThreadSummary {
     ThreadSummary {
         id: thread.clone(),
         harness: Harness::ClaudeCode,
@@ -52,12 +52,12 @@ impl Turns {
         (failing.first().is_some_and(|(k, _)| *k == kind)).then(|| failing.remove(0).1)
     }
 
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
 
     /// A turn begins with the message: the thread works.
-    fn begin(&self, thread: &ThreadId, text: &str) {
+    pub(super) fn begin(&self, thread: &ThreadId, text: &str) {
         let turn = TurnId(text.into());
         let body = ItemBody::UserMessage { text: text.into(), attachments: vec![], workflow: None, threads: vec![], from: None };
         let item = Item { id: ItemId(text.into()), body, done: true };
@@ -67,7 +67,7 @@ impl Turns {
     }
 
     /// The thread's running turn ends.
-    fn end(&self, thread: &ThreadId, text: &str) {
+    pub(super) fn end(&self, thread: &ThreadId, text: &str) {
         let (turn, state) = (TurnId(text.into()), TurnState::Completed);
         self.sink.commit(vec![Update::Thread(summary(thread, ThreadStatus::Idle)), Update::Stream(StreamEvent::TurnEnded { thread: thread.clone(), turn, state })]).unwrap();
     }
@@ -112,6 +112,11 @@ impl HarnessAdapter for Turns {
 
     async fn interrupt(&self, _thread: &ThreadId) -> Result<()> {
         self.call("interrupt");
+        Ok(())
+    }
+
+    async fn stop_subagent(&self, _thread: &ThreadId, subagent: &str) -> Result<()> {
+        self.call(format!("stop-subagent {subagent}"));
         Ok(())
     }
 
@@ -166,7 +171,7 @@ impl HarnessAdapter for Turns {
     async fn project_removed(&self, _project: &ProjectId) {}
 }
 
-fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, std::path::PathBuf) {
+pub(super) fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, std::path::PathBuf) {
     let (config, root) = config(name);
     let gate = Gate::empty();
     let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval: false, external_mcp_auth: false };
@@ -176,16 +181,16 @@ fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, 
     (engine, turns, root)
 }
 
-fn message(text: &str) -> Message {
+pub(super) fn message(text: &str) -> Message {
     Message { text: text.into(), attachments: vec![], workflow: None, threads: vec![] }
 }
 
-async fn send(engine: &Engine, thread: &ThreadId, text: &str) {
+pub(super) async fn send(engine: &Engine, thread: &ThreadId, text: &str) {
     engine.send(thread, message(text), any_settings()).await.unwrap();
 }
 
 /// Waits until the adapter has been given `calls`, in order.
-async fn given(turns: &Turns, calls: &[&str]) {
+pub(super) async fn given(turns: &Turns, calls: &[&str]) {
     let waited = tokio::time::timeout(Duration::from_secs(5), async {
         while turns.calls() != calls {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -194,7 +199,7 @@ async fn given(turns: &Turns, calls: &[&str]) {
     assert!(waited.await.is_ok(), "given {:?}, not {calls:?}", turns.calls());
 }
 
-const WITHOUT_STEER: [HarnessAction; 3] = [HarnessAction::Send, HarnessAction::Stop, HarnessAction::Question];
+pub(super) const WITHOUT_STEER: [HarnessAction; 3] = [HarnessAction::Send, HarnessAction::Stop, HarnessAction::Question];
 
 #[tokio::test]
 async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_reaches_it() {
@@ -205,6 +210,7 @@ async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_r
     let refused = [
         (Stop, engine.interrupt(&thread).await.map(|_| ())),
         (Fork, engine.fork(&thread, &turn).await.map(|_| ())),
+        (StopSubagent, engine.stop_subagent(&thread, "task").await),
         (Revert, engine.revert(&thread, &turn).await),
         (Rename, engine.rename(&thread, "t".into()).await),
         (Archive, engine.archive(&thread).await),
@@ -221,22 +227,23 @@ async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_r
     assert_eq!(shown, "Claude Code does not offer fork.");
     let _ = std::fs::remove_dir_all(root);
 
-    let (engine, turns, root) = engine_over("declared-all", vec![Send, Stop, Fork, Revert, Rename, Archive]);
+    let (engine, turns, root) = engine_over("declared-all", vec![Send, Stop, Fork, StopSubagent, Revert, Rename, Archive]);
     let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("go"), any_settings()).await.unwrap();
     engine.interrupt(&thread).await.unwrap();
     engine.fork(&thread, &turn).await.unwrap();
+    engine.stop_subagent(&thread, "task").await.unwrap();
     engine.revert(&thread, &turn).await.unwrap();
     engine.rename(&thread, "t".into()).await.unwrap();
     engine.archive(&thread).await.unwrap();
-    assert_eq!(turns.calls(), ["open go", "interrupt", "fork", "revert", "rename", "archive"]);
+    assert_eq!(turns.calls(), ["open go", "interrupt", "fork", "stop-subagent task", "revert", "rename", "archive"]);
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 fn every_action_has_its_name() {
     use HarnessAction::*;
-    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn].map(HarnessAction::name).into();
-    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive", "sign-in"]);
+    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, StopSubagent, Revert, Rename, Archive, SignIn].map(HarnessAction::name).into();
+    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "stop-subagent", "revert", "rename", "archive", "sign-in"]);
 }
 
 #[tokio::test]

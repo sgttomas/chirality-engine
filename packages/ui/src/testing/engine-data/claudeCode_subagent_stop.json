@@ -1,0 +1,658 @@
+{
+  "after": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 14,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_STOP",
+        "unread": true,
+        "updatedAt": 1795000000
+      }
+    ]
+  },
+  "before": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 0,
+    "threads": []
+  },
+  "events": [
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "starting"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_STOP",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_STOP",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "SUBAGENTS_STOP",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-1"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"description\":\"Make a file\",\"prompt\":\"SUB_HOLD\",\"run_in_background\":false,\"subagent_type\":\"general-purpose\"}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Agent"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "id": "aea405ac401adbfbc",
+          "items": [],
+          "kind": "nativeSubagent",
+          "omitted": 0,
+          "result": null,
+          "status": "running",
+          "task": "SUB_HOLD"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "id": "aea405ac401adbfbc",
+          "items": [],
+          "kind": "nativeSubagent",
+          "omitted": 0,
+          "result": null,
+          "status": "stopped",
+          "task": "SUB_HOLD"
+        },
+        "done": true,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "id": "aea405ac401adbfbc",
+          "items": [],
+          "kind": "nativeSubagent",
+          "omitted": 0,
+          "result": null,
+          "status": "stopped",
+          "task": "SUB_HOLD"
+        },
+        "done": true,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_subagents_6-0",
+      "kind": "agentMessage",
+      "text": "Main carried on.",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Main carried on."
+        },
+        "done": true,
+        "id": "claude-msg_subagents_6-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_STOP",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "turnEnded"
+    }
+  ],
+  "instructions": {},
+  "reads": [
+    {
+      "afterEvents": 14,
+      "view": {
+        "seq": 14,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "effort": "default",
+              "model": "default",
+              "permissionMode": "default"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "SUBAGENTS_STOP",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "SUBAGENTS_STOP",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "id": "aea405ac401adbfbc",
+                  "items": [],
+                  "kind": "nativeSubagent",
+                  "omitted": 0,
+                  "result": null,
+                  "status": "stopped",
+                  "task": "SUB_HOLD"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_main_agent"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Main carried on."
+                },
+                "done": true,
+                "id": "claude-msg_subagents_6-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "workflows": []
+}

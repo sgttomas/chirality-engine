@@ -1,0 +1,24 @@
+{
+  "model": {
+    "one": { "say": "Reply one." },
+    "two": { "say": "Reply two." },
+    "forked": { "needs": ["Reply one."], "lacks": ["Reply two."], "say": "Forked reply." }
+  },
+  "steps": [
+    "tape",
+    { "start": { "text": "STUB[one] First." } },
+    { "turn_ends": "completed" },
+    { "send": { "text": "STUB[two] Second." } },
+    { "turn_ends": "completed" },
+    "read",
+    "forks",
+    { "lacks": ["Reply two."] },
+    { "send": { "text": "STUB[forked] Go on from the first." } },
+    { "turn_ends": "completed" },
+    { "says": "Forked reply." },
+    "source",
+    { "remembers": ["Reply one.", "Reply two."] },
+    { "lacks": ["Forked reply."] },
+    "export"
+  ]
+}

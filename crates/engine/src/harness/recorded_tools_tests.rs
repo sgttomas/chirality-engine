@@ -192,7 +192,7 @@ async fn isolated_claude_code_tool_recording() {
     let bridge = Arc::new(Bridge::start(app.clone(), Attribution::SessionBound).await.unwrap());
     let id = uuid::Uuid::new_v4().to_string();
     let approved = claude::approved(&app);
-    let (tape, version, frames) = taped_launch(&root, Harness::ClaudeCode, binary, |launch| claude::launch(launch, &project.path, &id, false, true, &approved, policy)).await;
+    let (tape, version, frames) = taped_launch(&root, Harness::ClaudeCode, binary, |launch| claude::launch(launch, &project.path, &id, claude::Begin::New, true, &approved, policy)).await;
     let session = claude::over(frames, id, Vec::new(), true, Some(bridge.endpoint()), &[], policy).await.unwrap();
     scenario(&root, Harness::ClaudeCode, session, bridge, app, calls, None).await;
     transcript::write_at(&root.join(RECORDING), &tape.finish("claude-code.stream-json", &version, SCENARIO, places(&root)));

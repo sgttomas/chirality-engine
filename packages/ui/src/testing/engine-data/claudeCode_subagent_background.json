@@ -1,0 +1,1004 @@
+{
+  "after": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 27,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_BACKGROUND",
+        "unread": true,
+        "updatedAt": 1795000000
+      }
+    ]
+  },
+  "before": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "message": "Codex at /work/run/absent-Codex cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 0,
+    "threads": []
+  },
+  "events": [
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "starting"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/claude",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_BACKGROUND",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_BACKGROUND",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "SUBAGENTS_BACKGROUND",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-1"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "arguments": "{\"description\":\"Make a file\",\"prompt\":\"SUB_LATE\",\"subagent_type\":\"general-purpose\"}",
+          "images": [],
+          "kind": "toolCall",
+          "result": null,
+          "server": null,
+          "status": "running",
+          "tool": "Agent"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "id": "a8079e7f6f3314a69",
+          "items": [],
+          "kind": "nativeSubagent",
+          "omitted": 0,
+          "result": null,
+          "status": "running",
+          "task": "SUB_LATE"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": "claude-msg_subagents_8-0",
+      "kind": "agentMessage",
+      "text": "Main carried on.",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Main carried on."
+        },
+        "done": true,
+        "id": "claude-msg_subagents_8-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_BACKGROUND",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "turnEnded"
+    },
+    {
+      "item": {
+        "body": {
+          "id": "a8079e7f6f3314a69",
+          "items": [
+            {
+              "body": {
+                "arguments": "{\"command\":\"touch made-by-subagent\",\"description\":\"Make a file\"}",
+                "images": [],
+                "kind": "toolCall",
+                "result": null,
+                "server": null,
+                "status": "running",
+                "tool": "Bash"
+              },
+              "done": false,
+              "id": "claude-tool-toolu_subagent_touch"
+            }
+          ],
+          "kind": "nativeSubagent",
+          "omitted": 0,
+          "result": null,
+          "status": "running",
+          "task": "SUB_LATE"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "harness-request-1",
+        "request": {
+          "detail": "Bash\nMake a file\n/work/run/project/made-by-subagent\n{\n  \"command\": \"touch made-by-subagent\",\n  \"description\": \"Make a file\"\n}",
+          "kind": "choice",
+          "options": [
+            {
+              "id": "allow",
+              "label": "Allow"
+            },
+            {
+              "id": "deny",
+              "label": "Deny"
+            }
+          ],
+          "title": "Allow Bash?"
+        },
+        "thread": "claudeCode:00000000-0000-0000-0000-000000000003"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "needsApproval"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_BACKGROUND",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "request": "harness-request-1",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_BACKGROUND",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "id": "a8079e7f6f3314a69",
+          "items": [
+            {
+              "body": {
+                "arguments": "{\"command\":\"touch made-by-subagent\",\"description\":\"Make a file\"}",
+                "images": [],
+                "kind": "toolCall",
+                "result": "(Bash completed with no output)",
+                "server": null,
+                "status": "completed",
+                "tool": "Bash"
+              },
+              "done": true,
+              "id": "claude-tool-toolu_subagent_touch"
+            }
+          ],
+          "kind": "nativeSubagent",
+          "omitted": 0,
+          "result": null,
+          "status": "running",
+          "task": "SUB_LATE"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "id": "a8079e7f6f3314a69",
+          "items": [
+            {
+              "body": {
+                "arguments": "{\"command\":\"touch made-by-subagent\",\"description\":\"Make a file\"}",
+                "images": [],
+                "kind": "toolCall",
+                "result": "(Bash completed with no output)",
+                "server": null,
+                "status": "completed",
+                "tool": "Bash"
+              },
+              "done": true,
+              "id": "claude-tool-toolu_subagent_touch"
+            },
+            {
+              "body": {
+                "kind": "agentMessage",
+                "text": "Subagent made the file."
+              },
+              "done": true,
+              "id": "claude-msg_subagents_10-0"
+            }
+          ],
+          "kind": "nativeSubagent",
+          "omitted": 0,
+          "result": null,
+          "status": "running",
+          "task": "SUB_LATE"
+        },
+        "done": false,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "id": "a8079e7f6f3314a69",
+          "items": [
+            {
+              "body": {
+                "arguments": "{\"command\":\"touch made-by-subagent\",\"description\":\"Make a file\"}",
+                "images": [],
+                "kind": "toolCall",
+                "result": "(Bash completed with no output)",
+                "server": null,
+                "status": "completed",
+                "tool": "Bash"
+              },
+              "done": true,
+              "id": "claude-tool-toolu_subagent_touch"
+            },
+            {
+              "body": {
+                "kind": "agentMessage",
+                "text": "Subagent made the file."
+              },
+              "done": true,
+              "id": "claude-msg_subagents_10-0"
+            }
+          ],
+          "kind": "nativeSubagent",
+          "omitted": 0,
+          "result": null,
+          "status": "completed",
+          "task": "SUB_LATE"
+        },
+        "done": true,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "id": "a8079e7f6f3314a69",
+          "items": [
+            {
+              "body": {
+                "arguments": "{\"command\":\"touch made-by-subagent\",\"description\":\"Make a file\"}",
+                "images": [],
+                "kind": "toolCall",
+                "result": "(Bash completed with no output)",
+                "server": null,
+                "status": "completed",
+                "tool": "Bash"
+              },
+              "done": true,
+              "id": "claude-tool-toolu_subagent_touch"
+            },
+            {
+              "body": {
+                "kind": "agentMessage",
+                "text": "Subagent made the file."
+              },
+              "done": true,
+              "id": "claude-msg_subagents_10-0"
+            }
+          ],
+          "kind": "nativeSubagent",
+          "omitted": 0,
+          "result": "Subagent made the file.",
+          "status": "completed",
+          "task": "SUB_LATE"
+        },
+        "done": true,
+        "id": "claude-tool-toolu_main_agent"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_BACKGROUND",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-2",
+      "type": "turnStarted"
+    },
+    {
+      "item": "claude-msg_subagents_11-0",
+      "kind": "agentMessage",
+      "text": "Main saw the subagent finish.",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-2",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Main saw the subagent finish."
+        },
+        "done": true,
+        "id": "claude-msg_subagents_11-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "default"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "SUBAGENTS_BACKGROUND",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000003",
+      "turn": "turn-2",
+      "type": "turnEnded"
+    }
+  ],
+  "instructions": {},
+  "reads": [
+    {
+      "afterEvents": 27,
+      "view": {
+        "seq": 27,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000003",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "effort": "default",
+              "model": "default",
+              "permissionMode": "default"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "SUBAGENTS_BACKGROUND",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "SUBAGENTS_BACKGROUND",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "id": "a8079e7f6f3314a69",
+                  "items": [
+                    {
+                      "body": {
+                        "arguments": "{\"command\":\"touch made-by-subagent\",\"description\":\"Make a file\"}",
+                        "images": [],
+                        "kind": "toolCall",
+                        "result": "(Bash completed with no output)",
+                        "server": null,
+                        "status": "completed",
+                        "tool": "Bash"
+                      },
+                      "done": true,
+                      "id": "claude-tool-toolu_subagent_touch"
+                    },
+                    {
+                      "body": {
+                        "kind": "agentMessage",
+                        "text": "Subagent made the file."
+                      },
+                      "done": true,
+                      "id": "claude-msg_subagents_10-0"
+                    }
+                  ],
+                  "kind": "nativeSubagent",
+                  "omitted": 0,
+                  "result": "Subagent made the file.",
+                  "status": "completed",
+                  "task": "SUB_LATE"
+                },
+                "done": true,
+                "id": "claude-tool-toolu_main_agent"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Main carried on."
+                },
+                "done": true,
+                "id": "claude-msg_subagents_8-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-2",
+            "items": [
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Main saw the subagent finish."
+                },
+                "done": true,
+                "id": "claude-msg_subagents_11-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "workflows": []
+}

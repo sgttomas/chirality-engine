@@ -223,6 +223,8 @@ pub enum HarnessAction {
     Attach,
     Mention,
     Fork,
+    /// Stops one of the harness's own subagents in a thread.
+    StopSubagent,
     Revert,
     Rename,
     Archive,
@@ -242,6 +244,7 @@ impl HarnessAction {
             Self::Attach => "attach",
             Self::Mention => "mention",
             Self::Fork => "fork",
+            Self::StopSubagent => "stop-subagent",
             Self::Revert => "revert",
             Self::Rename => "rename",
             Self::Archive => "archive",

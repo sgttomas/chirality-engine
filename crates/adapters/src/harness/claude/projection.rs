@@ -5,6 +5,9 @@ use crate::mcp::Endpoint;
 use crate::{Item, ItemBody, ItemId, TextKind, ToolCallStatus};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use super::subagents::{AGENT_TOOLS, Subagents};
 
 /// Claude records MCP tool names as mcp__{server}__{tool}. Only a tool in
 /// the active application catalog gets the app's short name and namespace.
@@ -35,23 +38,27 @@ impl CatalogNames {
     }
 }
 
-#[derive(Default)]
 pub(super) struct Projection {
     message: String,
     latest: usize,
     tools: HashMap<String, Item>,
+    /// The session's subagents, whose frames are theirs, not the turn's.
+    subagents: Arc<Mutex<Subagents>>,
 }
 
 impl Projection {
+    pub fn new(subagents: Arc<Mutex<Subagents>>) -> Self {
+        Self { message: String::new(), latest: 0, tools: HashMap::new(), subagents }
+    }
+
     pub fn update(&mut self, frame: &Frame, out: &TurnOutput, catalog: Option<&CatalogNames>) {
-        // A child agent's output is a tool result in this conversation.
-        if frame.parent_tool_use_id.is_some() {
+        if self.subagents.lock().unwrap().frame(frame) {
             return;
         }
         match frame.kind.as_str() {
             "stream_event" => self.stream(frame, out),
             "assistant" => self.assistant(&frame.message, out, catalog),
-            "user" => self.results(&frame.message, out),
+            "user" => self.results(frame, out),
             _ => {}
         }
     }
@@ -110,7 +117,11 @@ impl Projection {
                         names.apply(&mut item);
                     }
                     out.item(item.clone());
-                    self.tools.insert(tool_id.into(), item);
+                    if AGENT_TOOLS.contains(&block["name"].as_str().unwrap_or_default()) {
+                        self.subagents.lock().unwrap().called(tool_id, out, item);
+                    } else {
+                        self.tools.insert(tool_id.into(), item);
+                    }
                     continue;
                 }
                 _ => continue,
@@ -122,20 +133,40 @@ impl Projection {
             });
         }
     }
-    fn results(&mut self, message: &Value, out: &TurnOutput) {
-        for block in message["content"]
+    fn results(&mut self, frame: &Frame, out: &TurnOutput) {
+        for block in frame.message["content"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|b| b["type"] == "tool_result")
         {
             let Some(id) = block["tool_use_id"].as_str() else { continue };
+            if self.subagents.lock().unwrap().result(id, block, &frame.tool_use_result) {
+                continue;
+            }
             let Some(mut item) = self.tools.remove(id) else { continue };
             finish_tool(&mut item, block);
             out.item(item);
         }
     }
 }
+/// A whole message's blocks as items: its text, its thinking and its tool calls.
+pub(super) fn message_items(message: &Value) -> Vec<Item> {
+    let id = message["id"].as_str().unwrap_or_default();
+    let blocks = message["content"].as_array().into_iter().flatten().enumerate();
+    blocks
+        .filter_map(|(pos, block)| {
+            let body = match block["type"].as_str() {
+                Some("text") => ItemBody::AgentMessage { text: block["text"].as_str().unwrap_or_default().into(), phase: None },
+                Some("thinking") => ItemBody::Reasoning { summary: block["thinking"].as_str().unwrap_or_default().into() },
+                Some("tool_use") => return tool_item(block),
+                _ => return None,
+            };
+            Some(Item { id: block_id(id, pos), body, done: true })
+        })
+        .collect()
+}
+
 fn block_id(message: &str, index: usize) -> ItemId {
     ItemId(format!("claude-{message}-{index}"))
 }
@@ -175,6 +206,13 @@ pub(super) fn finish_tool(item: &mut Item, block: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_messages_blocks_are_its_items_and_a_block_of_no_known_kind_none() {
+        let message = serde_json::json!({"id":"m","content":[{"type":"image"},{"type":"text","text":"Hi"},{"type":"thinking","thinking":"Hm"}]});
+        let ids: Vec<String> = message_items(&message).into_iter().map(|i| i.id.0).collect();
+        assert_eq!(ids, ["claude-m-1", "claude-m-2"]);
+    }
 
     #[test]
     fn only_current_catalog_names_get_the_app_namespace_whatever_their_order() {

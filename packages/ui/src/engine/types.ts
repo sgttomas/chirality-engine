@@ -27,6 +27,7 @@ export type { Message } from "./bindings/Message";
 export type { MessageFrom } from "./bindings/MessageFrom";
 export type { MessagePhase } from "./bindings/MessagePhase";
 export type { Model } from "./bindings/Model";
+export type { NativeSubagentStatus } from "./bindings/NativeSubagentStatus";
 export type { Numbered } from "./bindings/Numbered";
 export type { PendingRequest } from "./bindings/PendingRequest";
 export type { PlanStep } from "./bindings/PlanStep";

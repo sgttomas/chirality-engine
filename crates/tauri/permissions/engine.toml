@@ -19,6 +19,7 @@ commands.allow = [
   "engine:harness_options",
   "engine:send",
   "engine:interrupt",
+  "engine:stop_subagent",
   "engine:fork",
   "engine:revert",
   "engine:rename",

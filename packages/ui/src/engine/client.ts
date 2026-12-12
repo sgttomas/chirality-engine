@@ -44,6 +44,8 @@ export interface EngineClient {
   harnessOptions(project: ProjectId, harness: Harness, thread: ThreadId | null, settings?: TurnSettings): Promise<HarnessOption[]>;
   send(thread: ThreadId, message: Message, settings: TurnSettings): Promise<void>;
   interrupt(thread: ThreadId): Promise<void>;
+  /** Stops one of the harness's own subagents in the thread, by its supplier's id. */
+  stopSubagent(thread: ThreadId, subagent: string): Promise<void>;
   fork(thread: ThreadId, through: TurnId): Promise<ThreadId>;
   revert(thread: ThreadId, from: TurnId): Promise<void>;
   rename(thread: ThreadId, title: string): Promise<void>;
@@ -103,6 +105,7 @@ export function createEngineClient(t: Transport): EngineClient {
     harnessOptions: (project, harness, thread, settings) => t.invoke("harness_options", { project, harness, thread, settings }),
     send: (thread, message, settings) => t.invoke("send", { thread, message, settings }),
     interrupt: (thread) => t.invoke("interrupt", { thread }),
+    stopSubagent: (thread, subagent) => t.invoke("stop_subagent", { thread, subagent }),
     fork: (thread, through) => t.invoke("fork", { thread, through }),
     revert: (thread, from) => t.invoke("revert", { thread, from }),
     rename: (thread, title) => t.invoke("rename", { thread, title }),

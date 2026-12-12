@@ -18,14 +18,18 @@ use crate::ports::{HarnessAdapter, History};
 /// Code 2.1.337 holds the MCP servers its `initialize` names in memory alone;
 /// Antigravity 1.5.22 keeps a session's servers, headers included, in its
 /// live-session database (`0o600`), so it takes no external server's header.
+/// Claude Code 2.1.337 forks a session at a message (`--fork-session
+/// --resume-session-at`) and stops one of its subagents (`stop_task`);
+/// Antigravity 1.5.22's ACP offers neither.
 pub(crate) fn capabilities(harness: Harness) -> HarnessCapabilities {
     use HarnessAction::*;
-    let (own, tool_pre_approval, external_mcp_auth) = match harness {
-        Harness::ClaudeCode => (HarnessSetting::PermissionMode, true, true),
-        _ => (HarnessSetting::Mode, false, false),
+    let (own, tool_pre_approval, external_mcp_auth, fork) = match harness {
+        Harness::ClaudeCode => (HarnessSetting::PermissionMode, true, true, vec![Fork, StopSubagent]),
+        _ => (HarnessSetting::Mode, false, false, vec![]),
     };
     let settings = vec![HarnessSetting::Model, HarnessSetting::Effort, own];
-    HarnessCapabilities { actions: vec![Send, Stop, Approve, Question, Resume], settings, tool_pre_approval, external_mcp_auth }
+    let actions = [Send, Stop, Approve, Question, Resume].into_iter().chain(fork).collect();
+    HarnessCapabilities { actions, settings, tool_pre_approval, external_mcp_auth }
 }
 
 pub struct NativeAdapter {
@@ -93,6 +97,17 @@ impl HarnessAdapter for NativeAdapter {
         self.harnesses.interrupt(thread).await
     }
 
+    async fn stop_subagent(&self, thread: &ThreadId, subagent: &str) -> Result<()> {
+        self.harnesses.stop_subagent(thread, subagent).await
+    }
+
+    async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
+        if !self.capabilities().offers(HarnessAction::Fork) {
+            return Err(crate::ports::unavailable());
+        }
+        self.harnesses.fork(thread, through).await
+    }
+
     async fn history(&self, thread: &ThreadId) -> Result<History> {
         let (turns, fence) = self.harnesses.history(thread).await?;
         Ok(match fence {
@@ -119,6 +134,13 @@ impl HarnessAdapter for NativeAdapter {
 
     fn recorded(&self, threads: Vec<ThreadSummary>) {
         self.harnesses.take(threads);
+    }
+
+    /// Only Claude Code makes a fork once it is sent a message: its forks wait to be made.
+    fn forks(&self, forks: Vec<(ThreadId, chirality_engine_core::ForkPoint)>) {
+        if self.harness == Harness::ClaudeCode {
+            self.harnesses.restore_forks(forks);
+        }
     }
 
     async fn project_added(&self, _project: &Project) -> Result<()> {

@@ -118,6 +118,25 @@ impl Runner {
         }
     }
 
+    /// Forks the thread through its first turn: the steps after are the
+    /// fork's; where the harness does not declare fork, they are not taken.
+    pub(super) async fn forks(&mut self) {
+        let (engine, thread) = (self.engine().clone(), self.thread());
+        let first = self.read().await.turns.first().expect("a turn").id.clone();
+        let forked = engine.fork(&thread, &first).await;
+        if !self.declaration().offers(HarnessAction::Fork) {
+            assert_eq!(forked, Err(EngineError::unsupported(self.harness, HarnessAction::Fork)));
+            assert_eq!(self.failure(), None, "the refused fork reached the supplier");
+            self.ended = true;
+            return;
+        }
+        let forked = forked.unwrap_or_else(|e| panic!("fork is declared but failed: {e}"));
+        let listed = engine.snapshot().threads.into_iter().find(|t| t.id == forked).expect("the fork is listed");
+        assert_eq!(listed.forked_from.as_ref(), Some(&thread));
+        self.source = Some(thread);
+        self.thread = Some(forked);
+    }
+
     async fn ends_completed(&mut self) {
         let thread = self.thread();
         let state = self.wait("the turn's end", |e| match e {

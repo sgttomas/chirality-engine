@@ -49,6 +49,8 @@ mod external;
 pub use external::*;
 
 mod settings;
+mod subagent;
+pub use subagent::*;
 pub use settings::*;
 
 /// Everything an interface shows, at one moment: every harness, in
@@ -277,6 +279,20 @@ pub enum ItemBody {
     /// finishes; `threads` empty), or a start that failed. The supplier gives
     /// `prompt` only for some.
     SubagentTool { tool: SubagentTool, status: ToolCallStatus, threads: Vec<ThreadId>, prompt: Option<String> },
+    /// One of the harness's own subagents, started in this turn and not a
+    /// thread of its own: `id` is its supplier's, `task` what it was asked,
+    /// `items` what it has sent so far ([`keep_subagent_item`]'s bounds, the
+    /// `omitted` oldest let go), `result` its supplier's once given.
+    NativeSubagent {
+        id: String,
+        task: String,
+        status: NativeSubagentStatus,
+        items: Vec<Item>,
+        #[serde(default)]
+        omitted: u32,
+        #[serde(default)]
+        result: Option<String>,
+    },
     /// The agent's work with another thread (the engine's own tools): `thread` is the other
     /// thread once known, `text` the brief or message sent.
     ThreadTool { tool: ThreadTool, thread: Option<ThreadId>, text: Option<String>, status: ToolCallStatus },

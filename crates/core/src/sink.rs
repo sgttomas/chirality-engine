@@ -41,12 +41,26 @@ pub enum Update {
     Install(InstallChange),
     /// A point in the order: the core keeps the number of the last event before it.
     Fence(u64),
+    /// Where a thread its supplier has not made yet was forked from another,
+    /// kept until its supplier makes it; none once it has.
+    Fork(ThreadId, Option<ForkPoint>),
+}
+
+/// The thread a fork was made from and its supplier's id of the message it
+/// ends with: what the fork's supplier is asked to make it from. No text.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkPoint {
+    pub from: ThreadId,
+    pub at: String,
 }
 
 /// A turn's progress, told as it happens and kept by no snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StreamEvent {
     TurnStarted { thread: ThreadId, turn: TurnId },
+    /// A turn its supplier began by itself, which no message the engine sent started.
+    SupplierTurnStarted { thread: ThreadId, turn: TurnId },
     TurnEnded { thread: ThreadId, turn: TurnId, state: TurnState },
     Item { thread: ThreadId, turn: TurnId, item: Item },
     ItemDelta { thread: ThreadId, turn: TurnId, item: ItemId, kind: TextKind, text: String },
@@ -55,7 +69,7 @@ pub enum StreamEvent {
 impl From<StreamEvent> for Event {
     fn from(event: StreamEvent) -> Event {
         match event {
-            StreamEvent::TurnStarted { thread, turn } => Event::TurnStarted { thread, turn },
+            StreamEvent::TurnStarted { thread, turn } | StreamEvent::SupplierTurnStarted { thread, turn } => Event::TurnStarted { thread, turn },
             StreamEvent::TurnEnded { thread, turn, state } => Event::TurnEnded { thread, turn, state },
             StreamEvent::Item { thread, turn, item } => Event::Item { thread, turn, item },
             StreamEvent::ItemDelta { thread, turn, item, kind, text } => Event::ItemDelta { thread, turn, item, kind, text },

@@ -10,7 +10,7 @@
 //!   `CHIRALITY_TEST_CODEX`, `CHIRALITY_TEST_CLAUDE` or `CHIRALITY_TEST_AGY`
 //!   at its Tested Version, with a scratch profile and a loopback stub model;
 //!   `CHIRALITY_CONFORMANCE_RECORD=1` keeps the frames as the recordings, and
-//!   with them the frames of each harness's interface flow
+//!   with them the frames of each harness's interface flows
 //!   (`fixtures/conformance/interface`), from which `interface_data` writes the
 //!   interface's replay data.
 //!
@@ -21,6 +21,9 @@
 
 mod child;
 mod drive;
+mod fork_refusals;
+#[cfg(unix)]
+mod fork_restart;
 pub(crate) mod interface;
 mod models;
 mod observe;
@@ -130,8 +133,8 @@ async fn live_conformance() {
             report.push(live_one(harness, &binary, &name, &path, recorded(harness, &name)).await);
             eprintln!("{}", report.last().unwrap().1.lines().next().unwrap_or_default());
         }
-        if let Some(path) = interface::flow(harness).filter(|_| only().is_none_or(|o| o == interface::NAME)) {
-            report.push(live_one(harness, &binary, interface::NAME, &path, recorded(harness, interface::NAME)).await);
+        for flow in interface::flows(harness).into_iter().filter(|f| only().is_none_or(|o| o == f.name)) {
+            report.push(live_one(harness, &binary, &flow.name, &flow.path, recorded(harness, &flow.name)).await);
             eprintln!("{}", report.last().unwrap().1.lines().next().unwrap_or_default());
         }
     }

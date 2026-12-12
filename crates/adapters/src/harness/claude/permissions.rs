@@ -1,5 +1,5 @@
 //! Claude sends both authorizations and AskUserQuestion through can_use_tool.
-use crate::harness::{invalid, output::TurnOutput};
+use crate::harness::{invalid, output::Asker};
 use crate::{Answer, FormField, FormInput, FormValue, HarnessChoice, Request, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -97,7 +97,7 @@ fn denied() -> Value {
     json!({"behavior":"deny","message":"Declined by the person."})
 }
 
-pub(super) async fn reply(request: &Value, out: TurnOutput) -> Result<Value> {
+pub(super) async fn reply(request: &Value, out: Asker) -> Result<Value> {
     let mut tool: Tool = serde_json::from_value(request.clone()).map_err(invalid)?;
     if !tool.input.is_object() || tool.tool_name.is_empty() {
         return Err(invalid("Claude Code sent an invalid tool request."));
