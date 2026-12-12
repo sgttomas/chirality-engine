@@ -22,6 +22,8 @@ pub enum Reply {
     Status(u16),
     /// The body, a chunk at a time with a pause between: a download to cancel.
     Slow(Vec<u8>),
+    /// A fixed first chunk after the progress interval, then wait for Cancel.
+    Partial(Vec<u8>),
 }
 
 #[derive(Clone)]
@@ -56,6 +58,15 @@ impl Server {
                     let (status, body, slow) = match reply {
                         Reply::Body(body) => (200, body, false),
                         Reply::Slow(body) => (200, body, true),
+                        Reply::Partial(body) => {
+                            let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                            if socket.write_all(header.as_bytes()).await.is_ok() {
+                                tokio::time::sleep(Duration::from_millis(400)).await;
+                                let _ = socket.write_all(&body[..body.len() / 2]).await;
+                                let _ = socket.read(&mut byte).await;
+                            }
+                            return;
+                        }
                         Reply::Status(status) => (status, Vec::new(), false),
                     };
                     let header = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());

@@ -15,7 +15,7 @@ use crate::*;
 const BELOW: [(Harness, &str, &str, &str); 3] = [(Harness::Codex, "0.174.0", "0.173.0", "0.173.1"), (Harness::Antigravity, "1.5.22", "1.5.20", "1.5.21"), (Harness::ClaudeCode, "2.1.337", "2.1.335", "2.1.336")];
 
 /// What `harness` `version` prints for `--version`.
-fn prints(harness: Harness, version: &str) -> String {
+pub(super) fn prints(harness: Harness, version: &str) -> String {
     match harness {
         Harness::Codex => format!("codex-cli {version}"),
         Harness::Antigravity => version.to_string(),
@@ -24,7 +24,7 @@ fn prints(harness: Harness, version: &str) -> String {
 }
 
 /// `harness` `version` as its channel's newest release, whose executable prints `printed`.
-fn offer(server: &Server, harness: Harness, version: &str, printed: &str) {
+pub(super) fn offer(server: &Server, harness: Harness, version: &str, printed: &str) {
     let binary = tool(&prints(harness, printed), "");
     match harness {
         Harness::Codex => server.codex(version, &archive(&[Item::Dir("bin"), Item::File("bin/codex", &binary, 0o755), Item::File("codex-path/rg", b"rg", 0o755)])),

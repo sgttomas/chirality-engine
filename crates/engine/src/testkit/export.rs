@@ -57,7 +57,7 @@ fn clock_only_update(event: &Event, latest: &mut HashMap<ThreadId, ThreadSummary
 /// last. Each replaces the one before it whole, and whether the engine sends
 /// one or two for a turn's start depends only on whether Codex's answer or its
 /// notification is handled first.
-fn collapse(events: Vec<Event>, reads: Vec<(usize, ThreadView)>, since: i64) -> (Vec<Event>, Vec<(usize, ThreadView)>) {
+pub(super) fn collapse(events: Vec<Event>, reads: Vec<(usize, ThreadView)>, since: i64) -> (Vec<Event>, Vec<(usize, ThreadView)>) {
     let mut kept: Vec<Event> = Vec::new();
     let mut latest = HashMap::new();
     let mut last_read = 0;
@@ -199,6 +199,11 @@ async fn interface_data() {
         for harness in [crate::api::Harness::ClaudeCode, crate::api::Harness::Antigravity] {
             for flow in interface::flows(harness) {
                 written.push((interface::data(harness, &flow).await, interface::data_path(&flow)));
+            }
+        }
+        for harness in crate::Harness::ALL {
+            for (name, data) in super::conformance::lifecycle::data(harness).await {
+                written.push((data, out_dir().join(format!("{name}.json"))));
             }
         }
         written.push((super::native_subagents::interface_data().await, out_dir().join("antigravity_subagent.json")));

@@ -1,0 +1,1181 @@
+{
+  "after": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.23",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 27,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-100000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": true,
+        "updatedAt": 1795000000
+      }
+    ]
+  },
+  "before": {
+    "harnesses": [
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 0,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-000000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": false,
+        "updatedAt": 1795000000
+      }
+    ]
+  },
+  "events": [
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "starting"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-100000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-1",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[greet] Say hello.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-1"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": "acp-text-1",
+      "kind": "agentMessage",
+      "text": "Hello from the stub.",
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Hello from the stub."
+        },
+        "done": true,
+        "id": "acp-text-1"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-100000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-1",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-100000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-2",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[hold] Take your time.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-2"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "item": "acp-text-1",
+      "kind": "agentMessage",
+      "text": "Holding for Stop.",
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-2",
+      "type": "itemDelta"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": {
+          "bytes": 0,
+          "state": "updating",
+          "toVersion": "1.5.23",
+          "total": null
+        },
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": {
+          "bytes": 0,
+          "state": "updating",
+          "toVersion": "1.5.23",
+          "total": 4096
+        },
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": {
+          "bytes": 2048,
+          "state": "updating",
+          "toVersion": "1.5.23",
+          "total": 4096
+        },
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": {
+          "bytes": 0,
+          "state": "updating",
+          "toVersion": "1.5.23",
+          "total": null
+        },
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": {
+          "bytes": 0,
+          "state": "updating",
+          "toVersion": "1.5.23",
+          "total": 4096
+        },
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": {
+          "bytes": 4096,
+          "state": "updating",
+          "toVersion": "1.5.23",
+          "total": 4096
+        },
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": {
+          "message": "The download does not match its published checksum.",
+          "state": "failed"
+        },
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.23/agy",
+          "rollbackVersion": "1.5.22",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.23"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.23",
+          "state": "ready",
+          "updateAvailable": "1.5.23",
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Holding for Stop."
+        },
+        "done": true,
+        "id": "acp-text-1"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "antigravity",
+        "id": "antigravity:00000000-0000-0000-0000-100000000001",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "mode": "default",
+            "model": "gemini-3.1-pro",
+            "thought_level": "low"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "interrupted"
+      },
+      "thread": "antigravity:00000000-0000-0000-0000-100000000001",
+      "turn": "turn-2",
+      "type": "turnEnded"
+    }
+  ],
+  "instructions": {},
+  "reads": [
+    {
+      "afterEvents": 9,
+      "view": {
+        "seq": 9,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "antigravity",
+          "id": "antigravity:00000000-0000-0000-0000-100000000001",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "mode": "default",
+              "model": "gemini-3.1-pro",
+              "thought_level": "low"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[greet] Say hello.",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[greet] Say hello.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Hello from the stub."
+                },
+                "done": true,
+                "id": "acp-text-1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "workflows": []
+}
