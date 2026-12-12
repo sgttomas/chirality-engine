@@ -2,6 +2,8 @@ import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { ConversationScope } from "../state";
+import { Conversation } from "./Conversation";
 import { nameOf } from "../state/selectors";
 import { mount, settle } from "../testing/render";
 import { engineData, ReplayTransport } from "../testing/replay";
@@ -47,4 +49,33 @@ it.each(["codex", "claudeCode"])("targets Stop at the selected %s thread during 
   expect(store.get().model!.snapshot.threads.map((t) => t.status.state)).toEqual(["working", "working"]);
   await userEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(interrupt.mock.calls).toEqual([[target.id]]);
+});
+
+it("keeps Steer and Queue on their own threads in two live host panes", async () => {
+  const replay = recording();
+  const { threads } = replay.data.after;
+  const worker = threads.find((t) => t.assignedBy)!;
+  const lead = threads.find((t) => t.id === worker.assignedBy)!;
+  const { store } = await mount(replay.client, <>
+    {[lead, worker].map((t) => (
+      <section key={t.id} aria-label={t.id}>
+        <ConversationScope project={t.project} thread={t.id}><Conversation /></ConversationScope>
+      </section>
+    ))}
+  </>);
+  await act(async () => void replay.play((e) => e.type === "turnStarted" && e.thread === worker.id));
+  await settle();
+  const pane = (id: string) => within(screen.getByRole("region", { name: id }));
+  await userEvent.type(pane(lead.id).getByRole("textbox"), "Steer the lead");
+  await userEvent.type(pane(worker.id).getByRole("textbox"), "Queue for the worker");
+  expect(pane(lead.id).queryByRole("button", { name: "Queue" })).toBeNull();
+  expect(pane(worker.id).queryByRole("button", { name: "Steer" })).toBeNull();
+  await userEvent.click(pane(worker.id).getByRole("button", { name: "Queue" }));
+  expect(pane(lead.id).getByRole("textbox")).toHaveValue("Steer the lead");
+  await userEvent.click(pane(lead.id).getByRole("button", { name: "Steer" }));
+  expect(replay.sent).toMatchObject([
+    { command: "send", args: { thread: worker.id, message: { text: "Queue for the worker" } } },
+    { command: "send", args: { thread: lead.id, message: { text: "Steer the lead" } } },
+  ]);
+  expect(store.get().thread).toBeNull();
 });
