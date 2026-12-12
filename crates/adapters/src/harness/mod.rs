@@ -4,6 +4,7 @@ reached! {
     mod antigravity;
     mod claude;
     mod completion;
+    mod fork;
     mod native_store;
     mod output;
     mod port;
@@ -31,7 +32,7 @@ use crate::mcp::{Attribution, Bridge};
 use crate::ports::owner;
 use crate::sink::Fence;
 use chirality_engine_core::now;
-use adapter::NativeSession;
+use adapter::{NativeSession, NativeThread};
 use crate::installed::{Installed, Launcher, unusable};
 use output::{Live, Replies, TurnOutput};
 
@@ -125,6 +126,7 @@ pub struct Harnesses {
     registry: Mutex<Registry>,
     replies: Arc<Replies>,
     seen: selections::Seen,
+    forks: fork::Forks,
     /// What a test gives a native harness's adapter in place of its launched process's frames.
     #[cfg(any(test, feature = "testkit"))]
     pub suppliers: std::sync::OnceLock<Arc<dyn supplied::Suppliers>>,
@@ -149,6 +151,7 @@ impl Harnesses {
             registry: Mutex::default(),
             replies: Default::default(),
             seen: Default::default(),
+            forks: Default::default(),
             #[cfg(any(test, feature = "testkit"))]
             suppliers: Default::default(),
         }
@@ -290,8 +293,9 @@ impl Harnesses {
             (_, Some(Some(app))) => Some(Arc::new(slot.during(Bridge::start(Arc::new(app), Attribution::SessionBound)).await?)),
             (None, None) | (_, Some(None)) => None,
         };
+        let fork = key.thread.as_ref().and_then(|id| self.unkept(id));
         let connected = slot
-            .during(self.connect(key.harness, &project, native, tools.as_deref().map(Bridge::endpoint)))
+            .during(self.connect(key.harness, &project, native, fork.as_deref(), tools.as_deref().map(Bridge::endpoint)))
             .await;
         let session = match connected {
             Ok(session) => session,
@@ -390,9 +394,18 @@ impl Harnesses {
     ) -> Result<ThreadId> {
         let key = self.key(&project, harness, thread.as_ref())?;
         let slot = self.slot(&key)?;
-        let mut entry = self.opened(&slot, &key).await?;
+        // A message sent while its supplier runs a turn it began by itself begins its own once that ends.
+        let mut entry = loop {
+            let entry = self.opened(&slot, &key).await?;
+            let live = entry.as_ref().unwrap().live.clone();
+            if !live.lock().unwrap().supplier_running() {
+                break entry;
+            }
+            drop(entry);
+            output::supplier_idle(&live).await;
+        };
         let open = entry.as_mut().unwrap();
-        if open.live.lock().unwrap().running() {
+        if open.live.lock().unwrap().engine_running() {
             return Err(invalid("A turn is already running."));
         }
         // Validate settings before creating a visible thread. The adapter updates its native
@@ -400,7 +413,7 @@ impl Harnesses {
         let options = if settings.is_empty() {
             open.session.options()
         } else {
-            slot.during(open.session.configure(settings)).await?
+            slot.during(open.session.configure(settings.clone())).await?
         };
         let applied = current_settings(&options);
         // A thread its assigner bounds starts only once its supplier reports a level within.
@@ -448,7 +461,18 @@ impl Harnesses {
             }
         }
         self.seen.record(&id, &open.session);
-        let out = TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message)?;
+        let out = match TurnOutput::begin(self.store.clone(), open.live.clone(), self.replies.clone(), id.clone(), message.clone()) {
+            Ok(out) => out,
+            // Its supplier began a turn of its own after it was looked at: this one begins once that
+            // ends, sent again; a turn the engine began is refused as it is looked at again.
+            Err(_) => {
+                let live = open.live.clone();
+                drop(entry);
+                output::supplier_idle(&live).await;
+                return Box::pin(self.send_within(project, harness, thread, message, settings, input, ceiling)).await;
+            }
+        };
+        open.session.hosted(NativeThread { host: out.host(), tools: open.tools.clone(), project: project.clone() });
         let session = open.session.clone();
         let mut completion = completion::Completion::new(out.clone(), session.clone(), id.clone());
         if let Some(tools) = &open.tools && let Err(error) = completion.admit_tools(tools, out.turn_id(), project) {
@@ -532,6 +556,9 @@ impl Harnesses {
             });
         }
         while closing.join_next().await.is_some() {}
+        if project.is_none() {
+            self.settle_forks();
+        }
         if let Some(project) = project {
             for id in self.store.native_ids(project) {
                 self.store.remove_native(&id);

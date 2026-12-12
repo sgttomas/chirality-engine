@@ -55,7 +55,7 @@ impl Drop for Scratch {
 #[tokio::test]
 async fn the_launch_is_the_streaming_cli_for_the_session_and_ends_with_its_group() {
     let dir = Scratch::new("launch");
-    let frames = launch(dir.cli(false), &dir.0, "session-1", false, false, &[], ToolPolicy::default()).unwrap();
+    let frames = launch(dir.cli(false), &dir.0, "session-1", Begin::New, false, &[], ToolPolicy::default()).unwrap();
     let grandchild = pid_in(&dir.0.join("grandchild")).await;
     assert_eq!(dir.lines("args"), [&STREAMING[..], &["--session-id", "session-1"]].concat());
     assert_eq!(dir.lines("settings"), ["unset", "unset"], "a harness the person named keeps its own updates and tool search");
@@ -72,7 +72,7 @@ async fn the_launch_is_the_streaming_cli_for_the_session_and_ends_with_its_group
 async fn a_managed_restricted_resumed_launch_says_so() {
     let dir = Scratch::new("restricted");
     let approved = ["mcp__estimate__check".to_string(), "mcp__estimate__plot".to_string()];
-    let frames = launch(dir.cli(true), &dir.0, "session-2", true, true, &approved, ToolPolicy::ApplicationCatalog).unwrap();
+    let frames = launch(dir.cli(true), &dir.0, "session-2", Begin::Resume, true, &approved, ToolPolicy::ApplicationCatalog).unwrap();
     pid_in(&dir.0.join("grandchild")).await;
     let restricted = ["--await-initialize", "--allowedTools", "mcp__estimate__check,mcp__estimate__plot", "--restricted", "--tools", "", "--strict-mcp-config"];
     assert_eq!(dir.lines("args"), [&restricted[..], &STREAMING[..], &["--resume", "session-2"]].concat());
@@ -80,12 +80,22 @@ async fn a_managed_restricted_resumed_launch_says_so() {
     assert_eq!(dir.lines("lease"), ["held"], "and holds the launch's lease on it for as long as it runs");
     tokio::time::timeout(Duration::from_secs(5), frames.supplier.end(frames.sink.close())).await.expect("ended with its input");
 
-    let refused = launch(dir.cli(false), &dir.0, "session-3", false, false, &[], ToolPolicy::ApplicationCatalog).err().expect("no catalog to restrict to");
+    let refused = launch(dir.cli(false), &dir.0, "session-3", Begin::New, false, &[], ToolPolicy::ApplicationCatalog).err().expect("no catalog to restrict to");
     assert!(refused.to_string().contains("needs an application tool catalog"), "{refused}");
     let missing = Launchable { path: dir.0.join("gone"), ..dir.cli(false) };
     std::fs::remove_file(dir.0.join("claude")).unwrap();
-    let failed = launch(missing, &dir.0, "session-4", false, false, &[], ToolPolicy::default()).err().expect("the executable changed");
+    let failed = launch(missing, &dir.0, "session-4", Begin::New, false, &[], ToolPolicy::default()).err().expect("the executable changed");
     assert!(failed.to_string().starts_with(&format!("Cannot start {}", dir.0.join("gone").display())), "{failed}");
+}
+
+#[tokio::test]
+async fn a_fork_launch_resumes_the_source_at_the_message_as_a_session_of_its_own() {
+    let dir = Scratch::new("fork");
+    let frames = launch(dir.cli(false), &dir.0, "fork-1", Begin::Fork { from: "source-1", at: "message-1" }, false, &[], ToolPolicy::default()).unwrap();
+    pid_in(&dir.0.join("grandchild")).await;
+    let forked = ["--resume", "source-1", "--fork-session", "--resume-session-at", "message-1", "--session-id", "fork-1"];
+    assert_eq!(dir.lines("args"), [&STREAMING[..], &forked[..]].concat());
+    tokio::time::timeout(Duration::from_secs(5), frames.supplier.end(frames.sink.close())).await.expect("ended with its input");
 }
 
 /// A CLI that ends before it answers its first request: the open fails, and waits for nothing.
@@ -95,7 +105,7 @@ async fn a_cli_that_ends_before_it_answers_fails_the_open() {
     let path = script_exe(&dir.0.join("claude"), "exit 0");
     let launch = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease: None, entry: None };
     let project = crate::projects::project_for(&dir.0).unwrap();
-    let opening = chirality_engine_adapters::harness::claude::open(crate::harness::start::Start::launch(launch), &project, None, chirality_engine_adapters::harness::start::Servers { endpoint: None, external: &[] }, &[], ToolPolicy::default());
+    let opening = chirality_engine_adapters::harness::claude::open(crate::harness::start::Start::launch(launch), &project, None, None, chirality_engine_adapters::harness::start::Servers { endpoint: None, external: &[] }, &[], ToolPolicy::default());
     let failed = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("no wait for an answer that cannot come");
     assert!(failed.is_err());
 }
@@ -156,7 +166,7 @@ async fn the_end_of_its_frames_is_told_as_what_ended_them() {
 async fn a_cli_saying(dir: &Scratch, says: &str) -> String {
     let path = script_exe(&dir.0.join("claude"), &format!("{says}\ncat > /dev/null"));
     let cli = Launchable { anchor: chirality_engine_anchor::Anchor::open(&path, None).unwrap(), path, lease: None, entry: None };
-    let frames = launch(cli, &dir.0, "session", false, false, &[], ToolPolicy::default()).unwrap();
+    let frames = launch(cli, &dir.0, "session", Begin::New, false, &[], ToolPolicy::default()).unwrap();
     // A frame of the limit's length takes a loaded machine a while to read.
     ended_within(&Connection::over(frames, "session"), Duration::from_secs(60)).await
 }
@@ -244,4 +254,95 @@ async fn a_restricted_session_refuses_another_tool_server() {
     let refused = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("the open ends").unwrap();
     assert_eq!(refused.err().map(|e| e.to_string()), Some("Claude Code found an additional tool server in restricted mode.".into()));
     bridge.close().await;
+}
+
+/// A result Claude Code tells before the engine's message has begun its turn
+/// is another turn's: it goes between turns and leaves the engine's turn running.
+#[tokio::test]
+async fn a_result_before_the_engines_message_begins_is_not_its_turns() {
+    let (conn, supplier) = connection();
+    let mut between = conn.between();
+    let mut turn = conn.turn("mine").unwrap();
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    let Some(Between::Frame(frame, _)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("not told between turns") };
+    assert_eq!(frame.kind, "result");
+    supplier.say(&json!({"type": "command_lifecycle", "command_uuid": "mine", "state": "started"}));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    let mut kinds = Vec::new();
+    while let Ok(Some(Ok(TurnFrame::Message(frame)))) = tokio::time::timeout(Duration::from_secs(5), turn.recv()).await {
+        kinds.push(frame.kind);
+    }
+    assert_eq!(kinds, ["command_lifecycle", "result"], "the turn's own result ends it");
+    drop(supplier);
+}
+
+/// With no one to take what Claude Code says between turns, its request is refused.
+#[tokio::test]
+async fn a_request_between_turns_no_one_takes_is_refused() {
+    let (conn, mut supplier) = connection();
+    drop(conn.between());
+    supplier.say(&json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool"}}));
+    let refused = supplier.next().await.unwrap();
+    assert_eq!(refused["response"]["error"], "No active Claude Code turn.");
+}
+
+/// The engine's message sent while Claude Code runs a turn it began by itself
+/// is its next turn, which a Stop can cancel where it waits; a third is refused.
+#[tokio::test]
+async fn a_message_sent_while_claude_code_runs_its_own_turn_is_the_turn_after_it() {
+    let (conn, mut supplier) = connection();
+    let mut between = conn.between();
+    supplier.say(&json!({"type": "system", "subtype": "init"}));
+    let Some(Between::Turn(mut own)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("no turn of its own") };
+    let mut mine = conn.turn("mine").expect("sent behind Claude Code's own turn");
+    assert_eq!(conn.turn("third").err(), Some(EngineError::Invalid { message: "Claude Code is already running a turn.".into() }));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    let kinds = |rx: &mut tokio::sync::mpsc::Receiver<_>| {
+        let mut kinds = Vec::new();
+        while let Ok(Ok(TurnFrame::Message(frame))) = rx.try_recv() {
+            kinds.push(frame.kind);
+        }
+        kinds
+    };
+    supplier.taken().await;
+    assert_eq!(kinds(&mut own), ["system", "result"], "its own turn's result ends its own turn");
+    supplier.say(&json!({"type": "command_lifecycle", "command_uuid": "mine", "state": "started"}));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    supplier.taken().await;
+    assert_eq!(kinds(&mut mine), ["command_lifecycle", "result"], "then the engine's");
+
+    supplier.say(&json!({"type": "system", "subtype": "init"}));
+    let Some(Between::Turn(_own)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("no turn of its own") };
+    let mut waiting = conn.turn("waiting").unwrap();
+    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let control = conn.control(json!({"subtype": "interrupt", "cancel_queued": true}), Some(stopped));
+    let answered = async {
+        let asked = supplier.next().await.unwrap();
+        supplier.say(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": asked["request_id"], "response": {"cancelled": ["waiting"]}}}));
+    };
+    let (sent, ()) = tokio::join!(control, answered);
+    sent.unwrap();
+    let cancelled = tokio::time::timeout(Duration::from_secs(5), waiting.recv()).await.unwrap();
+    assert!(matches!(cancelled, Some(Ok(TurnFrame::Cancelled))), "cancelled where it waited");
+}
+
+/// What Claude Code says between turns names the turn whose result came last, as the engine names it.
+#[tokio::test]
+async fn a_frame_between_turns_names_the_turn_it_came_after() {
+    let (conn, supplier) = connection();
+    let mut between = conn.between();
+    let mut next = async || tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap().unwrap();
+    let _mine = conn.turn_of("mine", Some(TurnId("turn-mine".into()))).unwrap();
+    supplier.say(&json!({"type": "command_lifecycle", "command_uuid": "mine", "state": "started"}));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    supplier.say(&json!({"type": "system", "subtype": "task_progress"}));
+    let Between::Frame(_, after) = next().await else { panic!("a frame") };
+    assert_eq!(after, Some(TurnId("turn-mine".into())));
+    supplier.say(&json!({"type": "system", "subtype": "init"}));
+    let Between::Turn(_own) = next().await else { panic!("a turn of its own") };
+    conn.own_is(TurnId("turn-own".into()));
+    supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
+    supplier.say(&json!({"type": "system", "subtype": "task_progress"}));
+    let Between::Frame(_, after) = next().await else { panic!("a frame") };
+    assert_eq!(after, Some(TurnId("turn-own".into())));
 }

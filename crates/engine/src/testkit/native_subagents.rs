@@ -174,8 +174,33 @@ async fn record(root: &Path, harness: Harness, binary: PathBuf) {
     std::fs::write(root.join(RECORDING), watched.native.recording(protocol, version, SCENARIO, vec![]).text()).unwrap();
 }
 
+/// What the interface's replay data takes from a replay: the snapshot before,
+/// every event, the thread as read once its turn ended, and the snapshot after.
+struct Taped {
+    before: Snapshot,
+    events: Vec<Event>,
+    view: ThreadView,
+    after: Snapshot,
+}
+
 /// The recording of `harness` played through the engine, each recorded MCP call heard on its way.
 async fn replayed(harness: Harness) -> (Seen, Arc<Heard>, Witnessed) {
+    let (seen, heard, witnessed, _) = replayed_taped(harness).await;
+    (seen, heard, witnessed)
+}
+
+/// The interface's replay data from Antigravity's recorded subagent, as `interface_data` writes it.
+pub(super) async fn interface_data() -> String {
+    let (seen, _, _, taped) = replayed_taped(Harness::Antigravity).await;
+    assert_eq!(seen.state, TurnState::Completed);
+    let data = json!({
+        "before": taped.before, "events": taped.events, "after": taped.after,
+        "reads": [{ "afterEvents": taped.events.len(), "view": taped.view }], "workflows": [], "instructions": {},
+    });
+    super::conformance::interface::stable_data(&data.to_string())
+}
+
+async fn replayed_taped(harness: Harness) -> (Seen, Arc<Heard>, Witnessed, Taped) {
     let scratch = crate::harness::recorded_tests::Scratch::new();
     let root = scratch.0.clone();
     let recording = Recording::read(&super::transcript::fixture_of(key(harness), SCENARIO));
@@ -188,12 +213,22 @@ async fn replayed(harness: Harness) -> (Seen, Arc<Heard>, Witnessed) {
     let version = recording.version().expect("the recording names its version");
     let ready = InstallState::Ready { version, path: format!("/work/{}", key(harness)).into(), update_available: None, rollback_version: None };
     engine.inner().installs.publish(harness, ready);
+    let before = engine.snapshot();
+    let mut taping = engine.subscribe();
     let seen = tokio::time::timeout(Duration::from_secs(60), scenario(&engine, &root, harness, ask(harness), &watched.heard)).await.expect("the replay finished in time");
+    let view = engine.read_thread(&seen.thread).await.unwrap();
+    let mut events = Vec::new();
+    while let Ok(numbered) = taping.try_recv() {
+        events.push(numbered.event);
+    }
+    let after = engine.snapshot();
+    let taped: Value = serde_json::from_str(&serde_json::to_string(&(before, events, view, after)).unwrap().replace(&root.display().to_string(), "/work/run")).unwrap();
+    let (before, events, view, after) = serde_json::from_value(taped).unwrap();
     engine.shutdown().await;
     native.finish();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(native.failure(), None, "every recorded frame was sent, and none differed");
-    (seen, watched.heard.clone(), witnessed)
+    (seen, watched.heard.clone(), witnessed, Taped { before, events, view, after })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -212,6 +247,44 @@ async fn a_recorded_antigravity_subagents_call_of_the_engines_tools_is_its_paren
     let shown = seen.events.iter().any(|e| matches!(e, Event::Item { thread, turn, item } if thread == &seen.thread && turn == &seen.turn
         && matches!(&item.body, ItemBody::ThreadTool { tool: ThreadTool::Read, thread: Some(read), status: ToolCallStatus::Failed, .. } if read == &seen.thread)));
     assert!(shown, "the subagent's read, in the parent's turn");
+}
+
+/// The items the run showed, by id, each as it last was, in the order first shown.
+fn items(seen: &Seen) -> Vec<Item> {
+    let mut items: Vec<Item> = Vec::new();
+    for event in &seen.events {
+        let Event::Item { item, .. } = event else { continue };
+        match items.iter_mut().find(|i| i.id == item.id) {
+            Some(shown) => *shown = item.clone(),
+            None => items.push(item.clone()),
+        }
+    }
+    items
+}
+
+/// Every event names the parent thread and its turn, and no other thread is told of.
+fn parent_only(seen: &Seen) {
+    for event in &seen.events {
+        match event {
+            Event::Item { thread, turn, .. } | Event::ItemDelta { thread, turn, .. } => assert_eq!((thread, turn), (&seen.thread, &seen.turn), "{event:?}"),
+            Event::Thread { thread } => assert_eq!(thread.id, seen.thread, "no thread but the parent: {event:?}"),
+            Event::ThreadRemoved { .. } => panic!("{event:?}"),
+            _ => {}
+        }
+    }
+    let subagent = items(seen).into_iter().find(|i| matches!(i.body, ItemBody::Subagent { .. } | ItemBody::SubagentTool { .. } | ItemBody::NativeSubagent { .. }));
+    assert_eq!(subagent, None, "no subagent item its supplier's frames do not carry");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recorded_antigravity_subagent_is_the_one_tool_call_its_supplier_reports() {
+    let (seen, _, _) = replayed(Harness::Antigravity).await;
+    parent_only(&seen);
+    let calls: Vec<Item> = items(&seen).into_iter().filter(|i| matches!(&i.body, ItemBody::ToolCall { tool, .. } if tool.contains("invoke_subagent"))).collect();
+    assert_eq!(calls.len(), 1, "one item for the subagent: {calls:?}");
+    let ItemBody::ToolCall { server, arguments, status, result, .. } = &calls[0].body else { unreachable!() };
+    assert_eq!((server, status, result), (&None, &ToolCallStatus::Completed, &None), "Antigravity's own status, and no result it did not send");
+    assert!(arguments.contains(super::gemini_subagent::TASK) && calls[0].done, "{calls:?}");
 }
 
 /// Records `fixtures/claude/subagent_tool.ndjson` from the installed Claude

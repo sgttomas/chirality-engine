@@ -2,6 +2,7 @@
 //! The CLI resumes the session. Its JSONL transcript supplies the visible
 //! history because stream-json replays only newly sent user messages.
 use crate::harness::{invalid, user_message};
+use sidechain::{Agent, Kept};
 use crate::{Item, ItemBody, ItemId, Result, ToolCallStatus, Turn, TurnId, TurnState};
 use serde::Deserialize;
 use serde_json::Value;
@@ -10,7 +11,10 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
-pub(super) fn read(project: &Path, id: &str) -> Result<Vec<Turn>> {
+/// The message each turn's reply ends with, by turn: where a fork through that turn is cut.
+pub type Cuts = HashMap<TurnId, String>;
+
+pub(super) fn read(project: &Path, id: &str) -> Result<(Vec<Turn>, Cuts)> {
     let uuid = uuid::Uuid::try_parse(id).map_err(|_| invalid("Invalid Claude Code session ID."))?;
     if !uuid.hyphenated().to_string().eq_ignore_ascii_case(id) {
         return Err(invalid("Invalid Claude Code session ID."));
@@ -27,9 +31,28 @@ pub(super) fn read(project: &Path, id: &str) -> Result<Vec<Turn>> {
     let project_name = project.to_str().ok_or_else(|| invalid("Claude Code needs a UTF-8 project path."))?;
     let project_name = normalized(project_name);
     let key = custom_key.unwrap_or_else(|| project_key(&project_name));
-    let file =
-        open_file(&profile, &key, &format!("{id}.jsonl")).map_err(|e| invalid(format!("Cannot read the Claude Code conversation: {e}")))?;
-    project_rows(BufReader::new(file), &project_name, id)
+    read_in(&profile, &key, &project_name, id)
+}
+
+/// The session `id` Claude Code keeps under `profile` for the project `key`,
+/// with its subagents' own files beside it; a fork keeps none of its own of
+/// those it holds from its source, so theirs are found beside another session's.
+fn read_in(profile: &Path, key: &str, project_name: &str, id: &str) -> Result<(Vec<Turn>, Cuts)> {
+    let file = open_in(profile, &["projects", key, &format!("{id}.jsonl")]).map_err(|e| invalid(format!("Cannot read the Claude Code conversation: {e}")))?;
+    let folder = ["projects", key, id, "subagents"];
+    let open = |name: &str| open_in(profile, &[&folder[..], &[name]].concat());
+    let calls = sidechain::calls(list_in(profile, &folder), open);
+    let sessions = list_in(profile, &["projects", key]);
+    // Elsewhere, only the subagent whose own files say the call started it.
+    let elsewhere = |agent: &str, call: &str| {
+        sessions.iter().filter(|s| *s != id && !s.contains('.')).find_map(|s| {
+            let open = |name: &str| open_in(profile, &["projects", key, s.as_str(), "subagents", name]);
+            (sidechain::call_of(agent, open).as_deref() == Some(call)).then(|| sidechain::read(agent, open)).flatten()
+        })
+    };
+    let agent_of = |call: &str| calls.get(call).cloned();
+    let read = |agent: &str, call: &str| sidechain::read(agent, open).or_else(|| elsewhere(agent, call));
+    project_rows(BufReader::new(file), project_name, id, &Kept { agent_of: &agent_of, read: &read })
 }
 
 #[cfg(target_os = "macos")]
@@ -86,31 +109,44 @@ fn project_key(project: &str) -> String {
     key
 }
 
+/// The names in the folder at `path` under the profile, none where it cannot be read.
 #[cfg(unix)]
-fn open_file(profile: &Path, key: &str, name: &str) -> io::Result<File> {
+fn list_in(profile: &Path, path: &[&str]) -> Vec<String> {
+    use rustix::fs::{Dir, Mode, OFlags, open, openat};
+    let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let opened = open(profile, dir, Mode::empty()).and_then(|base| path.iter().try_fold(base, |at, folder| openat(&at, *folder, dir | OFlags::NOFOLLOW, Mode::empty())));
+    let Ok(Ok(entries)) = opened.map(Dir::new) else { return Vec::new() };
+    entries.filter_map(|e| e.ok()?.file_name().to_str().ok().map(String::from)).collect()
+}
+#[cfg(not(unix))]
+fn list_in(profile: &Path, path: &[&str]) -> Vec<String> {
+    let folder = path.iter().fold(profile.to_path_buf(), |at, part| at.join(part));
+    std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect()
+}
+
+/// The file at `path` under the profile, its last part a file and the others folders.
+#[cfg(unix)]
+fn open_in(profile: &Path, path: &[&str]) -> io::Result<File> {
     use rustix::fs::{Mode, OFlags, open, openat};
     let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     // The selected profile may itself be a symlink. Open its descendants
     // relative to directory descriptors so replacing a path cannot redirect
     // this read to another file or a pipe.
-    let profile = open(profile, dir, Mode::empty())?;
-    let projects = openat(&profile, "projects", dir | OFlags::NOFOLLOW, Mode::empty())?;
-    let project = openat(&projects, key, dir | OFlags::NOFOLLOW, Mode::empty())?;
-    let file = File::from(openat(
-        &project,
-        name,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-        Mode::empty(),
-    )?);
+    let (name, folders) = path.split_last().ok_or_else(|| io::Error::other("No file named."))?;
+    let mut at = open(profile, dir, Mode::empty())?;
+    for folder in folders {
+        at = openat(&at, *folder, dir | OFlags::NOFOLLOW, Mode::empty())?;
+    }
+    let file = File::from(openat(&at, *name, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK, Mode::empty())?);
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("The Claude Code transcript is not a regular file."));
     }
     Ok(file)
 }
 #[cfg(not(unix))]
-fn open_file(profile: &Path, key: &str, name: &str) -> io::Result<File> {
+fn open_in(profile: &Path, path: &[&str]) -> io::Result<File> {
     let base = profile.canonicalize()?;
-    let path = base.join("projects").join(key).join(name);
+    let path = path.iter().fold(base, |at, part| at.join(part));
     if path.canonicalize()? != path || !path.metadata()?.is_file() {
         return Err(io::Error::other("The Claude Code transcript is outside its project directory."));
     }
@@ -137,6 +173,15 @@ struct Row {
     is_aborted_mid_stream: bool,
     row_source: Option<String>,
     subtype: Option<String>,
+    /// A tool's result as Claude Code itself keeps it, beside its text.
+    #[serde(default)]
+    tool_use_result: Value,
+    /// What a message the person did not send came from (`task-notification`).
+    #[serde(default)]
+    origin: Value,
+    /// What Claude Code attached to the conversation: a notification it took into a turn already running.
+    #[serde(default)]
+    attachment: Value,
     compact_metadata: Option<Compact>,
     message: Option<Message>,
 }
@@ -144,6 +189,7 @@ struct Row {
 struct Message {
     id: Option<String>,
     model: Option<String>,
+    stop_reason: Option<String>,
     #[serde(default)]
     content: Value,
 }
@@ -167,7 +213,8 @@ struct Segment {
     tail_uuid: String,
 }
 
-fn project_rows(mut reader: impl BufRead, project: &str, session: &str) -> Result<Vec<Turn>> {
+/// The conversation's turns, each subagent's read by `subagent` from its id.
+fn project_rows(mut reader: impl BufRead, project: &str, session: &str, kept: &Kept) -> Result<(Vec<Turn>, Cuts)> {
     let mut rows = Vec::new();
     let mut positions = HashMap::new();
     let mut initial_project_seen = false;
@@ -206,7 +253,9 @@ fn project_rows(mut reader: impl BufRead, project: &str, session: &str) -> Resul
 
     let parents = relink(&rows, &positions);
     let main = active_branch(&rows, &parents)?;
-    Ok(visible_turns(&rows, main))
+    let mut projection = visible_turns(&rows, main);
+    sidechain::place(&mut projection.turns, std::mem::take(&mut projection.agents), kept);
+    Ok((projection.turns, projection.cuts))
 }
 
 fn relink(rows: &[Row], positions: &HashMap<String, usize>) -> Vec<Option<usize>> {
@@ -292,7 +341,7 @@ fn active_branch(rows: &[Row], parents: &[Option<usize>]) -> Result<Vec<usize>> 
     Ok(main)
 }
 
-fn visible_turns(rows: &[Row], main: Vec<usize>) -> Vec<Turn> {
+fn visible_turns(rows: &[Row], main: Vec<usize>) -> Projection {
     let main_ids: HashSet<_> = main.iter().copied().collect();
 
     // Parallel tools can produce siblings, not ancestors. Include other
@@ -318,10 +367,10 @@ fn visible_turns(rows: &[Row], main: Vec<usize>) -> Vec<Turn> {
     }
     let mut projection = Projection::default();
     for n in main {
-        projection.row(&rows[n]);
+        projection.row(&rows[n], true);
         if let Some(siblings) = sibling_blocks.remove(&n) {
             for sibling in siblings {
-                projection.row(&rows[sibling]);
+                projection.row(&rows[sibling], false);
             }
         }
     }
@@ -330,13 +379,22 @@ fn visible_turns(rows: &[Row], main: Vec<usize>) -> Vec<Turn> {
             projection.finish_results(row, &tool_ids);
         }
     }
-    projection.turns
+    // A subagent that ended while its parent's turn ran is told in that turn, as a command Claude Code queued, on the branch resumed.
+    for (_, row) in rows.iter().enumerate().filter(|(n, r)| main_ids.contains(n) && r.attachment["type"] == "queued_command") {
+        sidechain::notified(&mut projection.agents, row.attachment["prompt"].as_str().unwrap_or_default());
+    }
+    projection
 }
 
 #[derive(Default)]
 struct Projection {
     turns: Vec<Turn>,
     tool_items: HashMap<String, (usize, usize)>,
+    cuts: Cuts,
+    /// The calls that started subagents.
+    agents: HashMap<String, Agent>,
+    /// The turn's reply has ended: a notification after it begins a turn of Claude Code's own.
+    ended: bool,
 }
 
 impl Projection {
@@ -345,6 +403,9 @@ impl Projection {
             return;
         };
         for b in blocks.iter().filter(|b| b["type"] == "tool_result") {
+            if let Some(agent) = b["tool_use_id"].as_str().filter(|id| allowed.contains(id)).and_then(|id| self.agents.get_mut(id)) {
+                agent.resulted(b, &row.tool_use_result);
+            }
             if let Some(id) = b["tool_use_id"].as_str().filter(|id| allowed.contains(id))
                 && let Some((t, i)) = self.tool_items.remove(id)
             {
@@ -352,7 +413,8 @@ impl Projection {
             }
         }
     }
-    fn row(&mut self, row: &Row) {
+    /// Projects `row`; one on the `main` branch, as Claude Code resumes it, may end its turn's reply.
+    fn row(&mut self, row: &Row, main: bool) {
         let Some(m) = &row.message else {
             return;
         };
@@ -360,6 +422,13 @@ impl Projection {
             return;
         }
         let id = row.uuid.as_deref().expect("retained transcript row has an ID");
+        if row.kind == "user" && row.origin["kind"] == "task-notification" {
+            sidechain::notified(&mut self.agents, &text(&m.content));
+            if std::mem::take(&mut self.ended) {
+                self.turns.push(Turn { id: TurnId(id.into()), state: TurnState::Completed, items: Vec::new() });
+            }
+            return;
+        }
         if row.kind == "user" {
             if let Some(blocks) = m.content.as_array() {
                 let ids = blocks.iter().filter_map(|b| b["tool_use_id"].as_str()).collect();
@@ -389,6 +458,8 @@ impl Projection {
                     body: user_message(&body),
                 }],
             });
+            // Its reply has not begun: a notification before it is told in it.
+            self.ended = false;
         } else if row.kind == "assistant" {
             let Some(turn) = self.turns.last_mut() else {
                 return;
@@ -398,6 +469,10 @@ impl Projection {
                 turn.state = TurnState::Failed { message: text(&m.content) };
             } else if m.model.as_deref() == Some("<synthetic>") {
                 return;
+            }
+            if main {
+                self.cuts.insert(turn.id.clone(), id.to_owned());
+                self.ended = m.stop_reason.as_deref() == Some("end_turn");
             }
             if row.is_aborted_mid_stream {
                 turn.state = TurnState::Interrupted;
@@ -416,6 +491,9 @@ impl Projection {
                     Some("tool_use") => {
                         if let Some(mut item) = super::projection::tool_item(b) {
                             let tool_id = b["id"].as_str().unwrap();
+                            if super::subagents::AGENT_TOOLS.contains(&b["name"].as_str().unwrap_or_default()) {
+                                self.agents.insert(tool_id.to_owned(), Agent::new(b, (turn_index, turn.items.len())));
+                            }
                             self.tool_items.insert(tool_id.to_owned(), (turn_index, turn.items.len()));
                             // A historical tool with no recorded result ended with the old process.
                             if let ItemBody::ToolCall { status, .. } = &mut item.body {
@@ -450,6 +528,8 @@ fn text(content: &Value) -> String {
         _ => String::new(),
     }
 }
+
+mod sidechain;
 
 #[cfg(test)]
 mod tests;

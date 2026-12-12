@@ -84,6 +84,10 @@ pub struct Runner {
     kept: Vec<(usize, String, Vec<Value>)>,
     /// Set when the engine's events came faster than they were kept.
     lost: Arc<std::sync::atomic::AtomicBool>,
+    /// The thread forked, while the steps are its fork's.
+    source: Option<ThreadId>,
+    /// Set when the scenario ends before its last step.
+    ended: bool,
 }
 
 /// The run's folders as placeholders, so a recording holds none of this machine's paths.
@@ -146,7 +150,7 @@ impl Runner {
         };
         let out = Out(std::fs::OpenOptions::new().create(true).append(true).open(root.join("out/engine.ndjson")).unwrap());
         let (_, events) = broadcast::channel(1);
-        let mut runner = Runner { harness, root: root.into(), live, supply, places, engine: None, events, out, project: None, thread: None, pending: None, settings: None, configured: None, tape: None, restarts: 0, kept: Vec::new(), lost: Arc::default() };
+        let mut runner = Runner { harness, root: root.into(), live, supply, places, engine: None, events, out, project: None, thread: None, pending: None, settings: None, configured: None, tape: None, restarts: 0, kept: Vec::new(), lost: Arc::default(), source: None, ended: false };
         runner.start_engine().await;
         let project = runner.engine().add_project(root.join("project")).await.expect("the project is added");
         runner.project = Some(project);
@@ -423,6 +427,8 @@ impl Runner {
             Step::ReceiverClosed => self.receiver_closed(),
             Step::ArrivesFrom(arrivals) => self.arrives_from(arrivals).await,
             Step::NothingArrives => self.nothing_arrives().await,
+            Step::Forks => self.forks().await,
+            Step::Source => self.thread = Some(self.source.take().expect("a fork's steps")),
         }
         let snapshot = self.engine().snapshot();
         self.out.keep("snapshot", snapshot);
@@ -529,6 +535,9 @@ fn conversations(profile: &Path) -> Vec<(String, Vec<Value>)> {
 pub async fn run(harness: Harness, root: &Path, live: Option<Live>, name: &str, scenario: &Scenario) {
     let mut runner = Runner::new(harness, root, live).await;
     for (n, step) in scenario.steps.iter().enumerate() {
+        if runner.ended {
+            break;
+        }
         let done = tokio::time::timeout(Duration::from_secs(150), runner.step(step)).await;
         assert!(done.is_ok(), "step {n} ({step:?}) did not finish in time");
     }

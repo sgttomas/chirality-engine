@@ -14,6 +14,7 @@ export const engineCommands = [
   "harness_options",
   "send",
   "interrupt",
+  "stop_subagent",
   "fork",
   "revert",
   "rename",

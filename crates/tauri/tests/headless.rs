@@ -121,6 +121,10 @@ fn restricted_claude_requires_the_desktops_catalog() {
     let start = json!({"project": project.id, "harness": "claudeCode", "message": message, "settings": {"access": "ask", "values": {}}});
     let error = call(&webview, "engine:start_thread", start).unwrap_err();
     assert!(matches!(serde_json::from_value::<EngineError>(error).unwrap(), EngineError::Invalid { message } if message.contains("requires application tools")), "the one start reaches Claude Code");
+    let unknown = call(&webview, "engine:stop_subagent", json!({"thread": "claudeCode:no-such-thread", "subagent": "task"})).unwrap_err();
+    assert!(matches!(serde_json::from_value::<EngineError>(unknown).unwrap(), EngineError::NotFound { .. }), "the engine's own answer, carried back");
+    let unnamed = call(&webview, "engine:stop_subagent", json!({"thread": "claudeCode:no-such-thread"})).unwrap_err();
+    assert!(unnamed.to_string().contains("subagent"), "a stop names its subagent: {unnamed}");
     for command in ["engine:sign_in", "engine:cancel_sign_in", "engine:sign_out"] {
         let refused = serde_json::from_value::<EngineError>(call(&webview, command, json!({"harness": "claudeCode"})).unwrap_err()).unwrap();
         assert_eq!(refused, EngineError::unsupported(Harness::ClaudeCode, HarnessAction::SignIn), "{command} names Claude Code, which does not declare sign-in");

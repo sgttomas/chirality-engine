@@ -54,8 +54,8 @@ export function routerCases(baseRepo) {
   });
 
   test('AC-003 (a) deleted test file', () => {
-    const { result } = pair(b(), (d) => sh(d, ['rm', '-q', 'crates/embedded/tests/embedded_memory.rs']));
-    assertReason(result, 'a', /^crates\/embedded\/tests\/embedded_memory\.rs: test or fixture deleted$/);
+    const { result } = pair(b(), (d) => sh(d, ['rm', '-q', 'crates/adapters/tests/contained_memory.rs']));
+    assertReason(result, 'a', /^crates\/adapters\/tests\/contained_memory\.rs: test or fixture deleted$/);
   });
 
   test('AC-003 (a) changed fixture', () => {
@@ -73,7 +73,7 @@ export function routerCases(baseRepo) {
   });
 
   test('AC-003 (a) removed assertion in a Rust test file', () => {
-    const file = 'crates/engine/src/assignment/read_tests.rs';
+    const file = 'crates/core/src/assignment/read_tests.rs';
     const assertion = read(b(), file).split('\n').find((l) => l.trim().startsWith('assert_eq!'));
     const { result } = pair(b(), (d) => replaceOnce(d, file, `${assertion}\n`, ''));
     assertReason(result, 'a', /read_tests\.rs: test code removed or changed at base lines \d+$/);
@@ -105,8 +105,13 @@ export function routerCases(baseRepo) {
   });
 
   test('AC-003 (a) expected value changed on a continuation line of a Rust assert_eq!', () => {
-    const { result } = pair(b(), (d) => replaceOnce(d, 'crates/engine/src/tools.rs', '"success": false})', '"success": true})'));
-    assertReason(result, 'a', /^crates\/engine\/src\/tools\.rs: assertion removed or changed at base lines \d+$/);
+    const file = 'crates/tauri/src/router_case.rs';
+    const { result } = pair(
+      b(),
+      (d) => replaceOnce(d, file, '        42,', '        43,'),
+      (d) => write(d, file, 'fn value() -> u8 { 42 }\n#[test]\nfn answer() {\n    assert_eq!(\n        value(),\n        42,\n    );\n}\n')
+    );
+    assertReason(result, 'a', /^crates\/tauri\/src\/router_case\.rs: assertion removed or changed at base lines 6$/);
   });
 
   test('AC-003 ordinary: a new standalone test in an existing UI test file and an edit inside MOD-05 code', () => {
@@ -163,7 +168,7 @@ export function routerCases(baseRepo) {
 
   test('AC-003 (b) every named suppression marker', () => {
     const { result } = pair(b(), (d) => {
-      write(d, 'crates/embedded/tests/router_case.rs', [
+      write(d, 'crates/adapters/tests/router_case.rs', [
         '#![allow(dead_code)]',
         '#[allow(unused)]',
         '#[test]',
@@ -216,7 +221,7 @@ export function routerCases(baseRepo) {
   });
 
   test('AC-003 (b) #[cfg_attr(..., ignore)], on one line and across lines', () => {
-    const { result } = pair(b(), (d) => write(d, 'crates/embedded/tests/router_case.rs', '#[test]\n#[cfg_attr(not(test), ignore)]\nfn t() {}\n#[test]\n#[cfg_attr(\n    not(test),\n    ignore\n)]\nfn u() {}\n'));
+    const { result } = pair(b(), (d) => write(d, 'crates/adapters/tests/router_case.rs', '#[test]\n#[cfg_attr(not(test), ignore)]\nfn t() {}\n#[test]\n#[cfg_attr(\n    not(test),\n    ignore\n)]\nfn u() {}\n'));
     assertReason(result, 'b', /router_case\.rs: adds #\[cfg_attr\(\.\.\., ignore\)\] at line 2$/);
     assertReason(result, 'b', /router_case\.rs: adds #\[cfg_attr\(\.\.\., ignore\)\] at line 5$/);
   });

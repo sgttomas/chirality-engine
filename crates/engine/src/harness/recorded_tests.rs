@@ -116,6 +116,8 @@ async fn recorded_antigravity_frames_replay_through_the_frame_transport_seam() {
     let (frames, supplier) = stand_in();
     let played = tokio::spawn(play(recording("antigravity"), places(&root.0), supplier));
     let session = in_time(antigravity::over(frames, &project(&root.0), None, None, &[])).await.unwrap();
+    assert_eq!(session.fork_point(&TurnId("turn".into())), None, "an Antigravity session has nowhere to fork");
+    assert_eq!(session.stop_subagent("task").await, Err(crate::ports::unavailable()), "nor a subagent to stop");
     assert_eq!(in_time(turn(&root.0, Harness::Antigravity, session)).await, (ANSWER.to_string(), TurnState::Completed));
     in_time(played).await.unwrap().expect("every recorded frame was sent, and none differed");
 }
@@ -138,7 +140,7 @@ async fn isolated_claude_code_recording() {
     let binary = std::path::PathBuf::from(std::env::var_os("CHIRALITY_TEST_CLAUDE").unwrap());
     let (project, policy) = (project(&root), ToolPolicy::default());
     let id = uuid::Uuid::new_v4().to_string();
-    let (tape, version, frames) = taped_launch(&root, Harness::ClaudeCode, binary, |launch| claude::launch(launch, &project.path, &id, false, false, &[], policy)).await;
+    let (tape, version, frames) = taped_launch(&root, Harness::ClaudeCode, binary, |launch| claude::launch(launch, &project.path, &id, claude::Begin::New, false, &[], policy)).await;
     let session = claude::over(frames, id, Vec::new(), true, None, &[], policy).await.unwrap();
     assert_eq!(turn(&root, Harness::ClaudeCode, session).await, (ANSWER.to_string(), TurnState::Completed));
     transcript::write_at(&root.join(RECORDING), &tape.finish("claude-code.stream-json", &version, "text_turn", places(&root)));

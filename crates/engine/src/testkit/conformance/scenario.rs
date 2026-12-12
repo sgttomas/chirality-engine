@@ -24,6 +24,9 @@ pub struct Script {
     /// Text the request must hold: the turn's workflow, or earlier messages.
     #[serde(default)]
     pub needs: Vec<String>,
+    /// Text the request must not hold: what the conversation no longer has.
+    #[serde(default)]
+    pub lacks: Vec<String>,
     pub say: Option<String>,
     /// A command for the harness to run.
     pub run: Option<String>,
@@ -143,6 +146,12 @@ pub enum Step {
     ArrivesFrom(Vec<Arrival>),
     /// No turn starts on the thread.
     NothingArrives,
+    /// The thread is forked through its first turn, and the steps after are
+    /// the fork's. Where the harness does not declare fork, the engine refuses
+    /// it, nothing reaches the supplier, and the scenario ends there.
+    Forks,
+    /// The steps after are the forked thread's again.
+    Source,
 }
 
 /// A message that arrives, and the sender it came from, if not the person.

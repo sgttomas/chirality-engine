@@ -311,6 +311,30 @@ fn a_recovered_assignment_is_held_in_memory_alone_until_its_close_is_read() {
     assert_eq!((routes.assignment(&id("v")), routes.unconfirmed(&id("v"))), ((Some(id("b")), false), false));
 }
 
+/// Where a thread was forked is kept beside its route, through any summary
+/// its adapter tells again, until it is cleared, and nothing said in it is.
+#[test]
+fn where_a_thread_was_forked_is_kept_until_its_supplier_makes_it() {
+    let dir = scratch("forked");
+    let store = store(&dir.0);
+    let fork = ThreadSummary { harness: Harness::ClaudeCode, id: ThreadId("claudeCode:f".into()), forked_from: Some(ThreadId("claudeCode:s".into())), ..thread("f", "p", 3) };
+    let point = ForkPoint { from: ThreadId("claudeCode:s".into()), at: "m1".into() };
+    store.apply(Harness::ClaudeCode, vec![Update::Thread(fork.clone()), Update::Fork(fork.id.clone(), Some(point.clone()))]);
+    store.apply(Harness::ClaudeCode, vec![Update::Thread(ThreadSummary { updated_at: 4, ..fork.clone() })]);
+    store.apply(Harness::ClaudeCode, vec![Update::Fork(ThreadId("claudeCode:unknown".into()), Some(point.clone()))]);
+    let again = Routes::load(&dir.0).unwrap();
+    assert_eq!(again.forks(&ProjectId("p".into())), [(Harness::ClaudeCode, fork.id.clone(), point.clone())]);
+    assert!(again.forks(&ProjectId("q".into())).is_empty());
+    let recorded = again.recorded(&ProjectId("p".into()));
+    assert_eq!(recorded[0].1.forked_from.as_ref(), Some(&point.from), "a fork read again says what it was forked from");
+    let index: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.0.join(FILE)).unwrap()).unwrap();
+    assert_eq!(index["threads"][0]["fork"], serde_json::json!({"from": "claudeCode:s", "at": "m1"}), "the thread and a message's id, nothing said");
+    store.apply(Harness::ClaudeCode, vec![Update::Fork(fork.id.clone(), None)]);
+    let again = Routes::load(&dir.0).unwrap();
+    assert!(again.forks(&ProjectId("p".into())).is_empty(), "cleared once its supplier made it");
+    assert_eq!(again.recorded(&ProjectId("p".into()))[0].1.forked_from, None);
+}
+
 #[test]
 fn a_closed_assignment_assigned_again_is_open_and_the_new_assigners() {
     let dir = scratch("reassigned");

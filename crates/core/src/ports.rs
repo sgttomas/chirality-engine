@@ -83,6 +83,12 @@ pub trait HarnessAdapter: Send + Sync {
 
     async fn interrupt(&self, thread: &ThreadId) -> Result<()>;
 
+    /// Stops `subagent`, one of the harness's own subagents in `thread`, by its
+    /// supplier's id; the turn it is in goes on.
+    async fn stop_subagent(&self, _thread: &ThreadId, _subagent: &str) -> Result<()> {
+        Err(unavailable())
+    }
+
     async fn fork(&self, _thread: &ThreadId, _through: &TurnId) -> Result<ThreadId> {
         Err(unavailable())
     }
@@ -132,6 +138,12 @@ pub trait HarnessAdapter: Send + Sync {
     /// in; besides them, it takes in only the threads the engine makes and
     /// its supplier's subagents of those, never another client's.
     fn recorded(&self, threads: Vec<ThreadSummary>);
+
+    /// The points its threads in a project were forked at that its supplier
+    /// has not made yet, as the routing index recorded them; told after
+    /// [`HarnessAdapter::recorded`].
+    fn forks(&self, _forks: Vec<(ThreadId, crate::sink::ForkPoint)>) {}
+
 
     /// A project was added: its threads are taken in.
     async fn project_added(&self, project: &Project) -> Result<()>;

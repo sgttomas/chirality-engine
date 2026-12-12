@@ -97,7 +97,8 @@ describe.each(["antigravity", "claudeCode"] as const)("%s through the shared UI"
     expect(screen.queryByTitle("Harness")).not.toBeInTheDocument();
     expect(screen.getByText(harnessNames[harness])).toBeInTheDocument();
     expect(transport.optionReads.at(-1)).toMatchObject({ harness, thread: thread.id });
-    expect(screen.queryByRole("button", { name: "Fork" })).not.toBeInTheDocument();
+    const forks = data.after.harnesses.find((h) => h.harness === harness)!.capabilities.actions.includes("fork");
+    expect(screen.queryAllByRole("button", { name: "Fork" }).length > 0).toBe(forks);
     await type("Continue.");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(transport.sent[0]).toMatchObject({ command: "send", args: { thread: thread.id, message: { text: "Continue." }, settings: { access: "unknown" } } });

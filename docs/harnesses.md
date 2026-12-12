@@ -341,6 +341,41 @@ conservatively. Codex runs an unknown level read only. Claude Code and
 Antigravity take the access with a thread's start and send, run at the level
 their own selections set, and report it as unknown.
 
+#### Fork and subagents
+
+`HarnessAction::Fork` is declared where the supplier forks a conversation
+at a message: Codex (`thread/fork`) and Claude Code. A Claude Code fork
+through a turn that has ended launches `--resume <thread's session>
+--fork-session --resume-session-at <the turn's last message> --session-id
+<fork's session>`, and leaves the thread forked as it was. Claude Code keeps
+the fork only once it is sent a message. Until then the routing index keeps
+where it was forked (`ForkPoint`: the thread and the message's id, nothing
+said), cleared as Claude Code makes the fork; after a restart a fork not yet
+made reads its source's conversation through that message. Antigravity `1.5.22`'s ACP offers no fork.
+
+What each supplier sends about its own subagents at its Tested Version, and
+what the engine shows:
+
+| Harness | The supplier sends | The engine shows |
+| --- | --- | --- |
+| Codex | Each subagent as a thread of its own | The subagent's thread under its parent, read, followed and stopped like any thread |
+| Claude Code | The `Agent` tool call, `system/task_*` frames naming the task and that tool call, and the subagent's own messages marked with `parent_tool_use_id`; its own conversation in `<session>/subagents/agent-<id>.jsonl`. `stop_task` stops one running subagent, and the parent's turn goes on | One `ItemBody::NativeSubagent` in place of the `Agent` call: its task, status, what it has sent so far (the newest within `NATIVE_SUBAGENT_ITEMS` and `NATIVE_SUBAGENT_BYTES`) and its result, changed as each frame arrives and read again from history. `Engine::stop_subagent` stops it (`HarnessAction::StopSubagent`) |
+| Antigravity | `invoke_subagent` as one tool call, completed when the subagent starts. The subagent's tool calls and their approvals arrive on the parent's session, its text does not. ACP has no request to stop a subagent: `session/cancel` ends the parent's turn and the subagent with it. `session/load` of the subagent's conversation, the prefix of its tool calls' ids, gives its tool calls | That tool call, and the subagent's tool calls and approvals as the parent session's |
+
+At `2.1.337` Claude Code runs a subagent in the background unless the model
+asks otherwise. The parent's turn can then end while the subagent works: the
+subagent's item goes on changing in that turn, still running, and a request
+it makes reaches the person as any other and stays theirs to answer until
+Claude Code withdraws it. A request asked once a thread's last turn has
+ended holds no turn: a message sent meanwhile starts its own. When the
+subagent finishes, Claude Code starts a turn of its own, shown as a turn with
+no message from the person (`StreamEvent::SupplierTurnStarted`), which a
+message sent meanwhile waits behind; one Claude Code begins as the engine's
+message begins is a turn of its own beside the engine's, ending as it says
+before the engine's turn, which Claude Code runs after it. A request Claude
+Code withdraws before the engine has taken it in is never asked. A foreground subagent's last
+message comes only as its result.
+
 #### Access ceiling
 
 `HarnessAdapter::access_ceiling` gives an assigner's access. On Codex it is
