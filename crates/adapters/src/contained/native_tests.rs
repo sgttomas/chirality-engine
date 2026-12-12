@@ -194,3 +194,33 @@ async fn an_accepted_prompt_closes_when_the_bridge_cannot_issue_its_lease() {
     assert_eq!(st.event(None), Poll::Ready(Some(ContainedEvent::Closed { cause })));
     assert_eq!(st.event(None), Poll::Ready(None));
 }
+
+#[tokio::test]
+async fn closing_wakes_an_idle_writer_without_sending_the_frame_queued_just_before_close() {
+    struct NoWrite;
+
+    #[async_trait::async_trait]
+    impl FrameSink for NoWrite {
+        async fn send(&self, _: &[u8]) -> Result<(), FrameError> {
+            panic!("a closed session must not write the pending frame")
+        }
+        async fn close(&self) {}
+    }
+
+    let session = session();
+    let shared = &session.0;
+    let sink: Arc<dyn FrameSink> = Arc::new(NoWrite);
+    let queue_and_close = async {
+        shared.queue(|_, w| {
+            w.raw("{}");
+            Ok(((), Write::Control))
+        }).await.unwrap();
+        session.close(TerminationCause::HostClosed);
+    };
+    // Poll the idle writer first. Close before it can take the queued frame.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(biased; shared.write(&sink), queue_and_close);
+        session.finished().await;
+    }).await.unwrap();
+    assert_eq!(session.terminal_cause(), Some(TerminationCause::HostClosed));
+}
