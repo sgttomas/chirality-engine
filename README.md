@@ -15,6 +15,15 @@ interface from. See [docs/PRD.md](docs/PRD.md).
 The Chirality App (`sgttomas/chirality-app`) is the plain application built
 from them.
 
+## Acknowledgements
+
+T3 Code guided the design of Chirality’s harness adapters and conversation
+interface. Its source is licensed under the MIT License, Copyright (c) 2026
+T3 Tools Inc. Chirality is an independent, unofficial project. It is not
+affiliated with, endorsed by, or maintained by T3 Tools, Inc.
+
+[T3 Code source](https://github.com/pingdotgg/t3code) · [Full MIT notice](THIRD_PARTY_NOTICES.md#t3-code)
+
 ## Using the parts in an application
 
 Pin one engine revision for both. In Cargo:
