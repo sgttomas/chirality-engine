@@ -109,6 +109,7 @@ it("does not answer a scoped question on a page-wide number key", async () => {
   );
   await act(async () => void replay.play((e) => e.type === "pending"));
   const option = within(screen.getByRole("dialog")).getAllByRole("button")[0];
+  expect(option.querySelector("kbd")).toBeNull();
   fireEvent.keyDown(document, { key: "1" });
   expect(replay.answers).toHaveLength(0);
   expect(option).toBeVisible();

@@ -61,7 +61,7 @@ function Questions({ pending }: { pending: PendingRequest }) {
       <div className="ask-options">
         {question.options.map((option, i) => (
           <button key={option} className="ask-option" disabled={sent} onClick={() => give(option)}>
-            <kbd>{i + 1}</kbd>
+            {!scoped && <kbd>{i + 1}</kbd>}
             {option}
           </button>
         ))}
