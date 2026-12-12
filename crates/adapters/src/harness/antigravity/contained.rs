@@ -152,9 +152,6 @@ impl Protocol for Acp {
                         Ok(Incoming::Setup(Progress::Discover))
                     }
                     _ => {
-                        if turn.is_none() {
-                            return Err(Fault::WrongTurn.into());
-                        }
                         if session.is_some_and(|s| identity(s, &mut [0; wire::IDENTITY]) != Some(self.thread())) {
                             return Err(UNHELD);
                         }

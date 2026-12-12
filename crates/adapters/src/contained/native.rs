@@ -403,6 +403,7 @@ impl Shared {
 
     async fn run(self: Arc<Self>, plane: Arc<Bridge>, sink: Arc<dyn FrameSink>, supplier: Supplier, task: Task, read_row: Charge) {
         tokio::select! {
+            biased;
             () = poll_fn(|cx| self.consume(cx)) => {},
             () = self.write(&sink) => {},
         }

@@ -331,6 +331,11 @@ pub struct Plane {
 }
 
 impl Plane {
+    pub fn antigravity(new: &Value) -> Plane {
+        let server = &new["params"]["mcpServers"][0];
+        Plane { url: server["url"].as_str().unwrap().into(), authorization: server["headers"][0]["value"].as_str().unwrap().into() }
+    }
+
     pub fn claude(init: &Value) -> Plane {
         let server = &init["request"]["mcpServers"][NAMESPACE];
         Plane { url: server["url"].as_str().unwrap().into(), authorization: server["headers"]["Authorization"].as_str().unwrap().into() }

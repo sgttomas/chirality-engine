@@ -28,15 +28,22 @@ impl FrameSink for CloseOnWrite {
     async fn close(&self) {}
 }
 
-impl Protocol for Silent {
+struct TestProtocol {
+    on_write: bool,
+}
+
+impl Protocol for TestProtocol {
+    fn lease_start(&self) -> LeaseStart {
+        if self.on_write { LeaseStart::PromptWritten } else { LeaseStart::Confirmed }
+    }
     fn setup(&mut self, w: &mut Writer, _: &Endpoint, _: &str) {
         w.raw("{}");
     }
     fn thread(&self) -> &str {
         "thread"
     }
-    fn prompt(&mut self, _: &mut Writer, _: &str, _: &str) {
-        unreachable!()
+    fn prompt(&mut self, w: &mut Writer, _: &str, _: &str) {
+        w.raw("42");
     }
     fn interrupt(&mut self, _: &mut Writer) {
         unreachable!()
@@ -70,7 +77,7 @@ fn session() -> Session {
     let namespace = ToolNamespace { name: "contained".into(), description: String::new(), tools: vec![tool] };
     let catalog = Catalog { namespace, handler: Arc::new(|_| Box::pin(async { ToolOutput::text("") })) };
     let config = ContainedConfig { frames, work_dir: "/work".into(), project: ProjectId("p".into()), catalog, limits: LIMITS };
-    let (session, _) = Session::new(config, Silent).unwrap();
+    let (session, _) = Session::new(config, TestProtocol { on_write: false }).unwrap();
     *sink.0.lock().unwrap() = Arc::downgrade(&session.0);
     session
 }
@@ -138,12 +145,52 @@ async fn closing_wakes_the_send_and_a_caller_waiting_for_the_one_writer() {
     shared
         .queue(|_, w| {
             w.raw("{}");
-            Ok(())
+            Ok(((), Write::Control))
         })
         .await
         .unwrap();
-    let wait = shared.queue(|_, _| -> Result<(), ContainedError> { panic!("the pending frame cannot be overwritten") });
+    let wait = shared.queue(|_, _| -> Result<((), Write), ContainedError> { panic!("the pending frame cannot be overwritten") });
     let ((), result, ()) = tokio::join!(biased; shared.closing(), wait, async { session.close(TerminationCause::HostClosed) });
     assert_eq!(result, Err(ContainedError::Closed { cause: TerminationCause::HostClosed }));
     session.finished().await;
+}
+
+#[tokio::test]
+async fn an_accepted_prompt_closes_when_the_bridge_cannot_issue_its_lease() {
+    struct Accepted(Notify);
+
+    #[async_trait::async_trait]
+    impl FrameSink for Accepted {
+        async fn send(&self, frame: &[u8]) -> Result<(), FrameError> {
+            assert_eq!(frame, b"42");
+            self.0.notify_one();
+            Ok(())
+        }
+        async fn close(&self) {}
+    }
+
+    let session = session();
+    let sink = Arc::new(Accepted(Notify::new()));
+    {
+        let mut st = session.0.lock();
+        st.frames.as_mut().unwrap().sink = sink.clone();
+        st.protocol = Box::new(TestProtocol { on_write: true });
+    }
+    let (plane, task) = start(&session).await;
+    plane.hold(ThreadId("another".into())).unwrap();
+    session.attach(plane, task).unwrap();
+    session.0.lock().ready = true;
+    session.send_text("go").await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        sink.0.notified().await;
+        session.finished().await;
+    })
+    .await
+    .unwrap();
+    let cause = TerminationCause::Protocol(Fault::WrongTurn);
+    assert_eq!(session.terminal_cause(), Some(cause));
+    let mut st = session.0.lock();
+    assert!(st.lease.is_none());
+    assert_eq!(st.event(None), Poll::Ready(Some(ContainedEvent::Closed { cause })));
+    assert_eq!(st.event(None), Poll::Ready(None));
 }

@@ -72,8 +72,7 @@ async fn respond(mut stream: TcpStream, tape: Shared, case: &str) -> std::io::Re
     }
     let body: Value = serde_json::from_slice(&bytes)?;
     let part = if let Some(tools) = body.get("tools") {
-        let result = body["contents"].as_array().unwrap().last().unwrap()["parts"]
-            .as_array().unwrap().iter().find_map(|p| p.get("functionResponse"));
+        let result = body["contents"].as_array().unwrap().last().unwrap()["parts"].as_array().unwrap().iter().find_map(|p| p.get("functionResponse"));
         let part = if result.is_none() { json!({"functionCall":function(case)}) } else { json!({"text":"Done."}) };
         tape.lock().unwrap().entries.push(json!({"type":"model_request","tools":tools,"result":result,"part":part}));
         part
@@ -110,23 +109,38 @@ fn launch(root: &Path, url: &str, tape: &Shared, case: &str, definition: &str) -
     #[cfg(unix)]
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o400)).unwrap();
     let mut env = vec![("HOME", home.as_os_str()), ("GEMINI_DIR", gemini.as_os_str()), ("TMPDIR", tmp.as_os_str())];
-    env.extend([
-        ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
-        ("GEMINI_API_KEY", "localhost-test-placeholder"),
-        ("GOOGLE_GEMINI_BASE_URL", url),
-        ("HTTP_PROXY", "http://127.0.0.1:9"),
-        ("HTTPS_PROXY", "http://127.0.0.1:9"),
-        ("ALL_PROXY", "http://127.0.0.1:9"),
-        ("NO_PROXY", "127.0.0.1,localhost,::1"),
-    ].map(|(k,v)| (k, OsStr::new(v))));
-    let env = env.into_iter().map(|(k,v)| (OsStr::new(k),Some(v))).collect::<Vec<_>>();
+    env.extend(
+        [
+            ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
+            ("GEMINI_API_KEY", "localhost-test-placeholder"),
+            ("GOOGLE_GEMINI_BASE_URL", url),
+            ("HTTP_PROXY", "http://127.0.0.1:9"),
+            ("HTTPS_PROXY", "http://127.0.0.1:9"),
+            ("ALL_PROXY", "http://127.0.0.1:9"),
+            ("NO_PROXY", "127.0.0.1,localhost,::1"),
+        ]
+        .map(|(k, v)| (k, OsStr::new(v))),
+    );
+    let env = env.into_iter().map(|(k, v)| (OsStr::new(k), Some(v))).collect::<Vec<_>>();
     let args = ContainedAntigravity::ARGUMENTS.into_iter().chain(["--disable-telemetry"]).collect::<Vec<_>>();
-    tape.lock().unwrap().entries.push(json!({"type":"transcript_start","args":args,"version":"1.5.22","agent":definition,"permission":settings["toolPermission"]}));
+    tape.lock()
+        .unwrap()
+        .entries
+        .push(json!({"type":"transcript_start","args":args,"version":"1.5.22","agent":definition,"permission":settings["toolPermission"]}));
     let args = args.iter().map(OsStr::new).collect::<Vec<_>>();
-    anchor.spawn(&SpawnSpec {
-        args: &args, env: &env, env_clear: true, current_dir: Some(&root.join("work")), stdin: Pipe::Piped, stdout: Pipe::Piped,
-        stderr: Pipe::Null, lease: None, wrapper: None,
-    }).unwrap()
+    anchor
+        .spawn(&SpawnSpec {
+            args: &args,
+            env: &env,
+            env_clear: true,
+            current_dir: Some(&root.join("work")),
+            stdin: Pipe::Piped,
+            stdout: Pipe::Piped,
+            stderr: Pipe::Null,
+            lease: None,
+            wrapper: None,
+        })
+        .unwrap()
 }
 
 fn line(entry: &Value) -> Value {
@@ -146,16 +160,20 @@ fn verify(case: &str, entries: &[Value], session: &ContainedAntigravity, calls: 
     assert_eq!(first["version"], "1.5.22");
     assert_eq!(inbound(entries, 1)["agentInfo"]["version"], first["version"]);
     assert_eq!(first["agent"], ContainedAntigravity::agent_definition(&catalog()).unwrap());
-    assert_eq!(first["args"], json!(["acp","--agent","contained","--disable-telemetry"]));
+    assert_eq!(first["args"], json!(["acp", "--agent", "contained", "--disable-telemetry"]));
     assert_eq!(first["permission"], if case == "approval" { Value::Null } else { json!("always-proceed") });
     let offers = entries.iter().filter(|e| e["type"] == "model_request").collect::<Vec<_>>();
     assert_eq!(offers[0]["part"]["functionCall"], function(case));
     for request in &offers {
-        let mut names: Vec<_> = request["tools"].as_array().unwrap().iter()
+        let mut names: Vec<_> = request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
             .flat_map(|t| t["functionDeclarations"].as_array().unwrap())
-            .map(|t| t["name"].as_str().unwrap()).collect();
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
         names.sort_unstable();
-        assert_eq!(names, ["call_mcp_tool","list_resources","manage_task","read_resource"]);
+        assert_eq!(names, ["call_mcp_tool", "list_resources", "manage_task", "read_resource"]);
     }
     let called = calls.lock().unwrap();
     if case == "catalog" {
@@ -168,24 +186,24 @@ fn verify(case: &str, entries: &[Value], session: &ContainedAntigravity, calls: 
 }
 
 #[cfg(unix)]
-fn retained(root: &Path, entries: &[Value]) -> Plane {
+fn retained(root: &Path, entries: &[Value]) -> Option<Plane> {
     use std::os::unix::fs::PermissionsExt;
     let start = entries.iter().filter(|e| e["type"] == "outbound").map(line).find(|f| f["method"] == "session/new").unwrap();
-    let mut plane = registration(&start);
+    let plane = registration(&start);
     let id = uuid::Uuid::parse_str(inbound(entries, 2)["sessionId"].as_str().unwrap()).unwrap();
     let db = root.join(format!("home/.gemini/antigravity-cli/conversations/{id}.db"));
-    let mut found = false;
+    let mut found = None;
     for path in [db.clone(), db.with_extension("db-wal")] {
-        if !path.exists() { continue; }
+        if !path.exists() {
+            continue;
+        }
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         let bytes = std::fs::read(path).unwrap();
         if let Some(value) = bytes.windows(plane.authorization.len()).find(|w| *w == plane.authorization.as_bytes()) {
-            plane.authorization = String::from_utf8(value.to_vec()).unwrap();
-            found = true;
+            found = Some(Plane { url: plane.url.clone(), authorization: String::from_utf8(value.to_vec()).unwrap() });
         }
     }
-    assert!(found, "the live database did not retain the scratch registration");
-    plane
+    found
 }
 
 async fn refused_after_close(old: Plane) {
@@ -203,15 +221,37 @@ async fn refused_after_close(old: Plane) {
 #[ignore = "needs CHIRALITY_TEST_AGY at 1.5.22"]
 async fn live_antigravity_contained() {
     for case in CASES {
-        tokio::time::timeout(Duration::from_secs(45), run(case)).await.unwrap_or_else(|_| panic!("{case} timed out"));
+        tokio::time::timeout(Duration::from_secs(45), run(case, Check::Scenario)).await.unwrap_or_else(|_| panic!("{case} timed out"));
     }
 }
 
 #[cfg(unix)]
-async fn run(case: &'static str) {
+#[tokio::test]
+#[ignore = "needs CHIRALITY_TEST_AGY at 1.5.22"]
+async fn live_antigravity_contained_retained_header() {
+    tokio::time::timeout(Duration::from_secs(45), run("catalog", Check::RetainedHeader)).await.expect("database check timed out");
+}
+
+#[derive(PartialEq, Eq)]
+enum Check {
+    Scenario,
+    RetainedHeader,
+}
+
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(unix)]
+async fn run(case: &'static str, check: Check) {
     let tape: Shared = Arc::default();
-    let root = live::scratch(&format!("agy-{case}"));
-    for path in [&root.canonicalize().unwrap(), &root] {
+    let scratch = Scratch(live::scratch(&format!("agy-{case}-{}", uuid::Uuid::new_v4())));
+    let root = &scratch.0;
+    for path in [&root.canonicalize().unwrap(), root] {
         tape.lock().unwrap().redactions.push((path.to_str().unwrap().to_owned(), "/scratch".into()));
     }
     let (url, model) = model(tape.clone(), case).await;
@@ -219,7 +259,7 @@ async fn run(case: &'static str) {
     let calls = Calls::default();
     let catalog = observed(calls.clone());
     let definition = ContainedAntigravity::agent_definition(&catalog).unwrap();
-    let child = launch(&root, &url, &tape, case, &definition);
+    let child = launch(root, &url, &tape, case, &definition);
     let frames = live::record(child, tape.clone(), proxy);
     let reaped = frames.supplier.reaped();
     let mut config = config(frames, catalog);
@@ -232,8 +272,8 @@ async fn run(case: &'static str) {
     loop {
         match events.recv().await.unwrap() {
             ContainedEvent::Notification { method: Method::TurnCompleted, .. } => {
-                if case == "catalog" {
-                    kept = Some(retained(&root, &tape.lock().unwrap().entries));
+                if check == Check::RetainedHeader {
+                    kept = retained(root, &tape.lock().unwrap().entries);
                 }
                 session.close();
             }
@@ -246,17 +286,25 @@ async fn run(case: &'static str) {
     }
     session.finished().await;
     reaped.await;
-    if let Some(kept) = kept { refused_after_close(kept).await; }
     model.abort();
-    std::fs::remove_dir_all(root).unwrap();
+    verify(case, &tape.lock().unwrap().entries, &session, calls, turn);
+    if check == Check::RetainedHeader {
+        let closed = retained(root, &tape.lock().unwrap().entries);
+        let persisted = closed.or(kept).expect("the scratch database did not retain the registered header");
+        refused_after_close(persisted).await;
+        return;
+    }
     let mut tape = tape.lock().unwrap();
-    verify(case, &tape.entries, &session, calls, turn);
     let id = inbound(&tape.entries, 2)["sessionId"].as_str().unwrap().to_owned();
     tape.redactions.push((id, ID.into()));
     tape.entries.push(json!({"type":"closed","cause":expected(case)}));
     if std::env::var("CHIRALITY_RECORD_CONTAINED").as_deref() == Ok("1") {
         let text = tape.text();
-        assert!(!text.replace("Bearer <bearer>", "").contains("Bearer ") && !text.contains("/Users/"));
+        let start = tape.entries.iter().filter(|e| e["type"] == "outbound").map(line).find(|f| f["method"] == "session/new").unwrap();
+        let plane = registration(&start);
+        let token = plane.authorization.strip_prefix("Bearer ").unwrap();
+        assert!(!text.contains(token) && !text.replace("Bearer <bearer>", "").contains("Bearer "));
+        assert!(!text.contains("/Users/") && !text.contains("localhost-test-placeholder"));
         std::fs::write(recording(case), text).unwrap();
     }
 }
@@ -300,7 +348,7 @@ async fn replay(case: &str) {
                     server["url"] = json!("http://127.0.0.1:<port>/mcp/contained");
                     server["headers"][0]["value"] = json!("Bearer <bearer>");
                 }
-                assert_eq!(sent, recorded);
+                assert!(sent == recorded, "outbound ACP frame differed from its recording");
             }
             "inbound" => host.feed_taken(entry["line"].as_str().unwrap()).await,
             "mcp_request" => {

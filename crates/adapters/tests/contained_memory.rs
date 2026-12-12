@@ -10,6 +10,8 @@
 //! The ported scenarios of the separate Codex contained engine's checks are
 //! named in each scenario's label; `docs/embedding.md` maps every one.
 
+#[path = "memory/antigravity.rs"]
+mod antigravity;
 #[path = "memory/claude.rs"]
 mod claude;
 #[path = "memory/calls.rs"]
@@ -99,6 +101,7 @@ async fn the_session_stays_within_its_bound_on_every_thread() {
         calls::scenarios(&world).await;
         strict::scenarios(&world).await;
         claude::scenarios(&world).await;
+        antigravity::scenarios(&world).await;
     }
     meter::set_measured(false);
     drop(child);

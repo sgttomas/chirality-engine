@@ -34,15 +34,20 @@ needs:
   gating: false
 code_paths:
 - crates/adapters/src/contained/**
+- crates/adapters/src/harness/antigravity.rs
+- crates/adapters/src/harness/antigravity/contained.rs
 - crates/adapters/src/harness/claude.rs
 - crates/adapters/src/harness/claude/contained.rs
 - crates/adapters/src/harness/claude/wire.rs
+- crates/adapters/tests/contained_antigravity.rs
 - crates/adapters/tests/contained_claude.rs
 - crates/adapters/tests/contained_graph.rs
 - crates/adapters/tests/contained_memory.rs
 - crates/adapters/tests/contained_support/**
+- crates/adapters/tests/memory/antigravity.rs
 - crates/adapters/tests/memory/claude.rs
 - crates/adapters/tests/memory/harness.rs
+- crates/adapters/tests/fixtures/contained/antigravity_*.ndjson
 - crates/adapters/tests/fixtures/contained/claude_*.ndjson
 - crates/mcp/src/discovery.rs
 - crates/mcp/src/http.rs
@@ -50,5 +55,4 @@ code_paths:
 - crates/mcp/src/lib.rs
 - crates/mcp/src/contained_tests.rs
 - crates/mcp/src/tests.rs
-- crates/adapters/src/antigravity/**
 - docs/embedding.md
