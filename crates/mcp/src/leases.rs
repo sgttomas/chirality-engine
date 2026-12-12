@@ -177,6 +177,10 @@ impl Leases {
         Ok(self.issued)
     }
 
+    pub fn active(&self, thread: &ThreadId, turn: &TurnId, project: &ProjectId) -> bool {
+        self.active.get(thread).is_some_and(|l| &l.turn == turn && &l.project == project)
+    }
+
     /// Withdraws `thread`'s lease if it is still the one of `generation`.
     /// Dropping its pending senders cancels its running calls.
     pub fn withdraw(&mut self, thread: &ThreadId, generation: u64) {

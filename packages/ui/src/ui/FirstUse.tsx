@@ -54,7 +54,7 @@ export function FirstUse({ brand = "Chirality" }: { brand?: ReactNode }) {
   );
 }
 
-/** Each harness with its version, or why it has none; Install, with its progress, where the harness is managed. */
+/** Each harness with its installation and the actions available before the first project. */
 export function HarnessList() {
   const harnesses = useStore((s) => s.model!.snapshot.harnesses);
   return (
@@ -63,7 +63,7 @@ export function HarnessList() {
         <li key={h.harness} className={h.install.state === "ready" ? "ready" : ""}>
           <span className="first-use-harness">{harnessNames[h.harness]}</span>
           <span className="faint">{installText(h)}</span>
-          <HarnessActions state={h} installOnly />
+          <HarnessActions state={h} />
         </li>
       ))}
     </ul>

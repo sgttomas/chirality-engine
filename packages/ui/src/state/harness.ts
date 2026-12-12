@@ -27,6 +27,25 @@ export function isReady(snapshot: Snapshot, harness: Harness) {
   return harnessState(snapshot, harness)?.install.state === "ready";
 }
 
+/** Managed releases have three unsigned 64-bit components without leading zeroes. */
+function releaseParts(version: string) {
+  const parts = version.split(".");
+  if (parts.length !== 3 || !parts.every((part) => /^(0|[1-9][0-9]{0,19})$/.test(part))) return null;
+  const numbers = parts.map(BigInt);
+  return numbers.every((n) => n < 2n ** 64n) ? numbers : null;
+}
+
+/** A previous release can remain in the shared folder below this engine's minimum. */
+export function meetsMinimum(version: string, minimum: string) {
+  const release = releaseParts(version);
+  const floor = releaseParts(minimum);
+  if (!release || !floor) return false;
+  for (let i = 0; i < release.length; i++) {
+    if (release[i] !== floor[i]) return release[i] > floor[i];
+  }
+  return true;
+}
+
 /** The harnesses a new thread can use, in the engine's order. */
 export function readyHarnesses(snapshot: Snapshot): Harness[] {
   return snapshot.harnesses.filter((h) => h.install.state === "ready").map((h) => h.harness);

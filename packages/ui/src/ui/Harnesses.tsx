@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { HarnessState } from "../engine/types";
-import { harnessNames, installText } from "../state/harness";
+import { harnessNames, hasLiveWork, installText, meetsMinimum } from "../state/harness";
 import { useStore, useStoreHandle } from "../state/store";
 import "./styles/harnesses.css";
 
@@ -30,16 +30,21 @@ export function Harnesses() {
 /** A managed harness has a version installed, usable or too old. */
 const managedInstalled = (h: HarnessState) => h.managed && (h.install.state === "ready" || h.install.state === "incompatible");
 
-/** A harness needs the person: an update is available, or Codex runs another version than the one installed. */
-export function needsAttention(harnesses: HarnessState[]) {
-  return harnesses.some((h) => (h.managed && "updateAvailable" in h.install && h.install.updateAvailable) || h.pendingRestart);
+function usableUpdate({ managed, install, minimumVersion }: HarnessState) {
+  const version = managed && "updateAvailable" in install && install.updateAvailable;
+  return version && meetsMinimum(version, minimumVersion) ? version : null;
 }
 
-/** What can be done with one harness now. `installOnly`: Install and its progress, as first use offers;
- * a managed version too old to use is updated or installed again there as well. */
+/** A harness needs the person: an update is available, or Codex runs another version than the one installed. */
+export function needsAttention(harnesses: HarnessState[]) {
+  return harnesses.some((h) => usableUpdate(h) || h.pendingRestart);
+}
+
+/** A host can limit the actions to installation and repair with `installOnly`. */
 export function HarnessActions({ state, installOnly = false }: { state: HarnessState; installOnly?: boolean }) {
   const store = useStoreHandle();
   const { harness, install, operation } = state;
+  const busy = useStore((s) => state.pendingRestart && hasLiveWork(s.model!.snapshot));
   const name = harnessNames[harness];
   const act = (call: () => Promise<void>) => () => void store.attempt(call);
   const engine = store.engine;
@@ -57,24 +62,31 @@ export function HarnessActions({ state, installOnly = false }: { state: HarnessS
   }
   const installed = install.state === "ready" || install.state === "incompatible" ? install : null;
   const tooOld = install.state === "incompatible";
+  const update = usableUpdate(state);
   const buttons = [];
-  if (state.managed && (!installed || (tooOld && !installed.updateAvailable)) && install.state !== "checking") {
+  if (state.managed && (!installed || (tooOld && !update)) && install.state !== "checking") {
     buttons.push(
       <button key="install" className="primary" aria-label={`Install ${name}`} onClick={act(() => engine.installHarness(harness))}>
         Install
       </button>,
     );
   }
-  if ((!installOnly || tooOld) && state.managed && installed?.updateAvailable) {
+  if ((!installOnly || tooOld) && update) {
     buttons.push(
       <button key="update" aria-label={`Update ${name}`} onClick={act(() => engine.updateHarness(harness))}>
-        Update to {installed.updateAvailable}
+        Update to {update}
       </button>,
     );
   }
   if (!installOnly && state.managed && installed?.rollbackVersion) {
     buttons.push(
-      <button key="rollback" className="quiet" aria-label={`Roll back ${name}`} onClick={act(() => engine.rollbackHarness(harness))}>
+      <button
+        key="rollback"
+        className="quiet"
+        aria-label={`Roll back ${name}`}
+        disabled={!meetsMinimum(installed.rollbackVersion, state.minimumVersion)}
+        onClick={act(() => engine.rollbackHarness(harness))}
+      >
         Roll back to {installed.rollbackVersion}
       </button>,
     );
@@ -82,7 +94,7 @@ export function HarnessActions({ state, installOnly = false }: { state: HarnessS
   if (!installOnly && state.pendingRestart) {
     buttons.push(<span key="running" className="faint">Running {state.runningVersion}</span>);
     buttons.push(
-      <button key="apply" aria-label={`Apply ${name} update`} onClick={act(() => engine.applyHarnessUpdate(harness))}>
+      <button key="apply" aria-label={`Apply ${name} update`} disabled={busy} onClick={act(() => engine.applyHarnessUpdate(harness))}>
         Apply
       </button>,
     );
