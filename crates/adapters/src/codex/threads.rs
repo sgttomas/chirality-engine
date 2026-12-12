@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::api::*;
 use crate::codex_settings::CodexSettings;
-use crate::ports::{History, TurnsPage};
+use crate::ports::{AssignmentCeiling, History, TurnsPage};
 use crate::protocol as p;
 use crate::rpc::RpcError;
 use crate::session::{Inner, Session, engine_error};
@@ -207,12 +207,12 @@ impl Inner {
 
     /// Starts a thread at `settings`' access, which is within `ceiling`, and
     /// runs its first turn only once Codex reports it started within it.
-    pub(crate) async fn start_bounded(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, ceiling: Access) -> Result<ThreadId> {
+    pub(crate) async fn start_bounded(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, ceiling: AssignmentCeiling) -> Result<ThreadId> {
         self.start_thread_from(project, message, settings, Some(ceiling)).await
     }
 
     /// `ceiling`: the access Codex must report the thread started within.
-    async fn start_thread_from(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, ceiling: Option<Access>) -> Result<ThreadId> {
+    async fn start_thread_from(self: &Arc<Self>, project: &ProjectId, message: Message, settings: CodexSettings, ceiling: Option<AssignmentCeiling>) -> Result<ThreadId> {
         let project = self.project(project)?;
         // Counted as Codex work until Codex answers; waits while Codex moves to another version.
         let _work = self.work.request().await;
@@ -226,13 +226,21 @@ impl Inner {
             cwd: project.path.display().to_string(),
             model: settings.model.clone(),
             config: self.thread_config(session.generation, &project.id, None, None).await?,
-            bound: ceiling.map(|_| crate::codex::access::Bound::at(settings.access)),
+            bound: ceiling.as_ref().map(|_| crate::codex::access::Bound::at(settings.access)),
         };
+        if let Some(limit) = &ceiling {
+            limit.check(Harness::Codex)?;
+        }
         let started: crate::codex::access::Started = session.call("thread/start", params).await?;
-        // Above the ceiling: never taken in, and Codex keeps it loaded no longer.
-        if let Some(ceiling) = ceiling.filter(|c| !started.access().within(*c)) {
-            let _ = session.call_value("thread/unsubscribe", json!({ "threadId": started.thread.id })).await;
-            return Err(EngineError::access_ceiling(Harness::Codex, ceiling));
+        // A caller can lose its grant while Codex prepares the thread.
+        if let Some(limit) = &ceiling {
+            let allowed = limit.check(Harness::Codex).and_then(|()| {
+                if started.access().within(limit.level) { Ok(()) } else { Err(EngineError::access_ceiling(Harness::Codex, limit.level)) }
+            });
+            if let Err(error) = allowed {
+                let _ = session.call_value("thread/unsubscribe", json!({ "threadId": started.thread.id })).await;
+                return Err(error);
+            }
         }
         // Unkept before anyone hears of it: a read made on the news of it is the empty one.
         session.mark_unborn(&ThreadId(started.thread.id.clone()));
@@ -243,7 +251,7 @@ impl Inner {
         }
         // Started lower than asked, its first turn runs there: higher only through Codex's own request.
         let (settings, sending) = match ceiling {
-            Some(_) => (CodexSettings { access: settings.access.at_most(started.access()), ..settings }, Sending::Bounded),
+            Some(limit) => (CodexSettings { access: settings.access.at_most(started.access()), ..settings }, Sending::Bounded(limit)),
             None => (settings, Sending::MaySteer),
         };
         if let Err(e) = self.send_as(&id, message, settings, sending).await {

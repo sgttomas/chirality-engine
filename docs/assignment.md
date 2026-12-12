@@ -163,7 +163,11 @@ At their Tested Versions:
 - An assigned Claude Code thread starts at most in `acceptEdits`. A person
   can choose Full access for an assigning Claude Code turn in a standard
   session. The adapter verifies the grant on that command and its live tool
-  lease before opening an Antigravity worker and again before its brief.
+  lease before opening a worker and again before sending the brief.
+  The assignment grant ends with the turn. Claude Code's own permission
+  mode can stay selected in the running session. The standard composer
+  sends its current selections with the person's next message. A message
+  or report from another thread cannot carry that choice forward.
 - Antigravity has no mode known to stay within a ceiling below full access, so
   an assignment to it from a thread below full access is refused.
 

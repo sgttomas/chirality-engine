@@ -326,3 +326,90 @@ async fn a_follow_up_keeps_a_confirmed_mode_below_full_access() {
     assert_eq!(lead.access_ceiling(&thread), Some(Access::Ask));
     natives.hub.close(None).await;
 }
+
+#[tokio::test]
+async fn a_claude_grant_withdrawn_during_codex_start_leaves_no_worker_or_brief() {
+    use crate::testkit::scripted_codex::{engine, listed};
+    let natives = Natives::served();
+    let (cli, call, user) = selected(&natives).await;
+    cli.say(&init(&user, FULL));
+    cli.taken().await;
+    let lead = natives.adapter(ClaudeCode);
+    let grant = lead.assignment_ceiling(&call);
+    assert_eq!(grant.level, Access::FullAccess);
+    let (engine, mut wire, root) = engine("withdrawn-during-start").await;
+    let mut events = engine.subscribe();
+    let target = engine.harness_adapter(Harness::Codex).clone();
+    let project = engine.snapshot().projects[0].id.clone();
+    let opening = tokio::spawn(async move { target.open_assigned(&project, message("brief"), selecting("model", "m"), grant).await });
+    let request = next(&mut wire).await;
+    assert_eq!(request["method"], "thread/start");
+    cli.say(&json!({"type":"system","subtype":"status","session_id":user["session_id"],"permissionMode":"plan"}));
+    cli.taken().await;
+    assert_eq!(lead.access_ceiling(&call.thread), Some(Access::ReadOnly));
+    let mut thread = listed(&root.join("project").canonicalize().unwrap());
+    thread["id"] = json!("withdrawn");
+    wire.send(json!({"id":request["id"], "result":{
+        "thread":thread, "sandbox":codex_policy("dangerFullAccess", false), "approvalPolicy":"never",
+        "approvalsReviewer":"user", "activePermissionProfile":null
+    }}));
+    let released = next(&mut wire).await;
+    assert_eq!(released["method"], "thread/unsubscribe", "a revoked assignment must not start its turn");
+    assert_eq!(released["params"]["threadId"], "withdrawn");
+    wire.send(json!({"id":released["id"],"result":{"status":"unsubscribed"}}));
+    assert_eq!(opening.await.unwrap(), Err(EngineError::access_ceiling(Harness::Codex, Access::Unknown)));
+    engine.gate().flush().await;
+    assert!(!engine.snapshot().threads.iter().any(|t| t.id.0 == "withdrawn"));
+    while let Ok(event) = events.try_recv() {
+        assert!(!matches!(event.event, Event::Thread { thread } if thread.id.0 == "withdrawn"));
+    }
+    assert!(wire.from_engine.try_recv().is_err());
+    natives.hub.close(None).await;
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn codex_rechecks_the_assignment_after_admission_before_the_brief() {
+    use crate::Reach;
+    use crate::ports::AssignmentCeiling;
+    use crate::testkit::scripted_codex::{engine, listed};
+    let (engine, mut wire, root) = engine("withdrawn-before-brief").await;
+    let target = engine.harness_adapter(Harness::Codex).clone();
+    let project = engine.snapshot().projects[0].id.clone();
+    let refused = Err(EngineError::access_ceiling(Harness::Codex, Access::Unknown));
+    let expired = AssignmentCeiling { level: Access::FullAccess, active: Some(Box::new(|| false)) };
+    assert_eq!(target.open_assigned(&project, message("brief"), selecting("model", "m"), expired).await, refused);
+    assert!(wire.from_engine.try_recv().is_err());
+
+    let store = engine.inner().store.clone();
+    let child = ThreadId("before-brief".into());
+    let until_adoption = AssignmentCeiling {
+        level: Access::FullAccess,
+        active: Some(Box::new(move || store.thread(&child).is_none())),
+    };
+    let opening = tokio::spawn(async move { target.open_assigned(&project, message("brief"), selecting("model", "m"), until_adoption).await });
+    let mut thread = listed(&root.join("project").canonicalize().unwrap());
+    thread["id"] = json!("before-brief");
+    wire.answer("thread/start", json!({
+        "thread":thread, "sandbox":codex_policy("readOnly", false), "approvalPolicy":"on-request",
+        "approvalsReviewer":"user", "activePermissionProfile":null
+    })).await;
+    wire.answer("thread/unsubscribe", json!({"status":"unsubscribed"})).await;
+    assert_eq!(opening.await.unwrap(), refused);
+    engine.gate().flush().await;
+    assert!(!engine.snapshot().threads.iter().any(|t| t.id.0 == "before-brief"));
+    assert!(wire.from_engine.try_recv().is_err());
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn an_expired_assignment_does_not_open_a_native_session() {
+    for target in [ClaudeCode, Antigravity] {
+        let natives = Natives::new();
+        let expired = crate::ports::AssignmentCeiling { level: Access::FullAccess, active: Some(Box::new(|| false)) };
+        let result = natives.adapter(target).open_assigned(&natives.project.id, message("brief"), selecting("model", "default"), expired).await;
+        crate::ceiling_tests::refused(&natives, target, result, Access::Unknown);
+    }
+}
