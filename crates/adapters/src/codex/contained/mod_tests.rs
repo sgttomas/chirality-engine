@@ -1,4 +1,7 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tokio::time::timeout;
 
 use chirality_engine_anchor::SupervisedChild;
 
@@ -41,7 +44,10 @@ fn session_with(project: crate::api::ProjectId) -> (ContainedCodex, ContainedEve
     ContainedCodex::new(ContainedConfig { frames, work_dir: "/w".into(), catalog, limits, project }).unwrap()
 }
 
-fn closed_by_host(result: Result<(), ContainedError>) {
+const WAIT: Duration = Duration::from_secs(5);
+
+async fn closed_by_host(connect: impl Future<Output = Result<(), ContainedError>>) {
+    let result = timeout(WAIT, connect).await.expect("close releases the pending connect");
     assert!(matches!(result, Err(ContainedError::Closed { cause: TerminationCause::HostClosed })), "{result:?}");
 }
 
@@ -68,15 +74,20 @@ async fn a_close_while_the_tool_plane_starts_closes_the_plane() {
             let session = session.clone();
             async move { session.connect().await }
         });
+        let deadline = Instant::now() + WAIT;
         while !session.shared.lock_state().connect_called {
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            if connect.is_finished() || Instant::now() >= deadline {
+                drop(out);
+                panic!("connect returned early or did not start the tool plane within {WAIT:?}");
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
         session.shared.close_step(&mut out, &mut session.shared.lock_state(), TerminationCause::HostClosed);
         connect
     };
-    closed_by_host(connect.await.unwrap());
+    closed_by_host(async { connect.await.unwrap() }).await;
     assert!(session.shared.lock_state().plane.is_none(), "the session holds no plane");
-    tokio::time::timeout(std::time::Duration::from_secs(5), session.finished()).await.expect("finished");
+    timeout(WAIT, session.finished()).await.expect("finished");
 }
 
 /// Closed before the writer task first runs: it has no sink to close, and
@@ -92,8 +103,8 @@ async fn a_close_before_the_writer_first_runs_still_closes_the_plane() {
         () = std::future::ready(()) => {}
     }
     session.close();
-    closed_by_host(connect.await);
-    tokio::time::timeout(std::time::Duration::from_secs(5), session.finished()).await.expect("finished");
+    closed_by_host(connect).await;
+    timeout(WAIT, session.finished()).await.expect("finished");
 }
 
 /// The tool plane's refusals reach a session that lives, and nothing once it has gone.
@@ -232,8 +243,9 @@ async fn a_turn_ended_before_its_start_was_answered_takes_no_lease() {
         let session = session.clone();
         async move { session.connect().await }
     });
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    timeout(WAIT, async {
         while session.shared.lock_state().plane.is_none() {
+            assert!(!connect.is_finished(), "connect returned without a tool plane");
             tokio::task::yield_now().await;
         }
     })
@@ -249,5 +261,5 @@ async fn a_turn_ended_before_its_start_was_answered_takes_no_lease() {
     handled(&session, turn_started(9, "c"), false).unwrap();
     assert!(session.shared.lock_state().lease.is_some(), "a running turn takes its lease");
     session.close();
-    closed_by_host(connect.await.unwrap());
+    closed_by_host(async { connect.await.unwrap() }).await;
 }

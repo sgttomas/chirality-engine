@@ -91,11 +91,13 @@ fn a_record_of_every_request_id_a_process_admits_holds_them_without_growing() {
     assert_eq!((text(0).len(), text(CALLS_PER_PROCESS).len()), (256, 256), "each the longest text ID");
     let id = |n: usize| Id::Text(text(n));
     leases.hold(thread.clone()).unwrap();
-    for (turn, ids) in (0..CALLS_PER_PROCESS).collect::<Vec<_>>().chunks(limits.calls_per_turn).enumerate() {
+    assert_eq!(CALLS_PER_PROCESS, 64 * limits.calls_per_turn);
+    for turn in 0..64 {
+        let first = turn * limits.calls_per_turn;
         let generation = leases.begin(thread.clone(), TurnId(turn.to_string()), ProjectId("p".into())).unwrap();
         let map = leases.active[&thread].pending.capacity();
         assert_eq!(map, reserved.2, "turn {turn} takes the reserved map of running calls");
-        for &n in ids {
+        for n in first..first + limits.calls_per_turn {
             let id = id(n);
             let admitted = leases.admit(None, 0, &id, generation, &limits).ok().unwrap_or_else(|| panic!("entry {} admitted", n + 1));
             assert_eq!(leases.active[&thread].pending.capacity(), map, "a running call grows no map");
@@ -108,7 +110,7 @@ fn a_record_of_every_request_id_a_process_admits_holds_them_without_growing() {
     assert_eq!((leases.taken.len(), leases.taken.capacity(), leases.active.capacity(), leases.spare.capacity()), (CALLS_PER_PROCESS, reserved.0, reserved.1, reserved.2));
     let generation = leases.begin(thread, TurnId("64".into()), ProjectId("p".into())).unwrap();
     let refused = leases.admit(None, 0, &id(CALLS_PER_PROCESS), generation, &limits).err().expect("entry 65,537 refused");
-    // Only `Refusal::CallLimit` at the process's record answers so.
+    assert_eq!(refused.refusal(), Some(Refusal::CallLimit));
     let refused = serde_json::to_value(refused).unwrap();
     assert_eq!((&refused["code"], &refused["message"]), (&serde_json::json!(-32000), &serde_json::json!("The process's application tool call limit has been reached.")));
 }
