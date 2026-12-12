@@ -322,3 +322,29 @@ fn a_turn_found_running_leaves_a_delivery_under_way_as_it_is() {
     queue.delivered(&id("r"), token, false);
     assert!(queue.offer(queued("r", Sender::Person, Delivery::Message, "next"), false).is_some(), "the refused delivery freed the thread");
 }
+
+/// The person's start takes a token of its own: an earlier delivery's, ended
+/// already, does not free the thread under it.
+#[test]
+fn the_persons_start_is_not_ended_by_an_earlier_deliverys_token() {
+    let queue = TurnQueue::new();
+    let Some((_, earlier)) = queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "one"), false) else { panic!("an idle thread takes a message now") };
+    queue.delivered(&id("r"), earlier, false);
+    let person = queue.starting(&id("r")).expect("the person's message takes the idle thread");
+    assert_ne!(person, earlier);
+    queue.delivered(&id("r"), earlier, false);
+    assert!(queue.offer(queued("r", Sender::Thread(id("b")), Delivery::Message, "two"), false).is_none(), "the person's start still holds the thread");
+}
+
+/// A turn told started twice is one turn: once it ends, it owes its report
+/// to the thread whose message started it, and the thread is free.
+#[test]
+fn a_turn_told_started_twice_is_one_turn() {
+    let queue = TurnQueue::new();
+    let Some((_, token)) = queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "one"), false) else { panic!("an idle thread takes a message now") };
+    queue.started(&id("r"), &turn());
+    queue.started(&id("r"), &turn());
+    queue.delivered(&id("r"), token, true);
+    assert_eq!(queue.ended(&id("r"), &turn()), Some(id("a")));
+    assert!(queue.offer(queued("r", Sender::Thread(id("b")), Delivery::Message, "two"), false).is_some(), "the thread is free once its turn ends");
+}

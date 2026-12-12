@@ -258,6 +258,10 @@ pub(crate) async fn pending_bridge(attribution: Attribution) -> (Bridge, Arc<Not
     (b, started, dropped)
 }
 
+pub(crate) async fn cancelled_reply(call: tokio::task::JoinHandle<Value>) -> Value {
+    timeout(Duration::from_secs(10), call).await.expect("the cancelled call returns").unwrap()
+}
+
 #[tokio::test]
 async fn cancellation_and_lease_generation_stop_pending_handlers() {
     let (b, started, dropped) = pending_bridge(Attribution::SessionBound).await;
@@ -269,7 +273,7 @@ async fn cancellation_and_lease_generation_stop_pending_handlers() {
     let ep = b.endpoint();
     let notification = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":10}}"#;
     assert_eq!(post(ep, notification, address(ep), ep.authorization(), "").await.0, 202);
-    assert!(outstanding.await.unwrap()["error"].is_object());
+    assert!(cancelled_reply(outstanding).await["error"].is_object());
     assert!(dropped.swap(false, Ordering::SeqCst));
 
     b.deactivate();
@@ -282,7 +286,7 @@ async fn cancellation_and_lease_generation_stop_pending_handlers() {
     let outstanding = tokio::spawn(async move { call(&ep, 12).await });
     timeout(Duration::from_secs(2), started.notified()).await.unwrap();
     drop(second);
-    assert!(outstanding.await.unwrap()["error"].is_object());
+    assert!(cancelled_reply(outstanding).await["error"].is_object());
     assert!(dropped.load(Ordering::SeqCst));
     assert!(b.begin(ThreadId("different".into()), TurnId("3".into()), ProjectId("p".into())).is_err());
     b.close().await;

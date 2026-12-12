@@ -146,7 +146,7 @@ async fn calls_past_the_concurrency_or_time_bound_are_refused() {
     assert_eq!(over["error"]["code"], -32000, "sixteen run at once across every caller: {over}");
     drop(leases);
     for call in running {
-        assert!(call.await.unwrap()["error"].is_object());
+        assert!(super::tests::cancelled_reply(call).await["error"].is_object());
     }
     bridge.close().await;
 

@@ -389,7 +389,7 @@ impl Store {
                     }
                     let at = state.seq;
                     state.born.entry(thread.id.clone()).or_insert(at);
-                    if !state.threads.contains_key(&thread.id) && state.opening.get(&owner).is_some_and(|n| *n > 0) {
+                    if !state.threads.contains_key(&thread.id) && state.opening.contains_key(&owner) {
                         state.holding.insert(thread.id.clone(), owner);
                     }
                     state.threads.insert(thread.id.clone(), (owner, thread.clone()));

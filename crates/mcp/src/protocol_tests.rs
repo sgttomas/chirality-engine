@@ -1,5 +1,11 @@
 use super::*;
 
+impl RpcError {
+    pub(crate) fn refusal(&self) -> Option<Refusal> {
+        self.refusal
+    }
+}
+
 #[test]
 fn a_response_is_encoded_to_exactly_its_length_or_refused() {
     let value = json!({"text": "x".repeat(100)});
