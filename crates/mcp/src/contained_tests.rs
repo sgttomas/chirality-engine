@@ -167,3 +167,111 @@ fn its_bounds_show_and_its_reporter_does_not() {
     let shown = format!("{:?}", contained(&Told::default(), 3));
     assert_eq!(shown, "Contained { connections: 2, calls: 3, catalog_bytes: 4096, .. }");
 }
+
+const DISCOVER: &str = "Accept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2026-07-28\r\n";
+const SSE: &str = "Accept: text/event-stream\r\nMCP-Protocol-Version: 2025-11-25\r\n";
+
+fn probe() -> serde_json::Value {
+    json!({"jsonrpc":"2.0","method":"server/discover","id":123,"params":{"_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientInfo":{"name":"another client","version":"1"},
+        "io.modelcontextprotocol/clientCapabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}}}
+    }}})
+}
+
+async fn get(ep: &crate::Endpoint, method: &str, headers: &str) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(address(ep)).await.unwrap();
+    let request = format!("{method} {} HTTP/1.1\r\nHost: {}\r\nAuthorization: {}\r\n{headers}", path(ep, 0), address(ep), ep.authorization());
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await.unwrap();
+    assert!(reply.starts_with("HTTP/1.1 405 "));
+    assert!(reply.lines().any(|l| l.eq_ignore_ascii_case("allow: POST")));
+    assert!(reply.ends_with("\r\n\r\n"));
+}
+
+#[tokio::test]
+async fn negotiation_permits_fallback_without_registering_a_catalog_or_admitting_work() {
+    let (bridge, told) = endpoint(Limits::default(), 1).await;
+    let ep = bridge.endpoint();
+    let (status, response) = post(ep, &probe().to_string(), address(ep), ep.authorization(), DISCOVER).await;
+    assert_eq!((status, response), (200, json!({"jsonrpc":"2.0","id":123,"error":{"code":-32601,"message":"Method not found."}})));
+    get(ep, "GET", &format!("{SSE}\r\n")).await;
+    assert_eq!(taken(&told), []);
+    assert_eq!(rpc(ep, 1, "initialize", json!({"protocolVersion":"2026-07-28"})).await["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(*ep.registration.borrow(), crate::Registration::Waiting);
+    assert_eq!(call_by(ep, 2, None).await["error"]["code"], -32000);
+    assert_eq!(taken(&told), [Refusal::NoActiveTurn]);
+    rpc(ep, 3, "tools/list", json!({})).await;
+    assert_eq!(*ep.registration.borrow(), crate::Registration::Discovered);
+    let _lease = begin(&bridge, "t", "1", "p");
+    assert_eq!(call_by(ep, 123, None).await["result"]["content"][0]["text"], "ok");
+    bridge.close().await;
+}
+
+#[tokio::test]
+async fn only_a_bodyless_event_stream_get_negotiates() {
+    let (bridge, told) = endpoint(Limits::default(), 1).await;
+    let ep = bridge.endpoint();
+    for (method, headers) in [
+        ("GET", format!("{SSE}Content-Length: 2\r\n\r\n{{}}")),
+        ("GET", format!("{SSE}Transfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n")),
+        ("GET", format!("{SSE}Accept: text/event-stream\r\n\r\n")),
+        ("GET", format!("{}\r\n", SSE.replace("text/event-stream", "application/json"))),
+        ("GET", format!("{}\r\n", SSE.replace("2025-11-25", "invalid"))),
+        ("GET", "\r\n".into()),
+        ("PUT", format!("{SSE}\r\n")),
+    ] {
+        get(ep, method, &headers).await;
+        assert_eq!(taken(&told), [Refusal::InvalidRequest], "{method} {headers}");
+    }
+    bridge.close().await;
+}
+
+#[tokio::test]
+async fn malformed_discovery_and_other_methods_reach_the_reporter() {
+    let (bridge, told) = endpoint(Limits::default(), 1).await;
+    let ep = bridge.endpoint();
+    let send = |body: String, headers: &'static str| async move { post(ep, &body, address(ep), ep.authorization(), headers).await };
+    let request = probe();
+    let mut malformed = Vec::new();
+    for (pointer, value) in [
+        ("/params", json!({})), ("/params/_meta", json!([])),
+        ("/params/_meta/io.modelcontextprotocol~1clientInfo", json!({"name":"a"})),
+        ("/params/_meta/io.modelcontextprotocol~1clientInfo/name", json!("")),
+        ("/params/_meta/io.modelcontextprotocol~1clientInfo/version", json!("")),
+        ("/params/_meta/io.modelcontextprotocol~1protocolVersion", json!("2025-11-25")),
+        ("/params/_meta/io.modelcontextprotocol~1clientCapabilities", json!(false)),
+        ("/params/_meta/io.modelcontextprotocol~1clientCapabilities/roots", json!({})),
+        ("/params/_meta/io.modelcontextprotocol~1clientCapabilities/elicitation", json!([])),
+        ("/params/_meta/io.modelcontextprotocol~1clientCapabilities/elicitation/form", json!(false)),
+        ("/params/_meta/io.modelcontextprotocol~1clientCapabilities/elicitation/url", json!([])),
+        ("/method", json!("resources/list")), ("/method", json!("server/other")),
+    ] {
+        let mut wrong = request.clone();
+        *wrong.pointer_mut(pointer).unwrap() = value;
+        malformed.push(wrong);
+    }
+    let mut extra = request.clone();
+    extra["params"]["arguments"] = json!({});
+    malformed.push(extra);
+    for wrong in malformed {
+        assert_eq!(send(wrong.to_string(), DISCOVER).await.1["error"]["code"], -32601);
+        assert_eq!(taken(&told), [Refusal::UnknownMethod], "{wrong}");
+    }
+    for headers in ["", "MCP-Protocol-Version: 2026-07-28\r\n", "Accept: application/json, text/event-stream\r\n"] {
+        send(request.to_string(), headers).await;
+        assert_eq!(taken(&told), [Refusal::UnknownMethod]);
+    }
+    let array = json!(["2.0", "server/discover", 123, request["params"]]);
+    send(array.to_string(), DISCOVER).await;
+    assert_eq!(taken(&told), [Refusal::UnknownMethod]);
+    let mut missing = request.clone();
+    missing.as_object_mut().unwrap().remove("id");
+    assert_eq!(send(missing.to_string(), DISCOVER).await.0, 202);
+    assert_eq!(taken(&told), [Refusal::InvalidRequest]);
+    send(json!({"jsonrpc":"2.0","id":123,"method":"tools/call","params":{"name":"outside"}}).to_string(), DISCOVER).await;
+    assert_eq!(taken(&told), [Refusal::UnknownTool]);
+    bridge.close().await;
+}

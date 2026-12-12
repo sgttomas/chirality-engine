@@ -11,7 +11,7 @@ use serde_json::{json, value::RawValue};
 use super::Refusal;
 use super::dispatch::{Call, Session};
 
-const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
+pub(super) const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -75,7 +75,7 @@ struct Cancel {
 pub(super) struct RpcError {
     code: i32,
     message: &'static str,
-    /// What a contained session is told of it; `None` for a call cancelled by its client or its lease.
+    /// What a contained session is told of it; `None` for negotiation or a cancelled call.
     #[serde(skip)]
     refusal: Option<Refusal>,
 }
@@ -100,6 +100,7 @@ pub(super) enum Reply {
     /// An error answer to what the endpoint refused, and why.
     Refused(Vec<u8>, Refusal),
     Accepted,
+    InvalidNotification,
 }
 
 /// What a request asks, owning nothing of its body but a call's arguments.
@@ -111,6 +112,7 @@ pub(super) enum Request {
     Cancel(Option<String>, Id),
     Notification,
     Unknown(Id),
+    Discover(Id),
 }
 
 fn error(id: Option<&Id>, error: RpcError) -> Reply {
@@ -164,7 +166,7 @@ pub(super) fn encode(value: &impl Serialize, limit: usize) -> serde_json::Result
 }
 
 /// Decodes a request body; a body that is no request is answered at once.
-pub(super) fn parse(bytes: &[u8]) -> Result<Request, Reply> {
+pub(super) fn parse(bytes: &[u8], discovery: bool) -> Result<Request, Reply> {
     let request = match serde_json::from_slice::<Envelope>(bytes) {
         Ok(r) if r.jsonrpc == "2.0" && r.id.as_ref().is_none_or(Id::valid) => r,
         Err(e) if e.is_eof() || e.is_syntax() => return Err(error(None, RpcError::new(-32700, Refusal::InvalidRequest, "Parse error."))),
@@ -172,6 +174,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Request, Reply> {
     };
     let params = request.params.map(RawValue::get).unwrap_or("{}");
     let Some(id) = request.id else {
+        if request.method == "server/discover" { return Err(Reply::InvalidNotification); }
         return Ok(match (request.method, serde_json::from_str::<Cancel>(params)) {
             ("notifications/cancelled", Ok(cancel)) => Request::Cancel(cancel.meta.thread, cancel.request_id),
             _ => Request::Notification,
@@ -182,6 +185,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Request, Reply> {
             Ok(init) => Request::Initialize(id, PROTOCOLS.iter().find(|v| **v == init.protocol_version).copied().unwrap_or(PROTOCOLS[0])),
             Err(_) => return Err(error(Some(&id), RpcError::invalid(Refusal::InvalidRequest, "Expected an MCP protocol version."))),
         },
+        "server/discover" if discovery && super::discovery::probe(bytes) => Request::Discover(id),
         "ping" => Request::Ping(id),
         "tools/list" => Request::List(id),
         "tools/call" => match serde_json::from_str::<CallParams>(params) {
@@ -223,6 +227,7 @@ pub(super) async fn run(session: &Session, index: usize, issued_then: u64, reque
             Reply::Accepted
         }
         Request::Notification => Reply::Accepted,
+        Request::Discover(id) => error(Some(&id), RpcError { code: -32601, message: "Method not found.", refusal: None }),
         Request::Unknown(id) => error(Some(&id), RpcError::new(-32601, Refusal::UnknownMethod, "Method not found.")),
     }
 }

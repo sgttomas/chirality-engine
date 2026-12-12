@@ -12,6 +12,12 @@
 //! application validates domain arguments, grants operations, and keeps their
 //! actual outcomes even when the calling turn ends before delivery.
 //!
+//! Discovery includes two optional negotiations. An authenticated empty
+//! event-stream GET gets 405 (Allow: POST), and the 2026-07-28
+//! `server/discover` probe gets −32601 so the client can initialize at a
+//! supported version. Neither is a refusal or grants authority. Only
+//! `tools/list` counts toward [`Endpoint::wait_for_discovery`].
+//!
 //! The memory the endpoint's encoding may hold is
 //! [`Limits::encoding_reservation`]:
 //!
@@ -28,6 +34,7 @@
 //! one buffer of exactly its length is filled.
 mod catalog;
 mod contained;
+mod discovery;
 mod dispatch;
 mod http;
 mod leases;
