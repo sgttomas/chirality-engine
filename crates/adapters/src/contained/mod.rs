@@ -97,7 +97,7 @@ use crate::mcp::RawToolCall;
 
 pub use crate::codex::contained::ContainedConfig;
 pub use crate::harness::claude::contained as claude;
-pub use native::ContainedEvents;
+pub use native::ContainedEvents as NativeEvents;
 pub use budget::Finished;
 pub use cause::{BoundaryCause, Fault, PolicyViolation, TerminationCause, TransportEnd};
 pub use classes::{BuiltInToolKind, ItemActivity};

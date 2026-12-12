@@ -120,14 +120,9 @@ impl Session {
         Ok((Self(shared.clone()), ContainedEvents(shared)))
     }
 
-    pub(crate) async fn connect(&self) -> Result<(), ContainedError> {
-        let (catalog, limits, task) = {
-            let mut st = self.0.lock();
-            st.open()?;
-            (st.catalog.take().ok_or(invalid("connect was called"))?, st.limits, self.0.ledger.task())
-        };
+    fn registration(&self, limits: ContainedLimits) -> Contained {
         let weak = Arc::downgrade(&self.0);
-        let contained = Contained {
+        Contained {
             connections: limits.connections as usize,
             calls: limits.calls as usize,
             catalog_bytes: limits.catalog_bytes as usize,
@@ -139,12 +134,12 @@ impl Session {
                     }
                 }
             }),
-        };
-        let handler = catalog.handler;
-        let plane = Bridge::start_contained(&catalog.namespace, limits.plane(), contained, move |call| handler(call))
-            .await
-            .map_err(|_| invalid("the tool plane did not start"))?;
-        drop(catalog.namespace);
+        }
+    }
+
+    // A close while the bridge starts leaves no transport for the worker.
+    // The startup task then owns bridge shutdown through completion.
+    fn attach(&self, plane: Bridge, task: Task) -> Result<(), ContainedError> {
         let plane = Arc::new(plane);
         {
             let mut st = self.0.lock();
@@ -160,6 +155,22 @@ impl Session {
             st.reading = Some(read(source));
             tokio::spawn(self.0.clone().run(plane, sink, supplier, task, read_row));
         }
+        Ok(())
+    }
+
+    pub(crate) async fn connect(&self) -> Result<(), ContainedError> {
+        let (catalog, limits, task) = {
+            let mut st = self.0.lock();
+            st.open()?;
+            (st.catalog.take().ok_or(invalid("connect was called"))?, st.limits, self.0.ledger.task())
+        };
+        let contained = self.registration(limits);
+        let handler = catalog.handler;
+        let plane = Bridge::start_contained(&catalog.namespace, limits.plane(), contained, move |call| handler(call))
+            .await
+            .map_err(|_| invalid("the tool plane did not start"))?;
+        drop(catalog.namespace);
+        self.attach(plane, task)?;
         loop {
             self.0
                 .queue(|state, w| {
@@ -527,3 +538,7 @@ impl Shared {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "native_tests.rs"]
+mod tests;

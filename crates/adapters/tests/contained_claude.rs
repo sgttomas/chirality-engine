@@ -262,13 +262,13 @@ async fn registration(host: &mut Host, servers: Value, retry: bool) -> Plane {
     plane
 }
 
-fn fresh() -> (ContainedClaude, ContainedEvents, Host) {
+fn fresh() -> (ContainedClaude, NativeEvents, Host) {
     let (frames, host) = frames();
     let (session, events) = ContainedClaude::new(config(frames, catalog()), Uuid::parse_str(ID).unwrap()).unwrap();
     (session, events, host)
 }
 
-async fn ready() -> (ContainedClaude, ContainedEvents, Host, Plane) {
+async fn ready() -> (ContainedClaude, NativeEvents, Host, Plane) {
     let (session, events, mut host) = fresh();
     let (connected, plane) = tokio::join!(session.connect(), registration(&mut host, json!([status()]), false));
     connected.unwrap();
@@ -335,6 +335,10 @@ async fn requests_and_foreign_activity_end_before_publication_or_answer() {
         (json!({"type":"system","subtype":"task_started"}), foreign),
         (json!({"type":"control_request","request_id":"p","request":{"subtype":"can_use_tool"}}), Boundary(BoundaryCause::SupplierRequest)),
         (json!({"type":"system","subtype":"init","mcp_servers":[]}), StrictPolicy(PolicyViolation::McpServerStatus)),
+        (
+            json!({"type":"system","subtype":"init","mcp_servers":[{"name":NAMESPACE,"source":"dynamic","status":"pending"}]}),
+            StrictPolicy(PolicyViolation::McpServerStatus),
+        ),
         (json!({"type":"result","subtype":"error"}), StrictPolicy(PolicyViolation::Error)),
         (json!({"type":"result","subtype":"success","is_error":false,"user_message_uuid":"another"}), Protocol(Fault::WrongTurn)),
         (json!({"type":"command_lifecycle","state":"started","command_uuid":"other"}), Protocol(Fault::WrongTurn)),
@@ -401,6 +405,7 @@ async fn a_failed_write_drains_the_ready_frames_before_closing() {
                         behind.push_back(Ok(br#"{"type":"control_request"}"#.to_vec()));
                     }
                     "budget" => behind.push_back(Err(FrameError::TooLong)),
+                    "eof" => behind.push_back(Err(FrameError::Ended)),
                     "bad" => behind.push_back(Ok(b"not JSON".to_vec())),
                     _ => {}
                 }
@@ -415,6 +420,7 @@ async fn a_failed_write_drains_the_ready_frames_before_closing() {
         ("boundary", TerminationCause::Boundary(BoundaryCause::SupplierRequest)),
         ("budget", TerminationCause::Protocol(Fault::OverBudget)),
         ("empty", TerminationCause::Transport(TransportEnd::OutputClosed)),
+        ("eof", TerminationCause::Transport(TransportEnd::OutputClosed)),
         ("bad", TerminationCause::Protocol(Fault::InvalidFrame)),
     ] {
         let (mut frames, host) = scripted(2, false);
@@ -506,4 +512,35 @@ async fn closing_a_blocked_writer_wakes_startup_and_ends_the_input() {
     assert_eq!(connected, Err(ContainedError::Closed { cause: TerminationCause::HostClosed }));
     assert_eq!(last, Some(ContainedEvent::Closed { cause: TerminationCause::HostClosed }));
     session.finished().await;
+}
+
+#[tokio::test]
+async fn a_turn_needs_one_start_and_an_interrupt_error_ends_the_session() {
+    for (case, cause) in [
+        ("early", TerminationCause::Protocol(Fault::WrongTurn)),
+        ("twice", TerminationCause::Protocol(Fault::WrongTurn)),
+        ("interrupt", TerminationCause::StrictPolicy(PolicyViolation::Error)),
+    ] {
+        let (session, mut events, mut host, _) = ready().await;
+        let bad = if case == "early" {
+            json!({"type":"user","session_id":ID,"message":{"role":"user","content":"unprompted"}})
+        } else {
+            let turn = started(&session, &mut host).await;
+            if case == "twice" {
+                json!({"type":"command_lifecycle","command_uuid":turn.0,"state":"started","session_id":ID})
+            } else {
+                session.interrupt().await.unwrap();
+                let id = host.written().await["request_id"].clone();
+                json!({"type":"control_response","response":{"request_id":id,"subtype":"error"}})
+            }
+        };
+        host.feed_taken(bad.to_string()).await;
+        assert_eq!(events.recv().await, Some(ContainedEvent::Closed { cause }));
+    }
+    let (transport, _) = frames();
+    let mut cfg = config(transport, catalog());
+    cfg.limits.catalog_bytes = 1024;
+    cfg.catalog.namespace.tools[0].description = "d".repeat(1500);
+    let (session, _) = ContainedClaude::new(cfg, Uuid::parse_str(ID).unwrap()).unwrap();
+    assert!(matches!(session.connect().await, Err(ContainedError::Invalid { .. })));
 }

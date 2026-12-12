@@ -10,7 +10,7 @@ use super::{LIMITS, World, meter, scenario};
 
 struct Session {
     session: Arc<ContainedClaude>,
-    events: ContainedEvents,
+    events: NativeEvents,
     host: Host,
     tape: Vec<Value>,
     plane: Option<Plane>,

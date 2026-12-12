@@ -8,7 +8,7 @@ use crate::api::{ToolApproval, ToolPolicy, TurnId};
 use crate::contained::native::{Incoming, Progress, Protocol, Session, invalid};
 use crate::contained::wire::{self, Writer, constant, elements, identity, pick};
 use crate::contained::{
-    BoundaryCause, Catalog, ContainedConfig, ContainedError, ContainedEvents, ContainedLimits, Fault, Finished, ItemActivity, Method, PolicyViolation,
+    BoundaryCause, Catalog, ContainedConfig, ContainedError, ContainedLimits, Fault, Finished, ItemActivity, Method, NativeEvents, PolicyViolation,
     TerminationCause, severity,
 };
 use crate::mcp::{Endpoint, Server};
@@ -33,12 +33,12 @@ impl ContainedClaude {
             .join(",");
         let id = id.to_string();
         let args = super::wire::arguments(&id, super::Begin::New, true, &approved, ToolPolicy::ApplicationCatalog)
-            .map_err(|_| invalid("invalid restricted launch"))?;
+            .expect("a restricted launch always has the application catalog");
         Ok(args.into_iter().filter(|a| *a != "--include-partial-messages").chain(["--no-session-persistence"]).map(str::to_owned).collect())
     }
 
     /// `id` is the fresh session ID passed at launch.
-    pub fn new(config: ContainedConfig, id: Uuid) -> Result<(Self, ContainedEvents), ContainedError> {
+    pub fn new(config: ContainedConfig, id: Uuid) -> Result<(Self, NativeEvents), ContainedError> {
         let protocol = Claude { id: id.to_string(), next: 0, pending: None, started: false, ended: None };
         let (session, events) = Session::new(config, protocol)?;
         Ok((Self(session), events))
