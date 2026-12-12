@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::Serialize;
 use tokio::sync::broadcast;
 
+use super::interface::Data;
 use super::supply::{Native, Recording};
 use super::{child, drive, interface, observe, recorded, run, tested};
 use crate::harness::install::{Installs, target};
@@ -183,9 +183,7 @@ impl Site {
         if let Some(codex) = codex {
             codex.replay.finish();
         }
-        let (events, reads) = crate::testkit::export::collapse(tape.events, tape.reads, 0);
-        let reads = reads.into_iter().map(|(after_events, view)| Read { after_events, view }).collect();
-        Data { before, events, reads, after, workflows, instructions: Default::default() }
+        Data::from_tape(before, tape, after, workflows)
     }
 
     // The usual recorded connector constructor assumes an installed Codex.
@@ -324,23 +322,6 @@ impl Site {
         });
         tape.events.extend(batch);
     }
-}
-
-#[derive(Serialize)]
-struct Data {
-    before: Snapshot,
-    events: Vec<Event>,
-    after: Snapshot,
-    reads: Vec<Read>,
-    workflows: Vec<Workflow>,
-    instructions: std::collections::BTreeMap<WorkflowId, String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Read {
-    after_events: usize,
-    view: ThreadView,
 }
 
 async fn wait(rx: &mut broadcast::Receiver<Numbered>, done: impl Fn(&Event) -> bool) {

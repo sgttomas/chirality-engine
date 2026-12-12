@@ -25,8 +25,11 @@ use super::child::{self, key};
 use super::{live_binary, tested, verdict};
 use crate::api::Harness;
 
+mod export;
 #[path = "pair_run.rs"]
 mod pair_run;
+
+pub(crate) use export::assignment_data;
 
 /// The test the isolated child runs for a case.
 const CASE: &str = "testkit::conformance::pairs::isolated_pair";
