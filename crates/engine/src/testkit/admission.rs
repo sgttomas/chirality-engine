@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::fake::{Wire, start_engine};
+use super::fake::{Wire, fresh_root, start_engine};
 use crate::Reach;
 use crate::Engine;
 use crate::api::*;
@@ -336,7 +336,7 @@ async fn a_read_sent_before_a_rename_does_not_undo_it() {
 async fn shutdown_returns_once_codex_is_reaped() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.reap_after(std::time::Duration::from_millis(600));
-    let root = std::env::temp_dir().join(format!("chirality-reaping-{}", std::process::id()));
+    let root = fresh_root("reaping");
     let config = EngineConfig {
         harnesses: super::harness::harnesses(&root, None, None, None),
         state_dir: root.join("state"),
@@ -357,7 +357,7 @@ async fn shutdown_returns_once_codex_is_reaped() {
 async fn every_shutdown_returns_once_codex_is_reaped() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.reap_after(std::time::Duration::from_millis(600));
-    let root = std::env::temp_dir().join(format!("chirality-reaping-twice-{}", std::process::id()));
+    let root = fresh_root("reaping-twice");
     let engine = Engine::start_with(config(&root), connector, None).await.unwrap();
     let wire = wires.recv().await.unwrap();
     let first = tokio::spawn({
@@ -390,7 +390,7 @@ fn config(root: &Path) -> EngineConfig {
 async fn shutdown_ends_a_codex_still_starting() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.hold("initialize");
-    let root = std::env::temp_dir().join(format!("chirality-hung-start-{}", std::process::id()));
+    let root = fresh_root("hung-start");
     let engine = Engine::made_with(config(&root), connector, None).unwrap();
     let starting = tokio::spawn({
         let engine = engine.clone();
@@ -414,7 +414,7 @@ async fn shutdown_ends_a_codex_still_starting() {
 async fn a_start_shut_down_while_it_reads_is_not_started() {
     let (connector, mut wires) = super::fake::FakeCodex::new();
     connector.hold("account/read");
-    let root = std::env::temp_dir().join(format!("chirality-shut-reading-{}", std::process::id()));
+    let root = fresh_root("shut-reading");
     let engine = Engine::made_with(config(&root), connector, None).unwrap();
     let starting = tokio::spawn({
         let engine = engine.clone();
@@ -436,7 +436,7 @@ async fn a_start_shut_down_while_it_reads_is_not_started() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_start_given_up_on_shuts_its_engine_down() {
     use std::time::Duration;
-    let root = std::env::temp_dir().join(format!("chirality-start-given-up-{}", std::process::id()));
+    let root = fresh_root("start-given-up");
     std::fs::create_dir_all(root.join("home")).unwrap();
     let (pid_file, proceed, bootstrapped) = (root.join("pid"), root.join("proceed"), root.join("bootstrapped"));
     let bin = root.join("supplier");
