@@ -12,6 +12,11 @@ use crate::sink::Update;
 async fn a_message_sent_while_a_request_waits_between_turns_starts_its_turn_and_the_next_waits_for_that() {
     let (engine, turns, root) = engine_over("between", WITHOUT_STEER.to_vec());
     let thread = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("first"), any_settings()).await.unwrap();
+    for status in [ThreadStatus::NeedsApproval, ThreadStatus::NeedsAnswer] {
+        turns.sink.commit(vec![Update::Thread(summary(&thread, status.clone()))]).unwrap();
+        engine.core().gate.flush().await;
+        assert!(engine.core().working(&thread), "{status:?} while the first turn runs keeps the thread busy");
+    }
     turns.end(&thread, "first");
     for status in [ThreadStatus::NeedsApproval, ThreadStatus::NeedsAnswer] {
         turns.sink.commit(vec![Update::Thread(summary(&thread, status.clone()))]).unwrap();

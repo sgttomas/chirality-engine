@@ -47,6 +47,27 @@ mod tests {
     }
 
     #[test]
+    fn eviction_stops_as_soon_as_the_remaining_items_fit_the_byte_limit() {
+        let bytes = |item: &Item| serde_json::to_vec(item).unwrap().len();
+        for excess in [0, 1] {
+            let (a, b) = (said("a", "first"), said("b", "second"));
+            let budget = NATIVE_SUBAGENT_BYTES + excess;
+            let padding = budget - bytes(&b) - bytes(&said("c", ""));
+            let c = said("c", &"x".repeat(padding));
+            assert!(bytes(&a) + bytes(&b) <= NATIVE_SUBAGENT_BYTES);
+            assert_eq!(bytes(&b) + bytes(&c), budget);
+
+            let (mut items, mut omitted) = (Vec::new(), 0);
+            for item in [a, b, c] {
+                keep_subagent_item(&mut items, &mut omitted, item);
+            }
+            let ids: Vec<_> = items.iter().map(|item| item.id.0.as_str()).collect();
+            let expected = if excess == 0 { (vec!["b", "c"], 1) } else { (vec!["c"], 2) };
+            assert_eq!((ids, omitted), expected);
+        }
+    }
+
+    #[test]
     fn a_subagent_keeps_its_newest_items_within_the_bounds_and_counts_the_rest() {
         let (mut items, mut omitted) = (Vec::new(), 0);
         for n in 0..NATIVE_SUBAGENT_ITEMS + 3 {

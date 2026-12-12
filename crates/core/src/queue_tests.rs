@@ -410,3 +410,33 @@ fn a_turn_told_started_twice_is_one_turn() {
     assert_eq!(queue.ended(&id("r"), &turn()), Some(id("a")));
     assert!(queue.offer(queued("r", Sender::Thread(id("b")), Delivery::Message, "two"), false).is_some(), "the thread is free once its turn ends");
 }
+
+fn report_after_other_thread_finishes(queue: &TurnQueue, finish: impl FnOnce()) {
+    let (receiver, sender) = (id("a"), id("sender"));
+    let (_, token) = queue.offer(queued("a", Sender::Thread(sender.clone()), Delivery::Message, "sent"), false).unwrap();
+    queue.delivered(&receiver, token, true);
+    let supplier = TurnId("supplier".into());
+    queue.supplier_started(&receiver, &supplier);
+    finish();
+    assert_eq!(queue.ended(&receiver, &supplier), None, "the supplier's turn owes no report");
+    assert!(!queue.settled(&receiver), "the accepted message still holds its thread");
+    let delivered = TurnId("delivered".into());
+    queue.started(&receiver, &delivered);
+    assert_eq!(queue.ended(&receiver, &delivered), Some(sender));
+    assert!(queue.settled(&receiver));
+}
+
+#[test]
+fn ending_another_threads_turn_preserves_the_accepted_messages_report() {
+    let (queue, _) = running("b");
+    report_after_other_thread_finishes(&queue, || {
+        assert_eq!(queue.ended(&id("b"), &turn()), None);
+    });
+}
+
+#[test]
+fn refusing_another_threads_delivery_preserves_the_accepted_messages_report() {
+    let queue = TurnQueue::new();
+    let (_, token) = queue.offer(queued("b", Sender::Person, Delivery::Message, "other"), false).unwrap();
+    report_after_other_thread_finishes(&queue, || queue.delivered(&id("b"), token, false));
+}
