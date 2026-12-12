@@ -56,6 +56,7 @@ pub use settings::*;
 /// Everything an interface shows, at one moment: every harness, in
 /// [`Harness`] order, with its account and models, and the rest. `seq` is the
 /// [`Numbered::seq`] of the last event it includes (0 before any).
+/// `queued` holds the person's waiting messages in id order, absent when empty.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Snapshot {
@@ -63,6 +64,9 @@ pub struct Snapshot {
     pub projects: Vec<Project>,
     pub threads: Vec<ThreadSummary>,
     pub pending: Vec<PendingRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub queued: Option<Vec<QueuedMessage>>,
     #[ts(type = "number")]
     pub seq: u64,
 }
@@ -170,6 +174,16 @@ pub struct Message {
     pub workflow: Option<WorkflowId>,
     /// Threads the message mentions, so the agent can reach them.
     pub threads: Vec<ThreadRef>,
+}
+
+/// A person's message waiting for delivery. Its id is unique within this engine.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QueuedMessage {
+    #[ts(type = "number")]
+    pub id: u64,
+    pub thread: ThreadId,
+    pub message: Message,
 }
 
 /// A thread a message mentions: its id, and its title when it was mentioned.
@@ -521,6 +535,13 @@ pub enum Event {
     /// Text appended to an item while it streams; `kind` is what the text is,
     /// so a view that does not have the item yet can begin it.
     ItemDelta { thread: ThreadId, turn: TurnId, item: ItemId, kind: TextKind, text: String },
+    /// The person's message is waiting for a turn of its own.
+    Queued { queued: QueuedMessage },
+    /// No longer waiting, whether delivered or dropped. The turn's user item shows delivery.
+    Dequeued {
+        #[ts(type = "number")]
+        id: u64,
+    },
     Pending { request: PendingRequest },
     Resolved { request: RequestId },
 }

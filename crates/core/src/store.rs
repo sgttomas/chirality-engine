@@ -5,6 +5,8 @@
 
 #![deny(clippy::await_holding_lock)]
 
+mod queue;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
@@ -39,6 +41,7 @@ struct State {
     /// assigned thread, so no event of it is told without its assigner.
     holding: HashMap<ThreadId, Harness>,
     held: Vec<(ThreadId, Event)>,
+    deliveries_stopped: bool,
 }
 
 /// The thread an event tells of, if any.
@@ -46,8 +49,9 @@ fn about(event: &Event) -> Option<&ThreadId> {
     match event {
         Event::Thread { thread } => Some(&thread.id),
         Event::ThreadRemoved { thread } | Event::TurnStarted { thread, .. } | Event::TurnEnded { thread, .. } | Event::Item { thread, .. } | Event::ItemDelta { thread, .. } => Some(thread),
+        Event::Queued { queued } => Some(&queued.thread),
         Event::Pending { request } => Some(&request.thread),
-        Event::Harness { .. } | Event::Projects { .. } | Event::Resolved { .. } => None,
+        Event::Harness { .. } | Event::Projects { .. } | Event::Resolved { .. } | Event::Dequeued { .. } => None,
     }
 }
 
@@ -288,6 +292,7 @@ impl Store {
             projects: state.projects.clone(),
             threads,
             pending: state.requests.iter().map(|(_, r)| r.clone()).collect(),
+            queued: self.turns.personal(),
             seq: state.seq,
         }
     }
@@ -342,14 +347,14 @@ impl Store {
     /// Tells the turn-delivery queue of a turn's start or end before anyone
     /// hears of it, and the assignments of its end; and shapes an item as
     /// every harness's are (another thread's mark read, the engine's own tools named).
-    fn turned(&self, _state: &mut State, event: &mut StreamEvent) {
+    fn turned(&self, state: &mut State, event: &mut StreamEvent) {
         match event {
-            StreamEvent::TurnStarted { thread, turn } => self.turns.started(thread, turn),
+            StreamEvent::TurnStarted { thread, turn } => self.dequeued(state, thread, self.turns.started(thread, turn)),
             StreamEvent::SupplierTurnStarted { thread, turn } => self.turns.supplier_started(thread, turn),
             StreamEvent::TurnEnded { thread, turn, state: ending } => {
                 let owed = self.turns.ended(thread, turn);
                 #[cfg(any(test, feature = "testkit"))]
-                _state.owed.entry(thread.clone()).or_default().push((turn.clone(), owed.clone()));
+                state.owed.entry(thread.clone()).or_default().push((turn.clone(), owed.clone()));
                 let _ = self.ended.send(Ended { thread: thread.clone(), turn: turn.clone(), state: ending.clone(), owed });
                 #[cfg(any(test, feature = "testkit"))]
                 self.told_ends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -409,7 +414,7 @@ impl Store {
                     state.born.remove(&thread);
                     #[cfg(any(test, feature = "testkit"))]
                     state.owed.remove(&thread);
-                    self.turns.archived(&thread);
+                    self.dequeued(&mut state, &thread, self.turns.archived(&thread));
                     self.publish(&mut state, Event::ThreadRemoved { thread });
                 }
                 Update::Pending(request) => {

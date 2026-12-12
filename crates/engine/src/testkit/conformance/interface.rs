@@ -39,6 +39,15 @@ pub fn flows(harness: Harness) -> Vec<Flow> {
     flows
 }
 
+/// Replay the shared queued-send scenario from its own recording alongside
+/// the interface-only flows, without recording the scenario a second time.
+pub fn exports(harness: Harness) -> impl Iterator<Item = Flow> {
+    let name = "queued_send";
+    let path = super::scenario::folder().join("scenarios").join(format!("{name}.json"));
+    let data = format!("{}_{name}", child::key(harness));
+    flows(harness).into_iter().chain([Flow { name: name.into(), path, data }])
+}
+
 /// Where the interface package keeps the data of `flow`.
 pub fn data_path(flow: &Flow) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../packages/ui/src/testing/engine-data/{}.json", flow.data))

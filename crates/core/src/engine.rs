@@ -82,11 +82,7 @@ impl Core {
     /// Whether the thread's supplier says a turn of it runs. One that asks the
     /// person something once its last turn has ended asks between turns.
     pub(crate) fn working(&self, thread: &ThreadId) -> bool {
-        self.store.summary(thread).is_some_and(|s| match s.status {
-            ThreadStatus::Working => true,
-            ThreadStatus::NeedsApproval | ThreadStatus::NeedsAnswer => !self.store.turns().settled(thread),
-            _ => false,
-        })
+        self.store.working(thread)
     }
 
     /// A message from another thread its supplier refused, told on the receiving thread.
@@ -183,7 +179,7 @@ impl Engine {
     /// every turn in them, once; every caller returns when that is done, and
     /// what the routing index could not write before is written once more.
     pub async fn shutdown(&self) {
-        self.core().store.turns().shutdown();
+        self.core().store.stop_deliveries();
         for task in [&self.core().deliverer, &self.core().reporter] {
             if let Some(task) = task.lock().unwrap().take() {
                 task.abort();
@@ -349,17 +345,16 @@ impl Engine {
         let harness = self.adapter_for(thread)?.harness();
         let message = Message { text: mark::marked(&from, text), attachments: Vec::new(), workflow: None, threads: Vec::new() };
         self.core().admits(harness, &message)?;
-        self.start_deliverer();
         let sender = from.thread.clone();
         let queued = Queued { to: thread.clone(), harness, from: Sender::Thread(from.thread), kind, message, settings: self.core().receiving(thread) };
-        let offered = self.core().store.turns().offer(queued, self.core().working(thread));
+        let offered = self.offer(queued)?;
         // A report on an assignment closed as it was queued is withdrawn: the close found nothing to drop.
         let closed = matches!(kind, Delivery::Report(_)) && matches!(self.core().store.assignment(&sender), (Some(by), true) if &by == thread);
         if closed {
             self.core().store.turns().drop_reports(thread, &sender);
         }
         let Some((entry, token)) = offered else { return Ok(Posted::Later) };
-        let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
+        let mut ending = Ending { store: &self.core().store, thread: thread.clone(), token, accepted: false };
         if closed {
             return Ok(Posted::Later);
         }
@@ -386,7 +381,7 @@ impl Engine {
                 true => self.flushed(adapter.steer(thread, message, settings).await).await,
                 false => {
                     let queue = self.core().store.turns();
-                    let mut ending = queue.starting(thread).map(|token| Ending { queue, thread: thread.clone(), token, accepted: false });
+                    let mut ending = queue.starting(thread).map(|token| Ending { store: &self.core().store, thread: thread.clone(), token, accepted: false });
                     let result = adapter.prompt(thread, message, settings).await;
                     if let Some(ending) = &mut ending {
                         ending.accepted = result.is_ok();
@@ -396,10 +391,9 @@ impl Engine {
                 }
             };
         }
-        self.start_deliverer();
         let queued = Queued { to: thread.clone(), harness, from: Sender::Person, kind: Delivery::Message, message, settings };
-        let Some((entry, token)) = self.core().store.turns().offer(queued, self.core().working(thread)) else { return Ok(()) };
-        let mut ending = Ending { queue: self.core().store.turns(), thread: thread.clone(), token, accepted: false };
+        let Some((entry, token)) = self.offer(queued)? else { return Ok(()) };
+        let mut ending = Ending { store: &self.core().store, thread: thread.clone(), token, accepted: false };
         let result = adapter.prompt(thread, entry.message, entry.settings).await;
         ending.accepted = result.is_ok();
         self.core().gate.flush().await;
@@ -457,13 +451,13 @@ impl Engine {
     /// What the core does when a thread that sent queued messages is archived.
     #[cfg(feature = "testkit")]
     pub fn sender_archived(&self, thread: &ThreadId) {
-        self.core().store.turns().archived(thread);
+        self.core().store.archived(thread);
     }
 
     /// What the core does when a thread is closed: what waits for it is dropped.
     #[cfg(feature = "testkit")]
     pub fn receiver_closed(&self, thread: &ThreadId) {
-        self.core().store.turns().closed(thread);
+        self.core().store.receiver_closed(thread);
     }
 
     /// Takes the recipient recorded for this exact turn when it ended.
@@ -472,12 +466,15 @@ impl Engine {
         self.core().store.take_owed(thread, turn)
     }
 
-    /// Starts the task that makes the queue's deliveries, once.
-    fn start_deliverer(&self) {
+    /// Keep the task slot through admission so shutdown either takes the
+    /// deliverer or has already stopped the queue and the offer fails.
+    fn offer(&self, queued: Queued) -> Result<Option<(Queued, u64)>> {
+        let mut deliverer = self.core().deliverer.lock().unwrap();
+        let offered = self.core().store.offer(queued)?;
         if let Some(due) = self.core().store.turns().deliveries() {
-            let task = tokio::spawn(crate::queue::deliver(Arc::downgrade(&self.inner), due));
-            *self.core().deliverer.lock().unwrap() = Some(task);
+            *deliverer = Some(tokio::spawn(crate::queue::deliver(Arc::downgrade(&self.inner), due)));
         }
+        Ok(offered)
     }
 
     /// Stops the thread's running turn; a subagent's too (its parent's agent is not told).
@@ -510,7 +507,7 @@ impl Engine {
     /// does. What waits for it, and what it sent that waits, is dropped.
     pub async fn archive(&self, thread: &ThreadId) -> Result<()> {
         self.flushed(self.offering(thread, HarnessAction::Archive)?.close(thread).await).await?;
-        self.core().store.turns().archived(thread);
+        self.core().store.archived(thread);
         Ok(())
     }
 
@@ -553,3 +550,7 @@ mod between_tests;
 #[cfg(test)]
 #[path = "engine_neutral_tests.rs"]
 mod neutral_tests;
+
+#[cfg(test)]
+#[path = "engine_queued_message_tests.rs"]
+mod queued_message_tests;

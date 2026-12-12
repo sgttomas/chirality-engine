@@ -197,7 +197,7 @@ async fn interface_data() {
         use super::conformance::interface;
         let mut written = Vec::new();
         for harness in [crate::api::Harness::ClaudeCode, crate::api::Harness::Antigravity] {
-            for flow in interface::flows(harness) {
+            for flow in interface::exports(harness) {
                 written.push((interface::data(harness, &flow).await, interface::data_path(&flow)));
             }
         }
