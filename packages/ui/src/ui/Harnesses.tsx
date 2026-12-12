@@ -51,10 +51,11 @@ export function HarnessActions({ state, installOnly = false, showAccount = true 
   const engine = store.engine;
   const signingIn = state.account.state === "browserSignIn" || state.account.state === "signingIn";
   const account = !installOnly && showAccount && state.capabilities.actions.includes("signIn");
-  if (account && signingIn) return <div className="harness-actions"><SignIn harness={harness} /></div>;
+  const login = account && (install.state === "ready" || signingIn) && <SignIn key="sign-in" harness={harness} />;
   if (operation && operation.state !== "failed") {
     return (
       <div className="harness-actions">
+        {signingIn && login}
         <span className="harness-progress" role="status">
           {operation.state === "updating" ? `Updating to ${operation.toVersion}` : "Installing"} {progress(operation.bytes, operation.total)}
         </span>
@@ -68,7 +69,7 @@ export function HarnessActions({ state, installOnly = false, showAccount = true 
   const tooOld = install.state === "incompatible";
   const update = usableUpdate(state);
   const buttons = [];
-  if (account && install.state === "ready") buttons.push(<SignIn key="sign-in" harness={harness} />);
+  if (login) buttons.push(login);
   if (state.managed && (!installed || (tooOld && !update)) && install.state !== "checking") {
     buttons.push(
       <button key="install" className="primary" aria-label={`Install ${name}`} onClick={act(() => engine.installHarness(harness))}>

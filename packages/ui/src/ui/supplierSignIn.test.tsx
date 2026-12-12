@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { harnessNames, harnessState } from "../state/harness";
 import { mount, settle } from "../testing/render";
 import { engineData, ReplayTransport } from "../testing/replay";
+import { Harnesses } from "./Harnesses";
 
 beforeEach(() => localStorage.clear());
 
@@ -84,4 +85,25 @@ describe.each(["claudeCode", "antigravity"] as const)("%s supplier sign-in", (ha
     act(() => transport.emit({ type: "harness", state: { ...state, capabilities: { ...caps, actions: caps.actions.filter((a) => a !== "signIn") } } }));
     expect(row().queryByRole("button", { name: signIn })).toBeNull();
   });
+});
+
+it.each(["codex", "claudeCode", "antigravity"] as const)("keeps both cancellation actions when %s sign-in overlaps an update", async (harness) => {
+  const name = harnessNames[harness];
+  const transport = new ReplayTransport(engineData(`${harness}_restart`));
+  const invoke = vi.spyOn(transport, "invoke");
+  await mount(transport.client, <Harnesses />);
+  const signing = transport.data.events.find((e) => e.type === "harness" && e.state.account.state === "browserSignIn");
+  const updating = await act(async () => transport.play((e) => e.type === "harness" && e.state.operation?.state === "updating" && e.state.operation.bytes > 0));
+  if (updating?.type !== "harness") throw new Error("Missing managed download");
+  const account = harness === "codex"
+    ? { state: "signingIn" as const, url: "https://auth.example.invalid/sign-in" }
+    : signing?.type === "harness" && signing.state.account;
+  if (!account) throw new Error("Missing supplier sign-in");
+  act(() => transport.emit({ type: "harness", state: { ...updating.state, account } }));
+  const row = within(screen.getByText(name).closest("li")!);
+  expect(row.getByText(/Updating to/)).toHaveTextContent("50%");
+  await userEvent.click(row.getByRole("button", { name: `Cancel ${name}` }));
+  expect(invoke).toHaveBeenCalledWith("cancel_harness_install", { harness });
+  await userEvent.click(row.getByRole("button", { name: harness === "codex" ? "Cancel" : `Cancel ${name} sign-in` }));
+  expect(invoke).toHaveBeenCalledWith("cancel_sign_in", { harness });
 });

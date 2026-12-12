@@ -85,11 +85,14 @@ impl Harnesses {
     }
 
     async fn login(&self, harness: Harness, cancel: watch::Receiver<bool>) -> Result<()> {
-        let launch = tokio::select! {
+        let mut launch = tokio::select! {
             biased;
             () = stopped(cancel.clone()) => return Ok(()),
             launch = self.launch(harness) => launch?,
         };
+        // A filename-only override has an empty parent. Use the executable's
+        // directory for login even then. The anchor still selects what runs.
+        launch.path = std::path::absolute(&launch.path).map_err(|_| invalid("Cannot locate the sign-in directory."))?;
         let name = harness.name();
         let failed = || invalid(format!("{name} sign-in failed. Try again."));
         let timed_out = || invalid(format!("{name} sign-in timed out. Try again."));

@@ -203,3 +203,44 @@ async fn a_missing_or_closed_supplier_cannot_sign_in() {
     }
     engine.shutdown().await;
 }
+
+#[test]
+fn bare_overrides_use_the_executables_directory_for_sign_in() {
+    use super::script_exe::script_exe;
+    let dir = Scratch::new("bare-login");
+    script_exe(&dir.0.join("claude"), r#"
+        if [ "$1" = --version ]; then echo '2.1.337 (Claude Code)'; exit 0; fi
+        [ "$*" = 'auth login' ]
+    "#);
+    script_exe(&dir.0.join("agy"), r#"
+        if [ "$1" = --version ]; then echo '1.5.22'; exit 0; fi
+        [ "$*" = acp ] || exit 1
+        read -r hello || exit 1
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}}'
+        read -r request || exit 1
+        echo '{"jsonrpc":"2.0","id":2,"result":{}}'
+    "#);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "testkit::sign_in::isolated_bare_overrides", "--nocapture"])
+        .current_dir(&dir.0).env_clear()
+        .env("HOME", dir.0.join("home")).env("TMPDIR", &dir.0).env("CODEX_HOME", dir.0.join("home"))
+        .env("CHIRALITY_BARE_LOGIN", &dir.0)
+        .status().unwrap();
+    assert!(status.success());
+}
+
+#[tokio::test]
+#[ignore = "started from the scratch folder holding the stand-ins"]
+async fn isolated_bare_overrides() {
+    let Some(dir) = std::env::var_os("CHIRALITY_BARE_LOGIN").map(std::path::PathBuf::from) else { return };
+    assert_eq!(std::env::current_dir().unwrap(), dir);
+    let scratch = Scratch::new("bare-login-state");
+    let mut config = scratch.config();
+    config.harnesses = super::harness::harnesses(&dir, None, Some("agy".into()), Some("claude".into()));
+    let engine = Engine::new(config).unwrap();
+    engine.checked().await;
+    let claude = engine.sign_in(Harness::ClaudeCode).await;
+    let agy = engine.sign_in(Harness::Antigravity).await;
+    engine.shutdown().await;
+    assert_eq!((claude, agy), (Ok(()), Ok(())));
+}
