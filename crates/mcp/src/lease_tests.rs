@@ -62,6 +62,24 @@ async fn a_shared_process_endpoint_admits_each_thread_under_its_own_lease_only()
 }
 
 #[tokio::test]
+async fn only_the_admitted_thread_turn_and_project_remain_active_until_withdrawn() {
+    let (bridge, _) = telling(&example(), Attribution::SessionBound).await;
+    let active = |thread: &str, turn: &str, project: &str| bridge.active(&ThreadId(thread.into()), &TurnId(turn.into()), &ProjectId(project.into()));
+    let first = begin(&bridge, "a", "1", "p");
+    assert!(active("a", "1", "p"));
+    assert!(!active("foreign", "1", "p"));
+    assert!(!active("a", "1", "q"));
+    drop(first);
+    assert!(!active("a", "1", "p"));
+    let _second = begin(&bridge, "a", "2", "p");
+    assert!(!active("a", "1", "p"));
+    assert!(active("a", "2", "p"));
+    bridge.deactivate();
+    assert!(!active("a", "2", "p"));
+    bridge.close().await;
+}
+
+#[tokio::test]
 async fn a_session_bound_endpoint_attributes_every_call_to_its_sessions_thread() {
     let (b, mut seen) = telling(&example(), Attribution::SessionBound).await;
     let ep = b.endpoint().clone();

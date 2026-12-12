@@ -313,14 +313,35 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     let project = engine.snapshot().projects[0].id.clone();
     let mut person = Person::new(&engine, told(root, &engine, &supplies));
     let settings = assigner_settings((from, to), &engine);
-    let lead = lead(&engine, &project, from, &settings, &supplies).await;
+    let mut first = settings.clone();
+    let explicit = (from, to) == (Harness::ClaudeCode, Harness::Antigravity);
+    if explicit {
+        first.values.insert("permissionMode".into(), "bypassPermissions".into());
+    }
+    let lead = lead(&engine, &project, from, &first, &supplies).await;
     completed(&mut person, &lead).await;
     let worker = engine.snapshot().threads.into_iter().find(|t| t.assigned_by.as_ref() == Some(&lead)).unwrap_or_else(|| panic!("{from:?} assigned no {to:?} thread"));
     // The title the call gave, on every harness; its brief is never kept.
     assert_eq!((worker.harness, worker.title.as_deref()), (to, Some("Piles")));
     index_holds_title_alone(root, "as the thread is made");
     // As each harness reports its own thread's access.
-    let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
+    let ceiling = if explicit {
+        // A report may already have begun a later turn in manual mode.
+        let recording = if supplies.live {
+            supplies.native.as_ref().unwrap().sessions(&mut Scrubber::new(places(root)), |h| (protocol_of(h).into(), super::super::tested(h).into()), "assign")
+        } else {
+            Recording::read(&root.join("recording.ndjson"))
+        };
+        let frames = recording.sessions.iter().find(|s| protocol(s) == protocol_of(from)).unwrap();
+        let init = frames.iter().find_map(|e| match e {
+            Entry::EmitInbound { frame, .. } if frame["type"] == "system" && frame["subtype"] == "init" => Some(frame),
+            _ => None,
+        }).expect("Claude Code initialized the assigning turn");
+        assert_eq!(init["permissionMode"], "bypassPermissions");
+        Access::FullAccess
+    } else {
+        engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown)
+    };
     let started = engine.harness_adapter(to).access_ceiling(&worker.id).unwrap_or(Access::Unknown);
     assert!(started.within(ceiling), "started at {started:?} under {ceiling:?}");
     let worker = worker.id;

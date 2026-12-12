@@ -26,7 +26,18 @@ pub trait NativeSession: Send + Sync {
     fn id(&self) -> &str;
     fn options(&self) -> Vec<HarnessOption>;
     /// Whether the supplier itself reported the level its options show.
-    fn confirmed(&self) -> bool {
+    fn confirmed_options(&self) -> Option<Vec<HarnessOption>> {
+        Some(self.options())
+    }
+    /// Whether the supplier confirms full access on this leased turn.
+    fn full_access(&self, _thread: &ThreadId, _turn: &TurnId, _project: &ProjectId) -> bool {
+        false
+    }
+    /// Whether the current process can take a person's full-access selection.
+    fn allows_full_access(&self) -> bool {
+        false
+    }
+    fn can_reopen(&self) -> bool {
         true
     }
     fn take_history(&self) -> Vec<Turn>;

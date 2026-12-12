@@ -245,7 +245,7 @@ impl crate::harness::adapter::NativeSession for Menu {
             choices: choices.iter().map(|c| HarnessChoice { id: c.to_string(), label: c.to_string() }).collect(),
         };
         let model = chosen.get("model").map_or("a", String::as_str);
-        let mut options = vec![option("model", model, &["a", "b"])];
+        let mut options = vec![option("model", model, &["a", "b"]), option("permissionMode", "default", &["default", "bypassPermissions"])];
         if model == "b" {
             options.push(option("effort", chosen.get("effort").map_or("low", String::as_str), &["low", "high"]));
         }
@@ -281,7 +281,7 @@ async fn a_reopened_threads_choices_are_made_again_in_the_runtimes_order() {
     let hub = over_installs(installs, Default::default(), None, store);
     let slot = hub.session_slot(&hub.session_key(&project.id, Harness::ClaudeCode, None).unwrap()).unwrap();
     let open = |session: Arc<Menu>| crate::harness::Open { tools: None, session, live: Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 })), worker: None, running: None };
-    let saved = || Selections::from([("effort".into(), "high".into()), ("model".into(), "b".into()), ("mode".into(), "gone".into())]);
+    let saved = || Selections::from([("effort".into(), "high".into()), ("model".into(), "b".into()), ("mode".into(), "gone".into()), ("permissionMode".into(), "bypassPermissions".into())]);
     let menu = Arc::new(Menu::default());
     hub.restore_saved(&slot, open(menu.clone()), saved()).await.expect("the session, its choices made");
     let one = |id: &str, value: &str| Selections::from([(id.to_string(), value.to_string())]);
