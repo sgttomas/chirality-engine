@@ -110,8 +110,15 @@ export class ReplayTransport implements Transport {
         return structuredClone((args.thread || args.settings ? this.data.configuredOptions : undefined) ?? this.data.options);
       case "start_thread":
         return this.startThread();
+      case "fork": {
+        const next = this.data.events[this.at];
+        if (next?.type !== "thread" || next.thread.forkedFrom !== args.thread) throw notRecorded;
+        const fork = this.data.reads.find((r) => r.afterEvents === this.at + 1 && r.view.summary.id === next.thread.id);
+        if (!fork || fork.view.turns.at(-1)?.id !== args.through) throw notRecorded;
+        this.play(() => true);
+        return next.thread.id;
+      }
       case "add_project":
-      case "fork":
         throw notRecorded;
       default:
         if (command.includes("harness")) this.harnessCalls.push({ command, harness: args.harness as string | undefined });

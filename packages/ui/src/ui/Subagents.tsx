@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 
 import type { Item, ThreadSummary } from "../engine/types";
+import { supports } from "../state/harness";
 import { isRunning, markLabel, markOf, nameOf, pendingFor, strongestMark, subtreeOf } from "../state/selectors";
 import { useOpenThread, useStore, useStoreHandle } from "../state/store";
 import { Approval } from "./composer/Approval";
@@ -66,7 +67,10 @@ export function SubagentControls() {
   const store = useStoreHandle();
   const thread = useStore((s) => s.thread)!;
   const pending = useStore((s) => pendingFor(s.model!.snapshot, s.thread));
-  const running = useStore((s) => isRunning(s.model!.views[thread]));
+  const running = useStore((s) => {
+    const view = s.model!.views[thread];
+    return isRunning(view) && supports(s.model!.snapshot, view.summary.harness, "stop");
+  });
   if (!pending && !running) return null;
   return (
     <div className="composer-area">
