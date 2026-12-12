@@ -104,14 +104,26 @@ export function mutationPlan(workspace, files, rustPackages = null) {
 // out), 2 (some missed, none timed out) and 3 (some timed out, any missed: in
 // 27.1.0 a timeout outranks a miss) are verdicts; any other fails, as does an
 // exit its outcome files do not bear out.
-function runMutants({ root, tmp, label, patch, testPackages, names, jobs, skipBaseline, timeout }) {
+function runMutants({ root, tmp, label, patch, crate, testPackages, names, jobs, skipBaseline, timeout }) {
   const out = path.join(tmp, label);
   const args = ['mutants', '--in-diff', patch, '--output', out, '--no-shuffle', '--jobs', String(jobs), '--colors', 'never', '--cargo-arg=--locked'];
   for (const p of testPackages) args.push('--test-package', p);
   for (const n of names ?? []) args.push('--re', exactName(n));
   if (skipBaseline) args.push('--baseline', 'skip');
   if (timeout || skipBaseline) args.push('--timeout', String(timeout ?? 300));
-  const run = spawnSync('cargo', args, { cwd: root, stdio: ['ignore', 2, 'inherit'] });
+  // 27.1.0 times the mutated crate alone for its baseline, even when the
+  // selected tests are a larger suite. Keep a longer automatic limit if set.
+  else if (testPackages.length !== 1 || testPackages[0] !== crate) args.push('--minimum-test-timeout', '300');
+
+  // Each worker has a different source tree with the same crate identities.
+  // Sharing a build cache can run another mutant's binary as freshly built.
+  const env = { ...process.env };
+  if (jobs > 1) {
+    delete env.CARGO_TARGET_DIR;
+    delete env.CARGO_BUILD_TARGET_DIR;
+    delete env.CARGO_BUILD_BUILD_DIR;
+  }
+  const run = spawnSync('cargo', args, { cwd: root, env, stdio: ['ignore', 2, 'inherit'] });
   if (run.status !== 0 && run.status !== 2 && run.status !== 3) throw new Error(`cargo mutants exited ${run.status ?? run.signal}${run.status === 4 ? ' (the tests fail on the unmutated tree)' : ''}`);
   const outcomes = Object.fromEntries(OUTCOMES.map((o) => [o, listed(out, `${o}.txt`)]));
   const [missed, timedOut] = [outcomes.missed.length, outcomes.timeout.length];
@@ -148,7 +160,7 @@ export function diffMutants({ root = process.cwd(), base, head = 'HEAD', rustPac
     plan.forEach((step, i) => {
       const patch = path.join(tmp, `changed-${i}.diff`);
       fs.writeFileSync(patch, patchOf(changed.files.filter((f) => step.files.includes(f.path)), readTree(root)));
-      const opts = { root, tmp, patch, jobs, skipBaseline, timeout };
+      const opts = { root, tmp, patch, crate: step.crate, jobs, skipBaseline, timeout };
       const joint = step.dependents.length > 0 ? stagesDiffer(root, step, names) : null;
       const first = joint ? [...step.own, ...step.dependents] : step.own;
       const own = runMutants({ ...opts, label: `own-${i}`, testPackages: first });

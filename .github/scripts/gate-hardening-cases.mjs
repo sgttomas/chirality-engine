@@ -35,6 +35,11 @@ if (args[0] === 'tree') {
   process.stdout.write((plan.tree ?? {})[values('-p').join(' ')] ?? '');
   process.exit(0);
 }
+if (Number(values('--jobs')[0]) > 1) {
+  for (const key of ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR']) {
+    if (process.env[key] && path.isAbsolute(process.env[key])) throw Error('workers share ' + key);
+  }
+}
 const res = values('--re').map((r) => new RegExp(r));
 const key = values('--test-package').join(' ');
 const got = (plan.mutants ?? {})[key] ?? {};
@@ -66,10 +71,10 @@ export function hardeningCases(ctx) {
     const own = ownerOf(ANCHOR);
     const below = reach(ANCHOR).filter((n) => n !== own);
     const mutants = (plan) => ({ mutants: plan });
-    const run = (plan, extra = []) => {
+    const run = (plan, extra = [], env = {}) => {
       const head = ctx.change({ [ANCHOR]: probe, [TAURI]: probe });
       const cargo = stubMutants(plan);
-      const r = runScript('diff-mutants.mjs', ['--base', ctx.base(), '--head', head, '--root', ctx.repo(), ...extra], REPO, cargo.env);
+      const r = runScript('diff-mutants.mjs', ['--base', ctx.base(), '--head', head, '--root', ctx.repo(), ...extra], REPO, { ...cargo.env, ...env });
       const calls = cargo.calls();
       cargo.done();
       return { ...r, calls, runs: calls.filter((c) => c[0] === 'mutants') };
@@ -107,6 +112,30 @@ export function hardeningCases(ctx) {
       assert.deepEqual(r.calls.filter((c) => c[0] === 'tree').map((c) => flag(c, '-p')), [[own, ...below], [own], below], 'the features of each stage and of all, before the first run');
     });
 
+    test('parallel workers build in their own trees even with shared Cargo paths in the environment', () => {
+      const shared = path.join(ctx.repo(), 'shared-target');
+      const r = run(mutants({ [own]: { missed: [A1] }, [below.join(' ')]: { caught: [A1] } }),
+        ['--jobs', '3', '--skip-baseline', '--timeout', '300'],
+        { CARGO_TARGET_DIR: shared, CARGO_BUILD_TARGET_DIR: shared, CARGO_BUILD_BUILD_DIR: shared });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(r.runs.length, 3);
+      for (const call of r.runs) {
+        assert.deepEqual(flag(call, '--jobs'), ['3']);
+        assert.deepEqual(flag(call, '--timeout'), ['300']);
+        assert.deepEqual(flag(call, '--minimum-test-timeout'), []);
+      }
+    });
+
+    test('a dependent suite gets at least the main timeout even with a short owning-crate baseline', () => {
+      const plan = mutants({ [own]: { missed: [A1] }, [below.join(' ')]: { caught: [A1] } });
+      const local = run(plan, ['--jobs', '2']);
+      assert.equal(local.status, 0, local.stdout + local.stderr);
+      assert.deepEqual(local.runs.map((c) => flag(c, '--minimum-test-timeout')), [[], ['300'], []]);
+      const explicit = run(plan, ['--timeout', '180']);
+      assert.equal(explicit.status, 0, explicit.stdout + explicit.stderr);
+      assert.ok(explicit.runs.every((c) => !c.includes('--minimum-test-timeout') && flag(c, '--timeout')[0] === '180'));
+    });
+
     test('downstream caught, timed out and unviable are counted apart', () => {
       const r = run(mutants({ [own]: { missed: [A2, A3, A4] }, [below.join(' ')]: { caught: [A2], timeout: [A3], unviable: [A4] } }));
       assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -129,6 +158,7 @@ export function hardeningCases(ctx) {
       const r = run({ tree, mutants: { [[own, ...below].join(' ')]: { caught: [A1], missed: [A2] }, [ownerOf(TAURI)]: { caught: [T1] } } });
       assert.equal(r.status, 1, r.stdout + r.stderr);
       assert.deepEqual(r.runs.map((c) => [flag(c, '--test-package'), flag(c, '--re')]), [[[own, ...below], []], [[ownerOf(TAURI)], []]]);
+      assert.deepEqual(r.runs.map((c) => flag(c, '--minimum-test-timeout')), [['300'], []]);
       assert.match(r.stdout, new RegExp(`^  ${own}: tested once with ${below.join(', ')}, as alone it builds ${own} with other features$`, 'm'));
       assert.match(r.stdout, new RegExp(`^missed: ${exactName(A2).slice(1, -1)}$`, 'm'));
     });

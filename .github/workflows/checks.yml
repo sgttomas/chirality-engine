@@ -341,8 +341,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Mutants build in their own target directory, outside the restored target/.
-          CARGO_TARGET_DIR="$RUNNER_TEMP/mutants-target" node .github/scripts/diff-mutants.mjs \
+          # Each worker builds in the target directory of its own scratch tree.
+          node .github/scripts/diff-mutants.mjs \
             --base "${{ needs.harness.outputs.base }}" --head "${{ needs.harness.outputs.head }}" --skip-baseline --timeout 300 --jobs 3
 
   report-main-failure:
