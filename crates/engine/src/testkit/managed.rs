@@ -270,3 +270,94 @@ async fn antigravity_is_installed_as_agy_in_a_folder_it_cannot_change() {
 fn is_root() -> bool {
     std::process::Command::new("id").arg("-u").output().is_ok_and(|o| o.stdout.starts_with(b"0\n"))
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_code_uses_latest_only_when_stable_is_below_the_minimum() {
+    let (dir, server) = (Scratch::new("claude-channels"), Server::start().await);
+    let h = Harness::ClaudeCode;
+    let platform = crate::harness::install::target(h).unwrap();
+    server.claude("2.1.346", &tool("2.1.346 (Claude Code)", ""), None);
+    server.claude("2.1.332", &tool("2.1.332 (Claude Code)", ""), None);
+    server.set("/claude/latest", Reply::Body(b"2.1.346\n".to_vec()));
+    let engine = engine(&dir, &server).await;
+
+    engine.install_harness(h).await.unwrap();
+    let state = until(&engine, h, settled).await;
+    assert!(matches!(state.install, InstallState::Ready { ref version, .. } if version == "2.1.346"));
+    let requests = server.requests.lock().unwrap().clone();
+    assert_eq!(requests, ["/claude/stable", "/claude/latest", "/claude/2.1.346/manifest.json", &format!("/claude/2.1.346/{platform}/claude")]);
+
+    // The first release that the engine accepts on stable takes precedence again.
+    server.requests.lock().unwrap().clear();
+    server.claude("2.1.337", &tool("2.1.337 (Claude Code)", ""), None);
+    server.set("/claude/latest", Reply::Body(b"2.1.347".to_vec()));
+    engine.check_harness_updates().await.unwrap();
+    assert_eq!(engine.snapshot().harnesses[h as usize].install, state.install);
+    assert_eq!(*server.requests.lock().unwrap(), ["/claude/stable", "/claude/2.1.337/manifest.json"]);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_code_checks_and_verifies_the_same_fallback_before_updating() {
+    let (dir, server) = (Scratch::new("claude-fallback-update"), Server::start().await);
+    let h = Harness::ClaudeCode;
+    server.claude("2.1.337", &tool("2.1.337 (Claude Code)", ""), None);
+    let engine = engine(&dir, &server).await;
+    engine.install_harness(h).await.unwrap();
+    until(&engine, h, settled).await;
+    let active = dir.managed().join("claude-code/active.json");
+    let before = std::fs::read(&active).unwrap();
+    let offer = |printed: &str, checksum: Option<&str>| {
+        server.claude("2.1.346", &tool(printed, ""), checksum);
+        server.set("/claude/stable", Reply::Body(b"2.1.332".to_vec()));
+    };
+
+    offer("2.1.346 (Claude Code)", Some(&"0".repeat(64)));
+    server.requests.lock().unwrap().clear();
+    engine.check_harness_updates().await.unwrap();
+    assert_eq!(*server.requests.lock().unwrap(), ["/claude/stable", "/claude/latest", "/claude/2.1.346/manifest.json"]);
+    assert!(matches!(&engine.snapshot().harnesses[h as usize].install, InstallState::Ready { update_available: Some(v), .. } if v == "2.1.346"));
+    engine.update_harness(h).await.unwrap();
+    until(&engine, h, |s| failed(s).is_some_and(|m| m.contains("checksum"))).await;
+    assert_eq!(std::fs::read(&active).unwrap(), before);
+
+    offer("2.1.332 (Claude Code)", None);
+    engine.update_harness(h).await.unwrap();
+    until(&engine, h, |s| failed(s).is_some_and(|m| m.contains("reported version 2.1.332"))).await;
+    assert_eq!(std::fs::read(&active).unwrap(), before);
+
+    offer("2.1.346 (Claude Code)", None);
+    engine.update_harness(h).await.unwrap();
+    until(&engine, h, |s| settled(s) && matches!(&s.install, InstallState::Ready { version, rollback_version: Some(old), .. } if version == "2.1.346" && old == "2.1.337")).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_code_does_not_switch_channels_on_errors_or_download_an_invalid_fallback() {
+    let (dir, server) = (Scratch::new("claude-channel-errors"), Server::start().await);
+    let h = Harness::ClaudeCode;
+    let engine = engine(&dir, &server).await;
+    server.claude("2.1.346", &tool("2.1.346 (Claude Code)", ""), None);
+    for bad in [Reply::Status(503), Reply::Body(b"not a version".to_vec())] {
+        server.set("/claude/stable", bad.clone());
+        assert!(engine.install_harness(h).await.is_err());
+        assert_eq!(std::mem::take(&mut *server.requests.lock().unwrap()), ["/claude/stable"]);
+
+        server.set("/claude/stable", Reply::Body(b"2.1.332".to_vec()));
+        server.set("/claude/latest", bad);
+        assert!(engine.install_harness(h).await.is_err());
+        assert_eq!(std::mem::take(&mut *server.requests.lock().unwrap()), ["/claude/stable", "/claude/latest"]);
+    }
+    server.set("/claude/latest", Reply::Body(b"2.1.346".to_vec()));
+    server.set("/claude/2.1.346/manifest.json", Reply::Body(br#"{"version":"2.1.332","platforms":{}}"#.to_vec()));
+    let error = engine.install_harness(h).await.unwrap_err();
+    assert!(error.to_string().contains("manifest names another version"), "{error}");
+    assert_eq!(std::mem::take(&mut *server.requests.lock().unwrap()), ["/claude/stable", "/claude/latest", "/claude/2.1.346/manifest.json"]);
+
+    server.set("/claude/stable", Reply::Body(b"2.1.337".to_vec()));
+    server.set("/claude/2.1.337/manifest.json", Reply::Status(503));
+    assert!(engine.install_harness(h).await.is_err());
+    assert_eq!(*server.requests.lock().unwrap(), ["/claude/stable", "/claude/2.1.337/manifest.json"]);
+    assert!(!dir.managed().join("claude-code/active.json").exists());
+    engine.shutdown().await;
+}

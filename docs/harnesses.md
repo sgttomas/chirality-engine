@@ -986,7 +986,7 @@ on Windows. Tests point the channels at a loopback server.
 | Harness | Channel | Asset | Verified by |
 | --- | --- | --- | --- |
 | Codex (OpenAI) | `https://api.github.com/repos/openai/codex/releases/latest`, `rust-v*` tags | `codex-package-<target>.tar.gz` (`bin/codex`, or `bin/codex.exe` on Windows, and `codex-path/`) | The asset's SHA-256 `digest`, then the version and `initialize` handshake |
-| Claude Code (Anthropic) | `https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/stable`, then `<version>/manifest.json` | `<version>/<platform>/<binary>`, `<binary>` from `platforms.<platform>.binary` | `platforms.<platform>.checksum` (SHA-256), then `--version` |
+| Claude Code (Anthropic) | `https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/stable`, then `latest` only if stable is below the minimum, then `<version>/manifest.json` | `<version>/<platform>/<binary>`, `<binary>` from `platforms.<platform>.binary` | `platforms.<platform>.checksum` (SHA-256), then `--version` |
 | Antigravity (`agy`, Google) | `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json` | `url` from `{ version, url, sha512 }` | `sha512`, then `--version` and the ACP handshake |
 
 - **Codex** is read from GitHub's API without authentication, which allows
@@ -994,8 +994,12 @@ on Windows. Tests point the channels at a loopback server.
   read is a failed check only (see `check_harness_updates`). Codex also
   publishes `.tar.zst` and, for Linux, sigstore bundles. Latest on
   2026-12-03: `rust-v0.173.0`.
-- **Claude Code** follows the `stable` channel. On 2026-12-03 `stable` was
-  `2.1.332` (`latest`, not followed, was `2.1.336`). The binary is
+- **Claude Code** uses `stable` for installs and update checks. Only when
+  `stable` names a valid release below the engine's Minimum Version does the
+  engine read `latest` from the same bucket. The same minimum, manifest,
+  checksum and version checks apply. A failed read or verification never
+  switches channels. When `stable` catches up it takes precedence again.
+  An installed newer version stays in place. The binary is
   downloaded as named by the manifest (`claude`, or `claude.exe` on both
   Windows targets), and made executable on Unix. A version may also publish
   `manifest.zst.json`, whose platforms name a compressed `claude.zst`; the

@@ -15,7 +15,7 @@ use crate::api::Harness;
 pub struct Channels {
     /// GitHub's latest release of `openai/codex`.
     pub codex: String,
-    /// The folder holding `stable` and `<version>/manifest.json`.
+    /// The folder holding `stable`, `latest` and `<version>/manifest.json`.
     pub claude_code: String,
     /// The folder holding `<platform>.json`.
     pub antigravity: String,
@@ -120,8 +120,13 @@ pub(crate) async fn latest(http: &Http, channels: &Channels, harness: Harness) -
         Harness::ClaudeCode => {
             let base = channels.claude_code.trim_end_matches('/');
             let stable = version(&http.text(&format!("{base}/stable")).await?)?;
-            let manifest: ClaudeManifest = http.json(&format!("{base}/{stable}/manifest.json")).await?;
-            if version(&manifest.version)? != stable {
+            let selected = if crate::versions::below_minimum(harness, &stable).is_some() {
+                version(&http.text(&format!("{base}/latest")).await?)?
+            } else {
+                stable
+            };
+            let manifest: ClaudeManifest = http.json(&format!("{base}/{selected}/manifest.json")).await?;
+            if version(&manifest.version)? != selected {
                 return Err("The release channel's manifest names another version.".into());
             }
             let entry = manifest.platforms.get(platform).ok_or_else(unpublished)?;
@@ -130,8 +135,8 @@ pub(crate) async fn latest(http: &Http, channels: &Channels, harness: Harness) -
                 return Err("The release channel names an unexpected file.".into());
             }
             let digest = unhex::<32>(&entry.checksum).ok_or_else(no_checksum)?;
-            let url = format!("{base}/{stable}/{platform}/{binary}");
-            Ok(Release { version: stable, url, digest: Digest::Sha256(digest), size: entry.size, package: Package::Executable(binary) })
+            let url = format!("{base}/{selected}/{platform}/{binary}");
+            Ok(Release { version: selected, url, digest: Digest::Sha256(digest), size: entry.size, package: Package::Executable(binary) })
         }
         Harness::Antigravity => {
             let base = channels.antigravity.trim_end_matches('/');
