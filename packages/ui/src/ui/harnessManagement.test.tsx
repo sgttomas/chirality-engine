@@ -7,7 +7,7 @@ import { engineCommands } from "../engine/commands";
 import type { HarnessState } from "../engine/types";
 import { harnessStates, readyInstall } from "../fake/harnesses";
 import { FirstUse } from "./FirstUse";
-import { Harnesses } from "./Harnesses";
+import { Harnesses, needsAttention } from "./Harnesses";
 import { fakeEngine, mount, settle } from "../testing/render";
 
 beforeEach(() => localStorage.clear());
@@ -26,6 +26,28 @@ const openHarnesses = async () => {
   await settle();
   return within(screen.getByRole("dialog", { name: "Manage harnesses" }));
 };
+
+describe.each([
+  ["codex", "Codex", "0.173.0", "0.173.1"],
+  ["claudeCode", "Claude Code", "2.1.335", "2.1.336"],
+  ["antigravity", "Antigravity", "1.5.20", "1.5.21"],
+] as const)("%s repair", (harness, name, version, below) => {
+  it.each([FirstUse, Harnesses].map((Part) => ({ name: Part.name, Part })))("offers and marks only usable updates in $name", async ({ Part }) => {
+    const states = harnessStates([]);
+    const state = states.find((h) => h.harness === harness)!;
+    const minimum = state.minimumVersion;
+    for (const [updateAvailable, offered, absent] of [[below, "Install", "Update"], [minimum, "Update", "Install"]]) {
+      state.install = { state: "incompatible", version, minimum, path: `/harnesses/${harness}/${version}`, updateAvailable, rollbackVersion: null };
+      const engine = engineWith(states, { bare: true });
+      vi.spyOn(engine, "checkHarnessUpdates").mockResolvedValue();
+      const { unmount } = await mount(engine, <Part />);
+      expect(row(name).queryByRole("button", { name: `${absent} ${name}` })).not.toBeInTheDocument();
+      expect(row(name).getByRole("button", { name: `${offered} ${name}` })).toBeEnabled();
+      expect(needsAttention(states)).toBe(offered === "Update");
+      unmount();
+    }
+  });
+});
 
 describe("installing from first use", () => {
   it("updates or installs again a managed version too old to use", async () => {

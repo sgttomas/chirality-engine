@@ -30,9 +30,14 @@ export function Harnesses() {
 /** A managed harness has a version installed, usable or too old. */
 const managedInstalled = (h: HarnessState) => h.managed && (h.install.state === "ready" || h.install.state === "incompatible");
 
+function usableUpdate({ managed, install, minimumVersion }: HarnessState) {
+  const version = managed && "updateAvailable" in install && install.updateAvailable;
+  return version && meetsMinimum(version, minimumVersion) ? version : null;
+}
+
 /** A harness needs the person: an update is available, or Codex runs another version than the one installed. */
 export function needsAttention(harnesses: HarnessState[]) {
-  return harnesses.some((h) => (h.managed && "updateAvailable" in h.install && h.install.updateAvailable) || h.pendingRestart);
+  return harnesses.some((h) => usableUpdate(h) || h.pendingRestart);
 }
 
 /** A host can limit the actions to installation and repair with `installOnly`. */
@@ -56,18 +61,19 @@ export function HarnessActions({ state, installOnly = false }: { state: HarnessS
   }
   const installed = install.state === "ready" || install.state === "incompatible" ? install : null;
   const tooOld = install.state === "incompatible";
+  const update = usableUpdate(state);
   const buttons = [];
-  if (state.managed && (!installed || (tooOld && !installed.updateAvailable)) && install.state !== "checking") {
+  if (state.managed && (!installed || (tooOld && !update)) && install.state !== "checking") {
     buttons.push(
       <button key="install" className="primary" aria-label={`Install ${name}`} onClick={act(() => engine.installHarness(harness))}>
         Install
       </button>,
     );
   }
-  if ((!installOnly || tooOld) && state.managed && installed?.updateAvailable) {
+  if ((!installOnly || tooOld) && update) {
     buttons.push(
       <button key="update" aria-label={`Update ${name}`} onClick={act(() => engine.updateHarness(harness))}>
-        Update to {installed.updateAvailable}
+        Update to {update}
       </button>,
     );
   }
