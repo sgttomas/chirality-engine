@@ -21,9 +21,20 @@ pub(super) fn executable(root: &Path, h: Harness, version: &str, behavior: &str)
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
+static int holds_release(void) {{
+    struct stat expected, held;
+    if (stat(".in-use", &expected)) return 0;
+    for (int fd = 3; fd < sysconf(_SC_OPEN_MAX); ++fd) {{
+        if (!fstat(fd, &held) && held.st_dev == expected.st_dev && held.st_ino == expected.st_ino) return 1;
+    }}
+    return 0;
+}}
 int main(int argc, char **argv) {{
     if (argc == 2 && !strcmp(argv[1], "--version")) {{ puts("{}"); return 0; }}
     const char *behavior = "{behavior}";
+    struct stat in;
+    if (fstat(0, &in) || !S_ISFIFO(in.st_mode) || !holds_release()) return 10;
     int acp = {};
     if (acp) {{
         if (argc != 2 || strcmp(argv[1], "acp")) return 11;
@@ -40,7 +51,7 @@ int main(int argc, char **argv) {{
         if (!getenv("DISABLE_AUTOUPDATER") || strcmp(getenv("DISABLE_AUTOUPDATER"), "1")) return 16;
     }}
     if (!strcmp(behavior, "hold")) {{
-        FILE *mark = fopen("{}", "w");
+        FILE *mark = fopen({:?}, "w");
         if (!mark) return 17;
         fprintf(mark, "%d", getpid());
         fclose(mark);
@@ -59,7 +70,7 @@ int main(int argc, char **argv) {{
     if (acp) puts("{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{}}}}");
     return 0;
 }}
-"#, prints(h, version), u8::from(h == Harness::Antigravity), root.join("login.pid").display());
+"#, prints(h, version), u8::from(h == Harness::Antigravity), root.join("login.pid"));
     let c = file.with_extension("c");
     std::fs::write(&c, source).unwrap();
     assert!(std::process::Command::new("cc").arg("-o").arg(&file).arg(c).status().unwrap().success());
@@ -158,7 +169,10 @@ async fn unfinished_browser_logins_time_out_and_release_the_supplier() {
         let task = tokio::spawn(async move { caller.sign_in(h).await });
         let pid = pid_in(&dir.0.join("login.pid")).await;
         tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(301)).await;
+        tokio::time::advance(Duration::from_secs(290)).await;
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished() && running(&pid));
+        tokio::time::advance(Duration::from_secs(11)).await;
         tokio::time::resume();
         let result = tokio::time::timeout(Duration::from_secs(10), task).await.unwrap().unwrap();
         assert_eq!(result, Err(EngineError::Invalid { message: format!("{} sign-in timed out. Try again.", h.name()) }));
@@ -166,4 +180,19 @@ async fn unfinished_browser_logins_time_out_and_release_the_supplier() {
         assert_eq!(engine.snapshot().harnesses[h as usize].account, Account::Unknown);
         engine.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn a_missing_or_closed_supplier_cannot_sign_in() {
+    let dir = Scratch::new("no-sign-in");
+    let engine = engine(&dir, &Server::start().await).await;
+    for h in NATIVE {
+        assert!(engine.sign_in(h).await.unwrap_err().to_string().contains("not installed"));
+        assert_eq!(engine.snapshot().harnesses[h as usize].account, Account::Unknown);
+    }
+    engine.inner().harnesses.close(None).await;
+    for h in NATIVE {
+        assert!(engine.sign_in(h).await.unwrap_err().to_string().contains("shut down"));
+    }
+    engine.shutdown().await;
 }
