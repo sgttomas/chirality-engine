@@ -482,7 +482,7 @@ async fn a_turn_told_before_its_start_is_answered_is_the_one_admitted() {
         host.note("turn/completed", turn("completed")).await;
         host.feed(json!({"id": start["id"], "result": {"turn": {"id": "t", "status": "inProgress", "items": []}}}).to_string()).await;
     };
-    let (started, ()) = tokio::join!(session.send_text("go"), early);
+    let (started, ()) = tokio::join!(bounded("turn/start after the early events", session.send_text("go")), early);
     assert_eq!(started.unwrap(), TurnId("t".into()));
     let mut told = Vec::new();
     for _ in 0..3 {
@@ -497,7 +497,7 @@ async fn a_turn_told_before_its_start_is_answered_is_the_one_admitted() {
         host.note("turn/started", json!({"threadId": THREAD, "turn": {"id": "u", "status": "inProgress", "items": []}})).await;
         host.note("turn/started", json!({"threadId": THREAD, "turn": {"id": "v", "status": "inProgress", "items": []}})).await;
     };
-    let (started, ()) = tokio::join!(session.send_text("again"), second);
+    let (started, ()) = tokio::join!(bounded("turn/start after conflicting turns", session.send_text("again")), second);
     assert_eq!(cause_of(started), TerminationCause::Protocol(Fault::WrongTurn));
 }
 
