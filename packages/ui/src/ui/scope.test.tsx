@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { ConversationScope, useProjectRoot, useStore } from "../state";
-import { mount, settle } from "../testing/render";
+import { draftKey } from "../state/drafts";
+import { fakeEngine, mount, settle } from "../testing/render";
 import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 import { Conversation } from "./Conversation";
 import { EngineRegion } from "./EngineRegion";
@@ -58,7 +59,9 @@ it("keeps drafts, navigation, sends and themes local to the host's two mounted c
     fireEvent.change(view.getByRole("textbox"), { target: { value: nameOf(thread) } });
   }
   await userEvent.click(pane(lead.id).getByRole("button", { name: `Assigned ${nameOf(worker)}` }));
-  expect(open.mock.calls).toEqual([[worker.id]]);
+  const heading = pane(worker.id).getByRole("heading").closest("header")!;
+  await userEvent.click(within(heading).getByRole("button", { name: nameOf(lead) }));
+  expect(open.mock.calls).toEqual([[worker.id], [lead.id]]);
   expect(store.get().thread).toBeNull();
   await userEvent.click(pane(worker.id).getByRole("button", { name: "Send" }));
   expect(replay.sent).toMatchObject([{ args: { thread: worker.id, message: { text: nameOf(worker) } } }]);
@@ -110,4 +113,18 @@ it("does not answer a scoped question on a page-wide number key", async () => {
   expect(option).toBeVisible();
   await userEvent.click(option);
   expect(replay.answers).toHaveLength(1);
+});
+
+it("selects a new thread by default when the host sends a project draft through the store", async () => {
+  const { store } = await mount(fakeEngine(), <Location />);
+  const project = store.get().project!;
+  const key = draftKey(null, project);
+  await act(async () => {
+    store.editDraft(key, { text: "Start here" });
+    await store.sendDraft(key, project, null, "codex", { access: "ask", values: {} });
+  });
+  const [created] = store.get().model!.snapshot.threads;
+  expect(store.get().thread).toBe(created.id);
+  expect(screen.getByRole("status")).toHaveTextContent(created.id);
+  expect(store.draft(key).text).toBe("");
 });
