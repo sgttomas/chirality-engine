@@ -37,7 +37,8 @@ function HarnessComposer() {
   const snapshot = useStore((s) => s.model!.snapshot);
   const summary = snapshot.threads.find((t) => t.id === thread);
   const [chosen, setChosen] = useState<Harness | null>(null);
-  const harness = thread ? (summary?.harness ?? "codex") : (chosen ?? defaultHarness(snapshot));
+  const harness = thread ? summary?.harness : (chosen ?? defaultHarness(snapshot));
+  if (!harness) return null;
   // A new thread offers the harnesses that are ready; a thread keeps its own whatever its state.
   const options: Harness[] = readyHarnesses(snapshot);
   const selectHarness = (next: Harness) => {
@@ -54,7 +55,7 @@ function HarnessComposer() {
       options={options.map((h) => ({ value: h, label: harnessNames[h] }))}
       onPick={selectHarness}
     />;
-  } else if (thread && (harness !== "codex" || options.length > 1)) {
+  } else if (thread) {
     picker = <span className="harness-name">{harnessNames[harness]}</span>;
   }
   return <ThreadComposer key={harness} harness={harness} picker={picker} />;
@@ -70,8 +71,8 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const view = useStore((s) => (s.thread ? s.model!.views[s.thread] : undefined));
   const pending = useStore((s) => pendingFor(s.model!.snapshot, s.thread));
   const workflows = useStore((s) => s.workflows[project]) ?? [];
-  const native = harness !== "codex";
-  const running = isRunning(view) || (native && (summary?.status.state === "working" || !!pending));
+  // A pending request can be the first sign of a running turn. History can also show a request between turns.
+  const running = isRunning(view) || summary?.status.state === "working" || (!view && pending?.thread === thread);
   const root = useProjectRoot();
   const read = useWorkflowReader();
   // The draft lives in the store, with its thread (or the project's new thread).
@@ -80,25 +81,30 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const snapshot = useStore((s) => s.model!.snapshot);
   const edit = (change: Partial<Draft> | ((d: Draft) => Partial<Draft>)) => store.editDraft(key, change);
 
-  // An installation that cannot run says why, in place of its controls, and its settings are not asked for.
-  // A native runtime's failed start keeps the controls, whose Retry asks again; Codex's says why.
-  // A thread on a Codex that runs keeps its controls whatever the installation says of a later start.
+  const queued = snapshot.queued?.filter((entry) => entry.thread === thread);
+  const busy = running || !!queued?.length;
+
+  // Keep a live turn usable even when the installation cannot start another session.
   const state = harnessState(snapshot, harness);
-  const live = !native && !!thread && isLive(state);
+  const supplierMenu = state?.capabilities.settings.some((key) => key === "mode" || key === "permissionMode") ?? false;
+  const live = !!thread && isLive(state) && (busy || !supplierMenu);
   const unavailable = live ? null : installProblem(state);
   const checking = !live && state?.install.state === "checking";
-  const nativeOptions = useHarnessOptions(project, thread, harness, running || !!unavailable || checking);
+  const nativeOptions = useHarnessOptions(project, thread, harness, supplierMenu && !busy && !unavailable && !checking);
   const steer = supports(snapshot, harness, "steer");
   const canAttach = supports(snapshot, harness, "attach");
   const canMention = supports(snapshot, harness, "mention");
-  const problem = unavailable ?? (native ? null : runtimeProblem(state));
+  const problem = unavailable ?? (supplierMenu ? null : runtimeProblem(state));
   const account = accountOf(snapshot, harness).state;
-  const needsSignIn = !native && !problem && (account === "signedOut" || account === "signingIn");
+  const needsSignIn = supports(snapshot, harness, "signIn") && !problem && (account === "signedOut" || account === "signingIn");
   const [wanted, setSettings] = useState(() => summary?.settings ?? remembered());
   const settings = resolveSettings(models, wanted);
-  const canSend = native
-    ? !problem && !checking && supports(snapshot, harness, "send") && (!running || steer) && nativeOptions.menu.state === "ready" && (canAttach || !attachments.length) && (canMention || !mentioned.length)
-    : !problem && !checking && !needsSignIn;
+  const offersSend = supports(snapshot, harness, "send");
+  const canSend = offersSend && !problem && !checking && !needsSignIn
+    && (canAttach || !attachments.length) && (canMention || !mentioned.length)
+    && (!supplierMenu || busy || nativeOptions.menu.state === "ready");
+  const action = running && steer ? "Steer" : busy ? "Queue" : "Send";
+  const ready = canSend && !!text.trim();
   // The mention being typed, kept in a ref too so a caret move heard before the next render sees it.
   const [mention, setMentionState] = useState<Mention | null>(null);
   const open = useRef<Mention | null>(null);
@@ -138,8 +144,10 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
 
   const send = () => {
     setMention(null);
-    if (!canSend) return;
-    if (!native) return store.sendDraft(key, project, thread, harness, settings, openThread);
+    if (!ready) return;
+    if (!supplierMenu) return store.sendDraft(key, project, thread, harness, settings, openThread);
+    // The session keeps its settings through queued deliveries.
+    if (busy) return store.sendDraft(key, project, thread, harness, { access: "unknown", values: {} }, openThread);
     if (nativeOptions.menu.state !== "ready") return;
     const values = Object.fromEntries(nativeOptions.menu.options
       .filter((o) => o.choices.some((c) => c.id === o.current))
@@ -209,6 +217,14 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
 
   return (
     <div className={`composer-area ${thread ? "" : "composer-area--new"}`}>
+      {!!queued?.length && (
+        <div className="queued">
+          <span>Queued</span>
+          <ol aria-label="Queued messages">
+            {queued.map(({ id, message }) => <li key={id}>{message.text}</li>)}
+          </ol>
+        </div>
+      )}
       {(pending?.request.kind === "question" || pending?.request.kind === "form") ? (
         <Question key={pending.id} pending={pending} />
       ) : pending ? (
@@ -287,18 +303,18 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
           <WorkflowPicker workflows={workflows} picked={workflow} onPick={(w) => select(w, keep)} onOpen={() => void store.refreshWorkflows(project)} />
           {problem ? <span role="alert">{problem}</span>
             : checking ? <span className="faint" role="status">Checking…</span>
-            : native ? !running && <HarnessControls {...nativeOptions} />
+            : supplierMenu ? !busy && <HarnessControls {...nativeOptions} />
             : needsSignIn ? <SignIn />
             : <Controls models={models} settings={settings} onChange={choose} />}
           <span className="composer-spacer" />
-          {/* While the turn runs, Stop stays unless a draft can steer it (the draft is kept either way). */}
-          {running && (!steer || !canSend || text.trim() === "") ? (
-            <button className="send send--stop" aria-label="Stop" title="Stop" disabled={!supports(snapshot, harness, "stop")} onClick={stop}>
+          {running && (!steer || !ready) && supports(snapshot, harness, "stop") && (
+            <button className="send send--stop" aria-label="Stop" title="Stop" onClick={stop}>
               <Icon name="stop" />
             </button>
-          ) : (
-            <button className="send" aria-label={running ? "Steer" : "Send"} title={running ? "Steer" : "Send"} disabled={!text.trim() || !canSend} onClick={send}>
-              <Icon name="arrowUp" />
+          )}
+          {offersSend && (!busy || ready) && (
+            <button className={action === "Queue" ? "primary" : "send"} aria-label={action} title={action} disabled={!ready} onClick={send}>
+              {action === "Queue" ? action : <Icon name="arrowUp" />}
             </button>
           )}
         </div>
