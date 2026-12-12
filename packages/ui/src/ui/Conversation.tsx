@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
+import { EngineRegion } from "./EngineRegion";
 import { isRunning, nameOf } from "../state/selectors";
-import { useStore, useStoreHandle } from "../state/store";
+import { useOpenThread, useStore } from "../state/store";
 import { AssignedBy } from "./Assignments";
 import { Composer } from "./composer/Composer";
 import { ThreadTitle } from "./conversation/ThreadTitle";
@@ -16,11 +17,13 @@ export function Conversation({ actions, className }: { actions?: ReactNode; clas
   // A project's new thread: the composer sits under the middle of the page, not at its foot.
   const fresh = useStore((s) => !!s.project && !s.thread);
   return (
-    <main className={`conv ${fresh ? "conv--new" : ""} ${className ?? ""}`}>
-      <ConversationHeader actions={actions} />
-      <Turns />
-      {projectId && <Composer />}
-    </main>
+    <EngineRegion>
+      <main className={`conv ${fresh ? "conv--new" : ""} ${className ?? ""}`}>
+        <ConversationHeader actions={actions} />
+        <Turns />
+        {projectId && <Composer />}
+      </main>
+    </EngineRegion>
   );
 }
 
@@ -55,7 +58,7 @@ export function ConversationHeader({ actions }: { actions?: ReactNode }) {
 /** The selected thread's title, renamed in place, and a way back to the thread it was forked from,
  * to the thread whose agent started it, or to the thread that assigned it. */
 export function ThreadHeading() {
-  const store = useStoreHandle();
+  const openThread = useOpenThread();
   const summary = useStore((s) => s.model!.snapshot.threads.find((t) => t.id === s.thread));
   const parent = useStore((s) => s.model!.snapshot.threads.find((t) => t.id === (summary?.subagent?.parent ?? summary?.forkedFrom)));
   if (!summary) return <h1>New thread</h1>;
@@ -63,7 +66,7 @@ export function ThreadHeading() {
     <>
       <ThreadTitle thread={summary} />
       {parent && (
-        <button className="conv-parent" onClick={() => store.selectThread(parent.id)}>
+        <button className="conv-parent" onClick={() => openThread(parent.id)}>
           <Icon name={summary.subagent ? "subagent" : "fork"} /> {nameOf(parent)}
         </button>
       )}

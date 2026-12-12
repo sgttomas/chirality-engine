@@ -28,5 +28,7 @@ needs:
   condition: Prior MOD-05 UI landing completed per MOD-05 contended-Module order.
   when: Before editing shared MOD-05 parts and StandardLayout.
 code_paths:
+- README.md
+- packages/ui/package.json
 - packages/ui/src/**
 - packages/ui/scripts/**

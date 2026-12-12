@@ -5,7 +5,7 @@ import { accountOf, defaultHarness, harnessNames, harnessState, installProblem, 
 import { draftKey, emptyDraft, type Draft } from "../../state/drafts";
 import { isRunning, nameOf, pendingFor, shortPath } from "../../state/selectors";
 import { remember, remembered, resolveSettings } from "../../state/settings";
-import { useProjectRoot, useStore, useStoreHandle } from "../../state/store";
+import { useProjectRoot, useOpenThread, useStore, useScopedConversation, useStoreHandle } from "../../state/store";
 import { SignIn } from "../FirstUse";
 import { SubagentControls } from "../Subagents";
 import { Icon } from "../Icon";
@@ -63,6 +63,7 @@ function HarnessComposer() {
 
 function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNode }) {
   const store = useStoreHandle();
+  const openThread = useOpenThread();
   const thread = useStore((s) => s.thread);
   const project = useStore((s) => s.project)!;
   const models = useStore((s) => modelsOf(s.model!.snapshot, harness));
@@ -128,9 +129,10 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
     input.current.setSelectionRange(at, at);
   }, [text]);
 
+  const scoped = useScopedConversation();
   useEffect(() => {
-    if (!pending) input.current?.focus();
-  }, [pending]);
+    if (!scoped && !pending) input.current?.focus();
+  }, [pending, scoped]);
 
   const choose = (next: TurnSettings) => {
     setSettings(next);
@@ -142,14 +144,14 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const send = () => {
     setMention(null);
     if (!ready) return;
-    if (!supplierMenu) return store.sendDraft(key, project, thread, harness, settings);
+    if (!supplierMenu) return store.sendDraft(key, project, thread, harness, settings, openThread);
     // A running session keeps its settings. Its menu is unavailable until the turn ends.
-    if (running) return store.sendDraft(key, project, thread, harness, { access: "unknown", values: {} });
+    if (running) return store.sendDraft(key, project, thread, harness, { access: "unknown", values: {} }, openThread);
     if (nativeOptions.menu.state !== "ready") return;
     const values = Object.fromEntries(nativeOptions.menu.options
       .filter((o) => o.choices.some((c) => c.id === o.current))
       .map((o) => [o.id, o.current]));
-    return store.sendDraft(key, project, thread, harness, { access: "unknown", values });
+    return store.sendDraft(key, project, thread, harness, { access: "unknown", values }, openThread);
   };
 
   const stop = () => thread && store.attempt(() => store.engine.interrupt(thread));
