@@ -438,3 +438,17 @@ async fn only_a_routed_thread_is_marked_read() {
     assert_eq!(*synthetic.sent.lock().unwrap(), ["read"], "once, for the routed thread");
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn a_delivery_keeps_the_receivers_selections_and_uses_read_only_for_unknown_access() {
+    let (engine, adapter, root) = synthetic("delivery-settings", Vec::new());
+    let mut thread = summary(&ProjectId("p".into()), ThreadStatus::Idle);
+    for (access, expected) in [(Access::Ask, Access::Ask), (Access::Unknown, Access::ReadOnly)] {
+        let values = std::collections::BTreeMap::from([("model".into(), "chosen".into())]);
+        thread.settings = Some(TurnSettings { access, values: values.clone() });
+        adapter.sink.commit(vec![Update::Thread(thread.clone())]).unwrap();
+        engine.core().gate.flush().await;
+        assert_eq!(engine.core().receiving(&thread.id), TurnSettings { access: expected, values });
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

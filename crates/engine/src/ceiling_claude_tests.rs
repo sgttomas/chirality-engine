@@ -169,7 +169,7 @@ async fn a_person_can_select_full_access_after_listing_options_but_an_assignment
         let person = natives.adapter(ClaudeCode);
         let listing = person.options(project, None, settings.clone());
         let supplying = async {
-            reply(&mut cli, "initialize", json!({"models":[{"value":"default","displayName":"Default"}],"current_permission_mode":"default"})).await;
+            reply(&mut cli, "initialize", initialized()).await;
             if settings.is_some() {
                 reply(&mut cli, "set_permission_mode", json!({"mode":FULL})).await;
             }
@@ -187,4 +187,142 @@ async fn a_person_can_select_full_access_after_listing_options_but_an_assignment
     assert!(chosen.next().await.is_none(), "the opted-in draft closed");
     assert_eq!(natives.adapter(ClaudeCode).access_ceiling(&opened.unwrap()), Some(Access::ReadOnly));
     natives.closed(played).await.unwrap();
+}
+
+#[tokio::test]
+async fn unsolicited_full_access_at_initialize_or_mode_change_closes_before_the_prompt() {
+    for at_start in [true, false] {
+        let natives = Natives::new();
+        let mut entries = set_to(ClaudeCode, text_turn(ClaudeCode), (!at_start).then_some(("acceptEdits", FULL)));
+        if at_start {
+            let mode = entries.iter_mut().find_map(|e| match e {
+                Entry::EmitInbound { frame, .. } => frame.pointer_mut("/response/response/current_permission_mode"),
+                _ => None,
+            }).unwrap();
+            *mode = json!(FULL);
+        }
+        let (opened, played) = natives.run(ClaudeCode, entries, SENT, selecting(MODE, "acceptEdits"), None).await;
+        let reason = if at_start { "Claude Code started in full access without a selection." } else { "Claude Code reported full access without a confirmed selection." };
+        assert_eq!(opened, Err(crate::harness::invalid(reason)));
+        assert!(played.is_err_and(|e| e.contains("before sending user")));
+        assert!(natives.hub.store.native_ids(&natives.project.id).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_antigravity_session_cannot_confirm_full_access() {
+    let natives = Natives::new();
+    let (opened, played) = natives.turned(Antigravity, text_turn(Antigravity), SENT, selecting("model", "gemini-3.1-pro"), Some(Access::FullAccess)).await;
+    let thread = opened.unwrap();
+    let turn = natives.hub.history(&thread).await.unwrap().0.pop().unwrap().id;
+    let project = &natives.project.id;
+    let slot = natives.hub.session_slot(&natives.hub.session_key(project, Antigravity, Some(&thread)).unwrap()).unwrap();
+    let session = slot.open().lock().await.as_ref().unwrap().session.clone();
+    assert!(session.alive() && session.can_reopen());
+    assert!(!session.allows_full_access());
+    assert!(!session.full_access(&thread, &turn, project));
+    natives.closed(played).await.unwrap();
+}
+
+fn initialized() -> Value {
+    json!({"models":[{"value":"default","displayName":"Default"}],"current_permission_mode":"default"})
+}
+
+#[tokio::test]
+async fn switching_to_full_access_leaves_a_subagents_unanswered_request_in_place() {
+    let natives = Natives::new();
+    let (frames, mut cli) = stand_in();
+    natives.given.frames.lock().unwrap().push_back(frames);
+    let mut events = natives.events.subscribe();
+    let lead = natives.adapter(ClaudeCode);
+    let project = &natives.project.id;
+    let start = lead.open(project, message(SENT), selecting(MODE, "default"));
+    let (opened, ()) = tokio::join!(start, reply(&mut cli, "initialize", initialized()));
+    let thread = opened.unwrap();
+    let user = cli.next().await.unwrap();
+    assert_eq!(user["type"], "user");
+    cli.say(&user);
+    cli.say(&json!({"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","agent_id":"a1","input":{"command":"echo test"}}}));
+    let asked = pending(&mut events).await;
+    cli.say(&json!({"type":"result","subtype":"success","is_error":false}));
+    assert_eq!(turn_ended(&mut events).await, TurnState::Completed);
+    let change = lead.options(project, Some(&thread), Some(selecting(MODE, FULL))).await;
+    assert_eq!(change, Err(crate::harness::invalid("Wait for Claude Code's work to end before changing access.")));
+    lead.answer(&asked.id, Answer::Choice { id: "allow".into() }).await.unwrap();
+    let answer = cli.next().await.unwrap();
+    assert_eq!(answer["response"]["request_id"], "r");
+    assert_eq!(answer["response"]["response"]["behavior"], "allow");
+    natives.hub.close(None).await;
+}
+
+#[tokio::test]
+async fn a_fork_without_saved_settings_reopens_only_under_its_own_session_id() {
+    let natives = Natives::new();
+    let lead = natives.adapter(ClaudeCode);
+    let project = &natives.project.id;
+    let (source, played) = natives.turned(ClaudeCode, text_turn(ClaudeCode), SENT, selecting(MODE, "default"), None).await;
+    let source = source.unwrap();
+    let turn = natives.hub.history(&source).await.unwrap().0.pop().unwrap().id;
+    natives.hub.store.change_native(&source, |t| t.settings = None);
+    let listing = async |id: &ThreadId, full: bool| {
+        let (frames, mut cli) = stand_in();
+        natives.given.frames.lock().unwrap().push_back(frames);
+        let open = lead.options(project, Some(id), full.then(|| selecting(MODE, FULL)));
+        let supply = async {
+            reply(&mut cli, "initialize", initialized()).await;
+            if full {
+                reply(&mut cli, "set_permission_mode", json!({"mode":FULL})).await;
+            }
+        };
+        let (options, ()) = tokio::join!(open, supply);
+        (options, cli)
+    };
+    // Claude Code normalizes the UUID on resume. A different routing key must not take that session.
+    *natives.given.session.lock().unwrap() = Some("00000000-0000-0000-0000-00000000AAAA".into());
+    let mismatched = lead.fork(&source, &turn).await.unwrap();
+    assert!(natives.hub.store.native_summary(&mismatched).unwrap().settings.is_none());
+    let (opened, mut wrong) = listing(&mismatched, false).await;
+    assert_eq!(opened, Err(crate::harness::invalid("The requested session could not be opened.")));
+    assert!(wrong.next().await.is_none());
+    *natives.given.session.lock().unwrap() = None;
+    let fork = lead.fork(&source, &turn).await.unwrap();
+    let (manual, mut first) = listing(&fork, false).await;
+    assert!(manual.unwrap().iter().any(|o| o.id == MODE && o.current == "default"));
+    let (selected, _second) = listing(&fork, true).await;
+    assert!(first.next().await.is_none());
+    assert!(selected.unwrap().iter().any(|o| o.id == MODE && o.current == FULL));
+    assert_eq!(natives.hub.store.native_summary(&fork).unwrap().settings.unwrap().value(MODE), None);
+    natives.closed(played).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_follow_up_keeps_a_confirmed_mode_below_full_access() {
+    let natives = Natives::new();
+    let lead = natives.adapter(ClaudeCode);
+    let (frames, mut cli) = stand_in();
+    natives.given.frames.lock().unwrap().push_back(frames);
+    let mut events = natives.events.subscribe();
+    let first = lead.open(&natives.project.id, message(SENT), selecting(MODE, "acceptEdits"));
+    let supply = async {
+        reply(&mut cli, "initialize", initialized()).await;
+        reply(&mut cli, "set_permission_mode", json!({"mode":"acceptEdits"})).await;
+    };
+    let (thread, ()) = tokio::join!(first, supply);
+    let thread = thread.unwrap();
+    let user = cli.next().await.unwrap();
+    assert_eq!(user["type"], "user");
+    cli.say(&user);
+    cli.say(&init(&user, "acceptEdits"));
+    cli.say(&json!({"type":"result","subtype":"success","is_error":false}));
+    assert_eq!(turn_ended(&mut events).await, TurnState::Completed);
+    let follow = lead.prompt(&thread, message("again"), TurnSettings { access: Access::Unknown, values: Default::default() });
+    let next = async {
+        let sent = cli.next().await.unwrap();
+        assert_eq!(sent["type"], "user", "no permission mode change before the next prompt");
+        assert_eq!(sent["message"]["content"], "again");
+    };
+    let (sent, ()) = tokio::join!(follow, next);
+    sent.unwrap();
+    assert_eq!(lead.access_ceiling(&thread), Some(Access::Ask));
+    natives.hub.close(None).await;
 }

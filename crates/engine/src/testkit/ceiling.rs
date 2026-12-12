@@ -37,7 +37,7 @@ pub fn fixture(path: &str) -> PathBuf {
 pub struct Given {
     pub frames: Mutex<VecDeque<Frames>>,
     pub started: AtomicUsize,
-    session: Mutex<Option<String>>,
+    pub session: Mutex<Option<String>>,
 }
 
 impl Suppliers for Given {
