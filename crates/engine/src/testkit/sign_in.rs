@@ -77,14 +77,20 @@ int main(int argc, char **argv) {{
     std::fs::read(file).unwrap()
 }
 
-pub(super) async fn installed(h: Harness, behavior: &str) -> (Scratch, Engine) {
+async fn installed(h: Harness, behavior: &str) -> (Scratch, Engine) {
+    install(&[h], behavior).await
+}
+
+pub(super) async fn install(harnesses: &[Harness], behavior: &str) -> (Scratch, Engine) {
     let dir = Scratch::new("sign-in");
     let server = Server::start().await;
-    let version = chirality_engine_install::versions(h).tested;
-    offer_binary(&server, h, version, &executable(&dir.0, h, version, behavior));
     let engine = engine(&dir, &server).await;
-    engine.install_harness(h).await.unwrap();
-    until(&engine, h, settled).await;
+    for &h in harnesses {
+        let version = chirality_engine_install::versions(h).tested;
+        offer_binary(&server, h, version, &executable(&dir.0, h, version, behavior));
+        engine.install_harness(h).await.unwrap();
+        until(&engine, h, settled).await;
+    }
     (dir, engine)
 }
 

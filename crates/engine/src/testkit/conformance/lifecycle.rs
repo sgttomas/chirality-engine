@@ -354,20 +354,25 @@ async fn ended(rx: &mut broadcast::Receiver<Numbered>, expected: TurnState) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sign_in_refreshes_the_idle_draft_before_sending_on_both_suppliers() {
-    for h in [Harness::ClaudeCode, Harness::Antigravity] {
-        let (dir, engine) = crate::testkit::sign_in::installed(h, "success").await;
+    for (h, other) in [(Harness::ClaudeCode, Harness::Antigravity), (Harness::Antigravity, Harness::ClaudeCode)] {
+        let (dir, engine) = crate::testkit::sign_in::install(&[h, other], "success").await;
         let project = engine.add_project(dir.0.join("project")).await.unwrap().id;
         let first = Recording::read(&recorded(h, "stop")).sessions.remove(0);
         let prompts: Vec<_> = first.iter().enumerate().filter_map(|(i, entry)| match entry {
             Entry::ExpectOutbound { label, .. } if matches!(label.as_str(), "user" | "session/prompt") => Some(i),
             _ => None,
         }).collect();
-        let sessions = vec![first[..prompts[0]].to_vec(), first[..prompts[1]].to_vec()];
+        let sibling = Recording::read(&recorded(other, "stop")).sessions.remove(0);
+        let prompt = sibling.iter().position(|entry| matches!(entry, Entry::ExpectOutbound { label, .. } if matches!(label.as_str(), "user" | "session/prompt"))).unwrap();
+        // One session each, then a replacement only for the supplier the person signs in to.
+        let sessions = vec![first[..prompts[0]].to_vec(), sibling[..prompt].to_vec(), first[..prompts[1]].to_vec()];
         let native = Native::replay(run::places(&dir.0), &Recording { sessions, files: vec![] });
         assert!(engine.inner().harnesses.suppliers.set(native.clone()).is_ok());
         let before = engine.harness_options(&project, h, None, None).await.unwrap();
         assert!(!before.is_empty());
+        let unchanged = engine.harness_options(&project, other, None, None).await.unwrap();
         engine.sign_in(h).await.unwrap();
+        assert_eq!(engine.harness_options(&project, other, None, None).await.unwrap(), unchanged);
         assert_eq!(engine.harness_options(&project, h, None, None).await.unwrap(), before);
         native.finish();
         let mut events = engine.subscribe();
