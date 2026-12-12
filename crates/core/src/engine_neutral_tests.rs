@@ -38,7 +38,8 @@ impl HarnessAdapter for Recording {
 
     fn capabilities(&self) -> HarnessCapabilities {
         let sign_in = (self.harness != Harness::Antigravity).then_some(HarnessAction::SignIn);
-        HarnessCapabilities { actions: [Some(HarnessAction::Send), sign_in].into_iter().flatten().collect(), settings: Vec::new(), tool_pre_approval: false, external_mcp_auth: false }
+        let sign_out = (self.harness == Harness::Codex).then_some(HarnessAction::SignOut);
+        HarnessCapabilities { actions: [Some(HarnessAction::Send), sign_in, sign_out].into_iter().flatten().collect(), settings: Vec::new(), tool_pre_approval: false, external_mcp_auth: false }
     }
 
     async fn start(&self) -> Result<()> {
@@ -136,8 +137,10 @@ async fn an_accounts_actions_reach_the_harness_named_where_it_declares_sign_in()
     engine.sign_out(Harness::Codex).await.unwrap();
     let unsupported = EngineError::unsupported(Harness::Antigravity, HarnessAction::SignIn);
     assert_eq!(engine.sign_in(Harness::Antigravity).await, Err(unsupported.clone()));
-    assert_eq!(engine.cancel_sign_in(Harness::Antigravity).await, Err(unsupported.clone()));
-    assert_eq!(engine.sign_out(Harness::Antigravity).await, Err(unsupported));
+    assert_eq!(engine.cancel_sign_in(Harness::Antigravity).await, Err(unsupported));
+    for h in [Harness::Antigravity, Harness::ClaudeCode] {
+        assert_eq!(engine.sign_out(h).await, Err(EngineError::unsupported(h, HarnessAction::SignOut)));
+    }
     let calls: Vec<Vec<&str>> = recording.iter().map(|r| r.calls()).collect();
     assert_eq!(calls, [vec!["sign out"], vec![], vec!["sign in", "cancel sign in"]], "nothing reaches a harness that does not declare sign-in");
     let _ = std::fs::remove_dir_all(root);

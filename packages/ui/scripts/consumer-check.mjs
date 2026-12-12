@@ -2,6 +2,7 @@
 // application does after a clean install: the packed files hold the licence,
 // the sources and the styles, and the Tauri entry brings what it imports.
 // Run from packages/ui: `npm run consumer` (installs from the npm registry).
+import { checkComposition, writeComposition } from "./composition-check.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,11 +75,13 @@ if (!text.includes("SIL OPEN FONT LICENSE")) {
 }
 `,
   );
+  writeComposition(write);
   run("npm", ["install", "--no-audit", "--no-fund"], app);
   run("node", ["check-font-license.mjs"], app);
   run("npx", ["tsc", "-p", "tsconfig.json"], app);
   run("npx", ["vite", "build", "--logLevel", "warn"], app);
-  console.log(`ok: ${packed.filename} (${files.length} files) installs, typechecks and builds in a minimal Tauri interface`);
+  await checkComposition(app, run);
+  console.log(`ok: ${packed.filename} (${files.length} files) installs, typechecks and builds in Tauri, a two-thread host and a CSS-free state consumer`);
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

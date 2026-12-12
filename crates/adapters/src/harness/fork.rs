@@ -53,14 +53,17 @@ impl Harnesses {
     /// A new thread whose conversation is `thread`'s up to and including the
     /// turn `through`, which has ended; `thread` stays as it is.
     pub async fn fork(&self, thread: &ThreadId, through: &TurnId) -> Result<ThreadId> {
-        let record = self.record(thread)?;
+        let mut record = self.record(thread)?;
+        if let Some(saved) = &mut record.settings {
+            super::selections::forget_full_access(&mut saved.values);
+        }
         let harness = owner(thread);
         if self.unkept(thread).is_some() {
             return Err(invalid("Send this thread a message before forking it."));
         }
         let key = self.key(&record.project, harness, Some(thread))?;
         let slot = self.slot(&key)?;
-        let entry = self.opened(&slot, &key).await?;
+        let entry = self.opened(&slot, &key, super::Opening::Current).await?;
         let open = entry.as_ref().unwrap();
         let turns = open.live.lock().unwrap().turns.clone();
         let at = turns.iter().position(|t| &t.id == through).ok_or_else(|| EngineError::NotFound { what: format!("turn {}", through.0) })?;

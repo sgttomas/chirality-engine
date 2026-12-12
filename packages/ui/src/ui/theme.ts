@@ -1,5 +1,5 @@
 // The person's appearance choice: light, dark or the system's. Light by default.
-// The engine's parts show it (on `EngineProvider`'s root); the page around them is the application's.
+// The engine's parts show it (in each engine region); the page around them is the application's.
 import { useSyncExternalStore } from "react";
 
 export type Theme = "light" | "dark" | "system";

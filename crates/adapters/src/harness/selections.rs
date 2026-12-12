@@ -16,7 +16,9 @@ pub type Selections = BTreeMap<String, String>;
 /// The settings a session runs with: its options' current selections, at an
 /// access the engine does not know.
 pub fn current_settings(options: &[HarnessOption]) -> TurnSettings {
-    TurnSettings { access: Access::Unknown, values: options.iter().map(|o| (o.id.clone(), o.current.clone())).collect() }
+    let mut values = options.iter().map(|o| (o.id.clone(), o.current.clone())).collect();
+    forget_full_access(&mut values);
+    TurnSettings { access: Access::Unknown, values }
 }
 
 /// Selects `saved` in a session just opened, in the runtime's menu order:
@@ -24,6 +26,7 @@ pub fn current_settings(options: &[HarnessOption]) -> TurnSettings {
 /// model did not offer. A selection the session does not offer is left; a
 /// selection it refuses closes the session.
 pub(crate) async fn restore(slot: &Slot, open: Open, mut saved: Selections) -> Result<Open> {
+    forget_full_access(&mut saved);
     let mut options = open.session.options();
     loop {
         let choice = options.iter().find_map(|option| {
@@ -39,6 +42,44 @@ pub(crate) async fn restore(slot: &Slot, open: Open, mut saved: Selections) -> R
                 return Err(error);
             }
         };
+    }
+}
+
+/// Reading a session never changes its launch. A person's choice can opt in
+/// to the control, while an assignment must not take an opted-in draft.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Opening {
+    Current,
+    FullAccess,
+    Assigned,
+}
+
+impl Opening {
+    pub fn for_settings(harness: Harness, values: Option<&Selections>) -> Self {
+        if harness == Harness::ClaudeCode && values.is_some_and(bypass) { Self::FullAccess } else { Self::Current }
+    }
+
+    pub fn reopen(self, session: &dyn NativeSession) -> bool {
+        match self {
+            Self::Current => false,
+            Self::FullAccess => !session.allows_full_access(),
+            Self::Assigned => session.allows_full_access(),
+        }
+    }
+}
+
+pub(super) fn bypass(values: &Selections) -> bool {
+    values.get(claude::access::OPTION).is_some_and(|mode| mode == claude::access::BYPASS)
+}
+
+pub(super) fn shows_bypass(options: &[HarnessOption]) -> bool {
+    options.iter().any(|o| o.id == claude::access::OPTION && o.current == claude::access::BYPASS)
+}
+
+/// A full-access selection is never a saved choice for a later turn.
+pub(super) fn forget_full_access(values: &mut Selections) {
+    if bypass(values) {
+        values.remove(claude::access::OPTION);
     }
 }
 
@@ -67,13 +108,18 @@ fn reported(harness: Harness, options: &[HarnessOption]) -> Access {
 /// The access `session` runs at, as its supplier last reported it; `None`
 /// where its supplier has reported none.
 fn level(harness: Harness, session: &dyn NativeSession) -> Option<Access> {
-    session.confirmed().then(|| reported(harness, &session.options()))
+    session.confirmed_options().map(|options| reported(harness, &options))
 }
 
 /// Whether a thread on `session` may start under `ceiling`: only once its
 /// supplier has itself reported a level within it.
-pub fn admits(harness: Harness, session: &dyn NativeSession, ceiling: Access) -> bool {
-    level(harness, session).is_some_and(|access| access.within(ceiling))
+pub(super) fn check(harness: Harness, session: &dyn NativeSession, ceiling: &crate::ports::AssignmentCeiling) -> Result<()> {
+    ceiling.check(harness)?;
+    if level(harness, session).is_some_and(|access| access.within(ceiling.level)) {
+        Ok(())
+    } else {
+        Err(EngineError::access_ceiling(harness, ceiling.level))
+    }
 }
 
 /// `settings`' selections with the level a thread starts at under
@@ -98,19 +144,35 @@ pub fn bounded(harness: Harness, settings: &TurnSettings, ceiling: Access) -> Op
 pub struct Seen(Mutex<HashMap<ThreadId, Weak<dyn NativeSession>>>);
 
 impl Seen {
+    fn session(&self, thread: &ThreadId) -> Option<Arc<dyn NativeSession>> {
+        self.0.lock().unwrap().get(thread).and_then(Weak::upgrade).filter(|s| s.alive())
+    }
+
     pub fn record(&self, thread: &ThreadId, session: &Arc<dyn NativeSession>) {
         self.0.lock().unwrap().insert(thread.clone(), Arc::downgrade(session));
     }
 }
 
 impl Harnesses {
+    pub(super) fn assignment_ceiling(&self, call: &ToolCall) -> crate::ports::AssignmentCeiling {
+        let Some(session) = self.seen.session(&call.thread) else { return Access::Unknown.into() };
+        let level = level(crate::ports::owner(&call.thread), session.as_ref()).unwrap_or(Access::Unknown);
+        if level != Access::FullAccess {
+            return level.into();
+        }
+        let session = Arc::downgrade(&session);
+        let (thread, turn, project) = (call.thread.clone(), call.turn.clone(), call.project.clone());
+        let active = move || session.upgrade().is_some_and(|s| s.full_access(&thread, &turn, &project));
+        crate::ports::AssignmentCeiling { level, active: Some(Box::new(active)) }
+    }
+
     /// The access the thread's session runs at now, as its supplier last
     /// reported it: unknown before it has in this run, or once that session
     /// has gone or its supplier has ended; `None` for a thread this manager
     /// does not keep.
     pub fn access_of(&self, thread: &ThreadId) -> Option<Access> {
         self.store.native_summary(thread)?;
-        let session = self.seen.0.lock().unwrap().get(thread).and_then(Weak::upgrade).filter(|s| s.alive());
+        let session = self.seen.session(thread);
         Some(session.and_then(|s| level(crate::ports::owner(thread), s.as_ref())).unwrap_or(Access::Unknown))
     }
 }
@@ -133,6 +195,9 @@ mod tests {
         assert_eq!(at(Harness::ClaudeCode, Unknown, Some("acceptEdits"), Ask).as_deref(), Some("acceptEdits"));
         assert_eq!(at(Harness::ClaudeCode, Unknown, None, Ask).as_deref(), Some("acceptEdits"));
         assert_eq!(at(Harness::ClaudeCode, FullAccess, Some("acceptEdits"), Ask).as_deref(), Some("acceptEdits"), "no higher than the ceiling");
+        for (access, mode) in [(Unknown, None), (FullAccess, None), (Unknown, Some("bypassPermissions"))] {
+            assert_eq!(at(Harness::ClaudeCode, access, mode, FullAccess).as_deref(), Some("acceptEdits"));
+        }
         // Antigravity has no mode known to be read only: asked for one, nothing starts.
         assert_eq!(at(Harness::Antigravity, ReadOnly, Some("default"), FullAccess), None);
         assert_eq!(at(Harness::Antigravity, Unknown, Some("plan"), FullAccess).as_deref(), Some("plan"));

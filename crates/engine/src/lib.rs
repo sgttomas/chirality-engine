@@ -27,6 +27,8 @@ mod ceiling_requests_tests;
 #[cfg(test)]
 mod ceiling_reports_tests;
 #[cfg(test)]
+mod ceiling_claude_tests;
+#[cfg(test)]
 mod testkit;
 #[cfg(test)]
 mod tools_tests;

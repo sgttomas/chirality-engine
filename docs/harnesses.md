@@ -9,34 +9,31 @@ dependency and `@chirality/engine-ui`. The standard layout supplies the
 harness picker when more than one is ready. Apps that copied
 `permissions/engine.toml` into a custom ACL must refresh that copy.
 
-For Antigravity, set its `path_override` to the installed CLI.
-For the owner's live check, run the following in a terminal as the desktop user,
-using the same executable and profile as the app.
+Choose **Sign in** beside an installed Claude Code or Antigravity on first
+use, or open **Harnesses** in the navigator to sign in again. Finish in the
+supplier's browser page. An existing supplier profile can be used directly.
+Only the person performs this live check. Start a turn, reopen the app and
+send another turn on the same thread to verify the supplier kept the login.
 
-```sh
-"/path/to/agy" acp --login
-```
+Claude Code runs its own `auth login` command with its output discarded.
+Antigravity runs `agy acp` on a separate connection. After initialization the
+engine asks for the advertised `oauth-personal` browser method with
+`authenticate`. It never launches a terminal method or asks for a code or key.
+Both use the verified installation without opening a project or attaching
+tools. The supplier owns the browser callback and stores the login.
+[Google’s ACP guide](https://antigravity.google/docs/ide/extensions/acp/) · [Antigravity terms](https://antigravity.google/terms/)
 
-Google supplies the models and settings available to this account. Chirality
-starts the executable with `acp` and uses its stdio connection.
-[Google’s ACP guide](https://antigravity.google/docs/cli/acp/) · [Antigravity terms](https://antigravity.google/terms/)
-
-For Claude Code, set its `path_override` to the installed `claude`
-executable. The person can run the official sign-in in a terminal, or use one
-of Claude Code’s other built-in authentication methods.
-
-```sh
-"/path/to/claude" auth login
-```
-
-Chirality uses the binary’s streaming CLI. The product runs the binary under
+Chirality uses Claude Code’s streaming CLI for turns. The product runs the binary under
 Anthropic’s Commercial Terms. The end user’s own account or provider is
 billed directly. [Claude Code product terms](https://code.claude.com/docs/en/legal-and-compliance#can-customers-offer-claude-code-in-their-products) · [Programmatic CLI](https://code.claude.com/docs/en/headless)
 
 Rust hosts that exhaustively match the engine's request or answer enums should
 handle the native choice and form variants when adopting this revision. Hosts
 that construct snapshots or thread summaries by literal give each thread its
-`harness` and each harness its `account` and `models`.
+`harness` and each harness its `account` and `models`. For a snapshot with no
+waiting messages, set `queued` to `None`. Exhaustive event matches also
+handle `Queued` and `Dequeued`. Account and action matches need
+`Account::BrowserSignIn` and `HarnessAction::SignOut` respectively.
 
 ## Application tools
 
@@ -327,10 +324,21 @@ contained session contract (`IF-14`, `DEL-06-01` and `DEL-06-02`) takes
 
 Every harness is reached through the same operations: `start_thread` names
 the harness, and `send`, `harness_options`, `sign_in`, `cancel_sign_in` and
-`sign_out` take the thread or harness they act on. `sign_in`, `cancel_sign_in`
-and `sign_out` need the harness to declare `HarnessAction::SignIn` (Codex
-does; Claude Code and Antigravity sign in through their own CLIs), and are
-`Unsupported` otherwise, before anything reaches the adapter. A thread's settings are one
+`sign_out` take the thread or harness they act on. `sign_in` and `cancel_sign_in`
+require `HarnessAction::SignIn`. Only Codex declares `SignOut`, needed by
+`sign_out`. Undeclared actions return `Unsupported` before reaching the adapter.
+
+Codex gives the host a URL in `Account::SigningIn`. For Claude Code and
+Antigravity, `sign_in` waits while the account shows `BrowserSignIn`. A
+successful supplier response sets `SignedIn` without email or plan. Each
+harness allows one attempt at a time. Cancel, failure or a five-minute
+timeout ends the process and returns the account to `Unknown`. The engine
+starts with `Unknown` again on relaunch and leaves the supplier’s profile
+alone. After success the next use of an idle session reopens it with the
+supplier. A running turn or pending Claude Code work keeps its process.
+No message is retried automatically.
+
+A thread's settings are one
 `TurnSettings` on every harness: its `Access` and the supplier's own
 selections by the ids `harness_options` gives (Codex's `model` and `effort`).
 Each harness's account and models are on its `HarnessState`, and change with
@@ -384,7 +392,15 @@ Code it is the mode its supplier last reported on the thread's open session:
 `Unknown` before it has reported one, including when its `initialize` names
 none, and once that session has gone or its supplier has ended. Otherwise it
 is `Unknown`.
-`HarnessAdapter::open_bounded` opens an assigned thread at a level of its
+
+For a Claude Code assignment at Full access, `assignment_ceiling` binds the
+grant to the current session, thread, project and turn. The person must select
+`bypassPermissions` in a standard session. Claude Code must confirm the
+selection and report it on the command that started the turn. A message from
+another thread, a report, a fork or a restored setting cannot select it.
+An assigned Claude Code worker never starts in that mode.
+
+`HarnessAdapter::open_assigned` opens an assigned thread at a level of its
 own harness that stays within that ceiling, keeping a selected level that
 does, and otherwise taking the most that does. Where none does it returns
 `EngineError::AccessCeiling` and starts no supplier. The thread's first turn
@@ -408,7 +424,9 @@ levels at its Tested Version:
 
 Antigravity's modes ask "per your permission settings": the person's saved
 preset, which `agy acp` takes no session setting for and does not report.
-So no Antigravity mode is known to stay within a ceiling below full access.
+Two sessions reporting `default` can differ on whether a workspace read
+requires approval. No Antigravity mode is known to stay within a ceiling
+below full access.
 An assigned thread starts at:
 
 | Ceiling | Codex | Claude Code | Antigravity |
@@ -452,11 +470,13 @@ leaves it as it was.
 ```rust
 pub struct Snapshot {
     pub harnesses: Vec<HarnessState>, // all three, in `Harness` order
-    // `codex`, `harness_capabilities` and the old `harnesses` are removed.
+    pub queued: Option<Vec<QueuedMessage>>,
     // ...
 }
 pub enum Event {
-    Harness { state: HarnessState }, // replaces `Event::Codex`
+    Harness { state: HarnessState },
+    Queued { queued: QueuedMessage },
+    Dequeued { id: u64 },
     // ...
 }
 #[serde(rename_all = "camelCase")]
@@ -506,6 +526,12 @@ pub enum HarnessRuntime {
   marked with the thread that sent it if another thread did. What waits for a
   thread archived or removed, or sent by one, is dropped, and one still
   waiting when the engine stops is not delivered.
+- **`queued`** lists the person's waiting messages across threads in send
+  order. The field is absent on the wire when empty. A `Queued` event
+  carries the same id, thread and message as the snapshot. Keep one entry
+  per id in ascending order and remove it on `Dequeued`. A dropped message
+  also leaves the queue, so only the turn's user item shows that it was sent.
+  After a gap, replace the list from the fresh snapshot.
 - **`managed`** says whether the interface offers Install, Update and Roll
   back for that harness. When it is `false`, a `NotInstalled` harness shows
   no Install.
@@ -608,8 +634,9 @@ version. A managed `Incompatible` harness shows Update when
 use too. Opening the harnesses view, and opening the workspace while a
 managed harness is installed (once, quietly), call `check_harness_updates`.
 **Sign in with ChatGPT** is enabled whenever Codex's `install` is `Ready`,
-whatever its runtime. First use works with none to three installed. Nothing
-else is shown.
+whatever its runtime. A ready Claude Code or Antigravity offers **Sign in**
+or **Sign in again** on both surfaces. The person can still add a project
+with an existing supplier login.
 
 ### Updating Codex
 
@@ -966,7 +993,7 @@ on Windows. Tests point the channels at a loopback server.
 | Harness | Channel | Asset | Verified by |
 | --- | --- | --- | --- |
 | Codex (OpenAI) | `https://api.github.com/repos/openai/codex/releases/latest`, `rust-v*` tags | `codex-package-<target>.tar.gz` (`bin/codex`, or `bin/codex.exe` on Windows, and `codex-path/`) | The asset's SHA-256 `digest`, then the version and `initialize` handshake |
-| Claude Code (Anthropic) | `https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/stable`, then `<version>/manifest.json` | `<version>/<platform>/<binary>`, `<binary>` from `platforms.<platform>.binary` | `platforms.<platform>.checksum` (SHA-256), then `--version` |
+| Claude Code (Anthropic) | `https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/stable`, then `latest` only if stable is below the minimum, then `<version>/manifest.json` | `<version>/<platform>/<binary>`, `<binary>` from `platforms.<platform>.binary` | `platforms.<platform>.checksum` (SHA-256), then `--version` |
 | Antigravity (`agy`, Google) | `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json` | `url` from `{ version, url, sha512 }` | `sha512`, then `--version` and the ACP handshake |
 
 - **Codex** is read from GitHub's API without authentication, which allows
@@ -974,8 +1001,12 @@ on Windows. Tests point the channels at a loopback server.
   read is a failed check only (see `check_harness_updates`). Codex also
   publishes `.tar.zst` and, for Linux, sigstore bundles. Latest on
   2026-12-03: `rust-v0.173.0`.
-- **Claude Code** follows the `stable` channel. On 2026-12-03 `stable` was
-  `2.1.332` (`latest`, not followed, was `2.1.336`). The binary is
+- **Claude Code** uses `stable` for installs and update checks. Only when
+  `stable` names a valid release below the engine's Minimum Version does the
+  engine read `latest` from the same bucket. The same minimum, manifest,
+  checksum and version checks apply. A failed read or verification never
+  switches channels. When `stable` catches up it takes precedence again.
+  An installed newer version stays in place. The binary is
   downloaded as named by the manifest (`claude`, or `claude.exe` on both
   Windows targets), and made executable on Unix. A version may also publish
   `manifest.zst.json`, whose platforms name a compressed `claude.zst`; the

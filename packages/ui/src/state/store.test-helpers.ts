@@ -41,15 +41,15 @@ export const tick = () => new Promise((r) => setTimeout(r, 0));
 export class Wire implements Transport {
   private handler: ((payload: Numbered | { last: number }) => void) | null = null;
   readonly asked: EngineCommand[] = [];
-  constructor(private answer: (command: EngineCommand) => Promise<unknown>) {}
+  constructor(private answer: (command: EngineCommand, args?: Record<string, unknown>) => Promise<unknown>) {}
   async listen<T>(_event: string, handler: (payload: T) => void) {
     await tick();
     this.handler = handler as unknown as (payload: Numbered | { last: number }) => void;
     return () => void (this.handler = null);
   }
-  invoke<T>(command: EngineCommand) {
+  invoke<T>(command: EngineCommand, args?: Record<string, unknown>) {
     this.asked.push(command);
-    return this.answer(command) as Promise<T>;
+    return this.answer(command, args) as Promise<T>;
   }
   emit(seq: number, event: Event) {
     this.handler?.({ seq, event });

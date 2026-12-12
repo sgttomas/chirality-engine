@@ -115,7 +115,7 @@ async fn called(engine: &Engine, call: ToolCall) -> Answer {
         return Err(SUBAGENT_REFUSED.into());
     }
     match call.tool.as_str() {
-        "assign" => assign(engine, &caller, args(&call.arguments)?).await,
+        "assign" => assign(engine, &caller, &call, args(&call.arguments)?).await,
         "message" => message(engine, &caller, args(&call.arguments)?).await,
         "threads" => Ok(threads(engine, &caller)),
         "read" => super::read::read(engine, &caller.id, args(&call.arguments)?).await,
@@ -160,7 +160,7 @@ fn find_project(projects: &[Project], named: &str) -> std::result::Result<Projec
 }
 
 /// Starts the thread on its harness under the assigner's access, its brief marked as from the assigner, and records the assignment.
-async fn assign(engine: &Engine, caller: &ThreadSummary, args: AssignArgs) -> Answer {
+async fn assign(engine: &Engine, caller: &ThreadSummary, call: &ToolCall, args: AssignArgs) -> Answer {
     let core = engine.core();
     let projects = core.store.projects();
     let project = match &args.project {
@@ -176,7 +176,7 @@ async fn assign(engine: &Engine, caller: &ThreadSummary, args: AssignArgs) -> An
         None => None,
     };
     let harness = args.harness.unwrap_or(caller.harness);
-    let ceiling = engine.adapter(caller.harness).access_ceiling(&caller.id).unwrap_or(Access::Unknown);
+    let ceiling = engine.adapter(caller.harness).assignment_ceiling(call);
     // The assigner's own selections on its own harness; on another, its default model where it lists one, unless named.
     let mut values = match caller.settings.as_ref().filter(|_| harness == caller.harness) {
         Some(own) => own.values.clone(),
@@ -189,7 +189,7 @@ async fn assign(engine: &Engine, caller: &ThreadSummary, args: AssignArgs) -> An
     let brief = Message { text: mark::marked(&from, &args.brief), attachments: Vec::new(), workflow, threads: Vec::new() };
     core.admits(harness, &brief).map_err(|e| e.to_string())?;
     let (opening, held) = (core.assignments.opening(&caller.id), core.store.opening(harness));
-    let thread = engine.adapter(harness).open_bounded(&project.id, brief, settings, ceiling).await.map_err(|e| e.to_string())?;
+    let thread = engine.adapter(harness).open_assigned(&project.id, brief, settings, ceiling).await.map_err(|e| e.to_string())?;
     core.gate.flush().await;
     core.store.assigned(&thread, &caller.id, Some(args.title.clone()));
     drop((opening, held));

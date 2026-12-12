@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
 
 import type { Project, ProjectId, ThreadSummary } from "../engine/types";
-import { accountOf } from "../state/harness";
+import { accountOf, supports } from "../state/harness";
 import { ago, markLabel, nameOf, rowMark, searchTree, strongestMark } from "../state/selectors";
-import { useStore, useStoreHandle } from "../state/store";
+import { useOpenThread, useStore, useStoreHandle } from "../state/store";
 import { HarnessesButton } from "./Harnesses";
 import { Icon } from "./Icon";
 import { SubagentGroup } from "./Subagents";
@@ -121,7 +121,7 @@ function ThreadAndSubagents({ thread, depth, found, selected }: { thread: Thread
 }
 
 function ThreadRow({ thread, depth, selected }: { thread: ThreadSummary; depth: number; selected: boolean }) {
-  const store = useStoreHandle();
+  const openThread = useOpenThread();
   const mark = useStore((s) => rowMark(thread, s.model!.snapshot.threads));
   const quiet = !mark && !selected;
   return (
@@ -130,7 +130,7 @@ function ThreadRow({ thread, depth, selected }: { thread: ThreadSummary; depth: 
         className={`nav-thread ${quiet ? "nav-thread--quiet" : ""} ${thread.unread ? "nav-thread--unread" : ""}`}
         aria-current={selected ? "page" : undefined}
         style={{ paddingLeft: 26 + depth * 14 }}
-        onClick={() => store.selectThread(thread.id)}
+        onClick={() => openThread(thread.id)}
       >
         {thread.subagent ? <Icon name="subagent" className="nav-fork" /> : depth > 0 && <Icon name="fork" className="nav-fork" />}
         <span className="nav-thread-title" title={thread.subagent ? [thread.subagent.nickname, thread.subagent.path].filter(Boolean).join(" · ") : undefined}>
@@ -145,6 +145,7 @@ function ThreadRow({ thread, depth, selected }: { thread: ThreadSummary; depth: 
 /** The signed-in account: appearance and sign out. */
 export function AccountMenu() {
   const store = useStoreHandle();
+  const signOut = useStore((s) => supports(s.model!.snapshot, "codex", "signOut"));
   const account = useStore((s) => accountOf(s.model!.snapshot, "codex"));
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(storedTheme);
@@ -172,9 +173,9 @@ export function AccountMenu() {
               </button>
             ))}
           </div>
-          <button role="menuitem" className="menu-item" onClick={() => store.attempt(() => store.engine.signOut("codex"))}>
+          {signOut && <button role="menuitem" className="menu-item" onClick={() => store.attempt(() => store.engine.signOut("codex"))}>
             Sign out
-          </button>
+          </button>}
         </div>
       )}
     </div>

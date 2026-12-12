@@ -34,33 +34,36 @@ fn running(thread: &str) -> (TurnQueue, mpsc::UnboundedReceiver<ThreadId>) {
 
 #[test]
 fn two_senders_arrive_in_the_order_sent_each_with_its_sender_one_turn_at_a_time() {
-    let (queue, mut rx) = running("r");
+    let store = Store::new();
+    let queue = store.turns();
+    let mut rx = queue.deliveries().unwrap();
+    queue.started(&id("r"), &turn());
     let (a, b) = (Sender::Thread(id("a")), Sender::Thread(id("b")));
     for (from, text) in [(a.clone(), "one"), (b.clone(), "two"), (Sender::Person, "three")] {
         assert!(queue.offer(queued("r", from, Delivery::Message, text), false).is_none());
     }
     assert_eq!(queue.waiting(&id("r")), vec![(a.clone(), Delivery::Message), (b.clone(), Delivery::Message), (Sender::Person, Delivery::Message)]);
-    assert_eq!(claimed(&queue, &mut rx), None, "nothing comes due while the turn runs");
+    assert_eq!(claimed(queue, &mut rx), None, "nothing comes due while the turn runs");
     assert_eq!(queue.ended(&id("r"), &turn()), None, "the person's turn owes no report");
-    let (text, from, first) = claimed(&queue, &mut rx).expect("the first comes due");
+    let (text, from, first) = claimed(queue, &mut rx).expect("the first comes due");
     assert_eq!((text.as_str(), from), ("one", a.clone()));
     assert!(queue.claim(&id("r")).is_none(), "a delivery under way is claimed once");
     assert!(queue.offer(queued("r", Sender::Person, Delivery::Message, "four"), false).is_none(), "a delivery under way takes the thread");
     queue.started(&id("r"), &turn());
     queue.delivered(&id("r"), first, false);
-    assert_eq!(claimed(&queue, &mut rx), None, "its turn runs");
+    assert_eq!(claimed(queue, &mut rx), None, "its turn runs");
     // The first delivery's turn ends before the first delivery is told done: the second is under way.
     assert_eq!(queue.ended(&id("r"), &turn()), Some(id("a")), "a turn another thread's message started owes it a report");
-    let (text, from, second) = claimed(&queue, &mut rx).expect("the second comes due");
+    let (text, from, second) = claimed(queue, &mut rx).expect("the second comes due");
     assert_eq!((text.as_str(), from), ("two", b));
     queue.delivered(&id("r"), first, false);
-    assert_eq!(claimed(&queue, &mut rx), None, "an earlier delivery's end does not end the one under way");
+    assert_eq!(claimed(queue, &mut rx), None, "an earlier delivery's end does not end the one under way");
     // A delivery its supplier refused starts no turn: the next comes due.
     queue.delivered(&id("r"), second, false);
-    let (text, _, third) = claimed(&queue, &mut rx).expect("the third comes due");
+    let (text, _, third) = claimed(queue, &mut rx).expect("the third comes due");
     assert_eq!(text, "three");
-    drop(Ending { queue: &queue, thread: id("r"), token: third, accepted: false });
-    let (text, _, fourth) = claimed(&queue, &mut rx).expect("an abandoned delivery frees the thread for the next");
+    drop(Ending { store: &store, thread: id("r"), token: third, accepted: false });
+    let (text, _, fourth) = claimed(queue, &mut rx).expect("an abandoned delivery frees the thread for the next");
     assert_eq!(text, "four");
     queue.delivered(&id("r"), fourth, false);
     assert!(queue.waiting(&id("r")).is_empty());
@@ -438,5 +441,7 @@ fn ending_another_threads_turn_preserves_the_accepted_messages_report() {
 fn refusing_another_threads_delivery_preserves_the_accepted_messages_report() {
     let queue = TurnQueue::new();
     let (_, token) = queue.offer(queued("b", Sender::Person, Delivery::Message, "other"), false).unwrap();
-    report_after_other_thread_finishes(&queue, || queue.delivered(&id("b"), token, false));
+    report_after_other_thread_finishes(&queue, || {
+        queue.delivered(&id("b"), token, false);
+    });
 }

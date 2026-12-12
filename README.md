@@ -121,10 +121,32 @@ createRoot(root).render(<EngineProvider store={store}><StandardLayout brand="My 
 void store.start();
 ```
 
-The parts' styles and the theme (`applyTheme`) apply only on and inside the
-`EngineProvider`'s root. Every engine event reaches the interface numbered,
-and after each burst a mark with the last number sent; on a gap, or a mark
-past what arrived, the store reads the snapshot and the thread in view again.
+`EngineProvider` adds no markup. `StandardLayout` and `Conversation` bring
+their own theme region. When composing smaller parts, wrap just those parts
+in `EngineRegion` so the application's other controls keep their own styles.
+For a host with its own rendering, `@chirality/engine-ui/state` exports the
+client, store, hooks and conversation scope without CSS.
+
+Inside one provider, each `ConversationScope` shows a project and thread
+independently. Pass `thread={null}` for a new conversation. `onOpenThread`
+receives the id when the person follows a link, forks or starts a thread.
+Without that callback, navigation changes the store's default selection.
+Unscoped parts follow that selection.
+
+```tsx
+<EngineProvider store={store}>
+  <button onClick={save}>Save</button>
+  {panes.map((pane) => (
+    <ConversationScope key={pane.id} project={pane.project} thread={pane.thread} onOpenThread={pane.open}>
+      <EngineRegion><Turns /><Composer /></EngineRegion>
+    </ConversationScope>
+  ))}
+</EngineProvider>
+```
+
+Every engine event reaches the interface numbered, with a mark after each
+burst. On a gap or a mark past what arrived, the store reads the snapshot
+and each thread still in view again.
 A thread read is Codex's history, numbered from before the read; a view
 skips the events it already holds. Text Codex did not keep (a reply a Stop
 cut short) is in the view while it is open, and not when the thread is read

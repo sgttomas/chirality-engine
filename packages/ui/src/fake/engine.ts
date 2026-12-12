@@ -134,29 +134,30 @@ export class FakeEngine implements EngineClient {
     return () => void this.listeners.delete(onEvent);
   }
 
-  /** The fake's Codex, which alone has an account and models. */
+  /** The fake's Codex, which lists its models at startup. */
   private codex() {
     return this.snap.harnesses.find((h) => h.harness === "codex")!;
   }
   private account(harness: Harness, account: Account) {
-    if (harness !== "codex") return fail({ kind: "invalid", message: "This action is unavailable for this harness." });
-    const codex = this.codex();
-    codex.account = account;
-    this.emit({ type: "harness", state: structuredClone(codex) });
-    return Promise.resolve();
+    const state = this.snap.harnesses.find((h) => h.harness === harness)!;
+    state.account = account;
+    this.emit({ type: "harness", state: structuredClone(state) });
   }
 
   async signIn(harness: Harness) {
-    await this.account(harness, { state: "signingIn", url: "https://auth.example.invalid/sign-in" });
+    const codex = harness === "codex";
+    const pending: Account = codex ? { state: "signingIn", url: "https://auth.example.invalid/sign-in" } : { state: "browserSignIn" };
+    this.account(harness, pending);
     await this.wait(1200);
-    if (this.codex().account.state !== "signingIn") return;
-    await this.account(harness, { state: "signedIn", email: "person@example.com", plan: "Pro" });
+    if (this.snap.harnesses.find((h) => h.harness === harness)?.account !== pending) return;
+    this.account(harness, { state: "signedIn", email: codex ? "person@example.com" : null, plan: codex ? "Pro" : null });
   }
   async cancelSignIn(harness: Harness) {
-    return this.account(harness, { state: "signedOut" });
+    this.account(harness, { state: harness === "codex" ? "signedOut" : "unknown" });
   }
   async signOut(harness: Harness) {
-    return this.account(harness, { state: "signedOut" });
+    if (harness !== "codex") return fail({ kind: "invalid", message: "This action is unavailable for this harness." });
+    this.account(harness, { state: "signedOut" });
   }
   /** Codex's models and the chosen model's reasoning levels, as the engine offers them. */
   async harnessOptions(_project: ProjectId, harness: Harness, _thread: ThreadId | null, settings?: TurnSettings): Promise<HarnessOption[]> {

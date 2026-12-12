@@ -52,6 +52,28 @@ pub fn unavailable() -> EngineError {
     EngineError::Invalid { message: "This action is unavailable for this harness.".into() }
 }
 
+/// The ceiling of a tool caller. A grant tied to a running turn is checked
+/// again after an assigned session's handshake, before its first message.
+pub struct AssignmentCeiling {
+    pub level: Access,
+    pub active: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+}
+
+impl From<Access> for AssignmentCeiling {
+    fn from(level: Access) -> Self {
+        Self { level, active: None }
+    }
+}
+
+impl AssignmentCeiling {
+    pub fn check(&self, target: Harness) -> Result<()> {
+        if self.active.as_ref().is_some_and(|active| !active()) {
+            return Err(EngineError::access_ceiling(target, Access::Unknown));
+        }
+        Ok(())
+    }
+}
+
 /// One harness beneath the core. An action its supplier does not offer is
 /// refused as unavailable; the adapter never makes up what its supplier does
 /// not do. A supplier's request reaches the person through the sink, and the
@@ -186,6 +208,21 @@ pub trait HarnessAdapter: Send + Sync {
     /// harness has no such level it is refused, with nothing started.
     async fn open_bounded(&self, _project: &ProjectId, _message: Message, _settings: TurnSettings, ceiling: Access) -> Result<ThreadId> {
         Err(EngineError::access_ceiling(self.harness(), ceiling))
+    }
+
+    /// Selections safe to reuse on a message or report from another thread.
+    fn delivery_settings(&self, saved: TurnSettings) -> TurnSettings {
+        saved
+    }
+
+    /// The ceiling of this call, with any live grant bound to its caller.
+    fn assignment_ceiling(&self, call: &ToolCall) -> AssignmentCeiling {
+        self.access_ceiling(&call.thread).unwrap_or(Access::Unknown).into()
+    }
+
+    async fn open_assigned(&self, project: &ProjectId, message: Message, settings: TurnSettings, ceiling: AssignmentCeiling) -> Result<ThreadId> {
+        ceiling.check(self.harness())?;
+        self.open_bounded(project, message, settings, ceiling.level).await
     }
 
     /// The thread a subagent's tool calls are made for: its root caller.

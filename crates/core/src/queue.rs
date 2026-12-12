@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 
 use crate::api::*;
 use crate::engine::Core;
+use crate::store::Store;
 
 /// Who sent a queued message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +43,12 @@ pub(crate) struct Queued {
     pub settings: TurnSettings,
 }
 
+impl Queued {
+    fn personal(&self, id: u64) -> Option<QueuedMessage> {
+        (self.from == Sender::Person).then(|| QueuedMessage { id, thread: self.to.clone(), message: self.message.clone() })
+    }
+}
+
 /// Who started a delivered turn, and with what.
 type Origin = (Sender, Delivery);
 
@@ -59,7 +66,10 @@ enum Phase {
 
 #[derive(Default)]
 struct State {
-    waiting: HashMap<ThreadId, VecDeque<Queued>>,
+    waiting: HashMap<ThreadId, VecDeque<(u64, Queued)>>,
+    /// At most the one personal message being handed to each thread's adapter,
+    /// until its turn starts or the delivery resolves, whichever comes first.
+    claimed: HashMap<ThreadId, QueuedMessage>,
     phases: HashMap<ThreadId, Phase>,
     /// Turns still running when a newer one of their thread started, as a
     /// Stop their supplier never settled leaves them, with their origins.
@@ -73,11 +83,14 @@ struct State {
 }
 
 impl State {
-    /// `entry`'s delivery begins: its thread is taken until the delivery ends or its turn starts.
-    fn begin(&mut self, entry: &Queued) -> u64 {
-        self.tokens += 1;
-        self.phases.insert(entry.to.clone(), Phase::Delivering(self.tokens, (entry.from.clone(), entry.kind)));
-        self.tokens
+    fn begin(&mut self, token: u64, entry: &Queued) {
+        self.phases.insert(entry.to.clone(), Phase::Delivering(token, (entry.from.clone(), entry.kind)));
+    }
+
+    fn discard(&mut self, thread: &ThreadId) -> Vec<u64> {
+        let claimed = self.claimed.remove(thread).map(|m| m.id);
+        let waiting = self.waiting.remove(thread).into_iter().flatten();
+        claimed.into_iter().chain(waiting.filter_map(|(id, entry)| (entry.from == Sender::Person).then_some(id))).collect()
     }
 }
 
@@ -102,21 +115,39 @@ impl TurnQueue {
         self.receiver.lock().unwrap().take()
     }
 
+    pub fn personal(&self) -> Option<Vec<QueuedMessage>> {
+        let state = self.lock();
+        let waiting = state.waiting.values().flatten().filter_map(|(id, entry)| entry.personal(*id));
+        let mut messages: Vec<_> = state.claimed.values().cloned().chain(waiting).collect();
+        messages.sort_unstable_by_key(|m| m.id);
+        (!messages.is_empty()).then_some(messages)
+    }
+
+    #[cfg(test)]
+    pub fn offer(&self, entry: Queued, working: bool) -> Option<(Queued, u64)> {
+        self.offer_with(entry, working, |_| {})
+    }
+
     /// Queues `entry` behind the thread's running turn and anything already
     /// waiting for it (`None`), or, on an idle thread, hands it back to
     /// deliver now with the token that ends its delivery. A thread its
     /// supplier says is `working` runs a turn though no start was told (one
     /// read from its history): the message waits for that turn's end.
-    pub fn offer(&self, entry: Queued, working: bool) -> Option<(Queued, u64)> {
+    pub fn offer_with(&self, entry: Queued, working: bool, queued: impl FnOnce(QueuedMessage)) -> Option<(Queued, u64)> {
         let mut state = self.lock();
+        state.tokens += 1;
+        let token = state.tokens;
         if working && !state.phases.contains_key(&entry.to) {
             state.phases.insert(entry.to.clone(), Phase::Running(None, None));
         }
         if state.phases.contains_key(&entry.to) || state.waiting.contains_key(&entry.to) {
-            state.waiting.entry(entry.to.clone()).or_default().push_back(entry);
+            if let Some(message) = entry.personal(token) {
+                queued(message);
+            }
+            state.waiting.entry(entry.to.clone()).or_default().push_back((token, entry));
             return None;
         }
-        let token = state.begin(&entry);
+        state.begin(token, &entry);
         Some((entry, token))
     }
 
@@ -164,19 +195,24 @@ impl TurnQueue {
             state.phases.remove(thread);
             return None;
         };
-        let entry = waiting.pop_front().expect("a thread's waiting list is never empty");
+        let (token, entry) = waiting.pop_front().expect("a thread's waiting list is never empty");
         if waiting.is_empty() {
             state.waiting.remove(thread);
         }
-        let token = state.begin(&entry);
+        if let Some(message) = entry.personal(token) {
+            state.claimed.insert(thread.clone(), message);
+        }
+        state.begin(token, &entry);
         Some((entry, token))
     }
 
     /// The thread's turn `turn` started: with the origin of the delivery that
     /// started it, if one did, whether or not its supplier's acceptance came
     /// first. One that starts while another still runs leaves that one older.
-    pub fn started(&self, thread: &ThreadId, turn: &TurnId) {
-        Self::begun(&mut self.lock(), thread, turn);
+    pub fn started(&self, thread: &ThreadId, turn: &TurnId) -> Option<u64> {
+        let mut state = self.lock();
+        Self::begun(&mut state, thread, turn);
+        state.claimed.remove(thread).map(|m| m.id)
     }
 
     fn begun(state: &mut State, thread: &ThreadId, turn: &TurnId) {
@@ -264,7 +300,7 @@ impl TurnQueue {
     /// The delivery `token` ended: unless its turn started, the thread is free
     /// for the next. One its supplier `accepted` runs from now on, with its
     /// origin, though its supplier has not told of its start yet.
-    pub fn delivered(&self, thread: &ThreadId, token: u64, accepted: bool) {
+    pub fn delivered(&self, thread: &ThreadId, token: u64, accepted: bool) -> Option<u64> {
         let mut state = self.lock();
         if let Some(Phase::Delivering(at, origin)) = state.phases.get(thread).cloned()
             && at == token
@@ -281,7 +317,9 @@ impl TurnQueue {
                     None
                 }
             };
+            return state.claimed.remove(thread).map(|m| m.id);
         }
+        None
     }
 
     /// The thread's last turn told to start.
@@ -291,8 +329,8 @@ impl TurnQueue {
 
     /// The thread was closed: what waits for it is dropped.
     #[cfg(any(test, feature = "testkit"))]
-    pub fn closed(&self, thread: &ThreadId) {
-        self.lock().waiting.remove(thread);
+    pub fn closed(&self, thread: &ThreadId) -> Vec<u64> {
+        self.lock().discard(thread)
     }
 
     /// The reports `from` has waiting for `to` are dropped: `to` closed the assignment.
@@ -300,7 +338,7 @@ impl TurnQueue {
         let mut state = self.lock();
         let sender = Sender::Thread(from.clone());
         if let Some(waiting) = state.waiting.get_mut(to) {
-            waiting.retain(|entry| !(entry.from == sender && matches!(entry.kind, Delivery::Report(_))));
+            waiting.retain(|(_, entry)| !(entry.from == sender && matches!(entry.kind, Delivery::Report(_))));
             if waiting.is_empty() {
                 state.waiting.remove(to);
             }
@@ -309,29 +347,34 @@ impl TurnQueue {
 
     /// The thread was archived or removed: what waits for it, and what it sent
     /// that waits for any thread, is dropped.
-    pub fn archived(&self, thread: &ThreadId) {
+    pub fn archived(&self, thread: &ThreadId) -> Vec<u64> {
         let mut state = self.lock();
-        state.waiting.remove(thread);
+        let discarded = state.discard(thread);
         state.phases.remove(thread);
         state.older.remove(thread);
         state.beside.remove(thread);
         state.last.remove(thread);
         let sender = Sender::Thread(thread.clone());
         state.waiting.retain(|_, waiting| {
-            waiting.retain(|entry| entry.from != sender);
+            waiting.retain(|(_, entry)| entry.from != sender);
             !waiting.is_empty()
         });
+        discarded
     }
 
     /// The engine stops: everything waiting is dropped.
-    pub fn shutdown(&self) {
-        self.lock().waiting.clear();
+    pub fn shutdown(&self) -> Vec<(ThreadId, u64)> {
+        let mut state = self.lock();
+        let mut dropped: Vec<_> = state.claimed.drain().map(|(thread, m)| (thread, m.id)).collect();
+        dropped.extend(state.waiting.drain().flat_map(|(_, waiting)| waiting).filter_map(|(id, entry)| (entry.from == Sender::Person).then_some((entry.to, id))));
+        dropped.sort_unstable_by_key(|(_, id)| *id);
+        dropped
     }
 
     /// The senders of what waits for the thread, in the order it will be delivered.
     #[cfg(any(test, feature = "testkit"))]
     pub fn waiting(&self, thread: &ThreadId) -> Vec<(Sender, Delivery)> {
-        self.lock().waiting.get(thread).into_iter().flatten().map(|e| (e.from.clone(), e.kind)).collect()
+        self.lock().waiting.get(thread).into_iter().flatten().map(|(_, e)| (e.from.clone(), e.kind)).collect()
     }
 
     /// Where the queue stands on the thread: its phase, and the turns of it still running beside it.
@@ -347,7 +390,7 @@ impl TurnQueue {
 /// thread is free for the next delivery unless its turn started, or its
 /// supplier `accepted` it.
 pub(crate) struct Ending<'a> {
-    pub queue: &'a TurnQueue,
+    pub store: &'a Store,
     pub thread: ThreadId,
     pub token: u64,
     pub accepted: bool,
@@ -355,7 +398,7 @@ pub(crate) struct Ending<'a> {
 
 impl Drop for Ending<'_> {
     fn drop(&mut self) {
-        self.queue.delivered(&self.thread, self.token, self.accepted);
+        self.store.delivered(&self.thread, self.token, self.accepted);
     }
 }
 
@@ -366,33 +409,33 @@ pub(crate) async fn deliver(core: Weak<Core>, mut due: mpsc::UnboundedReceiver<T
     while let Some(thread) = due.recv().await {
         while making.try_join_next().is_some() {}
         let Some(core) = core.upgrade() else { return };
-        if let Some((entry, token)) = core.store.turns().claim(&thread) {
-            making.spawn(make(core, entry, token));
-        }
+        making.spawn(make(core, thread));
     }
 }
 
 /// Delivers one message as a turn of its own, another thread's with the
 /// receiving thread's settings as they are now. A delivery its supplier
 /// refuses is dropped; another thread's is told on the receiving thread.
-async fn make(core: Arc<Core>, entry: Queued, token: u64) {
-    let mut ending = Ending { queue: core.store.turns(), thread: entry.to.clone(), token, accepted: false };
+async fn make(core: Arc<Core>, thread: ThreadId) {
+    let Some((entry, token)) = core.store.turns().claim(&thread) else { return };
+    let mut ending = Ending { store: &core.store, thread, token, accepted: false };
     let adapter = core.adapter(entry.harness);
-    let settings = match entry.from {
-        Sender::Thread(_) => core.receiving(&entry.to),
-        Sender::Person => entry.settings.clone(),
-    };
+    if entry.from == Sender::Person {
+        ending.accepted = adapter.prompt(&entry.to, entry.message, entry.settings).await.is_ok();
+        core.gate.flush().await;
+        return;
+    }
+    let settings = core.receiving(&entry.to);
     let after = core.store.turns().last_turn(&entry.to);
     match adapter.prompt(&entry.to, entry.message.clone(), settings).await {
         Ok(()) => ending.accepted = true,
         // Its supplier stopped as it was sent: it stays taken until that is settled.
-        Err(error) if entry.from != Sender::Person && crate::redeliver::uncertain(&error) => {
+        Err(error) if crate::redeliver::uncertain(&error) => {
             std::mem::forget(ending);
             crate::redeliver::settle(core.clone(), entry, token, after);
             return;
         }
-        Err(error) if entry.from != Sender::Person => core.not_delivered(entry.harness, &entry.to, &error),
-        Err(_) => {}
+        Err(error) => core.not_delivered(entry.harness, &entry.to, &error),
     }
     core.gate.flush().await;
 }

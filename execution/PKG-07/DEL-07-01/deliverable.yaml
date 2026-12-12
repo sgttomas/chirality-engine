@@ -33,9 +33,16 @@ needs:
   when: In the delivering change.
 code_paths:
 - crates/core/src/**
+- crates/tauri/Cargo.toml
 - crates/tauri/src/**
 - crates/tauri/permissions/engine.toml
 - crates/tauri/tests/thin_path.rs
+- crates/tauri/tests/headless.rs
+- crates/tauri/tests/client.mts
+- crates/tauri/tests/turn.ts
+- crates/tauri/tests/ipc/**
+- crates/tauri/tests/webview/**
+- packages/ui/src/thinPath.test.ts
 - packages/ui/src/engine/**
 - packages/ui/scripts/**
 - .github/scripts/thin-path.mjs

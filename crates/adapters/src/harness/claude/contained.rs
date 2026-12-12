@@ -4,7 +4,8 @@
 use serde_json::value::RawValue;
 use uuid::Uuid;
 
-use crate::api::{ToolApproval, ToolPolicy, TurnId};
+use super::access::Launch;
+use crate::api::{ToolApproval, TurnId};
 use crate::contained::native::{Incoming, Progress, Protocol, Session, invalid};
 use crate::contained::wire::{self, Writer, constant, elements, identity, pick};
 use crate::contained::{
@@ -32,7 +33,7 @@ impl ContainedClaude {
             .collect::<Vec<_>>()
             .join(",");
         let id = id.to_string();
-        let args = super::wire::arguments(&id, super::Begin::New, true, &approved, ToolPolicy::ApplicationCatalog)
+        let args = super::wire::arguments(&id, super::Begin::New, true, &approved, Launch::Restricted)
             .expect("a restricted launch always has the application catalog");
         Ok(args.into_iter().filter(|a| *a != "--include-partial-messages").chain(["--no-session-persistence"]).map(str::to_owned).collect())
     }

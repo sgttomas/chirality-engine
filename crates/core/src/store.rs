@@ -5,6 +5,8 @@
 
 #![deny(clippy::await_holding_lock)]
 
+mod queue;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
@@ -28,8 +30,10 @@ struct State {
     fences: HashMap<u64, u64>,
     /// The number of the last event sent.
     seq: u64,
-    /// The thread each thread's last ended turn owes a report.
-    owed: HashMap<ThreadId, ThreadId>,
+    /// Reports observed by tests. A later turn can finish before its
+    /// predecessor's end event reaches the subscriber.
+    #[cfg(any(test, feature = "testkit"))]
+    owed: HashMap<ThreadId, Vec<(TurnId, Option<ThreadId>)>>,
     /// How many `assign` calls are opening a thread on each harness.
     opening: HashMap<Harness, usize>,
     /// Threads first told while an `assign` opened one on their harness: what
@@ -37,6 +41,7 @@ struct State {
     /// assigned thread, so no event of it is told without its assigner.
     holding: HashMap<ThreadId, Harness>,
     held: Vec<(ThreadId, Event)>,
+    deliveries_stopped: bool,
 }
 
 /// The thread an event tells of, if any.
@@ -44,8 +49,9 @@ fn about(event: &Event) -> Option<&ThreadId> {
     match event {
         Event::Thread { thread } => Some(&thread.id),
         Event::ThreadRemoved { thread } | Event::TurnStarted { thread, .. } | Event::TurnEnded { thread, .. } | Event::Item { thread, .. } | Event::ItemDelta { thread, .. } => Some(thread),
+        Event::Queued { queued } => Some(&queued.thread),
         Event::Pending { request } => Some(&request.thread),
-        Event::Harness { .. } | Event::Projects { .. } | Event::Resolved { .. } => None,
+        Event::Harness { .. } | Event::Projects { .. } | Event::Resolved { .. } | Event::Dequeued { .. } => None,
     }
 }
 
@@ -286,6 +292,7 @@ impl Store {
             projects: state.projects.clone(),
             threads,
             pending: state.requests.iter().map(|(_, r)| r.clone()).collect(),
+            queued: self.turns.personal(),
             seq: state.seq,
         }
     }
@@ -342,12 +349,12 @@ impl Store {
     /// every harness's are (another thread's mark read, the engine's own tools named).
     fn turned(&self, state: &mut State, event: &mut StreamEvent) {
         match event {
-            StreamEvent::TurnStarted { thread, turn } => self.turns.started(thread, turn),
+            StreamEvent::TurnStarted { thread, turn } => self.dequeued(state, thread, self.turns.started(thread, turn)),
             StreamEvent::SupplierTurnStarted { thread, turn } => self.turns.supplier_started(thread, turn),
             StreamEvent::TurnEnded { thread, turn, state: ending } => {
                 let owed = self.turns.ended(thread, turn);
-                state.owed.remove(thread);
-                state.owed.extend(owed.clone().map(|to| (thread.clone(), to)));
+                #[cfg(any(test, feature = "testkit"))]
+                state.owed.entry(thread.clone()).or_default().push((turn.clone(), owed.clone()));
                 let _ = self.ended.send(Ended { thread: thread.clone(), turn: turn.clone(), state: ending.clone(), owed });
                 #[cfg(any(test, feature = "testkit"))]
                 self.told_ends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -358,9 +365,17 @@ impl Store {
     }
 
     /// The thread the thread's last ended turn owes a report.
-    #[cfg(any(test, feature = "testkit"))]
+    #[cfg(test)]
     pub fn owed(&self, thread: &ThreadId) -> Option<ThreadId> {
-        self.state.lock().unwrap().owed.get(thread).cloned()
+        self.state.lock().unwrap().owed.get(thread).and_then(|ends| ends.last()).and_then(|(_, owed)| owed.clone())
+    }
+
+    #[cfg(feature = "testkit")]
+    pub fn take_owed(&self, thread: &ThreadId, turn: &TurnId) -> Option<ThreadId> {
+        let mut state = self.state.lock().unwrap();
+        let ends = state.owed.get_mut(thread).expect("the thread has ended a turn");
+        let index = ends.iter().position(|(id, _)| id == turn).expect("the observed turn has ended");
+        ends.remove(index).1
     }
 
     /// Applies an adapter's changes in order, each told as one numbered event,
@@ -397,8 +412,9 @@ impl Store {
                     }
                     state.threads.remove(&thread);
                     state.born.remove(&thread);
+                    #[cfg(any(test, feature = "testkit"))]
                     state.owed.remove(&thread);
-                    self.turns.archived(&thread);
+                    self.dequeued(&mut state, &thread, self.turns.archived(&thread));
                     self.publish(&mut state, Event::ThreadRemoved { thread });
                 }
                 Update::Pending(request) => {

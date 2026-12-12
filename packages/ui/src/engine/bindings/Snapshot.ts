@@ -2,11 +2,13 @@
 import type { HarnessState } from "./HarnessState";
 import type { PendingRequest } from "./PendingRequest";
 import type { Project } from "./Project";
+import type { QueuedMessage } from "./QueuedMessage";
 import type { ThreadSummary } from "./ThreadSummary";
 
 /**
  * Everything an interface shows, at one moment: every harness, in
  * [`Harness`] order, with its account and models, and the rest. `seq` is the
  * [`Numbered::seq`] of the last event it includes (0 before any).
+ * `queued` holds the person's waiting messages in id order, absent when empty.
  */
-export type Snapshot = { harnesses: Array<HarnessState>, projects: Array<Project>, threads: Array<ThreadSummary>, pending: Array<PendingRequest>, seq: number, };
+export type Snapshot = { harnesses: Array<HarnessState>, projects: Array<Project>, threads: Array<ThreadSummary>, pending: Array<PendingRequest>, queued?: Array<QueuedMessage>, seq: number, };

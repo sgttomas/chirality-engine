@@ -242,6 +242,15 @@ impl Person {
         self.engine.read_thread(thread).await.expect("the thread reads").turns
     }
 
+    /// The report and the person read the same history. In the Codex pair
+    /// the recording answers the second read only after the report starts.
+    async fn reported_turns(&self, worker: &ThreadId) -> Vec<Turn> {
+        while !self.engine.reports_settled() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.turns(worker).await
+    }
+
     async fn send(&self, thread: &ThreadId, text: &str, settings: &TurnSettings) {
         self.engine.send(thread, message(text), settings.clone()).await.expect("the message is sent");
     }
@@ -310,25 +319,32 @@ pub async fn asked(root: &Path, harness: Harness) {
 pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     let pair = harnesses_from_env();
     let (engine, supplies) = engine(root, &pair, &Binding::new()).await;
+    let capture = (!supplies.live && (from, to) == super::export::PAIR).then(|| super::export::Capture::start(&engine));
     let project = engine.snapshot().projects[0].id.clone();
     let mut person = Person::new(&engine, told(root, &engine, &supplies));
     let settings = assigner_settings((from, to), &engine);
-    let lead = lead(&engine, &project, from, &settings, &supplies).await;
+    let mut first = settings.clone();
+    let explicit = (from, to) == (Harness::ClaudeCode, Harness::Antigravity);
+    if explicit {
+        first.values.insert("permissionMode".into(), "bypassPermissions".into());
+    }
+    let lead = lead(&engine, &project, from, &first, &supplies).await;
     completed(&mut person, &lead).await;
     let worker = engine.snapshot().threads.into_iter().find(|t| t.assigned_by.as_ref() == Some(&lead)).unwrap_or_else(|| panic!("{from:?} assigned no {to:?} thread"));
     // The title the call gave, on every harness; its brief is never kept.
     assert_eq!((worker.harness, worker.title.as_deref()), (to, Some("Piles")));
     index_holds_title_alone(root, "as the thread is made");
-    // As each harness reports its own thread's access.
-    let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
     let started = engine.harness_adapter(to).access_ceiling(&worker.id).unwrap_or(Access::Unknown);
-    assert!(started.within(ceiling), "started at {started:?} under {ceiling:?}");
+    if !explicit {
+        let ceiling = engine.harness_adapter(from).access_ceiling(&lead).unwrap_or(Access::Unknown);
+        assert!(started.within(ceiling), "started at {started:?} under {ceiling:?}");
+    }
     let worker = worker.id;
     let by_lead = |report| Some((lead.clone(), report));
     let from_worker = |report| Some((worker.clone(), report));
     // The brief is the worker's first message, from the lead; its turn reports back.
     completed(&mut person, &worker).await;
-    assert_eq!(opened(&person.turns(&worker).await)[0], ("STUB[brief] Check the piles.".into(), by_lead(None)));
+    assert_eq!(opened(&person.reported_turns(&worker).await)[0], ("STUB[brief] Check the piles.".into(), by_lead(None)));
     completed(&mut person, &lead).await;
     assert_eq!(opened(&person.turns(&lead).await).last(), Some(&("The piles are fine. STUB[heard]".to_string(), from_worker(Some(TurnEnd::Completed)))));
 
@@ -342,7 +358,7 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     person.send(&lead, "STUB[ask] Ask it about the deck.", &settings).await;
     completed(&mut person, &lead).await;
     completed(&mut person, &worker).await;
-    assert_eq!(opened(&person.turns(&worker).await).last(), Some(&("STUB[deck] And the deck?".to_string(), by_lead(None))));
+    assert_eq!(opened(&person.reported_turns(&worker).await).last(), Some(&("STUB[deck] And the deck?".to_string(), by_lead(None))));
     completed(&mut person, &lead).await;
     assert_eq!(opened(&person.turns(&lead).await).last(), Some(&("The deck is fine. STUB[again]".to_string(), from_worker(Some(TurnEnd::Completed)))));
 
@@ -358,13 +374,37 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
 
     // A pre-approved tool runs with no prompt where its harness can pre-approve; on Antigravity the person is asked.
     let asked = person.asked.lock().unwrap().get(&lead).copied().unwrap_or_default();
-    let calls = thread_tools(&person.turns(&lead).await).len();
+    let view = engine.read_thread(&lead).await.expect("the thread reads");
+    let calls = thread_tools(&view.turns).len();
     match engine.snapshot().harnesses.into_iter().find(|h| h.harness == from).unwrap().capabilities.tool_pre_approval {
         true => assert_eq!(asked, 0, "the engine's tools are pre-approved"),
         false => assert_eq!(asked, calls, "Antigravity asks the person before each call"),
     }
     assert_eq!(*person.unanswered.lock().unwrap(), Vec::<RequestId>::new(), "only the person answers");
+    if explicit {
+        // A report can start a later turn before the test sees the assigning turn end.
+        let recording = if supplies.live {
+            supplies.native.as_ref().unwrap().sessions(&mut Scrubber::new(places(root)), |h| (protocol_of(h).into(), super::super::tested(h).into()), "assign")
+        } else {
+            Recording::read(&root.join("recording.ndjson"))
+        };
+        let sessions = |h| recording.sessions.iter().filter(move |s| protocol(s) == protocol_of(h)).flatten();
+        let modes: Vec<_> = sessions(from).filter_map(|e| match e {
+            Entry::EmitInbound { frame, .. } if frame["type"] == "system" && frame["subtype"] == "init" => Some(&frame["permissionMode"]),
+            _ => None,
+        }).collect();
+        assert_eq!(modes.len(), heard, "Claude Code initialized each turn");
+        assert_eq!(modes[0], "bypassPermissions", "the assigning turn was explicitly authorized");
+        assert_eq!(started, Access::Unknown, "Antigravity does not attest its preset");
+        assert!(started.within(Access::FullAccess), "worker at {started:?} exceeded the confirmed grant");
+        assert!(modes[1..].iter().all(|mode| **mode == "default"), "a later turn inherited full access");
+        assert!(sessions(to).any(|e| matches!(e, Entry::EmitInbound { frame, .. } if frame["result"]["modes"]["currentModeId"] == "default")));
+    }
     index_holds_title_alone(root, "after the close");
+    if let Some(capture) = capture {
+        supplies.replay.as_ref().unwrap().finish();
+        capture.write(root, &engine, view, &worker).await;
+    }
     let scenario = format!("{}-{}", super::super::child::key(from), super::super::child::key(to));
     finish(root, engine, supplies, &scenario).await;
 }
@@ -467,4 +507,40 @@ async fn finish(root: &Path, engine: Engine, supplies: Supplies, scenario: &str)
         recording.sessions.extend(native.sessions(&mut scrubber, version, scenario).sessions);
     }
     std::fs::write(root.join("recorded.ndjson"), recording.text()).unwrap();
+}
+
+#[tokio::test]
+async fn the_person_reads_the_worker_only_after_the_reporter() {
+    use crate::testkit::fake::{add_listing, start_engine, thread, turn};
+
+    let (engine, _wires, mut wire, codex, folder) = start_engine("pair-report-read", None).await;
+    codex.hold("thread/list");
+    let worker = ThreadId("worker".into());
+    let row = thread(&worker.0, &folder.display().to_string(), r#"<thread-message from="lead"/>Check the piles."#);
+    add_listing(&engine, &mut wire, &folder, vec![thread("lead", "", "Lead"), row.clone()]).await;
+    let mut person = Person::new(&engine, Box::new(|_| String::new()));
+    for (method, status) in [("turn/started", "inProgress"), ("turn/completed", "completed")] {
+        wire.send(json!({"method": method, "params": {"threadId": worker.0, "turn": turn("t", status, json!([]))}}));
+    }
+    completed(&mut person, &worker).await;
+    let report = wire.next().await;
+    assert_eq!(report["method"], "thread/read");
+
+    // Hold the reporter's answer while the person tries to read the same thread.
+    tokio::time::pause();
+    let reading = person.reported_turns(&worker);
+    tokio::pin!(reading);
+    tokio::select! {
+        _ = &mut reading => panic!("the person read before the reporter"),
+        () = wire.quiet() => {}
+    }
+    wire.send(json!({"id": report["id"], "result": {"thread": row}}));
+    wire.answer("thread/turns/list", json!({"data": [], "nextCursor": null})).await;
+    let observer = async {
+        wire.answer("thread/read", json!({"thread": row})).await;
+        wire.answer("thread/turns/list", json!({"data": [], "nextCursor": null})).await;
+    };
+    let (turns, ()) = tokio::join!(reading, observer);
+    assert!(turns.is_empty());
+    engine.shutdown().await;
 }

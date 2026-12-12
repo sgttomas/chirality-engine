@@ -95,7 +95,7 @@ impl Observed {
         let message = Message { text: String::new(), attachments: Vec::new(), workflow: None, threads: Vec::new() };
         let settings = TurnSettings { access: Access::Unknown, values: Default::default() };
         let queued = crate::queue::Queued { to: to.clone(), harness: crate::ports::owner(to), from: crate::queue::Sender::Person, kind: crate::queue::Delivery::Message, message, settings };
-        self.0.turns().offer(queued, false).map(|(_, token)| token)
+        self.0.offer(queued).ok()?.map(|(_, token)| token)
     }
 
     /// Where the turn-delivery queue stands on the thread.

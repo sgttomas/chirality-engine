@@ -54,8 +54,11 @@ async fn a_session_harness_refuses_what_its_supplier_does_not_offer() {
     }
     let claude = engine.harness_adapter(Harness::ClaudeCode);
     assert_eq!(claude.steer(&thread, message(), unset()).await.unwrap_err().to_string(), refused);
-    for refusal in [claude.sign_in().await, claude.cancel_sign_in().await, claude.sign_out().await] {
-        assert_eq!(refusal.unwrap_err().to_string(), refused);
+    assert_eq!(claude.sign_out().await.unwrap_err().to_string(), refused);
+    for h in [Harness::ClaudeCode, Harness::Antigravity] {
+        assert!(engine.harness_adapter(h).capabilities().offers(HarnessAction::SignIn));
+        assert_eq!(engine.sign_out(h).await, Err(EngineError::unsupported(h, HarnessAction::SignOut)));
+        engine.cancel_sign_in(h).await.unwrap();
     }
     claude.apply_update().await.expect("a new session runs the active version");
     let unknown = claude.prompt(&thread, message(), unset()).await.unwrap_err();

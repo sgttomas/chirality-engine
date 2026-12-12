@@ -59,6 +59,10 @@ impl NativeStore {
         self.state.lock().unwrap().projects = projects;
     }
 
+    pub(super) fn set_account(&self, harness: Harness, account: Account) {
+        self.commit(&mut self.state.lock().unwrap(), harness, vec![Update::Account(account)]);
+    }
+
     pub fn set_runtime(&self, harness: Harness, runtime: HarnessRuntime) {
         let mut state = self.state.lock().unwrap();
         self.commit(&mut state, harness, vec![Update::Runtime(RuntimePatch { runtime: Some(runtime), running_version: None })]);

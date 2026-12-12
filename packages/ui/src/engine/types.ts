@@ -35,6 +35,7 @@ export type { PlanStepStatus } from "./bindings/PlanStepStatus";
 export type { Project } from "./bindings/Project";
 export type { ProjectId } from "./bindings/ProjectId";
 export type { Question } from "./bindings/Question";
+export type { QueuedMessage } from "./bindings/QueuedMessage";
 export type { Request } from "./bindings/Request";
 export type { RequestId } from "./bindings/RequestId";
 export type { Snapshot } from "./bindings/Snapshot";

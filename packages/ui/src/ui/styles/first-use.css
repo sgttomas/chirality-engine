@@ -1,5 +1,6 @@
 :where(.chirality) .first-use {
   height: 100%;
+  overflow: auto;
   display: grid;
   place-items: center;
   background: var(--ground);

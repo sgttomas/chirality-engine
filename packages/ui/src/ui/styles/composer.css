@@ -137,3 +137,12 @@
 :where(.chirality) .native-field { border: 0; padding: 0; margin: 0; min-width: 0; }
 :where(.chirality) .native-field legend { padding: 0 0 4px; font-weight: 500; }
 :where(.chirality) .native-field label { display: flex; align-items: baseline; gap: 8px; }
+
+:where(.chirality) .queued {
+  display: flex; gap: 12px; align-items: baseline;
+  padding: 6px 10px; border-left: 2px solid var(--rule-strong);
+  color: var(--ink-soft); font-size: 12px;
+}
+:where(.chirality) .queued > span { color: var(--ink-faint); }
+:where(.chirality) .queued ol { margin: 0; padding-left: 18px; max-height: 7.5em; overflow: auto; min-width: 0; }
+:where(.chirality) .queued li { white-space: pre-wrap; overflow-wrap: anywhere; }

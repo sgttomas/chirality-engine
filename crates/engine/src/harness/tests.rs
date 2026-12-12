@@ -454,6 +454,9 @@ async fn restricted_native_launch_requires_a_host_catalog() {
         None,
         native,
     );
+    let full = Selections::from([("permissionMode".into(), "bypassPermissions".into())]);
+    let err = hub.options(&project.id, Harness::ClaudeCode, None, Some(full)).await.unwrap_err();
+    assert_eq!(err, invalid("Full access is unavailable in a restricted session."));
     let err = hub.options(&project.id, Harness::ClaudeCode, None, None).await.unwrap_err();
     assert!(err.to_string().contains("requires application tools"), "{err}");
 }

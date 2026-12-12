@@ -121,7 +121,7 @@
   }
 }
 
-/* Inside the engine's parts only (the root `EngineProvider` renders); a page made wholly of them adds page.css. */
+/* Inside the engine's parts only (inside an `EngineRegion`); a page made wholly of them adds page.css. */
 .chirality {
   display: contents;
   font: 400 13.5px/1.5 var(--font-body);

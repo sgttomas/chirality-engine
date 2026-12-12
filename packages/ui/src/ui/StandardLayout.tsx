@@ -1,5 +1,6 @@
 import { useContext, useEffect, type ReactNode } from "react";
 
+import { EngineRegion } from "./EngineRegion";
 import { markLabel, markOf, nameOf } from "../state/selectors";
 import { useStore, useStoreHandle } from "../state/store";
 import { Conversation } from "./Conversation";
@@ -42,22 +43,24 @@ export function StandardLayout({ brand = "Chirality", panelTabs = standardTabs, 
   const firstUse = snapshot.projects.length === 0 || !canWork(snapshot);
 
   return (
-    <PanelContext.Provider value={control}>
-      <FeaturedWorkflows.Provider value={featuredWorkflows}>
-      <ItemView.Provider value={itemView ?? outerItemView}>
-      {firstUse ? (
-        <FirstUse brand={brand} />
-      ) : (
-        <div className={`app ${control.panel.open ? "app--panel" : ""}`}>
-          <Navigator brand={brand} />
-          <Conversation />
-          {control.panel.open && <RightPanel tabs={panelTabs} />}
-        </div>
-      )}
-      </ItemView.Provider>
-      </FeaturedWorkflows.Provider>
-      <ErrorNotice />
-    </PanelContext.Provider>
+    <EngineRegion>
+      <PanelContext.Provider value={control}>
+        <FeaturedWorkflows.Provider value={featuredWorkflows}>
+          <ItemView.Provider value={itemView ?? outerItemView}>
+            {firstUse ? (
+              <FirstUse brand={brand} />
+            ) : (
+              <div className={`app ${control.panel.open ? "app--panel" : ""}`}>
+                <Navigator brand={brand} />
+                <Conversation />
+                {control.panel.open && <RightPanel tabs={panelTabs} />}
+              </div>
+            )}
+          </ItemView.Provider>
+        </FeaturedWorkflows.Provider>
+        <ErrorNotice />
+      </PanelContext.Provider>
+    </EngineRegion>
   );
 }
 

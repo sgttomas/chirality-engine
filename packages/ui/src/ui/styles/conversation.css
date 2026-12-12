@@ -184,3 +184,10 @@
   font-size: 13.5px; line-height: 1.6;
   overflow-wrap: anywhere;
 }
+
+:where(.chirality) .native-subagent {
+  display: grid; gap: 8px; padding: 4px 0 4px 14px;
+  border-left: 2px solid var(--rule-strong); min-width: 0;
+}
+:where(.chirality) .native-subagent > header { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; }
+:where(.chirality) .native-subagent > header strong { flex: 1; overflow-wrap: anywhere; white-space: pre-wrap; }

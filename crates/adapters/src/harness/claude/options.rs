@@ -1,5 +1,5 @@
 //! Model aliases and effort choices come from the CLI's initialize reply.
-use super::{invalid, wire::Connection};
+use super::{access::BYPASS, invalid, wire::Connection};
 use crate::{HarnessChoice, HarnessOption, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,6 +24,8 @@ pub(super) struct Options {
     mode: String,
     /// Whether Claude Code reported `mode`, rather than leaving it to be assumed.
     confirmed: bool,
+    standard: bool,
+    bypass_selected: bool,
 }
 
 fn choice(id: &str, label: &str) -> HarnessChoice {
@@ -33,13 +35,16 @@ fn choice(id: &str, label: &str) -> HarnessChoice {
     }
 }
 impl Options {
-    pub fn new(reply: Value) -> Result<Self> {
+    pub fn new(reply: Value, policy: crate::ToolPolicy) -> Result<Self> {
         #[derive(Deserialize)]
         struct Initialized {
             models: Vec<ListedModel>,
             current_permission_mode: Option<String>,
         }
         let init: Initialized = serde_json::from_value(reply).map_err(|_| invalid("Claude Code did not supply its model list."))?;
+        if init.current_permission_mode.as_deref() == Some(BYPASS) {
+            return Err(invalid("Claude Code started in full access without a selection."));
+        }
         let model = init
             .models
             .iter()
@@ -52,15 +57,21 @@ impl Options {
             models: init.models,
             model,
             effort: None,
+            standard: policy == crate::ToolPolicy::Standard,
+            bypass_selected: false,
             confirmed: init.current_permission_mode.is_some(),
             mode: init.current_permission_mode.unwrap_or_else(|| "default".into()),
         })
     }
+    pub fn full_access(&self) -> bool {
+        self.mode == BYPASS && self.confirmed()
+    }
     pub fn confirmed(&self) -> bool {
-        self.confirmed
+        self.confirmed && (self.mode != BYPASS || self.bypass_selected)
     }
     pub fn observe(&mut self, frame: &super::wire::Frame) {
         if let Some(mode) = &frame.permission_mode {
+            self.bypass_selected &= mode == BYPASS;
             self.mode.clone_from(mode);
             self.confirmed = true;
         }
@@ -117,7 +128,10 @@ impl Options {
         {
             modes.push(choice("auto", "Auto"));
         }
-        if !modes.iter().any(|m| m.id == self.mode) {
+        if self.standard && (self.mode != BYPASS || self.bypass_selected) {
+            modes.push(choice(BYPASS, "Full access"));
+        }
+        if self.mode != BYPASS && !modes.iter().any(|m| m.id == self.mode) {
             modes.push(choice(&self.mode, &self.mode));
         }
         options.push(HarnessOption {
@@ -138,7 +152,7 @@ impl Options {
         if !option.choices.iter().any(|c| c.id == value) {
             return Err(invalid(format!("Claude Code does not offer that {}.", option.label)));
         }
-        if option.current == value {
+        if option.current == value && (key != "permissionMode" || value != BYPASS || self.confirmed()) {
             return Ok(());
         }
         match key {
@@ -164,15 +178,46 @@ impl Options {
                 self.effort = effort.map(str::to_owned);
             }
             "permissionMode" => {
+                self.bypass_selected = false;
+                self.confirmed = false;
                 let answer = conn.control(json!({"subtype":"set_permission_mode","mode":value}), None).await?;
                 self.mode = answer["mode"]
                     .as_str()
                     .ok_or_else(|| invalid("Claude Code did not confirm its permission mode."))?
                     .to_owned();
+                self.bypass_selected = value == BYPASS && self.mode == BYPASS;
                 self.confirmed = true;
+                if value == BYPASS && self.mode != BYPASS {
+                    return Err(invalid("Claude Code did not take the selected permission mode."));
+                }
             }
             _ => return Err(invalid("Unknown Claude Code option.")),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ToolPolicy;
+
+    #[test]
+    fn bypass_is_an_explicit_standard_choice_and_an_unsolicited_report_is_no_grant() {
+        for policy in [ToolPolicy::ApplicationCatalog, ToolPolicy::Standard] {
+            let init = json!({"models":[{"value":"default","displayName":"Default"}],"current_permission_mode":"default"});
+            let mut options = Options::new(init, policy).unwrap();
+            let menu = options.view();
+            let mode = menu.iter().find(|o| o.id == "permissionMode").unwrap();
+            assert_eq!(mode.current, "default");
+            assert_eq!(mode.choices.iter().any(|c| c.id == BYPASS), policy == ToolPolicy::Standard);
+            assert!(options.confirmed());
+            let status = json!({"type":"system","subtype":"status","permissionMode":BYPASS});
+            options.observe(&serde_json::from_value(status).unwrap());
+            assert!(!options.confirmed());
+            assert!(!options.view().iter().flat_map(|o| &o.choices).any(|c| c.id == BYPASS));
+            let unexpected = json!({"models":[{"value":"default","displayName":"Default"}],"current_permission_mode":BYPASS});
+            assert!(Options::new(unexpected, policy).is_err());
+        }
     }
 }

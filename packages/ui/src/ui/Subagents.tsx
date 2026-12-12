@@ -3,8 +3,9 @@
 import { useState, type ReactNode } from "react";
 
 import type { Item, ThreadSummary } from "../engine/types";
+import { supports } from "../state/harness";
 import { isRunning, markLabel, markOf, nameOf, pendingFor, strongestMark, subtreeOf } from "../state/selectors";
-import { useStore, useStoreHandle } from "../state/store";
+import { useOpenThread, useStore, useStoreHandle } from "../state/store";
 import { Approval } from "./composer/Approval";
 import { Question } from "./composer/Question";
 import { Icon } from "./Icon";
@@ -44,7 +45,7 @@ export function SubagentGroup(props: { parent: ThreadSummary; depth: number; fou
 
 /** Where the agent started, messaged or stopped a subagent, or one finished; opens it. */
 export function Delegation({ item }: { item: Item }) {
-  const store = useStoreHandle();
+  const openThread = useOpenThread();
   const body = item.body.kind === "subagent" ? item.body : null;
   const child = useStore((s) => s.model!.snapshot.threads.find((t) => t.id === body?.thread));
   if (!body) return null;
@@ -52,7 +53,7 @@ export function Delegation({ item }: { item: Item }) {
   const said = { started: `Started ${name}`, messaged: `Messaged ${name}`, interrupted: `Stopped ${name}`, finished: `${name} finished` }[body.activity];
   const mark = child && body.activity === "started" ? markOf(child) : null;
   return (
-    <button className="delegation" disabled={!child} title={body.path} onClick={() => child && store.selectThread(child.id)}>
+    <button className="delegation" disabled={!child} title={body.path} onClick={() => child && openThread(child.id)}>
       <Icon name="subagent" />
       <span className="delegation-text">{said}</span>
       {mark && <span className={`mark mark--${mark}`} title={markLabel[mark]} aria-label={markLabel[mark]} />}
@@ -66,7 +67,10 @@ export function SubagentControls() {
   const store = useStoreHandle();
   const thread = useStore((s) => s.thread)!;
   const pending = useStore((s) => pendingFor(s.model!.snapshot, s.thread));
-  const running = useStore((s) => isRunning(s.model!.views[thread]));
+  const running = useStore((s) => {
+    const view = s.model!.views[thread];
+    return isRunning(view) && supports(s.model!.snapshot, view.summary.harness, "stop");
+  });
   if (!pending && !running) return null;
   return (
     <div className="composer-area">

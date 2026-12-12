@@ -10,7 +10,7 @@ type Menu =
   | { state: "failed"; message: string };
 
 /** Changing a native option can change the other choices the session offers. */
-export function useHarnessOptions(project: ProjectId, thread: ThreadId | null, harness: Harness, busy: boolean) {
+export function useHarnessOptions(project: ProjectId, thread: ThreadId | null, harness: Harness, enabled: boolean) {
   const store = useStoreHandle();
   const { engine } = store;
   const [menu, setMenu] = useState<Menu>({ state: "loading" });
@@ -22,7 +22,7 @@ export function useHarnessOptions(project: ProjectId, thread: ThreadId | null, h
       const options = await engine.harnessOptions(project, harness, thread, settings);
       if (ticket === latest.current) {
         setMenu({ state: "ready", options });
-        if (thread && store.get().thread === thread && !store.get().model?.views[thread]) void store.reload(thread);
+        if (thread && store.inView(thread) && !store.get().model?.views[thread]) void store.reload(thread);
       }
     } catch (e) {
       if (ticket === latest.current) setMenu({ state: "failed", message: describe(e) });
@@ -30,9 +30,9 @@ export function useHarnessOptions(project: ProjectId, thread: ThreadId | null, h
   }, [store, engine, project, thread, harness]);
 
   useEffect(() => {
-    if (harness !== "codex" && !busy) void load();
+    if (enabled) void load();
     return () => { latest.current++; };
-  }, [harness, busy, load]);
+  }, [enabled, load]);
 
   return { menu, load };
 }

@@ -15,7 +15,7 @@ export type Block =
 const isWork = (item: Item) =>
   ["reasoning", "command", "toolCall", "webSearch", "subagentTool"].includes(item.body.kind) || (item.body.kind === "threadTool" && (item.body.tool === "threads" || item.body.tool === "read"));
 
-const shown = ["userMessage", "agentMessage", "plan", "fileChange", "subagent", "threadTool", "error"];
+const shown = ["userMessage", "agentMessage", "plan", "fileChange", "subagent", "nativeSubagent", "threadTool", "error"];
 
 /** The blocks to show; `nodes` holds the application's node for each item, by index. An item
  * with no node and no standard view is left out, so it neither splits a fold nor ends one. */

@@ -465,10 +465,12 @@ dependencies = [
  "chirality-engine",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "tauri",
  "tauri-utils",
  "tokio",
  "toml 0.8.2",
+ "ts-rs",
 ]
 
 [[package]]

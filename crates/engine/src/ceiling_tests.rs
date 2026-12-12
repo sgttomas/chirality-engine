@@ -77,7 +77,7 @@ async fn ceilings() -> Vec<(String, Access)> {
         engine.shutdown().await;
         let _ = std::fs::remove_dir_all(root);
     }
-    for (harness, modes) in [(Harness::ClaudeCode, ["default", "plan", "dontAsk", "acceptEdits", "auto"].as_slice()), (Harness::Antigravity, &["default", "accept-edits", "plan"])] {
+    for (harness, modes) in [(Harness::ClaudeCode, ["default", "plan", "dontAsk", "acceptEdits", "auto", "bypassPermissions"].as_slice()), (Harness::Antigravity, &["default", "accept-edits", "plan"])] {
         for mode in modes.iter().copied().map(Some).chain([None]) {
             let expected = if harness == Harness::ClaudeCode { mode.map_or(Unknown, granted) } else { Unknown };
             assert_eq!(native_assigner(harness, mode).await, Some(expected), "{harness:?} assigner {mode:?}");
@@ -110,7 +110,7 @@ fn codex_mode(ceiling: Access) -> &'static str {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_pair_of_harnesses_starts_an_assigned_thread_within_its_assigners_access_or_refuses_it() {
     let ceilings = ceilings().await;
-    assert_eq!(ceilings.len(), 4 + 6 + 4, "every level of every assigner");
+    assert_eq!(ceilings.len(), 4 + 7 + 4, "every level of every assigner");
     let (engine, mut wire, root) = engine("ceiling-targets").await;
     let project = root.join("project").canonicalize().unwrap();
     for (n, (assigner, ceiling)) in ceilings.into_iter().enumerate() {

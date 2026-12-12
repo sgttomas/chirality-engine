@@ -47,12 +47,11 @@ where
 }
 
 /// How a message is sent to its thread.
-#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Sending {
     /// Starts a turn, or steers the one running.
     MaySteer,
     /// Starts the first turn of a thread its assigner's ceiling bounds.
-    Bounded,
+    Bounded(crate::ports::AssignmentCeiling),
 }
 
 impl Inner {
@@ -82,7 +81,7 @@ impl Inner {
     }
 
     async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, sending: Sending) -> Result<()> {
-        let may_steer = sending == Sending::MaySteer;
+        let may_steer = matches!(sending, Sending::MaySteer);
         // Counted as Codex work until Codex answers; waits while Codex moves to another version.
         let _work = self.work.request().await;
         let session = self.session()?;
@@ -115,7 +114,14 @@ impl Inner {
         };
         // Another application's promotion is noticed before a turn starts.
         self.notice_codex().await;
-        let (approval_policy, sandbox_policy) = match sending == Sending::Bounded || self.store.is_bounded(thread) {
+        // Admission and loading can wait after the thread was adopted.
+        if let Sending::Bounded(limit) = &sending
+            && let Err(error) = limit.check(Harness::Codex)
+        {
+            let _ = session.call_value("thread/unsubscribe", json!({ "threadId": thread.0 })).await;
+            return Err(error);
+        }
+        let (approval_policy, sandbox_policy) = match !may_steer || self.store.is_bounded(thread) {
             true => crate::codex::access::bounded_policy(settings.access),
             false => mapping::access_policy(settings.access),
         };

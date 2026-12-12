@@ -5,14 +5,47 @@
 // `text_turn` data.
 import { describe, expect, it } from "vitest";
 
-import type { ThreadView } from "./engine/types";
+import type { Mark } from "./engine/client";
+import type { Numbered, ThreadView } from "./engine/types";
 import { applyEvent, type Model } from "./state/reduce";
 import { Store } from "./state/store";
 import { testHost } from "./testing/render";
 import { engineData, ReplayTransport, type EngineData } from "./testing/replay";
 
 const given: string | undefined = import.meta.env.THIN_PATH_DATA;
-const data: EngineData = given ? JSON.parse(given) : engineData("text_turn");
+type Frame = Numbered | Mark;
+type Replay = Pick<EngineData, "before" | "after"> & EngineData["reads"][number] & { frames: Frame[] };
+const ipc: Replay | undefined = given && JSON.parse(given);
+const data: EngineData = ipc
+  ? {
+      before: ipc.before,
+      after: ipc.after,
+      events: ipc.frames.flatMap((frame) => "event" in frame ? [frame.event] : []),
+      reads: [{ afterEvents: ipc.afterEvents, view: ipc.view }],
+      workflows: [],
+      instructions: {},
+    }
+  : engineData("text_turn");
+
+// ReplayTransport advances the read cursor. On the full path deliver the
+// adapter's actual sequence numbers and marks to the client's subscriber.
+class ThinPath extends ReplayTransport {
+  override async listen<T>(event: string, handler: (payload: T) => void) {
+    if (!ipc) return super.listen(event, handler);
+    const { frames } = ipc;
+    let at = 0;
+    return super.listen<Numbered>(event, (next) => {
+      const frame = frames[at++];
+      expect(frame).toEqual(next);
+      handler(frame as T);
+      while (at < frames.length && "last" in frames[at]) handler(frames[at++] as T);
+    });
+  }
+}
+
+const expected = ipc
+  ? ["userMessage: STUB[check] check the estimate", "toolCall", "agentMessage: Done: The estimate of 120 checks out."]
+  : ["userMessage: STUB[hello] go", "agentMessage: Hello from the stub."];
 
 const said = (view: ThreadView) =>
   view.turns.map((t) => ({
@@ -26,7 +59,7 @@ const ticks = async () => {
 
 describe("the thin path's interface stage", () => {
   it("reduces the recorded turn to a completed thread with the agent's reply", async () => {
-    const engine = new ReplayTransport(data);
+    const engine = new ThinPath(data);
     const store = new Store(engine.client, testHost);
     await store.start();
     const started = engine.play((e) => e.type === "thread");
@@ -46,7 +79,14 @@ describe("the thin path's interface stage", () => {
     const turns = state.model!.views[thread].turns;
     expect(turns).toHaveLength(1);
     expect(turns[0].state.state).toBe("completed");
-    expect(said(state.model!.views[thread])).toEqual([{ state: "completed", items: ["userMessage: STUB[hello] go", "agentMessage: Hello from the stub."] }]);
+    if (ipc) {
+      expect(ipc.frames.at(-1)).toEqual({ last: ipc.after.seq });
+      expect(turns[0].items[1].body).toMatchObject({
+        kind: "toolCall", server: "estimate", tool: "check_estimate",
+        status: "completed", result: "The estimate of 120 checks out.",
+      });
+    }
+    expect(said(state.model!.views[thread])).toEqual([{ state: "completed", items: expected }]);
   });
 
   it("reduces every numbered event, with no read, to the turn the engine read", () => {
@@ -60,7 +100,7 @@ describe("the thin path's interface stage", () => {
     });
     const read = data.reads[0].view;
     expect(model.snapshot.seq).toBe(data.before.seq + data.events.length);
-    expect(said(model.views[read.summary.id])).toEqual([{ state: "completed", items: ["userMessage: STUB[hello] go", "agentMessage: Hello from the stub."] }]);
+    expect(said(model.views[read.summary.id])).toEqual([{ state: "completed", items: expected }]);
     expect(said(model.views[read.summary.id])).toEqual(said(read));
   });
 });

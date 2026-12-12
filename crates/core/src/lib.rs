@@ -12,6 +12,9 @@
 //! ```
 
 pub mod api;
+#[cfg(test)]
+#[path = "api/operations.rs"]
+mod operations;
 mod assemble;
 pub mod assignment;
 mod board;
@@ -82,5 +85,15 @@ impl Engine {
             }
         }
         refused.filter(|_| !started).map_or(Ok(()), Err)
+    }
+}
+
+#[test]
+fn export_bindings_operations() {
+    let operations = (operations::declaration(), operations::trial());
+    if let Some(path) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let dir = std::path::PathBuf::from(path);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("operations.json"), serde_json::to_vec(&operations).unwrap()).unwrap();
     }
 }

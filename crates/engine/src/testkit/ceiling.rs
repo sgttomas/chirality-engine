@@ -37,7 +37,7 @@ pub fn fixture(path: &str) -> PathBuf {
 pub struct Given {
     pub frames: Mutex<VecDeque<Frames>>,
     pub started: AtomicUsize,
-    session: Mutex<Option<String>>,
+    pub session: Mutex<Option<String>>,
 }
 
 impl Suppliers for Given {
@@ -305,4 +305,11 @@ pub async fn codex_open(engine: &Engine, wire: &mut Wire, project: &Path, child:
 /// The next frame the engine sends the scripted Codex.
 pub async fn next(wire: &mut Wire) -> Value {
     tokio::time::timeout(Duration::from_secs(5), wire.from_engine.recv()).await.expect("a frame").expect("open")
+}
+
+/// The assigned supplier lists its tools during the session handshake.
+pub async fn discover(request: &Value, response: &Value) {
+    let mut plane = super::native_plane::Plane::default();
+    plane.sent(request);
+    plane.after(response, &[]).await.unwrap();
 }

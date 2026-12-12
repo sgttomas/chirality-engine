@@ -22,6 +22,8 @@ pub enum Reply {
     Status(u16),
     /// The body, a chunk at a time with a pause between: a download to cancel.
     Slow(Vec<u8>),
+    /// A fixed first chunk after the progress interval, then wait for Cancel.
+    Partial(Vec<u8>),
 }
 
 #[derive(Clone)]
@@ -56,6 +58,15 @@ impl Server {
                     let (status, body, slow) = match reply {
                         Reply::Body(body) => (200, body, false),
                         Reply::Slow(body) => (200, body, true),
+                        Reply::Partial(body) => {
+                            let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                            if socket.write_all(header.as_bytes()).await.is_ok() {
+                                tokio::time::sleep(Duration::from_millis(400)).await;
+                                let _ = socket.write_all(&body[..body.len() / 2]).await;
+                                let _ = socket.read(&mut byte).await;
+                            }
+                            return;
+                        }
                         Reply::Status(status) => (status, Vec::new(), false),
                     };
                     let header = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
@@ -92,12 +103,14 @@ impl Server {
         Channels { codex: self.url("/codex/latest"), claude_code: self.url("/claude"), antigravity: self.url("/agy") }
     }
 
-    /// Claude Code `version` as the stable release: its manifest and binary (`checksum` overrides its digest).
+    /// Claude Code `version` on both channels: its manifest and binary (`checksum` overrides its digest).
     pub fn claude(&self, version: &str, binary: &[u8], checksum: Option<&str>) {
         let platform = target(Harness::ClaudeCode).unwrap();
         let checksum = checksum.map(str::to_string).unwrap_or_else(|| hex(&sha2::Sha256::digest(binary)));
         let manifest = serde_json::json!({ "version": version, "platforms": { platform: { "binary": "claude", "checksum": checksum, "size": binary.len() } } });
-        self.set("/claude/stable", Reply::Body(format!("{version}\n").into_bytes()));
+        for channel in ["/claude/stable", "/claude/latest"] {
+            self.set(channel, Reply::Body(format!("{version}\n").into_bytes()));
+        }
         self.set(&format!("/claude/{version}/manifest.json"), Reply::Body(manifest.to_string().into_bytes()));
         self.set(&format!("/claude/{version}/{platform}/claude"), Reply::Body(binary.to_vec()));
     }

@@ -93,6 +93,10 @@ impl Subagents {
         true
     }
 
+    pub fn any_running(&self) -> bool {
+        self.by_call.values().any(|t| matches!(&t.item.body, ItemBody::NativeSubagent { status: NativeSubagentStatus::Running, .. }))
+    }
+
     /// The task `task`'s subagent, if it is running.
     pub fn running(&self, task: &str) -> bool {
         self.by_call.values().any(|t| matches!(&t.item.body, ItemBody::NativeSubagent { id, status: NativeSubagentStatus::Running, .. } if id == task))

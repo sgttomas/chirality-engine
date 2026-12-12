@@ -36,12 +36,10 @@ needs:
     (AC-008).
   when: Display choice before finalizing Harnesses UI; live walk at release qualification.
   gating: false
-- from: unknown
+- from: DEL-04-02
   condition: >-
-    Provenance of engine-produced lifecycle replay data (install, Cancel, update, rollback,
-    Apply) for Codex, Claude Code, and Antigravity (DEL-07-02/TBD-001, REQ-009): producer
-    deliverable or engine export extension outside MOD-05 must be named by the integrator
-    before DEL-07-02 starts.
+    The interface_data export in crates/engine/src/testkit produces lifecycle replay data
+    for Codex, Claude Code and Antigravity, including Apply for Codex (DEL-07-02/REQ-009).
   when: Before authoring interface tests that replay engine-produced lifecycle data.
 code_paths:
 - packages/ui/src/**

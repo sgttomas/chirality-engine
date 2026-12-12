@@ -242,8 +242,8 @@ async fn an_undeclared_action_is_refused_before_its_adapter_and_a_declared_one_r
 #[test]
 fn every_action_has_its_name() {
     use HarnessAction::*;
-    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, StopSubagent, Revert, Rename, Archive, SignIn].map(HarnessAction::name).into();
-    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "stop-subagent", "revert", "rename", "archive", "sign-in"]);
+    let named: Vec<_> = [Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, StopSubagent, Revert, Rename, Archive, SignIn, SignOut].map(HarnessAction::name).into();
+    assert_eq!(named, ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "stop-subagent", "revert", "rename", "archive", "sign-in", "sign-out"]);
 }
 
 #[tokio::test]
@@ -455,6 +455,11 @@ async fn a_message_from_a_thread_is_marked_with_it_and_a_report_owes_no_report()
     assert_eq!(engine.core().store.owed(&receiver), Some(lead.clone()), "the lead's message's turn owes the lead a report");
     turns.end(&receiver, &reports);
     assert_eq!(engine.core().store.owed(&receiver), None, "the report's turn owes none");
+    // A subscriber can see both completed turns before checking either.
+    // Read the message first, past the unrelated opening turn.
+    assert_eq!(engine.take_owed_report(&receiver, &TurnId(from_lead)), Some(lead.clone()));
+    assert_eq!(engine.take_owed_report(&receiver, &TurnId(reports)), None);
+    assert_eq!(engine.take_owed_report(&receiver, &TurnId("receiver".into())), None);
     let first_from = |items: &[Item]| items.iter().find_map(|i| match &i.body {
         ItemBody::UserMessage { from, text, .. } => Some((from.clone(), text.clone())),
         _ => None,
@@ -653,4 +658,40 @@ async fn a_report_whose_supplier_stopped_is_not_sent_once_closed_and_a_silent_se
     });
     assert!(told.await.expect("told by the deadline").ends_with("it was not back in time"));
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// Unlike a message sent immediately, this one is in the deliverer's hands
+/// when the supplier answers. Only an uncertain reply calls for a history check.
+#[tokio::test]
+async fn a_waiting_thread_message_retries_only_after_an_uncertain_reply() {
+    for uncertain in [false, true] {
+        let (engine, turns, root) = engine_over(&format!("queued-reply-{uncertain}"), WITHOUT_STEER.to_vec());
+        let receiver = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("receiver"), any_settings()).await.unwrap();
+        let sender = engine.start_thread(&ProjectId("p".into()), Harness::ClaudeCode, message("sender"), any_settings()).await.unwrap();
+        let from = MessageFrom { thread: sender, title: None, report: None };
+        let refused = EngineError::Supplier { harness: Harness::ClaudeCode, message: "declined".into() };
+        *turns.failing.lock().unwrap() = vec![("prompt", if uncertain { stopped() } else { refused })];
+        assert!(matches!(engine.deliver(&receiver, from.clone(), Delivery::Message, "Look.").await, Ok(Posted::Later)));
+        assert_eq!(engine.waiting(Some(&receiver)), 1);
+        turns.end(&receiver, "receiver");
+        let status = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let status = engine.core().store.summary(&receiver).unwrap().status;
+                if matches!(status, ThreadStatus::Working | ThreadStatus::Failed { .. }) && turns.calls().len() > 2 {
+                    break status;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("delivery settled");
+        let prompt = format!("prompt {}", mark::marked(&from, "Look."));
+        if uncertain {
+            assert_eq!(status, ThreadStatus::Working);
+            assert_eq!(turns.calls()[2..], [prompt.clone(), prompt]);
+        } else {
+            assert!(matches!(status, ThreadStatus::Failed { message } if message.ends_with("declined")));
+            assert_eq!(turns.calls()[2..], [prompt]);
+        }
+        engine.shutdown().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

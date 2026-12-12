@@ -82,6 +82,19 @@ pub async fn run(harness: Harness, name: &str, path: &Path, mode: Mode<'_>) -> O
 /// a child of its own: each live as `live` names its executable, else from
 /// `recording`.
 pub async fn run_on(harnesses: &[Harness], name: &str, path: &Path, live: &[(Harness, &Path)], recording: Option<&Path>, case: &str) -> Outcome {
+    run_prepared(harnesses, name, path, live, recording, case, |_| "/usr/bin:/bin:/usr/sbin:/sbin".into()).await
+}
+
+/// The parent prepares the test inputs and supplies the child's executable search path.
+pub(super) async fn run_prepared(
+    harnesses: &[Harness],
+    name: &str,
+    path: &Path,
+    live: &[(Harness, &Path)],
+    recording: Option<&Path>,
+    case: &str,
+    prepare: impl FnOnce(&Path) -> OsString,
+) -> Outcome {
     let n = RUNS.fetch_add(1, Ordering::SeqCst);
     let base = crate::testkit::harness::scratch().join("conformance");
     let keys: Vec<&str> = harnesses.iter().map(|h| key(*h)).collect();
@@ -91,6 +104,7 @@ pub async fn run_on(harnesses: &[Harness], name: &str, path: &Path, live: &[(Har
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
     let root = root.canonicalize().unwrap();
+    let search_path = prepare(&root);
     std::fs::copy(path, root.join("scenario.json")).unwrap();
     std::fs::write(root.join("profile/settings.json"), r#"{"permissions":{"defaultMode":"default","ask":["Bash","AskUserQuestion"]}}"#).unwrap();
     let agy = root.join("userhome/.gemini/antigravity-cli");
@@ -111,7 +125,7 @@ pub async fn run_on(harnesses: &[Harness], name: &str, path: &Path, live: &[(Har
         ("XDG_CONFIG_HOME", folder("config")),
         ("XDG_CACHE_HOME", folder("cache")),
         ("GEMINI_DIR", folder("userhome/.gemini")),
-        ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()),
+        ("PATH", search_path),
         ("LANG", "en_US.UTF-8".into()),
         ("TZ", "UTC".into()),
         ("NO_PROXY", "127.0.0.1,localhost,::1".into()),

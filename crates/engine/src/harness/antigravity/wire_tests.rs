@@ -121,7 +121,7 @@ async fn the_end_of_its_frames_is_told_as_what_ended_them() {
     assert_eq!(ended_by(FrameError::TooLong).await, "Antigravity sent an oversized ACP frame");
     assert_eq!(ended_by(FrameError::Io(std::io::Error::other("the pipe broke"))).await, "the pipe broke");
     assert_eq!(ended_on("not json").await, "Antigravity sent an invalid ACP frame");
-    assert_eq!(ended_on("Open the following link to authenticate the ACP server: https://example.invalid").await, "Sign in with agy acp --login in a terminal, then try again.");
+    assert_eq!(ended_on("Open the following link to authenticate the ACP server: https://example.invalid").await, "Sign in to Antigravity in Harnesses, then try again.");
 }
 
 /// What the connection ends with over a launched stand-in that only says `says`.
@@ -168,4 +168,19 @@ async fn a_request_is_one_frame_and_its_answer_another() {
     tokio::time::timeout(Duration::from_secs(5), answering).await.expect("its input ended").unwrap();
     assert_eq!(conn.writer.send(json!({})).await.unwrap_err().to_string(), "Antigravity stopped");
     assert_eq!(Writer(Arc::new(Refuses)).send(json!({})).await.unwrap_err().to_string(), "the pipe is full");
+}
+
+#[tokio::test]
+async fn an_authentication_error_points_to_the_harnesses_view() {
+    let (frames, mut supplier) = stand_in();
+    let conn = Connection::over(frames);
+    let answering = tokio::spawn(async move {
+        let request = supplier.next().await.unwrap();
+        supplier.say(&json!({"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32000, "message": "Authentication required"}}));
+        while supplier.sent.recv().await.is_some() {}
+    });
+    let error = conn.setup("session/new", json!({}), |_| Ok(())).await.unwrap_err();
+    assert_eq!(error.to_string(), "Sign in to Antigravity in Harnesses, then try again.");
+    conn.close().await;
+    answering.await.unwrap();
 }

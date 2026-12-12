@@ -145,6 +145,14 @@ function applyToSnapshot(s: Snapshot, event: Event): Snapshot {
         threads: s.threads.filter((t) => t.id !== event.thread),
         pending: s.pending.filter((p) => p.thread !== event.thread),
       };
+    case "queued":
+      // An assignment opening can hold earlier events while another thread publishes its own.
+      return { ...s, queued: upsert(s.queued ?? [], event.queued).sort((a, b) => a.id - b.id) };
+    case "dequeued": {
+      const { queued, ...rest } = s;
+      const remaining = queued?.filter((entry) => entry.id !== event.id);
+      return remaining?.length ? { ...rest, queued: remaining } : rest;
+    }
     case "pending":
       return { ...s, pending: upsert(s.pending, event.request) };
     case "resolved":

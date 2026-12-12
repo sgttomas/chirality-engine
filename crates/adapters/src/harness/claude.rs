@@ -39,6 +39,7 @@ struct Session {
     conn: Connection,
     catalog_names: Option<CatalogNames>,
     options: Mutex<Options>,
+    launch: access::Launch,
     history: Mutex<Vec<Turn>>,
     /// Where a fork through each turn is cut.
     cuts: Mutex<Cuts>,
@@ -107,17 +108,18 @@ pub async fn open(
     fork: Option<&Fork>,
     servers: Servers<'_>,
     approved: &[String],
-    policy: ToolPolicy,
+    mode: impl Into<access::Launch>,
 ) -> Result<Arc<dyn NativeSession>> {
+    let mode = mode.into();
     let (id, held) = prepare(project, resume, fork, start.new_session()).await?;
     let thread = ThreadId(format!("{}:{id}", Harness::ClaudeCode.prefix()));
     crate::external::refuse(servers.external, Harness::ClaudeCode, super::port::capabilities(Harness::ClaudeCode).external_mcp_auth)?;
     let external = crate::external::issue(servers.external, Harness::ClaudeCode, &project.id, Some(&thread), None).await?;
     let initialized = servers.endpoint.is_some() || !external.is_empty();
     let begin = begin(fork, resume);
-    let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, begin, initialized, approved, policy))?;
+    let frames = start.frames(|launch| wire::launch(launch, &project.path, &id, begin, initialized, approved, mode))?;
     let fresh = !matches!(begin, Begin::Resume);
-    session(frames, id, held, fresh, servers.endpoint, &external, policy).await
+    session(frames, id, held, fresh, servers.endpoint, &external, mode).await
 }
 
 /// How the session's process begins: as Claude Code's fork while the session is one, else
@@ -176,7 +178,7 @@ pub async fn over(
     external: &[Wired],
     policy: ToolPolicy,
 ) -> Result<Arc<dyn NativeSession>> {
-    session(frames, id, Held { history, cuts: Cuts::new(), kept: None }, fresh, endpoint, external, policy).await
+    session(frames, id, Held { history, cuts: Cuts::new(), kept: None }, fresh, endpoint, external, policy.into()).await
 }
 
 async fn session(
@@ -186,8 +188,9 @@ async fn session(
     fresh: bool,
     endpoint: Option<&Endpoint>,
     external: &[Wired],
-    policy: ToolPolicy,
+    launch: access::Launch,
 ) -> Result<Arc<dyn NativeSession>> {
+    let policy = launch.policy();
     let Held { mut history, cuts, kept } = held;
     let conn = Connection::over(frames, &id);
     let between = conn.between();
@@ -204,7 +207,13 @@ async fn session(
             names.apply(item);
         }
     }
-    let options = Mutex::new(Options::new(reply)?);
+    let options = match Options::new(reply, policy) {
+        Ok(options) => Mutex::new(options),
+        Err(error) => {
+            conn.close().await;
+            return Err(error);
+        }
+    };
     let session = Arc::new_cyclic(|me| Session {
         me: me.clone(),
         handlers: Mutex::default(),
@@ -212,6 +221,7 @@ async fn session(
         generation: AtomicU64::new(0),
         id,
         options,
+        launch,
         conn,
         catalog_names,
         history: Mutex::new(history),
@@ -246,17 +256,39 @@ impl NativeSession for Session {
     fn options(&self) -> Vec<HarnessOption> {
         self.options.lock().unwrap().view()
     }
-    fn confirmed(&self) -> bool {
-        self.options.lock().unwrap().confirmed()
+    fn confirmed_options(&self) -> Option<Vec<HarnessOption>> {
+        let options = self.options.lock().unwrap();
+        options.confirmed().then(|| options.view())
+    }
+    fn allows_full_access(&self) -> bool {
+        self.launch == access::Launch::AllowBypass
+    }
+    fn can_reopen(&self) -> bool {
+        self.conn.state.lock().unwrap().turn.is_none()
+            && self.handlers.lock().unwrap().is_empty()
+            && !self.subagents.lock().unwrap().any_running()
+    }
+    fn full_access(&self, thread: &ThreadId, turn: &TurnId, project: &ProjectId) -> bool {
+        self.allows_full_access() && self.alive() && self.conn.full_access(turn)
+            && self.options.lock().unwrap().full_access()
+            && self.thread.lock().unwrap().as_ref().and_then(|t| t.tools.as_ref()).is_some_and(|tools| tools.active(thread, turn, project))
     }
     async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>> {
+        if super::selections::bypass(&settings) && !self.allows_full_access() {
+            return Err(invalid("This Claude Code session cannot select full access."));
+        }
         let mut values: Vec<_> = settings.into_iter().collect();
         values.sort_by_key(|(key, _)| key != "model");
         for (key, value) in values {
             let mut next = self.options.lock().unwrap().clone();
             let result = next.set(&self.conn, &key, &value).await;
             *self.options.lock().unwrap() = next;
-            result?;
+            if let Err(error) = result {
+                if key == access::OPTION && self.allows_full_access() {
+                    self.conn.fail(error.clone()).await;
+                }
+                return Err(error);
+            }
         }
         Ok(self.options())
     }
@@ -310,15 +342,33 @@ impl Session {
                 .filter(|t| !t.is_empty())
                 .or_else(|| (!frame.errors.is_empty()).then(|| frame.errors.join("\n")))
                 .unwrap_or_else(|| "Claude Code could not finish the turn.".into());
-            return Ok(TurnState::Failed { message });
+            return Ok(TurnState::Failed { message: failure_message(message) });
         }
         Ok(TurnState::Completed)
+    }
+}
+
+fn failure_message(message: String) -> String {
+    if message.starts_with("Failed to authenticate:") && message.contains("claude auth login") {
+        "Sign in to Claude Code in Harnesses, then try again.".into()
+    } else if message.starts_with("Not logged in") && message.contains("/login") {
+        "Not logged in. Sign in to Claude Code in Harnesses, then try again.".into()
+    } else {
+        message
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_logins_point_to_the_suppliers_sign_in() {
+        let expired = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run claude auth login to sign in again";
+        assert_eq!(failure_message(expired.into()), "Sign in to Claude Code in Harnesses, then try again.");
+        assert_eq!(failure_message("Not logged in · Please run /login".into()), "Not logged in. Sign in to Claude Code in Harnesses, then try again.");
+        assert_eq!(failure_message("Failed to authenticate: invalid API key".into()), "Failed to authenticate: invalid API key");
+    }
 
     #[test]
     fn only_pre_approved_tools_are_allowed_by_name() {
