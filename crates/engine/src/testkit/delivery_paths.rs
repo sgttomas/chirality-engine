@@ -241,7 +241,14 @@ async fn a_message_waits_for_both_a_turn_found_in_history_and_a_newer_one_in_eit
         wire.answer("thread/turns/list", json!({"data": [turn("existing", "inProgress", json!([]))], "nextCursor": null})).await;
         reading.await.unwrap().unwrap();
         until(&engine, "b", |s| *s == ThreadStatus::Working).await;
-        from_a(&engine, "b", "Hold.").await.unwrap().unwrap();
+        let posting = from_a(&engine, "b", "Hold.");
+        tokio::select! {
+            sent = posting => {
+                sent.unwrap().expect("taken to wait");
+                assert_eq!(engine.waiting(Some(&id("b"))), 1);
+            }
+            request = wire.next() => panic!("sent while the found turn runs: {request}"),
+        }
         wire.send(note("turn/started", "b", "newer", "inProgress"));
         wire.send(note("turn/completed", "b", first, "completed"));
         let early = tokio::time::timeout(Duration::from_millis(400), wire.next()).await;
