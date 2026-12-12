@@ -6,6 +6,10 @@ use crate::mcp::Refusal;
 use chirality_engine_anchor::SupervisedChild;
 use std::sync::Weak;
 
+async fn bounded<T>(future: impl Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(5), future).await.expect("contained transport stalled")
+}
+
 struct Silent;
 
 #[async_trait::async_trait]
@@ -49,7 +53,11 @@ impl Protocol for TestProtocol {
         unreachable!()
     }
     fn receive<'a>(&mut self, text: &'a str, _: &Server, _: Option<&str>) -> Result<Incoming<'a>, TerminationCause> {
-        if text == "1" { Ok(Incoming::Setup(Progress::Ready)) } else { Ok(Incoming::Note(Method::TurnStarted, None, None)) }
+        match text {
+            "1" => Ok(Incoming::Setup(Progress::Ready)),
+            "3" => Ok(Incoming::Note(Method::TurnCompleted, None, Some("completed"))),
+            _ => Ok(Incoming::Note(Method::TurnStarted, None, None)),
+        }
     }
 }
 
@@ -100,8 +108,8 @@ async fn a_close_while_the_plane_starts_releases_it_and_ignores_a_late_refusal()
     assert_eq!(session.attach(plane, task), Err(ContainedError::Closed { cause: TerminationCause::HostClosed }));
     reporter(Refusal::InvalidRequest);
     assert_eq!(session.terminal_cause(), Some(TerminationCause::HostClosed));
-    session.finished().await;
-    assert!(endpoint.wait_for_discovery().await.is_err());
+    bounded(session.finished()).await;
+    assert!(bounded(endpoint.wait_for_discovery()).await.is_err());
     drop(session);
     reporter(Refusal::InvalidRequest);
 }
@@ -109,8 +117,8 @@ async fn a_close_while_the_plane_starts_releases_it_and_ignores_a_late_refusal()
 #[tokio::test]
 async fn a_close_in_the_hosts_send_wakes_the_caller_and_frees_the_writer() {
     let session = session();
-    assert_eq!(session.connect().await, Err(ContainedError::Closed { cause: TerminationCause::HostClosed }));
-    session.finished().await;
+    assert_eq!(bounded(session.connect()).await, Err(ContainedError::Closed { cause: TerminationCause::HostClosed }));
+    bounded(session.finished()).await;
     assert!(session.0.lock().writer.is_none());
 }
 
@@ -135,24 +143,25 @@ async fn a_duplicate_setup_is_invalid_and_draining_neither_advances_setup_nor_ad
         st.cause = None;
     }
     session.close(TerminationCause::HostClosed);
-    session.finished().await;
+    bounded(session.finished()).await;
 }
 
 #[tokio::test]
 async fn closing_wakes_the_send_and_a_caller_waiting_for_the_one_writer() {
     let session = session();
     let shared = &session.0;
-    shared
-        .queue(|_, w| {
-            w.raw("{}");
-            Ok(((), Write::Control))
-        })
-        .await
-        .unwrap();
+    bounded(shared.queue(|_, w| {
+        w.raw("{}");
+        Ok(((), Write::Control))
+    }))
+    .await
+    .unwrap();
     let wait = shared.queue(|_, _| -> Result<((), Write), ContainedError> { panic!("the pending frame cannot be overwritten") });
-    let ((), result, ()) = tokio::join!(biased; shared.closing(), wait, async { session.close(TerminationCause::HostClosed) });
+    let ((), result, ()) = bounded(async {
+        tokio::join!(biased; shared.closing(), wait, async { session.close(TerminationCause::HostClosed) })
+    }).await;
     assert_eq!(result, Err(ContainedError::Closed { cause: TerminationCause::HostClosed }));
-    session.finished().await;
+    bounded(session.finished()).await;
 }
 
 #[tokio::test]
@@ -180,13 +189,11 @@ async fn an_accepted_prompt_closes_when_the_bridge_cannot_issue_its_lease() {
     plane.hold(ThreadId("another".into())).unwrap();
     session.attach(plane, task).unwrap();
     session.0.lock().ready = true;
-    session.send_text("go").await.unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    bounded(session.send_text("go")).await.unwrap();
+    bounded(async {
         sink.0.notified().await;
         session.finished().await;
-    })
-    .await
-    .unwrap();
+    }).await;
     let cause = TerminationCause::Protocol(Fault::WrongTurn);
     assert_eq!(session.terminal_cause(), Some(cause));
     let mut st = session.0.lock();
@@ -218,9 +225,114 @@ async fn closing_wakes_an_idle_writer_without_sending_the_frame_queued_just_befo
         session.close(TerminationCause::HostClosed);
     };
     // Poll the idle writer first. Close before it can take the queued frame.
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    bounded(async {
         tokio::join!(biased; shared.write(&sink), queue_and_close);
         session.finished().await;
-    }).await.unwrap();
+    }).await;
     assert_eq!(session.terminal_cause(), Some(TerminationCause::HostClosed));
+}
+
+#[tokio::test]
+async fn dropping_before_connect_closes_the_transport_once_before_finished_returns() {
+    #[derive(Default)]
+    struct Input(Mutex<usize>);
+
+    #[async_trait::async_trait]
+    impl FrameSink for Input {
+        async fn send(&self, _: &[u8]) -> Result<(), FrameError> {
+            panic!("no write before connect")
+        }
+
+        async fn close(&self) {
+            *self.0.lock().unwrap() += 1;
+        }
+    }
+
+    let session = session();
+    let sink = Arc::new(Input::default());
+    session.0.lock().frames.as_mut().unwrap().sink = sink.clone();
+    let shared = session.0.clone();
+    let finished = session.finished();
+    drop(session);
+    assert_eq!(shared.lock().cause, Some(TerminationCause::HostClosed));
+    bounded(finished).await;
+    assert_eq!(*sink.0.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_output_classifies_only_the_prefix_ready_at_close() {
+    struct Prefix(Arc<Mutex<usize>>);
+
+    #[async_trait::async_trait]
+    impl FrameSource for Prefix {
+        async fn next(&mut self) -> Result<Vec<u8>, FrameError> {
+            let mut reads = self.0.lock().unwrap();
+            *reads += 1;
+            match *reads {
+                1 | 2 => Ok(b"1".to_vec()),
+                3 => Ok(b"{".to_vec()),
+                _ => Err(FrameError::TooLong),
+            }
+        }
+
+        fn ready_len(&self) -> Option<usize> {
+            // Two more frames ready after the first. A later oversized frame
+            // cannot change the failure found in the third.
+            Some(2)
+        }
+    }
+
+    let session = session();
+    let reads = Arc::new(Mutex::new(0));
+    session.0.lock().frames.as_mut().unwrap().source = Box::new(Prefix(reads.clone()));
+    let (plane, task) = start(&session).await;
+    session.attach(plane, task).unwrap();
+    session.close(TransportEnd::OutputClosed.into());
+    bounded(session.finished()).await;
+    assert_eq!(*reads.lock().unwrap(), 3);
+    assert_eq!(session.terminal_cause(), Some(Fault::InvalidFrame.into()));
+}
+
+#[tokio::test]
+async fn input_admits_the_exact_frame_reservation_and_refuses_one_more_byte_of_capacity() {
+    let session = session();
+    let (plane, task) = start(&session).await;
+    session.attach(plane, task).unwrap();
+    {
+        let mut st = session.0.lock();
+        let frame = |size| {
+            let mut bytes = Vec::with_capacity(size);
+            bytes.push(b'1');
+            bytes
+        };
+        let max = limits::FRAME_HAND as usize;
+        assert_eq!(session.0.handle(&mut st, frame(max)), Ok(()));
+        assert_eq!(session.0.handle(&mut st, frame(max + 1)), Err(Fault::OverBudget.into()));
+    }
+    session.close(TerminationCause::HostClosed);
+    bounded(session.finished()).await;
+}
+
+#[tokio::test]
+async fn a_queued_completion_charges_its_turn_status_and_frame_until_read() {
+    let session = session();
+    let (plane, task) = start(&session).await;
+    session.attach(plane, task).unwrap();
+    {
+        let mut st = session.0.lock();
+        st.ready = true;
+        st.turn = Some(TurnId("turn".into()));
+        let before = session.0.ledger.used();
+        session.0.handle(&mut st, b"3".to_vec()).unwrap();
+        assert_eq!(session.0.ledger.used() - before, class(4) + class(9) + class(1));
+        let Poll::Ready(Some(ContainedEvent::Notification { turn, status, json, .. })) = st.event(None) else {
+            panic!("missing completion")
+        };
+        assert_eq!(turn, Some(TurnId("turn".into())));
+        assert_eq!(status.as_deref(), Some("completed"));
+        assert_eq!(json, "3");
+        assert_eq!(session.0.ledger.used(), before);
+    }
+    session.close(TerminationCause::HostClosed);
+    bounded(session.finished()).await;
 }

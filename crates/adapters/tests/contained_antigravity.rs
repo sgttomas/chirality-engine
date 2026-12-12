@@ -134,6 +134,17 @@ async fn matching_prompt_grants_once_and_completion_or_cancel_revokes() {
     }
 }
 
+async fn refused_after_close(old: &Plane, endpoints: &[&Plane]) {
+    let body = r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":8}"#;
+    assert_eq!(old.post(body).await.0, 0);
+    assert!(!endpoints.is_empty());
+    for live in endpoints {
+        let stale = Plane { url: live.url.clone(), authorization: old.authorization.clone() };
+        assert_eq!(stale.post(body).await.0, 401);
+        assert_eq!(live.post(body).await.0, 200);
+    }
+}
+
 #[tokio::test]
 async fn a_closed_registration_is_refused_by_concurrent_and_later_sessions() {
     let (closing, _events, mut host, old) = ready().await;
@@ -143,18 +154,25 @@ async fn a_closed_registration_is_refused_by_concurrent_and_later_sessions() {
     closing.close();
     bounded("closed session", closing.finished()).await;
 
-    let body = r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":8}"#;
-    assert_eq!(old.post(body).await.0, 0);
     let (later, _later_events, _later_host, new) = ready().await;
-    for live in [other, new] {
-        let stale = Plane { url: live.url.clone(), authorization: old.authorization.clone() };
-        assert_eq!(stale.post(body).await.0, 401);
-        assert_eq!(live.post(body).await.0, 200);
-    }
+    refused_after_close(&old, &[&other, &new]).await;
     for session in [sibling, later] {
         session.close();
         bounded("live session closed", session.finished()).await;
     }
+}
+
+#[tokio::test]
+async fn dropping_the_last_handle_closes_the_active_session_and_revokes_its_endpoint() {
+    let (session, mut events, mut host, plane) = ready().await;
+    prompt(&session, &mut host, 3).await;
+    assert_eq!(plane.call(3, "solve", json!({"value":7})).await["result"]["isError"], false);
+    let finished = session.finished();
+    drop(session);
+    assert_eq!(events.try_recv(), Ok(Some(ContainedEvent::Closed { cause: TerminationCause::HostClosed })));
+    bounded("dropped session", finished).await;
+    assert!(host.from_session.recv().await.is_none());
+    assert_eq!(plane.post("{}").await.0, 0);
 }
 
 #[tokio::test]

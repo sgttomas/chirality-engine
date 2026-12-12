@@ -192,35 +192,95 @@ fn verify(case: &str, entries: &[Value], session: &ContainedAntigravity, calls: 
     }
 }
 
+// Only the scratch session's own SQLite files. Absence requires an actual
+// database at both observations, with every available write-ahead log read.
 #[cfg(unix)]
-fn retained(root: &Path, entries: &[Value]) -> Option<Plane> {
+fn stored_registration(db: &Path, issued: &Plane, phase: &str) -> std::io::Result<Option<Plane>> {
+    use std::io::{Error, ErrorKind};
     use std::os::unix::fs::PermissionsExt;
-    let start = entries.iter().filter(|e| e["type"] == "outbound").map(line).find(|f| f["method"] == "session/new").unwrap();
-    let plane = registration(&start);
-    let id = uuid::Uuid::parse_str(inbound(entries, 2)["sessionId"].as_str().unwrap()).unwrap();
-    let db = root.join(format!("home/.gemini/antigravity-cli/conversations/{id}.db"));
-    let mut found = None;
-    for path in [db.clone(), db.with_extension("db-wal")] {
-        if !path.exists() {
-            continue;
+
+    let private = |path: &Path| {
+        let meta = std::fs::symlink_metadata(path)?;
+        if !meta.is_file() || meta.permissions().mode() & 0o777 != 0o600 {
+            return Err(Error::new(ErrorKind::InvalidData, "expected a private scratch database file"));
         }
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        let bytes = std::fs::read(path).unwrap();
-        if let Some(value) = bytes.windows(plane.authorization.len()).find(|w| *w == plane.authorization.as_bytes()) {
-            found = Some(Plane { url: plane.url.clone(), authorization: String::from_utf8(value.to_vec()).unwrap() });
-        }
+        std::fs::read(path)
+    };
+    let database = private(db)?;
+    if database.len() < 100 || !database.starts_with(b"SQLite format 3\0") {
+        return Err(Error::new(ErrorKind::InvalidData, "missing SQLite database header"));
     }
-    found
+    let wal = match private(&db.with_extension("db-wal")) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let token = issued.authorization.strip_prefix("Bearer ").filter(|s| !s.is_empty()).expect("registered bearer");
+    let saved = std::iter::once(&database).chain(wal.iter()).find_map(|bytes| {
+        bytes.windows(token.len()).find(|w| *w == token.as_bytes()).map(|value| Plane {
+            url: issued.url.clone(),
+            authorization: format!("Bearer {}", std::str::from_utf8(value).unwrap()),
+        })
+    });
+    eprintln!(
+        "restricted ACP {phase} checked {} database bytes, WAL {}, registered bearer {}",
+        database.len(),
+        wal.as_ref().map_or_else(|| "absent".to_owned(), |log| format!("{} bytes", log.len())),
+        if saved.is_some() { "present" } else { "absent" }
+    );
+    Ok(saved)
 }
 
-async fn refused_after_close(old: Plane) {
-    let body = r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":8}"#;
-    assert_eq!(old.post(body).await.0, 0);
-    let (session, _, _host, new) = ready().await;
-    assert_eq!(Plane { authorization: old.authorization, ..new.clone() }.post(body).await.0, 401);
-    assert_eq!(new.post(body).await.0, 200);
+#[cfg(unix)]
+fn inspect(root: &Path, entries: &[Value], phase: &str) -> (Plane, std::io::Result<Option<Plane>>) {
+    let start = entries.iter().filter(|e| e["type"] == "outbound").map(line).find(|f| f["method"] == "session/new").unwrap();
+    let issued = registration(&start);
+    let id = uuid::Uuid::parse_str(inbound(entries, 2)["sessionId"].as_str().unwrap()).unwrap();
+    let db = root.join(format!("home/.gemini/antigravity-cli/conversations/{id}.db"));
+    let saved = stored_registration(&db, &issued, phase);
+    (issued, saved)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn persistence_evidence_requires_a_private_database_and_checks_each_saved_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch(live::scratch("registration"));
+    let db = scratch.0.join("sample.db");
+    let wal = db.with_extension("db-wal");
+    let (session, _events, _host, issued) = ready().await;
+    let check = || stored_registration(&db, &issued, "test");
+    assert!(check().is_err());
+    let write = |path: &Path, bytes: &[u8]| {
+        std::fs::write(path, bytes).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    write(&db, b"");
+    assert!(check().is_err());
+    let mut bytes = b"SQLite format 3\0".to_vec();
+    bytes.resize(4096, 0);
+    write(&db, &bytes);
+    assert!(check().unwrap().is_none());
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(check().is_err());
+    write(&db, &bytes);
+    std::fs::create_dir(&wal).unwrap();
+    assert!(check().is_err());
+    std::fs::remove_dir(&wal).unwrap();
+    write(&wal, issued.authorization.as_bytes());
+    let from_wal = check().unwrap().unwrap();
+    std::fs::remove_file(&wal).unwrap();
+    bytes.extend_from_slice(issued.authorization.as_bytes());
+    write(&db, &bytes);
+    let from_db = check().unwrap().unwrap();
     session.close();
-    session.finished().await;
+    bounded("close before replay", session.finished()).await;
+    let (peer, _peer_events, _peer_host, live) = ready().await;
+    for old in [issued, from_db, from_wal] {
+        refused_after_close(&old, &[&live]).await;
+    }
+    peer.close();
+    bounded("close peer", peer.finished()).await;
 }
 
 #[tokio::test]
@@ -235,14 +295,14 @@ async fn live_antigravity_contained() {
 #[cfg(unix)]
 #[tokio::test]
 #[ignore = "needs CHIRALITY_TEST_AGY at 1.5.22"]
-async fn live_antigravity_contained_retained_header() {
-    tokio::time::timeout(Duration::from_secs(45), run("catalog", Check::RetainedHeader)).await.expect("database check timed out");
+async fn live_antigravity_contained_revokes_the_issued_header() {
+    tokio::time::timeout(Duration::from_secs(45), run("catalog", Check::Revocation)).await.expect("database check timed out");
 }
 
 #[derive(PartialEq, Eq)]
 enum Check {
     Scenario,
-    RetainedHeader,
+    Revocation,
 }
 
 struct Scratch(std::path::PathBuf);
@@ -275,12 +335,13 @@ async fn run(case: &'static str, check: Check) {
     let (session, mut events) = ContainedAntigravity::new(config).unwrap();
     session.connect().await.unwrap_or_else(|e| panic!("{case} setup: {e:?}"));
     let turn = session.send_text(case).await.unwrap();
-    let mut kept = None;
+    let concurrent = if check == Check::Revocation { Some(ready().await) } else { None };
+    let mut before_close = None;
     loop {
         match events.recv().await.unwrap() {
             ContainedEvent::Notification { method: Method::TurnCompleted, .. } => {
-                if check == Check::RetainedHeader {
-                    kept = retained(root, &tape.lock().unwrap().entries);
+                if check == Check::Revocation {
+                    before_close = Some(inspect(root, &tape.lock().unwrap().entries, "before close"));
                 }
                 session.close();
             }
@@ -295,10 +356,21 @@ async fn run(case: &'static str, check: Check) {
     reaped.await;
     model.abort();
     verify(case, &tape.lock().unwrap().entries, &session, calls, turn);
-    if check == Check::RetainedHeader {
-        let closed = retained(root, &tape.lock().unwrap().entries);
-        let persisted = closed.or(kept).expect("the scratch database did not retain the registered header");
-        refused_after_close(persisted).await;
+    if let Some((sibling, _events, _host, other)) = concurrent {
+        let (issued, before) = before_close.expect("missing pre-close observation");
+        let (_, after) = inspect(root, &tape.lock().unwrap().entries, "after close");
+        let (later, _later_events, _later_host, new) = ready().await;
+        refused_after_close(&issued, &[&other, &new]).await;
+        let before = before.expect("could not inspect the live session database");
+        let after = after.expect("could not inspect the closed session database");
+        for old in before.iter().chain(after.iter()) {
+            refused_after_close(old, &[&other, &new]).await;
+        }
+        eprintln!("restricted ACP revocation passed at the closed, concurrent and later endpoints");
+        for peer in [sibling, later] {
+            peer.close();
+            peer.finished().await;
+        }
         return;
     }
     let mut tape = tape.lock().unwrap();

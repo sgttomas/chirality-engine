@@ -342,9 +342,12 @@ in `session/new` over the host's transport and waits for catalog discovery.
   treat the profile as private. The endpoint closes with its session.
 
 The seven recorded scenarios run in `contained_antigravity`. The live
-test filter `live_antigravity_contained` also selects the separate
-persistence check. Successful scenario replay alone does not establish
-that check.
+filter `live_antigravity_contained` also checks revocation against a
+concurrent session and one opened after close. It tests the issued header
+and any copy found in the restricted session’s private database or
+write-ahead log. It reports the byte counts and search result before and
+after close. A missing database or an inspection failure cannot establish
+absence. Only the live check examines the supplier’s scratch files.
 
 ## The separate engine's checks, ported
 
