@@ -23,7 +23,36 @@ import {
 import { routerCases } from './gate-router-cases.mjs';
 
 const STRUCTURE = 'execution/PRODUCT_STRUCTURE.md';
-const CORE_FILE = 'crates/engine/src/hooks.rs';
+const PROBE = 'crates/core/src/probe/mod.rs';
+const USER = 'crates/core/src/probe_user.rs';
+
+// Split the test crate only in scratch copies. The live core is one Module.
+function carveCore(d) {
+  replaceOnce(d, STRUCTURE, '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` |', '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` `!crates/core/src/probe` |');
+  // Every Module that depends on the core's crate depends on the probe too, so the fixture is valid whole.
+  const lines = read(d, STRUCTURE).split('\n').map((l) => {
+    const cells = /^\| MOD-(07|08|09|10) \|/.test(l) ? splitRow(l) : null;
+    if (!cells) return l;
+    cells[5] = `${cells[5]}, MOD-11`;
+    return `| ${cells.join(' | ')} |`;
+  });
+  const at = lines.findIndex((l) => l.startsWith('| MOD-02 |'));
+  lines.splice(at + 1, 0, '| MOD-11 | Probe | - | - | PKG-02 | - | Rust submodule (host process) | exists | no | `crates/core/src/probe` | - |');
+  write(d, STRUCTURE, lines.join('\n'));
+  write(d, PROBE, 'pub struct Probe;\n');
+  write(d, USER, 'pub fn probe_user() {}\n');
+}
+
+function departure(d, from, to, file) {
+  const header = '| From | To | Path | Reason |\n|---|---|---|---|';
+  replaceOnce(d, STRUCTURE, header, `${header}\n| ${from} | ${to} | \`${file}\` | Test dependency |`);
+}
+
+function useProbe(d, imports = 'use crate::probe::Probe;') {
+  carveCore(d);
+  append(d, USER, `\n${imports}\n`);
+}
+
 let base;
 
 before(() => {
@@ -45,23 +74,22 @@ function assertFails(result, rule, pattern) {
 }
 
 describe('AC-001 the check passes on the repository as it stands', () => {
-  test('working tree: ok, excusing only the lib.rs departure', () => {
+  test('working tree: every dependency follows the declared order', () => {
     const result = runBoundaryCheck(REPO);
     assert.deepEqual(result.problems, []);
-    assert.equal(result.departures.length, 1);
-    assert.match(result.departures[0], /^crates\/engine\/src\/lib\.rs \(MOD-02 -> MOD-03, \d+ references\)$/);
+    assert.deepEqual(result.departures, []);
   });
 
   test('CLI on a committed copy prints the summary and exits 0', () => {
     const r = runScript('boundary-check.mjs', ['--root', base]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^boundary-check: ok \(\d+ tracked files, \d+ Modules, \d+ outside roots, 1 departure applied: crates\/engine\/src\/lib\.rs /);
+    assert.match(r.stdout.trim(), /^boundary-check: ok \(\d+ tracked files, \d+ Modules, \d+ outside roots, no departures applied\)$/);
   });
 });
 
 describe('AC-002 each rule broken on a scratch copy fails naming that rule', () => {
   test('REQ-001 malformed row', () => {
-    const r = broken((d) => replaceOnce(d, STRUCTURE, '| MOD-01 | Embedded Containment & Anchor |', '| MOD-01 |'));
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '| MOD-01 | Anchor & Verified Launch |', '| MOD-01 |'));
     assertFails(r, 'REQ-001', /malformed row/);
   });
 
@@ -72,29 +100,29 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
 
   test('REQ-001 unknown MOD-NN in DependsOn, From and To', () => {
     const r = broken((d) => {
-      replaceOnce(d, STRUCTURE, '| MOD-02, MOD-04 |', '| MOD-02, MOD-04, MOD-09 |');
-      replaceOnce(d, STRUCTURE, '| MOD-02 | MOD-03 | `crates/engine/src/lib.rs` |', '| MOD-07 | MOD-08 | `crates/engine/src/lib.rs` |');
+      replaceOnce(d, STRUCTURE, '| MOD-02, MOD-04 |', '| MOD-02, MOD-04, MOD-91 |');
+      departure(d, 'MOD-92', 'MOD-93', 'crates/engine/src/lib.rs');
     });
-    assertFails(r, 'REQ-001', /DependsOn: unknown Module MOD-09/);
-    assertFails(r, 'REQ-001', /From: unknown Module MOD-07/);
-    assertFails(r, 'REQ-001', /To: unknown Module MOD-08/);
+    assertFails(r, 'REQ-001', /DependsOn: unknown Module MOD-91/);
+    assertFails(r, 'REQ-001', /From: unknown Module MOD-92/);
+    assertFails(r, 'REQ-001', /To: unknown Module MOD-93/);
   });
 
   test('REQ-001 path tokens that match no tracked file', () => {
     const r = broken((d) => {
       replaceOnce(d, STRUCTURE, '`crates/tauri` `!crates/tauri/tests`', '`crates/tauri` `crates/tauri-gone` `!crates/tauri/tests`');
       replaceOnce(d, STRUCTURE, '| `.github` |', '| `.gitlab` |');
-      replaceOnce(d, STRUCTURE, '`crates/embedded/src/probe.rs`', '`crates/embedded/src/probe_gone.rs`');
-      replaceOnce(d, STRUCTURE, 'Routed with: `crates/engine/src/tools.rs`', 'Routed with: `crates/engine/src/tools_gone.rs`');
+      replaceOnce(d, STRUCTURE, '`crates/anchor/src/lib.rs`', '`crates/anchor/src/lib_gone.rs`');
+      replaceOnce(d, STRUCTURE, 'Routed with: `crates/core/src/api.rs`', 'Routed with: `crates/core/src/api_gone.rs`');
     });
     assertFails(r, 'REQ-001', /Locations: path token `crates\/tauri-gone` matches no tracked file/);
     assertFails(r, 'REQ-001', /outside Root: path token `\.gitlab` matches no tracked file/);
-    assertFails(r, 'REQ-001', /IF-01 DefinedBy: path token `crates\/embedded\/src\/probe_gone\.rs`/);
-    assertFails(r, 'REQ-001', /IF-05 Routed with: path token `crates\/engine\/src\/tools_gone\.rs`/);
+    assertFails(r, 'REQ-001', /IF-01 DefinedBy: path token `crates\/anchor\/src\/lib_gone\.rs`/);
+    assertFails(r, 'REQ-001', /IF-03 Routed with: path token `crates\/core\/src\/api_gone\.rs`/);
   });
 
   test('REQ-001 departure Path that is not a tracked file', () => {
-    const r = broken((d) => replaceOnce(d, STRUCTURE, '| MOD-02 | MOD-03 | `crates/engine/src/lib.rs` |', '| MOD-02 | MOD-03 | `crates/engine/src` |'));
+    const r = broken((d) => departure(d, 'MOD-02', 'MOD-04', 'crates/engine/src'));
     assertFails(r, 'REQ-001', /departure Path: `crates\/engine\/src` is not a tracked file/);
   });
 
@@ -104,17 +132,17 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
   });
 
   test('REQ-002 file with two homes', () => {
-    const r = broken((d) => replaceOnce(d, STRUCTURE, '| `docs` | Design documents |', '| `docs` | Design documents |\n| `crates/engine/src/hooks.rs` | Twice |'));
-    assertFails(r, 'REQ-002', /^crates\/engine\/src\/hooks\.rs: 2 homes \(MOD-02, outside root crates\/engine\/src\/hooks\.rs\)/);
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '| `docs` | Design documents |', '| `docs` | Design documents |\n| `crates/core/src/engine.rs` | Twice |'));
+    assertFails(r, 'REQ-002', /^crates\/core\/src\/engine\.rs: 2 homes \(MOD-02, outside root crates\/core\/src\/engine\.rs\)/);
   });
 
   test('REQ-002 exclusion set nowhere else', () => {
-    const r = broken((d) => replaceOnce(d, STRUCTURE, '`!crates/engine/fixtures` |', '`!crates/engine/fixtures` `!crates/engine/src/hooks.rs` |'));
-    assertFails(r, 'REQ-002', /MOD-02 exclusion `!crates\/engine\/src\/hooks\.rs` is neither an outside root nor another Module's included token/);
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '`crates/core` | Crate', '`crates/core` `!crates/core/src/engine.rs` | Crate'));
+    assertFails(r, 'REQ-002', /MOD-02 exclusion `!crates\/core\/src\/engine\.rs` is neither an outside root nor another Module's included token/);
   });
 
   test('REQ-003 DependsOn cycle', () => {
-    const r = broken((d) => replaceOnce(d, STRUCTURE, '| TBD | MOD-06 | Rust library (embedded host)', '| TBD | MOD-06, MOD-04 | Rust library (embedded host)'));
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '| PKG-03 | MOD-06 | Rust library |', '| PKG-03 | MOD-06, MOD-04 | Rust library |'));
     assertFails(r, 'REQ-003', /DependsOn cycle: .*MOD-01.*MOD-04/);
   });
 
@@ -131,20 +159,30 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
   });
 
   test('REQ-004 Cargo dependency against the order', () => {
-    const r = broken((d) => replaceOnce(d, 'crates/embedded/Cargo.toml', '[dependencies]\n', '[dependencies]\nchirality-engine = { path = "../engine" }\n'));
-    assertFails(r, 'REQ-004', /crates\/embedded\/Cargo\.toml:\d+: MOD-01 -> MOD-02 by Cargo dependency chirality-engine/);
-    assertFails(r, 'REQ-004', /MOD-01 -> MOD-03 by Cargo dependency chirality-engine/);
+    const r = broken((d) => {
+      carveCore(d);
+      replaceOnce(d, 'crates/anchor/Cargo.toml', '[dependencies]\n', '[dependencies]\nchirality-engine-core = { path = "../core" }\n');
+    });
+    assertFails(r, 'REQ-004', /crates\/anchor\/Cargo\.toml:\d+: MOD-01 -> MOD-02 by Cargo dependency chirality-engine-core/);
+    assertFails(r, 'REQ-004', /MOD-01 -> MOD-11 by Cargo dependency chirality-engine-core/);
   });
 
   test('REQ-004 Rust path against the order', () => {
-    const r = broken((d) => append(d, CORE_FILE, '\nuse crate::assignment::Assignments;\n'));
-    assertFails(r, 'REQ-004', /crates\/engine\/src\/hooks\.rs:\d+: MOD-02 -> MOD-03 by Rust path crate::assignment::Assignments/);
+    const r = broken((d) => useProbe(d));
+    assertFails(r, 'REQ-004', /crates\/core\/src\/probe_user\.rs:\d+: MOD-02 -> MOD-11 by Rust path crate::probe::Probe/);
   });
 
   test('REQ-004 a departure excuses only its recorded file', () => {
-    const r = broken((d) => replaceOnce(d, STRUCTURE, '| MOD-02 | MOD-03 | `crates/engine/src/lib.rs` |', '| MOD-02 | MOD-03 | `crates/engine/src/hooks.rs` |'));
-    assertFails(r, 'REQ-004', /^crates\/engine\/src\/lib\.rs:\d+: MOD-02 -> MOD-03/);
-    assertFails(r, 'REQ-004', /departure MOD-02 -> MOD-03 at `crates\/engine\/src\/hooks\.rs` excuses no dependency/);
+    const withDeparture = (file) => broken((d) => {
+      useProbe(d);
+      departure(d, 'MOD-02', 'MOD-11', file);
+    });
+    const allowed = withDeparture(USER);
+    assert.deepEqual(allowed.problems, []);
+    assert.deepEqual(allowed.departures, [`${USER} (MOD-02 -> MOD-11, 1 references)`]);
+    const wrong = withDeparture('crates/core/src/engine.rs');
+    assertFails(wrong, 'REQ-004', /^crates\/core\/src\/probe_user\.rs:\d+: MOD-02 -> MOD-11/);
+    assertFails(wrong, 'REQ-004', /departure MOD-02 -> MOD-11 at `crates\/core\/src\/engine\.rs` excuses no dependency/);
   });
 
   test('REQ-005 generated bindings imported outside the barrel', () => {
@@ -203,9 +241,9 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
     const r = broken((d) => {
       append(d, 'Cargo.toml', '\n[workspace.dependencies.chirality-engine]\npath = "crates/engine"\n');
       replaceOnce(d, 'crates/tauri/Cargo.toml', 'chirality-engine = { path = "../engine" }', 'chirality-engine = { workspace = true }');
-      replaceOnce(d, STRUCTURE, '| MOD-02, MOD-03 |', '| MOD-02 |');
+      replaceOnce(d, STRUCTURE, '| PKG-07 | MOD-10 | Rust / Tauri', '| PKG-07 | - | Rust / Tauri');
     });
-    assertFails(r, 'REQ-004', /^crates\/tauri\/Cargo\.toml:\d+: MOD-04 -> MOD-03 by Cargo dependency chirality-engine \(crates\/engine\)/);
+    assertFails(r, 'REQ-004', /^crates\/tauri\/Cargo\.toml:\d+: MOD-04 -> MOD-10 by Cargo dependency chirality-engine \(crates\/engine\)/);
   });
 
   test('REQ-004 a Cargo path with a trailing slash names the same crate', () => {
@@ -214,8 +252,8 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
   });
 
   test('REQ-004 Rust path through an alias of the crate root', () => {
-    const r = broken((d) => append(d, CORE_FILE, '\nuse crate as root;\nuse root::assignment::Assignments;\n'));
-    assertFails(r, 'REQ-004', /crates\/engine\/src\/hooks\.rs:\d+: MOD-02 -> MOD-03 by Rust path root::assignment::Assignments/);
+    const r = broken((d) => useProbe(d, 'use crate as root;\nuse root::probe::Probe;'));
+    assertFails(r, 'REQ-004', /crates\/core\/src\/probe_user\.rs:\d+: MOD-02 -> MOD-11 by Rust path root::probe::Probe/);
   });
 
   test('REQ-004 interface imports of IF-03 need its provider in MOD-05 DependsOn', () => {
@@ -236,36 +274,19 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
   test('CLI exits non-zero naming each broken rule', () => {
     const dir = cloneRepo(base);
     write(dir, 'crates/orphan/notes.txt', 'x\n');
-    append(dir, CORE_FILE, '\nuse crate::assignment;\n');
+    useProbe(dir);
     stage(dir);
     const r = runScript('boundary-check.mjs', ['--root', dir]);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /^boundary-check failed:\n/);
     assert.match(r.stderr, /  - REQ-002: crates\/orphan\/notes\.txt: no home/);
-    assert.match(r.stderr, /  - REQ-004: crates\/engine\/src\/hooks\.rs:\d+: MOD-02 -> MOD-03/);
+    assert.match(r.stderr, /  - REQ-004: crates\/core\/src\/probe_user\.rs:\d+: MOD-02 -> MOD-11/);
   });
 });
 
 describe('REQ-004 Rust paths into a Module carved inside a crate', () => {
   // A probe Module carved out of crates/core: each case is appended to a core
   // file of MOD-02, which does not depend on it; `fails` is the boundary verdict.
-  const PROBE = 'crates/core/src/probe/mod.rs';
-  const USER = 'crates/core/src/probe_user.rs';
-  const carve = (d) => {
-    replaceOnce(d, STRUCTURE, '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` |', '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` `!crates/core/src/probe` |');
-    // Every Module that depends on the core's crate depends on the probe too, so the fixture is valid whole.
-    const lines = read(d, STRUCTURE).split('\n').map((l) => {
-      const cells = /^\| MOD-(07|08|09|10) \|/.test(l) ? splitRow(l) : null;
-      if (!cells) return l;
-      cells[5] = `${cells[5]}, MOD-11`;
-      return `| ${cells.join(' | ')} |`;
-    });
-    const at = lines.findIndex((l) => l.startsWith('| MOD-02 |'));
-    lines.splice(at + 1, 0, '| MOD-11 | Probe | - | - | PKG-02 | - | Rust submodule (host process) | exists | no | `crates/core/src/probe` | - |');
-    write(d, STRUCTURE, lines.join('\n'));
-    write(d, PROBE, 'pub struct Probe;\n');
-    write(d, USER, 'pub fn probe_user() {}\n');
-  };
   const cases = [
     { name: 'forbidden use', file: USER, text: 'use crate::probe::Probe;', fails: true },
     { name: 'aliased use', file: USER, text: 'use crate::probe as r#a;', fails: true },
@@ -289,7 +310,7 @@ describe('REQ-004 Rust paths into a Module carved inside a crate', () => {
   for (const c of cases) {
     test(`${c.name}: ${c.fails ? 'fails' : 'passes'}`, () => {
       const check = broken((d) => {
-        carve(d);
+        carveCore(d);
         append(d, c.file, `\n${c.text}\n`);
       });
       const crossing = check.problems.filter((p) => p.rule === 'REQ-004' && p.message.startsWith(c.file));
@@ -299,7 +320,7 @@ describe('REQ-004 Rust paths into a Module carved inside a crate', () => {
   }
 
   test('carved and untouched, the fixture passes whole', () => {
-    const check = broken(carve);
+    const check = broken(carveCore);
     assert.deepEqual(check.problems, []);
     assert.equal(check.ok, true);
   });
@@ -370,11 +391,11 @@ describe('parsing units', () => {
   test('the structure at head parses with external definers and Routed with', () => {
     const { structure, problems } = parseStructure(read(REPO, STRUCTURE));
     assert.deepEqual(problems, []);
-    assert.deepEqual(structure.modules.map((m) => m.id), ['MOD-06', 'MOD-01', 'MOD-02', 'MOD-03', 'MOD-04', 'MOD-05']);
+    assert.deepEqual(structure.modules.map((m) => m.id), ['MOD-06', 'MOD-01', 'MOD-02', 'MOD-07', 'MOD-09', 'MOD-08', 'MOD-10', 'MOD-04', 'MOD-05']);
     const ids = structure.interfaces.map((f) => f.id);
     assert.equal(new Set(ids).size, ids.length);
     const ext = Object.fromEntries(structure.interfaces.filter((f) => f.definedBy?.external).map((f) => [f.id, f.definedBy.external]));
-    assert.deepEqual(ext, { 'IF-09': 'external:codex-0.171.0', 'IF-11': 'external:agy-acp', 'IF-12': 'external:claude-code' });
+    assert.deepEqual(ext, { 'IF-09': 'external:codex-0.174.0', 'IF-11': 'external:agy-1.5.22', 'IF-12': 'external:claude-code-2.1.337', 'IF-15': 'external:claude-code-2.1.337' });
   });
 
   test('imports: static, re-export, dynamic, require; not strings, comments or templates', () => {
