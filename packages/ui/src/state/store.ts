@@ -287,11 +287,14 @@ export class Store {
   retainThread(thread: ThreadId) {
     const count = this.retained.get(thread) ?? 0;
     this.retained.set(thread, count + 1);
-    if (!count && thread !== this.state.thread) {
-      if (!this.state.model?.views[thread]) void this.reload(thread);
-      if (this.state.model?.snapshot.threads.find((t) => t.id === thread)?.unread) this.markRead(thread);
+    if (this.state.model && !count && thread !== this.state.thread) {
+      if (!this.state.model.views[thread]) void this.reload(thread);
+      if (this.state.model.snapshot.threads.find((t) => t.id === thread)?.unread) this.markRead(thread);
     }
+    let released = false;
     return () => {
+      if (released) return;
+      released = true;
       const left = this.retained.get(thread)! - 1;
       if (left) this.retained.set(thread, left);
       else this.retained.delete(thread);

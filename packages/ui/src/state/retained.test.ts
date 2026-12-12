@@ -27,6 +27,8 @@ it("refreshes the selection and every mounted thread after a gap until its last 
   expect(reads).toEqual(["t", "other"]);
   expect(wire.asked.filter((c) => c === "mark_read")).toHaveLength(1);
   first();
+  first();
+  expect(store.inView("other")).toBe(true);
   wire.emit(++seq, { type: "thread", thread: threads[1] });
   expect(wire.asked.filter((c) => c === "mark_read")).toHaveLength(2);
   wire.emit(++seq, { type: "turnEnded", thread: "other", turn: "a", state: { state: "completed" } });
@@ -45,5 +47,23 @@ it("refreshes the selection and every mounted thread after a gap until its last 
   await tick();
   expect(Object.keys(store.get().model!.views)).toEqual(["t"]);
   expect(reads.filter((id) => id === "other")).toHaveLength(3);
+  store.dispose();
+});
+
+it("waits for a snapshot before reading a thread retained by a headless host", async () => {
+  const wire = new Wire(async (command) => {
+    if (command === "snapshot") return snapshot(0);
+    if (command === "read_thread") return { summary, turns: [], seq: 0 };
+    return [];
+  });
+  const store = new Store(createEngineClient(wire), testHost);
+  const release = store.retainThread(summary.id);
+  expect(wire.asked).toEqual([]);
+  await store.start();
+  expect(wire.asked.filter((c) => c === "read_thread")).toHaveLength(1);
+  expect(store.get().model!.views[summary.id].summary).toEqual(summary);
+  release();
+  release();
+  expect(store.inView(summary.id)).toBe(false);
   store.dispose();
 });

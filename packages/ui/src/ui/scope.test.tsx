@@ -4,8 +4,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { ConversationScope, useProjectRoot, useStore } from "../state";
 import { draftKey } from "../state/drafts";
-import { fakeEngine, mount, settle } from "../testing/render";
+import { fakeEngine, mount, notices, settle } from "../testing/render";
 import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
+import { useNotifications } from "./notify";
 import { Conversation } from "./Conversation";
 import { EngineRegion } from "./EngineRegion";
 import { Composer } from "./composer/Composer";
@@ -127,4 +128,28 @@ it("selects a new thread by default when the host sends a project draft through 
   expect(store.get().thread).toBe(created.id);
   expect(screen.getByRole("status")).toHaveTextContent(created.id);
   expect(store.draft(key).text).toBe("");
+});
+
+function Notifications() {
+  useNotifications();
+  return null;
+}
+
+it.each([true, false])("considers mounted conversations for desktop notices when focused=%s", async (focused) => {
+  const replay = signedIn("text_turn");
+  const thread = replay.data.after.threads[0];
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(focused);
+  notices.length = 0;
+  try {
+    await mount(replay.client, <>
+      <Notifications />
+      <ConversationScope project={thread.project} thread={thread.id}><Conversation /></ConversationScope>
+    </>);
+    await act(async () => void replay.play((e) => e.type === "turnStarted"));
+    await settle();
+    await act(async () => void replay.play());
+    expect(notices).toHaveLength(focused ? 0 : 1);
+  } finally {
+    focus.mockRestore();
+  }
 });
