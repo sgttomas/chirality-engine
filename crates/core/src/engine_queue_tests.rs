@@ -455,6 +455,11 @@ async fn a_message_from_a_thread_is_marked_with_it_and_a_report_owes_no_report()
     assert_eq!(engine.core().store.owed(&receiver), Some(lead.clone()), "the lead's message's turn owes the lead a report");
     turns.end(&receiver, &reports);
     assert_eq!(engine.core().store.owed(&receiver), None, "the report's turn owes none");
+    // A subscriber can see both completed turns before checking either.
+    // Read the message first, past the unrelated opening turn.
+    assert_eq!(engine.take_owed_report(&receiver, &TurnId(from_lead)), Some(lead.clone()));
+    assert_eq!(engine.take_owed_report(&receiver, &TurnId(reports)), None);
+    assert_eq!(engine.take_owed_report(&receiver, &TurnId("receiver".into())), None);
     let first_from = |items: &[Item]| items.iter().find_map(|i| match &i.body {
         ItemBody::UserMessage { from, text, .. } => Some((from.clone(), text.clone())),
         _ => None,
