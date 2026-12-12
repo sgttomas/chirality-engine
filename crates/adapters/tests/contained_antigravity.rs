@@ -135,6 +135,29 @@ async fn matching_prompt_grants_once_and_completion_or_cancel_revokes() {
 }
 
 #[tokio::test]
+async fn a_closed_registration_is_refused_by_concurrent_and_later_sessions() {
+    let (closing, _events, mut host, old) = ready().await;
+    let (sibling, _sibling_events, _sibling_host, other) = ready().await;
+    prompt(&closing, &mut host, 3).await;
+    assert_eq!(old.call(3, "solve", json!({"value":7})).await["result"]["isError"], false);
+    closing.close();
+    bounded("closed session", closing.finished()).await;
+
+    let body = r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":8}"#;
+    assert_eq!(old.post(body).await.0, 0);
+    let (later, _later_events, _later_host, new) = ready().await;
+    for live in [other, new] {
+        let stale = Plane { url: live.url.clone(), authorization: old.authorization.clone() };
+        assert_eq!(stale.post(body).await.0, 401);
+        assert_eq!(live.post(body).await.0, 200);
+    }
+    for session in [sibling, later] {
+        session.close();
+        bounded("live session closed", session.finished()).await;
+    }
+}
+
+#[tokio::test]
 async fn catalog_activity_and_conversation_keep_the_real_turn() {
     let (session, mut events, mut host, _) = ready().await;
     let turn = prompt(&session, &mut host, 3).await;
