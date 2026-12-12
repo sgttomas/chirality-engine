@@ -159,7 +159,8 @@ async fn cancel_and_shutdown_reap_the_login_even_when_its_caller_has_gone() {
                 assert!(engine.sign_in(h).await.is_err());
             } else {
                 tokio::time::timeout(Duration::from_secs(10), engine.cancel_sign_in(h)).await.unwrap().unwrap();
-                task.await.unwrap().unwrap();
+                assert!(!running(&pid), "Cancel returned before the login process ended");
+                tokio::time::timeout(Duration::from_secs(10), task).await.unwrap().unwrap().unwrap();
                 assert_eq!(engine.snapshot().harnesses[h as usize].account, Account::Unknown);
             }
             assert!(!running(&pid));
