@@ -1,6 +1,8 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { ConversationScope } from "../state";
+import { Conversation } from "./Conversation";
 import { mount, settle } from "../testing/render";
 import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 
@@ -9,6 +11,7 @@ beforeEach(() => localStorage.clear());
 it.each([
   ["claudeCode", "needsApproval"],
   ["antigravity", "needsApproval"],
+  ["claudeCode_subagent_foreground", "needsApproval"],
   ["claudeCode", "needsAnswer"],
   ["antigravity", "needsAnswer"],
   ["command_approved", "needsApproval"],
@@ -82,4 +85,27 @@ it("does not treat an approval between turns as a running parent after the read"
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
   expect(replay.answers).toHaveLength(0);
+});
+
+it.each(["claudeCode", "antigravity"])("keeps the live %s approval usable in a scoped pane after an install failure", async (name) => {
+  const engine = new ReplayTransport(engineData(name));
+  const waiting = engine.data.events.find((e) => e.type === "thread" && e.thread.status.state === "needsApproval");
+  if (waiting?.type !== "thread") throw new Error("Missing approval");
+  const { id, project, harness } = waiting.thread;
+  const state = engine.data.before.harnesses.find((h) => h.harness === harness)!;
+  expect(state.runtime.state).toBe("running");
+  engine.refuse.set("read_thread", { kind: "invalid", message: "History unavailable." });
+  const { store } = await mount(engine.client,
+    <ConversationScope project={project} thread={id}><Conversation /></ConversationScope>,
+  );
+  await act(async () => void engine.play((e) => e === waiting));
+  act(() => engine.emit({ type: "harness", state: { ...state, install: { state: "failed", message: "Install unavailable." } } }));
+  await settle();
+  expect(store.get().thread).toBeNull();
+  expect(store.get().model!.views[id]).toBeUndefined();
+  expect(screen.getByRole("dialog")).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Follow up" } });
+  expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Queue" })).toBeEnabled();
+  expect(engine.optionReads).toHaveLength(0);
 });

@@ -83,7 +83,8 @@ export function Turns() {
   const workflows = useStore((s) => (s.project ? s.workflows[s.project] : undefined)) ?? [];
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const running = isRunning(view);
+  const waiting = useStore((s) => s.model!.snapshot.queued?.some((entry) => entry.thread === threadId));
+  const busy = isRunning(view) || view?.summary.status.state === "working" || waiting;
 
   useLayoutEffect(() => {
     pinned.current = true;
@@ -104,7 +105,7 @@ export function Turns() {
     >
       <div className="conv-turns">
         {view?.turns.map((turn) => (
-          <TurnView key={turn.id} thread={view.summary.id} turn={turn} workflows={workflows} canAct={!running && !view.summary.subagent} />
+          <TurnView key={turn.id} thread={view.summary.id} turn={turn} workflows={workflows} canAct={!busy && !view.summary.subagent} />
         ))}
         {!threadId && projectId && <div className="conv-empty" />}
       </div>

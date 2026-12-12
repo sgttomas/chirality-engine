@@ -71,7 +71,7 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const view = useStore((s) => (s.thread ? s.model!.views[s.thread] : undefined));
   const pending = useStore((s) => pendingFor(s.model!.snapshot, s.thread));
   const workflows = useStore((s) => s.workflows[project]) ?? [];
-  // A request can arrive before the first read. Once read, the turns distinguish a request between turns.
+  // A pending request can be the first sign of a running turn. History can also show a request between turns.
   const running = isRunning(view) || summary?.status.state === "working" || (!view && pending?.thread === thread);
   const root = useProjectRoot();
   const read = useWorkflowReader();
@@ -81,13 +81,16 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const snapshot = useStore((s) => s.model!.snapshot);
   const edit = (change: Partial<Draft> | ((d: Draft) => Partial<Draft>)) => store.editDraft(key, change);
 
+  const queued = snapshot.queued?.filter((entry) => entry.thread === thread);
+  const busy = running || !!queued?.length;
+
   // Keep a live turn usable even when the installation cannot start another session.
   const state = harnessState(snapshot, harness);
   const supplierMenu = state?.capabilities.settings.some((key) => key === "mode" || key === "permissionMode") ?? false;
-  const live = !!thread && isLive(state) && (running || !supplierMenu);
+  const live = !!thread && isLive(state) && (busy || !supplierMenu);
   const unavailable = live ? null : installProblem(state);
   const checking = !live && state?.install.state === "checking";
-  const nativeOptions = useHarnessOptions(project, thread, harness, supplierMenu && !running && !unavailable && !checking);
+  const nativeOptions = useHarnessOptions(project, thread, harness, supplierMenu && !busy && !unavailable && !checking);
   const steer = supports(snapshot, harness, "steer");
   const canAttach = supports(snapshot, harness, "attach");
   const canMention = supports(snapshot, harness, "mention");
@@ -99,9 +102,8 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const offersSend = supports(snapshot, harness, "send");
   const canSend = offersSend && !problem && !checking && !needsSignIn
     && (canAttach || !attachments.length) && (canMention || !mentioned.length)
-    && (!supplierMenu || running || nativeOptions.menu.state === "ready");
-  const queued = snapshot.queued?.filter((entry) => entry.thread === thread);
-  const action = running ? (steer ? "Steer" : "Queue") : "Send";
+    && (!supplierMenu || busy || nativeOptions.menu.state === "ready");
+  const action = running && steer ? "Steer" : busy ? "Queue" : "Send";
   const ready = canSend && !!text.trim();
   // The mention being typed, kept in a ref too so a caret move heard before the next render sees it.
   const [mention, setMentionState] = useState<Mention | null>(null);
@@ -144,8 +146,8 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
     setMention(null);
     if (!ready) return;
     if (!supplierMenu) return store.sendDraft(key, project, thread, harness, settings, openThread);
-    // A running session keeps its settings. Its menu is unavailable until the turn ends.
-    if (running) return store.sendDraft(key, project, thread, harness, { access: "unknown", values: {} }, openThread);
+    // The session keeps its settings through queued deliveries.
+    if (busy) return store.sendDraft(key, project, thread, harness, { access: "unknown", values: {} }, openThread);
     if (nativeOptions.menu.state !== "ready") return;
     const values = Object.fromEntries(nativeOptions.menu.options
       .filter((o) => o.choices.some((c) => c.id === o.current))
@@ -301,7 +303,7 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
           <WorkflowPicker workflows={workflows} picked={workflow} onPick={(w) => select(w, keep)} onOpen={() => void store.refreshWorkflows(project)} />
           {problem ? <span role="alert">{problem}</span>
             : checking ? <span className="faint" role="status">Checking…</span>
-            : supplierMenu ? !running && <HarnessControls {...nativeOptions} />
+            : supplierMenu ? !busy && <HarnessControls {...nativeOptions} />
             : needsSignIn ? <SignIn />
             : <Controls models={models} settings={settings} onChange={choose} />}
           <span className="composer-spacer" />
@@ -310,7 +312,7 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
               <Icon name="stop" />
             </button>
           )}
-          {offersSend && (!running || ready) && (
+          {offersSend && (!busy || ready) && (
             <button className={action === "Queue" ? "primary" : "send"} aria-label={action} title={action} disabled={!ready} onClick={send}>
               {action === "Queue" ? action : <Icon name="arrowUp" />}
             </button>

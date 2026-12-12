@@ -126,3 +126,46 @@ it.each(["text_turn", "claudeCode_queued_send", "antigravity_queued_send"])("sho
   act(() => replay.emit({ type: "harness", state: { ...state, capabilities: { ...capabilities, actions: [...actions, "fork"] } } }));
   expect(offered()).toBe(true);
 });
+
+it.each(["claudeCode", "antigravity"])("keeps %s in Queue between turns until the last delivery", async (harness) => {
+  const { replay, thread } = await running(`${harness}_queued_send`);
+  const reads = replay.optionReads.length;
+  const button = (name: string) => screen.queryByRole("button", { name });
+  const noChanges = () => {
+    expect(replay.optionReads).toHaveLength(reads);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(button("Send")).toBeNull();
+    expect(button("Steer")).toBeNull();
+    expect(button("Fork")).toBeNull();
+    expect(button("Revert")).toBeNull();
+  };
+
+  for (const count of [2, 1]) {
+    await act(async () => void replay.play((e) => e.type === "turnEnded"));
+    await settle();
+    expect(within(waiting()!).getAllByRole("listitem")).toHaveLength(count);
+    expect(button("Stop")).toBeNull();
+    draft("Another message");
+    noChanges();
+    expect(button("Queue")).toBeEnabled();
+    if (count === 2) {
+      await userEvent.click(button("Queue")!);
+      expect(replay.sent).toMatchObject([{ command: "send", args: { thread, settings: { access: "unknown", values: {} } } }]);
+      expect(within(waiting()!).getAllByRole("listitem")).toHaveLength(2);
+    }
+
+    await act(async () => void replay.play((e) => e.type === "dequeued"));
+    noChanges();
+    await act(async () => void replay.play((e) => e.type === "turnStarted"));
+    expect(button("Stop")).toBeEnabled();
+    noChanges();
+  }
+  expect(waiting()).toBeNull();
+  // The queue recording has no menu read. Supply the harness's recorded idle options.
+  replay.data.options = engineData(harness).options;
+  await act(async () => void replay.play());
+  await settle();
+  expect(replay.optionReads).toHaveLength(reads + 1);
+  expect(button("Send")).toBeEnabled();
+  expect(button("Queue")).toBeNull();
+});
