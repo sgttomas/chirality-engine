@@ -17,3 +17,6 @@ thiserror.workspace = true
 tokio.workspace = true
 ts-rs.workspace = true
 url = "2"
+
+[dev-dependencies]
+chirality-engine-core = { path = ".", features = ["testkit"] }

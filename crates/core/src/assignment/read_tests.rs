@@ -323,3 +323,61 @@ fn each_turn_is_said_in_one_word() {
     let words: Vec<&str> = [TurnState::Running, TurnState::Completed, TurnState::Interrupted, failed()].iter().map(turn_word).collect();
     assert_eq!(words, ["running", "completed", "stopped", "failed"]);
 }
+
+#[test]
+fn an_item_with_exactly_room_for_its_json_and_separator_is_kept_whole() {
+    let turn = turn("one", TurnState::Completed, vec![said(&"x".repeat(FULL.text))]);
+    let items = TurnItems::new(&turn, View::Messages);
+    let reply = items.entry(0, FULL).unwrap();
+    let room = serde_json::to_vec(&reply).unwrap().len() + 1;
+    assert_eq!(fit(&items, 0, reply.clone(), room), reply);
+    assert_ne!(fit(&items, 0, reply.clone(), room - 1), reply);
+}
+
+#[tokio::test]
+async fn an_answer_reserves_the_escaped_cursor_and_includes_the_last_item_that_fits() {
+    let read = args(View::Messages, None, None);
+    let empty = read_all(header("Piles"), &read, &[]).await.unwrap();
+    let header_bytes = serde_json::to_vec(&empty).unwrap().len() + 1;
+    let item_bytes = serde_json::to_vec(&json!({"kind": "person", "text": ""})).unwrap().len() + 1;
+    let text_bytes = ANSWER_LIMIT - 2 * MOST_CURSOR - header_bytes - 8 * item_bytes;
+    let each = text_bytes / 8;
+    let last = text_bytes - 7 * each;
+    assert!(last < FULL.text);
+    for extra in [0, 1] {
+        let mut items = vec![user(&"x".repeat(last + extra))];
+        items.extend((0..7).map(|_| user(&"x".repeat(each))));
+        let turns = [turn("one", TurnState::Completed, items)];
+        let answer = read_all(header("Piles"), &read, &turns).await.unwrap();
+        assert_eq!(texts(&answer).len(), 8 - extra);
+        assert_eq!(answer["more"], extra == 1);
+    }
+}
+
+#[tokio::test]
+async fn a_cursor_at_the_byte_limit_keeps_its_supplier_page() {
+    let mut cursor = Cursor { page: Some(String::new()), turn: Some("old".into()), item: 1 };
+    let room = MOST_CURSOR - serde_json::to_vec(&cursor).unwrap().len();
+    let page = "p".repeat(room);
+    cursor.page = Some(page.clone());
+    let fetch = |at: Option<String>| {
+        let (id, next) = if at.is_none() { ("new", Some(page.clone())) } else { ("old", None) };
+        let turns = vec![turn(id, TurnState::Completed, vec![user(id)])];
+        async move { Ok(TurnsPage { turns, next }) }
+    };
+    let result = answer(header("Piles"), &args(View::Messages, None, Some(1)), fetch).await.unwrap();
+    let before = result["before"].as_str().unwrap();
+    assert_eq!(before.len(), MOST_CURSOR);
+    assert_eq!(serde_json::from_str::<Cursor>(before).unwrap(), cursor);
+}
+
+#[tokio::test]
+async fn an_empty_page_ends_a_read_even_if_it_names_a_next_page() {
+    let fetch = |page: Option<String>| {
+        assert!(page.is_none(), "an empty page ends the read");
+        async { Ok(TurnsPage { turns: vec![], next: Some("again".into()) }) }
+    };
+    let result = answer(header("Piles"), &args(View::Messages, None, None), fetch).await.unwrap();
+    assert!(texts(&result).is_empty());
+    assert_eq!(result["more"], false);
+}

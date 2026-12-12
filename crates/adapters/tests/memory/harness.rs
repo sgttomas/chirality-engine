@@ -26,6 +26,14 @@ pub const NAMESPACE: &str = "contained";
 
 pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// The longest a scenario waits on the session: one that never answers fails, not hangs.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `future`'s output, or a failure naming `what` once [`WAIT`] has passed.
+pub async fn bounded<T>(what: &str, future: impl Future<Output = T>) -> T {
+    tokio::time::timeout(WAIT, future).await.unwrap_or_else(|_| host(|| panic!("{what}: nothing within {WAIT:?}")))
+}
+
 /// The host's source: each frame the session's once it takes it. Frames put
 /// [`Host::behind`] wake no one: only a poll that does not wait (the drain)
 /// finds them, first.
@@ -183,9 +191,12 @@ impl Host {
     pub async fn feed(&self, frame: impl FnOnce() -> String) -> bool {
         // Its capacity its length, as the host's framing gives it.
         let sent = host(|| self.to_session.try_send(frame().into_bytes().into_boxed_slice().into_vec()).is_ok());
-        while sent && self.to_session.capacity() < self.to_session.max_capacity() && !self.to_session.is_closed() {
-            tokio::task::yield_now().await;
-        }
+        bounded("the session takes the frame fed", async {
+            while sent && self.to_session.capacity() < self.to_session.max_capacity() && !self.to_session.is_closed() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
         sent
     }
 
@@ -200,7 +211,7 @@ impl Host {
 
     /// The next frame the session wrote, read as the host.
     pub async fn written(&mut self) -> Value {
-        let frame = self.from_session.recv().await.expect("a frame");
+        let frame = bounded("a frame from the session", self.from_session.recv()).await.expect("a frame");
         host(|| serde_json::from_slice(&frame).unwrap())
     }
 
@@ -234,7 +245,7 @@ impl Session {
             let (status, _) = codex.rpc(&plane, id, method, params).await;
             assert_eq!(status, 200);
         }
-        assert_eq!(self.events.recv().await, Some(ContainedEvent::RemoteControl { status: RemoteControl::Disabled }));
+        assert_eq!(bounded("remote control's status", self.events.recv()).await, Some(ContainedEvent::RemoteControl { status: RemoteControl::Disabled }));
         self.plane = Some(plane);
         self
     }
@@ -270,13 +281,16 @@ impl Session {
         if let Some(cause) = self.ended {
             return cause;
         }
-        loop {
-            match self.events.recv().await {
-                Some(ContainedEvent::Closed { cause }) => return cause,
-                Some(event) => host(|| drop(event)),
-                None => panic!("no Closed"),
+        bounded("the session closed", async {
+            loop {
+                match self.events.recv().await {
+                    Some(ContainedEvent::Closed { cause }) => return cause,
+                    Some(event) => host(|| drop(event)),
+                    None => panic!("no Closed"),
+                }
             }
-        }
+        })
+        .await
     }
 
     /// The host closes, the session finishes, and every handle goes.
@@ -284,7 +298,7 @@ impl Session {
         let Session { session, events, host, plane, .. } = self;
         session.close();
         let finished = host_finished(&session);
-        tokio::time::timeout(std::time::Duration::from_secs(10), finished).await.expect("the session finishes");
+        bounded("the session finishes", finished).await;
         // Finished, with its handles still held: only the fixed row remains.
         if meter::measured() {
             let held = meter::settled().await;
@@ -351,7 +365,7 @@ impl Codex {
         host(|| {
             let (answer, answered) = oneshot::channel();
             self.orders.send((plane.clone(), body(), answer)).unwrap();
-            Box::pin(async move { answered.await.unwrap() })
+            Box::pin(async move { bounded("the tool plane's answer", answered).await.unwrap() })
         })
     }
 

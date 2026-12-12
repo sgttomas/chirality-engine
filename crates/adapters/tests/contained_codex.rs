@@ -40,9 +40,8 @@ async fn a_catalog_call_runs_in_its_turn_and_a_call_after_it_ends_the_session() 
     host.note("turn/completed", json!({"threadId": THREAD, "turn": {"id": "turn-1", "status": "completed", "items": []}})).await;
     let mut seen = Vec::new();
     while seen.len() < 2 {
-        if let Some(ContainedEvent::Notification { method, activity, .. }) = events.recv().await {
-            seen.push((method, activity));
-        }
+        let Some(ContainedEvent::Notification { method, activity, .. }) = bounded("the next session event", events.recv()).await else { panic!("expected the item and turn notifications") };
+        seen.push((method, activity));
     }
     assert_eq!(seen, [(Method::ItemCompleted, Some(ItemActivity::CatalogToolCall)), (Method::TurnCompleted, None)]);
     let late = plane.call(2, "solve", json!({})).await;
@@ -77,7 +76,7 @@ async fn new_keeps_nothing_it_refuses() {
 async fn each_method_refuses_what_it_cannot_do_now() {
     let (frames, mut host) = frames();
     let (session, mut events) = ContainedCodex::new(config(frames, catalog())).unwrap();
-    assert_eq!(invalid(session.open_thread(&options()).await), "not connected");
+    assert_eq!(invalid(bounded("thread/start refused before connect", session.open_thread(&options())).await), "not connected");
     assert_eq!(invalid(session.send_text("go").await), "remote control is not disabled");
     assert_eq!(invalid(session.interrupt().await), "no open thread");
     let connect = async {
@@ -85,12 +84,12 @@ async fn each_method_refuses_what_it_cannot_do_now() {
         assert_eq!(request["params"]["clientInfo"]["name"], "chirality-contained");
         assert_eq!(request["params"]["capabilities"], json!({"experimentalApi": true}));
     };
-    let (connected, ()) = tokio::join!(session.connect(), connect);
+    let (connected, ()) = tokio::join!(bounded("connect completes", session.connect()), connect);
     connected.unwrap();
     assert_eq!(invalid(session.connect().await), "connect was called");
     assert_eq!(host.written().await, json!({"method": "initialized"}));
     host.note("remoteControl/status/changed", json!({"status": "disabled"})).await;
-    assert_eq!(events.recv().await, Some(ContainedEvent::RemoteControl { status: RemoteControl::Disabled }));
+    assert_eq!(bounded("the next session event", events.recv()).await, Some(ContainedEvent::RemoteControl { status: RemoteControl::Disabled }));
     assert_eq!(session.remote_control(), Some(RemoteControl::Disabled));
     assert_eq!(invalid(session.send_text("go").await), "no open thread");
     let open = async {
@@ -111,7 +110,7 @@ async fn each_method_refuses_what_it_cannot_do_now() {
     // An interrupt whose caller gives up once it is sent, then its turn ends before its reply.
     let interrupt = {
         let mut stop = std::pin::pin!(session.interrupt());
-        let written = host.from_session.recv();
+        let written = bounded("the interrupt frame", host.from_session.recv());
         tokio::pin!(written);
         tokio::select! {
             biased;
@@ -143,7 +142,7 @@ async fn codexs_refusals_reach_their_callers() {
         let request = host.written().await;
         host.feed(json!({"id": request["id"], "error": {"code": -32600, "message": "not \"now\""}}).to_string()).await;
     };
-    let (connected, ()) = tokio::join!(session.connect(), refuse);
+    let (connected, ()) = tokio::join!(bounded("connect completes", session.connect()), refuse);
     assert_eq!(connected, Err(ContainedError::Supplier { code: -32600, message: "not \"now\"".into() }));
     assert_eq!(format!("{}", connected.unwrap_err()), "the supplier refused (-32600): not \"now\"");
 
@@ -220,7 +219,7 @@ async fn what_the_catalog_policy_lets_through_is_told_in_order() {
     let mut told = Vec::new();
     for (method, params) in [("thread/started", json!({"thread": {"id": THREAD}})), ("mcpServer/startupStatus/updated", json!({"threadId": THREAD, "name": NAMESPACE, "status": "starting"})), ("account/rateLimits/updated", json!({}))] {
         host.note(method, params).await;
-        let Some(ContainedEvent::Notification { method, status, .. }) = events.recv().await else { panic!() };
+        let Some(ContainedEvent::Notification { method, status, .. }) = bounded("the next session event", events.recv()).await else { panic!() };
         told.push((method, status));
     }
     turn(&session, &mut host, "turn-1").await;
@@ -237,7 +236,7 @@ async fn what_the_catalog_policy_lets_through_is_told_in_order() {
     ] {
         host.note(method, params).await;
         // Unread events go with the session when it closes: each is read as it comes.
-        match events.recv().await.unwrap() {
+        match bounded("the next session event", events.recv()).await.unwrap() {
             ContainedEvent::Notification { method, status, .. } => told.push((method, status)),
             ContainedEvent::Closed { cause } => {
                 assert_eq!(cause, TerminationCause::StrictPolicy(PolicyViolation::ConfigWarning));
@@ -263,7 +262,7 @@ async fn what_the_catalog_policy_lets_through_is_told_in_order() {
     // `json` is the parameters as sent, and `{}` when there are none.
     let (session, mut events, host, _) = opened(catalog()).await;
     host.feed(r#"{"method":"account/rateLimits/updated"}"#).await;
-    assert!(matches!(events.recv().await, Some(ContainedEvent::Notification { json, .. }) if json == "{}"));
+    assert!(matches!(bounded("the next session event", events.recv()).await, Some(ContainedEvent::Notification { json, .. }) if json == "{}"));
     drop(session);
 }
 
@@ -280,7 +279,7 @@ async fn the_transports_ends_each_end_the_session() {
         host.sent(1).await;
         host.fail(end).await;
         assert_eq!(closed(&mut events).await, cause);
-        assert_eq!(cause_of(connect.await.unwrap()), cause);
+        assert_eq!(cause_of(bounded("connect completes", connect).await.unwrap()), cause);
     }
     // A frame that is not UTF-8, and one over the frame in hand.
     for (frame, cause) in [(vec![0xff, 0xfe], Fault::InvalidFrame), (Vec::with_capacity(256 * 1024), Fault::OverBudget)] {
@@ -290,7 +289,7 @@ async fn the_transports_ends_each_end_the_session() {
         host.sent(1).await;
         host.to_session.send(Ok(frame)).await.unwrap();
         assert_eq!(closed(&mut events).await, TerminationCause::Protocol(cause));
-        drop(connect.await);
+        drop(bounded("connect completes", connect).await);
     }
 }
 
@@ -308,7 +307,7 @@ async fn a_frame_the_supplier_does_not_take_ends_the_session_and_close_ends_a_wa
     host.feed(json!({"id": initialize["id"], "result": {}}).to_string()).await;
     let output = TerminationCause::Transport(TransportEnd::OutputClosed);
     // The reply may be read first, or the end of the supplier's input.
-    let connected = connect.await.unwrap();
+    let connected = bounded("connect completes", connect).await.unwrap();
     assert!(connected.is_ok() || connected == Err(ContainedError::Closed { cause: output }), "{connected:?}");
     assert_eq!(closed(&mut events).await, output);
     tokio::time::timeout(Duration::from_secs(5), session.finished()).await.expect("finished");
@@ -323,7 +322,7 @@ async fn a_frame_the_supplier_does_not_take_ends_the_session_and_close_ends_a_wa
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
     session.close();
-    assert_eq!(cause_of(connect.await.unwrap()), TerminationCause::HostClosed);
+    assert_eq!(cause_of(bounded("connect completes", connect).await.unwrap()), TerminationCause::HostClosed);
     tokio::time::timeout(Duration::from_secs(5), session.finished()).await.expect("a waiting send ends with the session");
 }
 
@@ -346,7 +345,7 @@ async fn drain_with(queued: &[String], report: Option<Option<usize>>) -> (Termin
     });
     let initialize = host.sent(1).await;
     host.feed(json!({"id": initialize["id"], "result": {}}).to_string()).await;
-    connect.await.unwrap().unwrap();
+    bounded("connect completes", connect).await.unwrap().unwrap();
     host.feed(json!({"method": "remoteControl/status/changed", "params": {"status": "disabled"}}).to_string()).await;
     let open = tokio::spawn({
         let session = session.clone();
@@ -354,7 +353,7 @@ async fn drain_with(queued: &[String], report: Option<Option<usize>>) -> (Termin
     });
     let start = host.sent(3).await;
     host.feed(json!({"id": start["id"], "result": {"thread": {"id": THREAD}}}).to_string()).await;
-    open.await.unwrap().unwrap();
+    bounded("thread/start completes", open).await.unwrap().unwrap();
     // Codex's frames, sent and not yet read when the host stops taking frames.
     *host.report.lock().unwrap() = report;
     for frame in queued {
@@ -418,7 +417,7 @@ async fn connected() -> (ContainedCodex, ContainedEvents, Host) {
         host.reply(json!({})).await;
         host.written().await;
     };
-    let (connected, ()) = tokio::join!(session.connect(), connect);
+    let (connected, ()) = tokio::join!(bounded("connect completes", session.connect()), connect);
     connected.unwrap();
     host.note("remoteControl/status/changed", json!({"status": "disabled"})).await;
     (session, events, host)
@@ -483,11 +482,11 @@ async fn a_turn_told_before_its_start_is_answered_is_the_one_admitted() {
         host.note("turn/completed", turn("completed")).await;
         host.feed(json!({"id": start["id"], "result": {"turn": {"id": "t", "status": "inProgress", "items": []}}}).to_string()).await;
     };
-    let (started, ()) = tokio::join!(session.send_text("go"), early);
+    let (started, ()) = tokio::join!(bounded("turn/start after the early events", session.send_text("go")), early);
     assert_eq!(started.unwrap(), TurnId("t".into()));
     let mut told = Vec::new();
     for _ in 0..3 {
-        let Some(ContainedEvent::Notification { method, .. }) = events.recv().await else { panic!() };
+        let Some(ContainedEvent::Notification { method, .. }) = bounded("the next session event", events.recv()).await else { panic!() };
         told.push(method);
     }
     assert_eq!(told, [Method::TurnStarted, Method::AgentMessageDelta, Method::TurnCompleted]);
@@ -498,7 +497,7 @@ async fn a_turn_told_before_its_start_is_answered_is_the_one_admitted() {
         host.note("turn/started", json!({"threadId": THREAD, "turn": {"id": "u", "status": "inProgress", "items": []}})).await;
         host.note("turn/started", json!({"threadId": THREAD, "turn": {"id": "v", "status": "inProgress", "items": []}})).await;
     };
-    let (started, ()) = tokio::join!(session.send_text("again"), second);
+    let (started, ()) = tokio::join!(bounded("turn/start after conflicting turns", session.send_text("again")), second);
     assert_eq!(cause_of(started), TerminationCause::Protocol(Fault::WrongTurn));
 }
 
@@ -532,7 +531,7 @@ async fn replies_codex_sent_before_its_pipe_ended_are_classified() {
     });
     let initialize = host.sent(1).await;
     host.feed(json!({"id": initialize["id"], "result": {}}).to_string()).await;
-    connect.await.unwrap().unwrap();
+    bounded("connect completes", connect).await.unwrap().unwrap();
     host.queue_behind(json!({"id": 2, "result": {"thread": {"id": THREAD}}}).to_string());
     assert_eq!(cause_of(session.open_thread(&options()).await), output);
     assert_eq!(closed(&mut events).await, output);

@@ -91,7 +91,7 @@ async fn a_call_cancelled_by_the_end_of_its_turn_is_not_told() {
     let outstanding = tokio::spawn(async move { call_by(&ep, 1, None).await });
     tokio::time::timeout(Duration::from_secs(2), started.notified()).await.unwrap();
     drop(lease);
-    assert_eq!(outstanding.await.unwrap()["error"]["code"], -32000);
+    assert_eq!(crate::tests::cancelled_reply(outstanding).await["error"]["code"], -32000);
     assert_eq!(taken(&told), []);
     b.close().await;
 }
@@ -129,6 +129,7 @@ async fn a_contained_endpoint_takes_bounds_in_range_and_one_thread() {
     assert!(Bridge::start_contained(&example()[0], Limits { concurrent_calls: 0, ..Limits::default() }, contained(&told, 1), handler).await.is_err());
     let b = Bridge::start_contained(&example()[0], Limits::default(), contained(&told, 1), handler).await.unwrap();
     b.hold(ThreadId("t".into())).unwrap();
+    b.hold(ThreadId("t".into())).expect("the same thread can be held again");
     assert!(b.hold(ThreadId("u".into())).is_err(), "one thread");
     assert!(b.begin(ThreadId("u".into()), TurnId("1".into()), ProjectId("p".into())).is_err());
     b.close().await;
@@ -150,11 +151,15 @@ fn the_contained_reservation_is_each_connections_request_with_the_catalogs_list(
 
 #[test]
 fn a_record_is_its_one_table_at_its_class() {
-    for calls in [1, 1024, 32_768, 65_536] {
-        let bytes = record_bytes(calls);
-        assert!(bytes.is_power_of_two() && bytes >= 16, "{calls}: {bytes}");
+    let entry = std::mem::size_of::<super::super::leases::Recorded>();
+    assert_eq!(entry, 56, "a text ID is kept by its key, not its text");
+    assert_eq!(ENDPOINT_BYTES, 32_768);
+    for calls in 0..=super::super::leases::CALLS_PER_PROCESS {
+        let buckets = (calls * 8 / 7 + 1).max(4).next_power_of_two();
+        // One control byte per bucket and a trailing group of sixteen.
+        let allocation = buckets * (entry + 1) + 16;
+        assert_eq!(record_bytes(calls), allocation.next_power_of_two(), "{calls} calls");
     }
-    assert_eq!(std::mem::size_of::<super::super::leases::Recorded>(), 56, "a text ID is kept by its key, not its text");
 }
 
 #[test]

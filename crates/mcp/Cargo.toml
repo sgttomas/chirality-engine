@@ -18,4 +18,5 @@ tokio.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+chirality-engine-core = { path = "../core", features = ["testkit"] }
 tokio = { workspace = true, features = ["test-util"] }
