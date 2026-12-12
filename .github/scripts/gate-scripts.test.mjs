@@ -85,6 +85,16 @@ describe('AC-001 the check passes on the repository as it stands', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout.trim(), /^boundary-check: ok \(\d+ tracked files, \d+ Modules, \d+ outside roots, no departures applied\)$/);
   });
+
+  test('CLI names the file and dependency covered by a recorded departure', () => {
+    const dir = cloneRepo(base);
+    useProbe(dir);
+    departure(dir, 'MOD-02', 'MOD-11', USER);
+    stage(dir);
+    const r = runScript('boundary-check.mjs', ['--root', dir]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout.trim(), /, 1 departure applied: crates\/core\/src\/probe_user\.rs \(MOD-02 -> MOD-11, 1 references\)\)$/);
+  });
 });
 
 describe('AC-002 each rule broken on a scratch copy fails naming that rule', () => {
