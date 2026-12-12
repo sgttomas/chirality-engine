@@ -28,8 +28,10 @@ struct State {
     fences: HashMap<u64, u64>,
     /// The number of the last event sent.
     seq: u64,
-    /// The thread each thread's last ended turn owes a report.
-    owed: HashMap<ThreadId, ThreadId>,
+    /// Reports observed by tests. A later turn can finish before its
+    /// predecessor's end event reaches the subscriber.
+    #[cfg(any(test, feature = "testkit"))]
+    owed: HashMap<ThreadId, Vec<(TurnId, Option<ThreadId>)>>,
     /// How many `assign` calls are opening a thread on each harness.
     opening: HashMap<Harness, usize>,
     /// Threads first told while an `assign` opened one on their harness: what
@@ -335,13 +337,13 @@ impl Store {
     /// Tells the turn-delivery queue of a turn's start or end before anyone
     /// hears of it, and the assignments of its end; and shapes an item as
     /// every harness's are (another thread's mark read, the engine's own tools named).
-    fn turned(&self, state: &mut State, event: &mut StreamEvent) {
+    fn turned(&self, _state: &mut State, event: &mut StreamEvent) {
         match event {
             StreamEvent::TurnStarted { thread, turn } => self.turns.started(thread, turn),
             StreamEvent::TurnEnded { thread, turn, state: ending } => {
                 let owed = self.turns.ended(thread, turn);
-                state.owed.remove(thread);
-                state.owed.extend(owed.clone().map(|to| (thread.clone(), to)));
+                #[cfg(any(test, feature = "testkit"))]
+                _state.owed.entry(thread.clone()).or_default().push((turn.clone(), owed.clone()));
                 let _ = self.ended.send(Ended { thread: thread.clone(), turn: turn.clone(), state: ending.clone(), owed });
                 #[cfg(any(test, feature = "testkit"))]
                 self.told_ends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -352,9 +354,17 @@ impl Store {
     }
 
     /// The thread the thread's last ended turn owes a report.
-    #[cfg(any(test, feature = "testkit"))]
+    #[cfg(test)]
     pub fn owed(&self, thread: &ThreadId) -> Option<ThreadId> {
-        self.state.lock().unwrap().owed.get(thread).cloned()
+        self.state.lock().unwrap().owed.get(thread).and_then(|ends| ends.last()).and_then(|(_, owed)| owed.clone())
+    }
+
+    #[cfg(feature = "testkit")]
+    pub fn take_owed(&self, thread: &ThreadId, turn: &TurnId) -> Option<ThreadId> {
+        let mut state = self.state.lock().unwrap();
+        let ends = state.owed.get_mut(thread).expect("the thread has ended a turn");
+        let index = ends.iter().position(|(id, _)| id == turn).expect("the observed turn has ended");
+        ends.remove(index).1
     }
 
     /// Applies an adapter's changes in order, each told as one numbered event,
@@ -391,6 +401,7 @@ impl Store {
                     }
                     state.threads.remove(&thread);
                     state.born.remove(&thread);
+                    #[cfg(any(test, feature = "testkit"))]
                     state.owed.remove(&thread);
                     self.turns.archived(&thread);
                     self.publish(&mut state, Event::ThreadRemoved { thread });

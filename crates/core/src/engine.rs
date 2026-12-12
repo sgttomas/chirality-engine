@@ -460,10 +460,10 @@ impl Engine {
         self.core().store.turns().closed(thread);
     }
 
-    /// The thread the thread's last ended turn owes a report.
+    /// Takes the recipient recorded for this exact turn when it ended.
     #[cfg(feature = "testkit")]
-    pub fn owed_report(&self, thread: &ThreadId) -> Option<ThreadId> {
-        self.core().store.owed(thread)
+    pub fn take_owed_report(&self, thread: &ThreadId, turn: &TurnId) -> Option<ThreadId> {
+        self.core().store.take_owed(thread, turn)
     }
 
     /// Starts the task that makes the queue's deliveries, once.

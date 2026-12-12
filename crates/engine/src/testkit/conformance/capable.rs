@@ -110,7 +110,9 @@ impl Runner {
         }
         tried.unwrap_or_else(|e| panic!("{action:?} is declared but failed: {e}"));
         match action {
-            HarnessAction::Attach | HarnessAction::Mention => self.ends_completed().await,
+            HarnessAction::Attach | HarnessAction::Mention => {
+                self.ends_completed().await;
+            }
             HarnessAction::Rename => self.wait("the new title", |e| matches!(e, Event::Thread { thread: t } if t.id == thread && t.title.as_deref() == Some("Renamed")).then_some(())).await,
             HarnessAction::Revert => assert_eq!(self.read().await.turns.len(), turns.len() - 1, "the last turn was not removed"),
             HarnessAction::Archive => assert!(!engine.snapshot().threads.iter().any(|t| t.id == thread), "the archived thread is still listed"),
@@ -118,13 +120,14 @@ impl Runner {
         }
     }
 
-    async fn ends_completed(&mut self) {
+    async fn ends_completed(&mut self) -> TurnId {
         let thread = self.thread();
-        let state = self.wait("the turn's end", |e| match e {
-            Event::TurnEnded { thread: t, state, .. } if *t == thread => Some(state.clone()),
+        let (turn, state) = self.wait("the turn's end", |e| match e {
+            Event::TurnEnded { thread: t, turn, state } if *t == thread => Some((turn.clone(), state.clone())),
             _ => None,
         }).await;
         assert_eq!(state, TurnState::Completed);
+        turn
     }
 
     pub(super) async fn send_from(&mut self, from: &str, text: &str, report: Option<TurnEnd>) {
@@ -161,11 +164,21 @@ impl Runner {
         let steers = self.declaration().offers(HarnessAction::Steer) && arrivals.iter().all(|a| a.sender.is_none());
         let thread = self.thread();
         if !steers {
-            for arrival in arrivals {
-                self.wait("a queued message's turn", |e| matches!(e, Event::TurnStarted { thread: t, .. } if *t == thread).then_some(())).await;
-                self.ends_completed().await;
+            // A replay can finish both turns before the first end is read.
+            // Exercise that order on every run.
+            let mut completed = Vec::with_capacity(arrivals.len());
+            for _ in arrivals {
+                let started = self.wait("a queued message's turn", |e| match e {
+                    Event::TurnStarted { thread: t, turn } if *t == thread => Some(turn.clone()),
+                    _ => None,
+                }).await;
+                let ended = self.ends_completed().await;
+                assert_eq!(ended, started);
+                completed.push(ended);
+            }
+            for (arrival, turn) in arrivals.iter().zip(completed) {
                 let owed = arrival.sender.as_deref().filter(|_| arrival.report.is_none()).map(sender);
-                assert_eq!(self.engine().owed_report(&thread), owed, "the report owed for {:?}", arrival.text);
+                assert_eq!(self.engine().take_owed_report(&thread, &turn), owed, "the report owed for {:?}", arrival.text);
             }
         }
         let turns = self.read().await.turns;
