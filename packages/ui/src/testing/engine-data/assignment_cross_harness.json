@@ -2093,6 +2093,10 @@
         {
           "id": "auto",
           "label": "Auto"
+        },
+        {
+          "id": "bypassPermissions",
+          "label": "Full access"
         }
       ],
       "current": "acceptEdits",
