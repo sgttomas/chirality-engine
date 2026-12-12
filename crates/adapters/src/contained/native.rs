@@ -18,7 +18,21 @@ use crate::api::{ProjectId, ThreadId, TurnId, check_namespaces};
 use crate::frames::{FrameError, FrameSink, FrameSource, Frames, Supplier};
 use crate::mcp::{Bridge, Contained, Endpoint, Server, TurnLease};
 
+#[derive(PartialEq, Eq)]
+pub(crate) enum LeaseStart {
+    Confirmed,
+    PromptWritten,
+}
+
+enum Write {
+    Control,
+    Prompt(TurnId),
+}
+
 pub(crate) trait Protocol: Send {
+    fn lease_start(&self) -> LeaseStart {
+        LeaseStart::Confirmed
+    }
     fn setup(&mut self, w: &mut Writer, endpoint: &Endpoint, cwd: &str);
     fn thread(&self) -> &str;
     fn prompt(&mut self, w: &mut Writer, turn: &str, text: &str);
@@ -36,6 +50,7 @@ pub(crate) enum Incoming<'a> {
 pub(crate) enum Progress {
     Next,
     Retry,
+    Discover,
     Ready,
 }
 
@@ -64,7 +79,7 @@ struct State {
     lease: Option<TurnLease>,
     interrupted: bool,
     writer: Option<(Writer, Charge)>,
-    queued: bool,
+    queued: Option<Write>,
     reading: Option<Read>,
     ring: Option<Ring>,
     reader: Option<Waker>,
@@ -108,7 +123,7 @@ impl Session {
             lease: None,
             interrupted: false,
             writer: Some((Writer::new(), reserved)),
-            queued: false,
+            queued: None,
             reading: None,
             ring: Some(ring),
             reader: None,
@@ -176,25 +191,30 @@ impl Session {
                 .queue(|state, w| {
                     let plane = state.plane.as_ref().expect("startup has a bridge");
                     state.protocol.setup(w, plane.endpoint(), &state.cwd);
-                    Ok(())
+                    Ok(((), Write::Control))
                 })
                 .await?;
-            let next = loop {
+            let (next, plane) = loop {
                 let changed = self.0.changed.notified();
                 {
                     let mut st = self.0.lock();
                     st.open()?;
                     if let Some(next) = st.setup.take() {
-                        break next;
+                        break (next, st.plane.clone().expect("startup has a bridge"));
                     }
                 }
                 changed.await;
             };
             match next {
-                Progress::Ready => {
+                Progress::Ready | Progress::Discover => {
+                    if next == Progress::Discover && plane.endpoint().wait_for_discovery().await.is_err() {
+                        let mut st = self.0.lock();
+                        st.open()?;
+                        self.0.close(&mut st, TerminationCause::StrictPolicy(super::PolicyViolation::McpServerStatus));
+                        return st.open();
+                    }
                     let mut st = self.0.lock();
                     st.open()?;
-                    let plane = st.plane.as_ref().expect("startup has a bridge");
                     plane.hold(ThreadId(st.protocol.thread().to_owned())).map_err(|_| invalid("invalid session thread"))?;
                     st.ready = true;
                     return Ok(());
@@ -217,23 +237,26 @@ impl Session {
                     st.turn = Some(turn.clone());
                     st.interrupted = false;
                 }
-                Ok(turn)
+                Ok((turn.clone(), Write::Prompt(turn)))
             })
             .await
     }
 
     pub(crate) async fn interrupt(&self) -> Result<(), ContainedError> {
-        self.0
-            .queue(|st, w| {
-                if st.turn.is_none() || st.interrupted {
-                    return Err(invalid("no interruptible turn"));
-                }
-                st.protocol.interrupt(w);
-                st.lease = None;
-                st.interrupted = true;
-                Ok(())
-            })
-            .await
+        let mut st = self.0.lock();
+        st.open()?;
+        if st.turn.is_none() || st.interrupted {
+            return Err(invalid("no interruptible turn"));
+        }
+        st.lease = None;
+        st.interrupted = true;
+        // A prompt still in flight owns the only writer. Its successful
+        // completion sends Stop instead of granting a lease.
+        if st.queued.is_none() {
+            st.queue_interrupt();
+            self.0.changed.notify_waiters();
+        }
+        Ok(())
     }
 
     pub(crate) fn close(&self, cause: TerminationCause) {
@@ -273,6 +296,19 @@ impl ContainedEvents {
 }
 
 impl State {
+    fn queue_interrupt(&mut self) {
+        let (writer, _) = self.writer.as_mut().expect("idle writer");
+        self.protocol.interrupt(writer.begin());
+        self.queued = Some(Write::Control);
+    }
+
+    fn begin(&mut self, turn: TurnId) -> Result<(), Fault> {
+        let plane = self.plane.as_ref().expect("connected bridge");
+        let thread = ThreadId(self.protocol.thread().to_owned());
+        self.lease = Some(plane.begin(thread, turn, self.project.clone()).map_err(|_| Fault::WrongTurn)?);
+        Ok(())
+    }
+
     fn open(&self) -> Result<(), ContainedError> {
         self.cause.map_or(Ok(()), |cause| Err(ContainedError::Closed { cause }))
     }
@@ -310,23 +346,23 @@ impl Shared {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    async fn queue<T>(&self, write: impl FnOnce(&mut State, &mut Writer) -> Result<T, ContainedError>) -> Result<T, ContainedError> {
+    async fn queue<T>(&self, write: impl FnOnce(&mut State, &mut Writer) -> Result<(T, Write), ContainedError>) -> Result<T, ContainedError> {
         loop {
             let changed = self.changed.notified();
             {
                 let mut st = self.lock();
                 st.open()?;
-                if !st.queued
+                if st.queued.is_none()
                     && let Some((mut w, charge)) = st.writer.take()
                 {
                     let result = write(&mut st, w.begin());
                     let fits = w.text().is_some();
                     st.writer = Some((w, charge));
-                    let result = result?;
+                    let (result, kind) = result?;
                     if !fits {
                         return Err(invalid("the frame is over 131,071 bytes"));
                     }
-                    st.queued = true;
+                    st.queued = Some(kind);
                     self.changed.notify_waiters();
                     return Ok(result);
                 }
@@ -384,7 +420,7 @@ impl Shared {
                 if st.cause.is_some() {
                     return;
                 }
-                if st.queued { st.writer.take() } else { None }
+                if st.queued.is_some() { st.writer.take() } else { None }
             };
             let Some(writer) = next else {
                 changed.await;
@@ -404,7 +440,18 @@ impl Shared {
                 return;
             }
             st.writer = Some(writer);
-            st.queued = false;
+            if let Some(Write::Prompt(turn)) = st.queued.take()
+                && st.turn.as_ref() == Some(&turn)
+            {
+                if st.interrupted {
+                    st.queue_interrupt();
+                } else if st.protocol.lease_start() == LeaseStart::PromptWritten
+                    && let Err(fault) = st.begin(turn)
+                {
+                    self.close(&mut st, fault.into());
+                    return;
+                }
+            }
             self.changed.notify_waiters();
         }
     }
@@ -507,12 +554,12 @@ impl Shared {
         if st.cause.is_some() {
             return Ok(());
         }
-        let turn = st.turn.as_ref().ok_or(Fault::WrongTurn)?;
-        if method == Method::TurnStarted && !st.interrupted {
-            st.lease = Some(plane.begin(ThreadId(st.protocol.thread().to_owned()), turn.clone(), st.project.clone()).map_err(|_| Fault::WrongTurn)?);
+        if method == Method::TurnStarted && !st.interrupted && st.protocol.lease_start() == LeaseStart::Confirmed {
+            st.begin(st.turn.clone().ok_or(Fault::WrongTurn)?)?;
         } else if method == Method::TurnCompleted {
             st.lease = None;
         }
+        let turn = st.turn.as_ref().ok_or(Fault::WrongTurn)?;
         let ring = st.ring.as_mut().ok_or(Fault::OverBudget)?;
         if ring.is_full() {
             return Err(Fault::OverBudget.into());

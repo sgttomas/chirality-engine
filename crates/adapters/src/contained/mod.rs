@@ -96,6 +96,7 @@ use crate::api::{ToolFuture, ToolNamespace};
 use crate::mcp::RawToolCall;
 
 pub use crate::codex::contained::ContainedConfig;
+pub use crate::harness::antigravity::contained as antigravity;
 pub use crate::harness::claude::contained as claude;
 pub use native::ContainedEvents as NativeEvents;
 pub use budget::Finished;

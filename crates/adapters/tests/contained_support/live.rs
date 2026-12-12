@@ -111,7 +111,7 @@ impl Model {
     }
 }
 
-pub(super) async fn read_http(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+pub(crate) async fn read_http(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
     let head_end = loop {
@@ -261,6 +261,19 @@ impl FrameSink for Input {
         let text = String::from_utf8_lossy(frame).into_owned();
         self.tape.lock().unwrap().push(json!({"type": "outbound", "line": text}));
         let mut line = match serde_json::from_str::<Value>(&text) {
+            Ok(mut start) if start["method"] == "session/new" => {
+                let servers = start["params"]["mcpServers"].as_array_mut().unwrap();
+                assert_eq!(servers.len(), 1);
+                let server = &mut servers[0];
+                let url = server["url"].as_str().unwrap().strip_prefix("http://127.0.0.1:").unwrap();
+                let (port, path) = url.split_once('/').unwrap();
+                *self.proxy.target.lock().unwrap() = Some(port.parse().unwrap());
+                let mut tape = self.tape.lock().unwrap();
+                tape.redactions.push((format!("127.0.0.1:{port}"), "127.0.0.1:<port>".into()));
+                tape.redactions.push((server["headers"][0]["value"].as_str().unwrap().to_owned(), "Bearer <bearer>".into()));
+                server["url"] = json!(format!("http://127.0.0.1:{}/{path}", self.proxy.port));
+                start.to_string().into_bytes()
+            }
             Ok(mut start) if start["method"] == "thread/start" || start["request"]["subtype"] == "initialize" => {
                 let (servers, headers) = if start["method"] == "thread/start" {
                     (&mut start["params"]["config"]["mcp_servers"], "http_headers")
@@ -367,6 +380,12 @@ async fn pass(mut client: TcpStream, target: u16, own: u16, tape: Shared) {
         let mut tape = tape.lock().unwrap();
         let seq = tape.entries.iter().filter(|e| e["type"] == "mcp_request").count();
         let mut entry = json!({"type": "mcp_request", "seq": seq, "method": method, "request": request});
+        if method == "GET" {
+            let path = head.split_whitespace().nth(1).unwrap();
+            if path.starts_with("/.well-known/") {
+                entry["path"] = json!(path);
+            }
+        }
         if method == "GET" || request["method"] == "server/discover" {
             entry["headers"] = json!(negotiation);
             entry["body_bytes"] = json!(body.len());
