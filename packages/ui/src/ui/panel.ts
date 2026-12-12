@@ -1,9 +1,9 @@
 // The side panel's state, shared so a file change in the conversation can open
 // it. Absent when the application shows no side panel.
-import { createContext, useContext, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useRef, useState } from "react";
 
 import type { WorkflowId } from "../engine/types";
-import { StoreContext } from "../state/store";
+import { StoreContext, useInView } from "../state/store";
 
 /** A tab of the side panel: the standard ones are `changes`, `workflow` and `preview`. */
 export type PanelTab = string;
@@ -37,14 +37,6 @@ export const PanelContext = createContext<PanelControl | null>(null);
 
 /** The side panel, or null when there is none. */
 export const usePanel = () => useContext(PanelContext);
-
-const unsubscribed = () => () => {};
-
-/** The thread (or project) in view, or undefined outside an `EngineProvider`. */
-function useInView(): string | null | undefined {
-  const store = useContext(StoreContext);
-  return useSyncExternalStore(store?.subscribe ?? unsubscribed, () => (store ? (store.get().thread ?? store.get().project) : undefined));
-}
 
 /** Opens a workflow to read in the side panel, for the thread (or project) in view, or null when the
  * panel cannot show one. */

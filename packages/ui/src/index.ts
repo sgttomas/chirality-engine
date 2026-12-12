@@ -6,18 +6,8 @@
 // `@chirality/engine-ui/tokens.css` is the design language they share, imported
 // once by the application, and `page.css` lets them fill the window.
 
-// The engine's types, generated from its Rust API.
-export type * from "./engine/types";
-
-// Reaching the engine
-export { createEngineClient, type EngineClient, type Host, type Mark, type Transport } from "./engine/client";
-export { engineCommands, engineEvent, enginePrefix, type EngineCommand } from "./engine/commands";
-
-// The engine half of the interface's state
-export { describe as describeError, EngineProvider, Store, StoreContext, useProjectRoot, useStore, useStoreHandle, type State } from "./state/store";
-export { applyEvent, type Model as EngineModel } from "./state/reduce";
-export * from "./state/selectors";
-export { remember, remembered, resolveSettings } from "./state/settings";
+export * from "./state";
+export { EngineRegion } from "./ui/EngineRegion";
 
 // Layout
 export { ErrorNotice, StandardLayout, useWindowTitle, type StandardLayoutProps } from "./ui/StandardLayout";

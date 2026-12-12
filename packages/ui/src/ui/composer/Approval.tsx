@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import type { Answer, PendingRequest } from "../../engine/types";
 import { shortPath } from "../../state/selectors";
-import { useProjectRoot, useStoreHandle } from "../../state/store";
+import { useProjectRoot, useScopedConversation, useStoreHandle } from "../../state/store";
 import { web } from "../conversation/Markdown";
 import { Diff, DiffStat } from "../Diff";
 import { Icon } from "../Icon";
@@ -25,7 +25,9 @@ export function Approval({ pending }: { pending: PendingRequest }) {
     void store.attempt(() => store.engine.answer(pending.id, a)).then(() => setSent(false));
   };
 
+  const scoped = useScopedConversation();
   useEffect(() => {
+    if (scoped) return;
     const keys = (e: KeyboardEvent) => {
       if (request.kind === "choice" || request.kind === "form" || request.kind === "url" || !forShortcut(e)) return;
       if (e.key === "Enter" && !e.metaKey) answer({ kind: "allow" });
