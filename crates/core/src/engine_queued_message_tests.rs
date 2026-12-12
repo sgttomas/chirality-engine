@@ -186,3 +186,34 @@ async fn a_first_send_after_shutdown_starts_no_deliverer_and_queues_nothing() {
     assert_eq!(engine.snapshot().queued, None);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn archiving_a_sender_drops_its_delivery_without_retiring_the_persons_message() {
+    let (engine, _, root) = engine_over("queued-sender", WITHOUT_STEER.to_vec());
+    let (to, from) = (open(&engine, "receiver").await, open(&engine, "sender").await);
+    engine.send_from(&to, from.clone(), None, message("from sender")).await.unwrap();
+    send(&engine, &to, "from person").await;
+    let waiting = engine.snapshot().queued.unwrap();
+    let mut events = engine.subscribe();
+    assert_eq!(engine.waiting(Some(&to)), 2);
+    engine.sender_archived(&from);
+    assert_eq!(engine.waiting(Some(&to)), 1);
+    assert_eq!(engine.snapshot().queued, Some(waiting));
+    assert!(drain(&mut events).is_empty());
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn the_observed_delivery_reserves_an_idle_thread_once_and_uses_distinct_tokens() {
+    let (engine, _, root) = engine_over("queued-observed", WITHOUT_STEER.to_vec());
+    let observed = engine.gate().observed();
+    let first = ThreadId("claudeCode:first".into());
+    let second = ThreadId("claudeCode:second".into());
+    let token = observed.delivering(&first).unwrap();
+    assert_ne!(observed.delivering(&second).unwrap(), token);
+    assert!(observed.stands(&first).starts_with("Delivering"));
+    assert_eq!(observed.delivering(&first), None);
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
