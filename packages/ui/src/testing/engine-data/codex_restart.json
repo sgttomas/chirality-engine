@@ -1,0 +1,2821 @@
+{
+  "after": {
+    "harnesses": [
+      {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": "0.174.2",
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 27,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-100000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": true,
+        "updatedAt": 1795000000
+      }
+    ]
+  },
+  "before": {
+    "harnesses": [
+      {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "state": "notInstalled"
+        },
+        "managed": true,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 0,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": false,
+        "updatedAt": 1795000000
+      }
+    ]
+  },
+  "events": [
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-100000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": null,
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000003",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[greet] Say hello.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-100000000004"
+      },
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000003",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[greet] Say hello.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "00000000-0000-0000-0000-100000000004"
+      },
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000003",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_greet_0"
+      },
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000003",
+      "type": "item"
+    },
+    {
+      "item": "msg_greet_0",
+      "kind": "agentMessage",
+      "text": "Hello from the stub.",
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000003",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Hello from the stub."
+        },
+        "done": true,
+        "id": "msg_greet_0"
+      },
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000003",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-100000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": null,
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000003",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-100000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-100000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000006",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[hold] Take your time.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-100000000007"
+      },
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000006",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[hold] Take your time.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "00000000-0000-0000-0000-100000000007"
+      },
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000006",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_held"
+      },
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000006",
+      "type": "item"
+    },
+    {
+      "item": "msg_held",
+      "kind": "agentMessage",
+      "text": "Holding for Stop.",
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000006",
+      "type": "itemDelta"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": "0.174.2",
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": "0.174.2",
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": {
+          "bytes": 0,
+          "state": "updating",
+          "toVersion": "0.174.2",
+          "total": 4096
+        },
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": "0.174.2",
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": {
+          "bytes": 2048,
+          "state": "updating",
+          "toVersion": "0.174.2",
+          "total": 4096
+        },
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": "0.174.2",
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": "0.174.2",
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": {
+          "bytes": 0,
+          "state": "updating",
+          "toVersion": "0.174.2",
+          "total": 4096
+        },
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": "0.174.2",
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": {
+          "bytes": 4096,
+          "state": "updating",
+          "toVersion": "0.174.2",
+          "total": 4096
+        },
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": "0.174.2",
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": {
+          "message": "The download does not match its published checksum.",
+          "state": "failed"
+        },
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.2/bin/codex",
+          "rollbackVersion": "0.174.0",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "0.174.2"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": null,
+        "pendingRestart": true,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "/work/run/managed/codex/0.174.0/bin/codex",
+          "rollbackVersion": "0.174.2",
+          "state": "ready",
+          "updateAvailable": "0.174.2",
+          "version": "0.174.0"
+        },
+        "managed": true,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      "type": "harness"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-100000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[greet] Say hello.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "interrupted"
+      },
+      "thread": "00000000-0000-0000-0000-100000000002",
+      "turn": "00000000-0000-0000-0000-100000000006",
+      "type": "turnEnded"
+    }
+  ],
+  "instructions": {},
+  "reads": [
+    {
+      "afterEvents": 10,
+      "view": {
+        "seq": 10,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "codex",
+          "id": "00000000-0000-0000-0000-100000000002",
+          "project": "project-1",
+          "settings": {
+            "access": "ask",
+            "values": {
+              "effort": "low",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[greet] Say hello.",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "00000000-0000-0000-0000-100000000003",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[greet] Say hello.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-100000000004"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Hello from the stub."
+                },
+                "done": true,
+                "id": "msg_greet_0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "workflows": []
+}
