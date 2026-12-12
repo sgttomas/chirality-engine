@@ -401,6 +401,9 @@ async fn a_failed_write_drains_the_ready_frames_before_closing() {
                 let mut behind = self.1.lock().unwrap();
                 match self.2 {
                     "boundary" => {
+                        let prompt: Value = serde_json::from_slice(frame).unwrap();
+                        let start = json!({"type":"command_lifecycle","state":"started","command_uuid":prompt["uuid"],"session_id":ID});
+                        behind.push_back(Ok(start.to_string().into_bytes()));
                         behind.push_back(Ok(b"not JSON".to_vec()));
                         behind.push_back(Ok(br#"{"type":"control_request"}"#.to_vec()));
                     }
@@ -543,4 +546,21 @@ async fn a_turn_needs_one_start_and_an_interrupt_error_ends_the_session() {
     cfg.catalog.namespace.tools[0].description = "d".repeat(1500);
     let (session, _) = ContainedClaude::new(cfg, Uuid::parse_str(ID).unwrap()).unwrap();
     assert!(matches!(session.connect().await, Err(ContainedError::Invalid { .. })));
+}
+
+#[tokio::test]
+async fn a_waiting_reader_sees_the_start_and_every_message_across_a_worker_yield() {
+    let (session, mut events, mut host, _) = ready().await;
+    let (event, turn) = bounded("wake on start", async { tokio::join!(biased; events.recv(), started(&session, &mut host)) }).await;
+    assert!(matches!(event, Some(ContainedEvent::Notification { method: Method::TurnStarted, turn: Some(id), .. }) if id == turn));
+    for n in 0..40 {
+        let frame = json!({"type":"assistant","session_id":ID,"message":{"role":"assistant","content":[{"type":"text","text":n.to_string()}]}});
+        host.to_session.try_send(frame.to_string().into_bytes()).unwrap();
+    }
+    for n in 0..40 {
+        let Some(ContainedEvent::Notification { json, .. }) = bounded("message", events.recv()).await else { panic!("missing item") };
+        assert_eq!(serde_json::from_str::<Value>(&json).unwrap()["message"]["content"][0]["text"], n.to_string());
+    }
+    session.close();
+    session.finished().await;
 }

@@ -130,3 +130,20 @@ async fn a_duplicate_setup_is_invalid_and_draining_neither_advances_setup_nor_ad
     session.close(TerminationCause::HostClosed);
     session.finished().await;
 }
+
+#[tokio::test]
+async fn closing_wakes_the_send_and_a_caller_waiting_for_the_one_writer() {
+    let session = session();
+    let shared = &session.0;
+    shared
+        .queue(|_, w| {
+            w.raw("{}");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let wait = shared.queue(|_, _| -> Result<(), ContainedError> { panic!("the pending frame cannot be overwritten") });
+    let ((), result, ()) = tokio::join!(biased; shared.closing(), wait, async { session.close(TerminationCause::HostClosed) });
+    assert_eq!(result, Err(ContainedError::Closed { cause: TerminationCause::HostClosed }));
+    session.finished().await;
+}
