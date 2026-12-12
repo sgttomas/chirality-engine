@@ -19,7 +19,8 @@
             "revert",
             "rename",
             "archive",
-            "signIn"
+            "signIn",
+            "signOut"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -209,7 +210,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -245,6 +247,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -371,7 +374,8 @@
             "revert",
             "rename",
             "archive",
-            "signIn"
+            "signIn",
+            "signOut"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -561,7 +565,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -597,6 +602,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],

@@ -19,7 +19,8 @@
             "revert",
             "rename",
             "archive",
-            "signIn"
+            "signIn",
+            "signOut"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -46,7 +47,9 @@
       },
       {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -54,7 +57,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -94,6 +98,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -129,7 +134,7 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 27,
+    "seq": 29,
     "threads": [
       {
         "assignedBy": null,
@@ -197,7 +202,8 @@
             "revert",
             "rename",
             "archive",
-            "signIn"
+            "signIn",
+            "signOut"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -232,7 +238,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -272,6 +279,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -337,7 +345,7 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "state": "browserSignIn"
         },
         "capabilities": {
           "actions": [
@@ -345,7 +353,98 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "signIn"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "path": "/work/run/managed/antigravity/1.5.22/agy",
+          "rollbackVersion": "1.5.21",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "1.5.22"
+        },
+        "managed": true,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -379,7 +478,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -387,7 +488,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -577,7 +679,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -585,7 +689,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -619,7 +724,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -627,7 +734,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -666,7 +774,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -674,7 +784,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -713,7 +824,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -721,7 +834,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -760,7 +874,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -768,7 +884,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -802,7 +919,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -810,7 +929,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -849,7 +969,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -857,7 +979,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -896,7 +1019,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -904,7 +1029,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -943,7 +1069,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -951,7 +1079,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -988,7 +1117,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -996,7 +1127,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -1030,7 +1162,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -1038,7 +1172,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -1119,9 +1254,9 @@
   "instructions": {},
   "reads": [
     {
-      "afterEvents": 9,
+      "afterEvents": 11,
       "view": {
-        "seq": 9,
+        "seq": 11,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,

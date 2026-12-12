@@ -125,9 +125,66 @@ fn restricted_claude_requires_the_desktops_catalog() {
     assert!(matches!(serde_json::from_value::<EngineError>(unknown).unwrap(), EngineError::NotFound { .. }), "the engine's own answer, carried back");
     let unnamed = call(&webview, "engine:stop_subagent", json!({"thread": "claudeCode:no-such-thread"})).unwrap_err();
     assert!(unnamed.to_string().contains("subagent"), "a stop names its subagent: {unnamed}");
-    for command in ["engine:sign_in", "engine:cancel_sign_in", "engine:sign_out"] {
-        let refused = serde_json::from_value::<EngineError>(call(&webview, command, json!({"harness": "claudeCode"})).unwrap_err()).unwrap();
-        assert_eq!(refused, EngineError::unsupported(Harness::ClaudeCode, HarnessAction::SignIn), "{command} names Claude Code, which does not declare sign-in");
+    let refused = call(&webview, "engine:sign_out", json!({"harness": "claudeCode"})).unwrap_err();
+    assert_eq!(serde_json::from_value::<EngineError>(refused).unwrap(), EngineError::unsupported(Harness::ClaudeCode, HarnessAction::SignOut));
+    tauri::async_runtime::block_on(shutdown(app.handle()));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Sign-in is independent of the project's catalog and uses only the selected
+/// supplier. Another IPC call can cancel it while the first one is waiting.
+#[test]
+fn both_suppliers_can_sign_in_and_cancel_over_desktop_ipc() {
+    use chirality_engine_tauri::chirality_engine::Account;
+    let root = std::env::temp_dir().join(format!("chirality-tauri-sign-in-{}", std::process::id()));
+    let claude = script_exe(&root.join("claude"), r#"
+        if [ "$1" = --version ]; then echo '2.1.337 (Claude Code)'; exit 0; fi
+        [ "$*" = 'auth login' ] || exit 1
+        if [ -e wait ]; then cat >/dev/null; fi
+    "#);
+    let agy = script_exe(&root.join("agy"), r#"
+        if [ "$1" = --version ]; then echo '1.5.22'; exit 0; fi
+        [ "$*" = acp ] || exit 1
+        read -r hello || exit 1
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal","type":"agent"}]}}'
+        read -r request || exit 1
+        case "$request" in *authenticate*oauth-personal*) ;; *) exit 1 ;; esac
+        if [ -e wait ]; then cat >/dev/null; exit 1; fi
+        echo '{"jsonrpc":"2.0","id":2,"result":{}}'
+    "#);
+    let mut config = config(root.join("no-codex"), &root, None);
+    for (h, path) in [(Harness::ClaudeCode, claude), (Harness::Antigravity, agy)] {
+        config.harnesses.each.insert(h, HarnessConfig { path_override: Some(path), ..HarnessConfig::default() });
+    }
+    let app = app(config);
+    let webview = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+    let state = |h: Harness| {
+        let snapshot: Snapshot = serde_json::from_value(call(&webview, "engine:snapshot", json!({})).unwrap()).unwrap();
+        assert!(snapshot.projects.is_empty() && snapshot.threads.is_empty());
+        snapshot.harnesses[h as usize].account.clone()
+    };
+    for (h, other) in [(Harness::ClaudeCode, Harness::Antigravity), (Harness::Antigravity, Harness::ClaudeCode)] {
+        let original = state(other);
+        let args = json!({"harness":h});
+        std::fs::write(root.join("wait"), []).unwrap();
+        std::thread::scope(|scope| {
+            let pending = scope.spawn(|| call(&webview, "engine:sign_in", args.clone()));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while state(h) != Account::BrowserSignIn {
+                assert!(Instant::now() < deadline && !pending.is_finished(), "missing sign-in on {h:?}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(state(other), original);
+            call(&webview, "engine:cancel_sign_in", args.clone()).unwrap();
+            pending.join().unwrap().unwrap();
+        });
+        assert_eq!(state(h), Account::Unknown);
+        std::fs::remove_file(root.join("wait")).unwrap();
+        call(&webview, "engine:sign_in", args.clone()).unwrap();
+        assert_eq!(state(h), Account::SignedIn { email: None, plan: None });
+        assert_eq!(state(other), original);
+        let refused = call(&webview, "engine:sign_out", args).unwrap_err();
+        assert_eq!(serde_json::from_value::<EngineError>(refused).unwrap(), EngineError::unsupported(h, HarnessAction::SignOut));
     }
     tauri::async_runtime::block_on(shutdown(app.handle()));
     std::fs::remove_dir_all(root).unwrap();

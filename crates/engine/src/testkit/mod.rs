@@ -52,6 +52,8 @@ mod codex_targets;
 #[cfg(unix)]
 mod managed;
 #[cfg(unix)]
+mod sign_in;
+#[cfg(unix)]
 mod managed_limits;
 #[cfg(unix)]
 mod managed_recovery;

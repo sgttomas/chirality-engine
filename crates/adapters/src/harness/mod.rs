@@ -17,6 +17,7 @@ reached! {
 
 #[cfg(feature = "testkit")]
 mod reach;
+mod login;
 
 pub use native_store::NativeStore;
 pub use port::NativeAdapter;
@@ -38,9 +39,7 @@ use crate::installed::{Installed, Launcher, unusable};
 use output::{Live, Replies, TurnOutput};
 
 pub fn invalid(message: impl std::fmt::Display) -> EngineError {
-    EngineError::Invalid {
-        message: message.to_string(),
-    }
+    EngineError::Invalid { message: message.to_string() }
 }
 
 #[derive(Clone, Hash, Eq, PartialEq)]
@@ -61,6 +60,7 @@ pub struct Open {
 }
 
 pub struct Slot {
+    renew: std::sync::atomic::AtomicBool,
     closed: tokio::sync::watch::Sender<bool>,
     open: tokio::sync::Mutex<Option<Open>>,
 }
@@ -68,6 +68,7 @@ pub struct Slot {
 impl Default for Slot {
     fn default() -> Self {
         Self {
+            renew: Default::default(),
             closed: tokio::sync::watch::channel(false).0,
             open: Default::default(),
         }
@@ -125,6 +126,7 @@ pub struct Harnesses {
     runtimes: Arc<runtime::Runtimes>,
     pub store: Arc<NativeStore>,
     registry: Mutex<Registry>,
+    logins: login::Logins,
     replies: Arc<Replies>,
     seen: selections::Seen,
     forks: fork::Forks,
@@ -150,6 +152,7 @@ impl Harnesses {
             runtimes: runtime::Runtimes::new(store.clone()),
             store,
             registry: Mutex::default(),
+            logins: Default::default(),
             replies: Default::default(),
             seen: Default::default(),
             forks: Default::default(),
@@ -241,7 +244,7 @@ impl Harnesses {
         let mut draft = None;
         if let Some(open) = entry.as_ref()
             && !open.live.lock().unwrap().running()
-            && (!open.session.alive() || opening.reopen(open.session.as_ref()))
+            && (!open.session.alive() || opening.reopen(open.session.as_ref()) || slot.renew_session(open))
         {
             if open.session.alive() {
                 if !open.session.can_reopen() {
@@ -271,6 +274,7 @@ impl Harnesses {
                     return Err(invalid(sentence(message)));
                 }
             }
+            slot.renew.store(false, std::sync::atomic::Ordering::Release);
             let starting = self.runtimes.starting(key.harness);
             match self.open(slot, key, bypass, draft).await {
                 Ok(mut open) => {
@@ -539,6 +543,7 @@ impl Harnesses {
         }
         while closing.join_next().await.is_some() {}
         if project.is_none() {
+            self.logins.shutdown().await;
             self.settle_forks();
         }
         if let Some(project) = project {

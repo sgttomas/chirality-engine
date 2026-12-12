@@ -140,7 +140,7 @@ impl Harnesses {
         }
     }
 
-    async fn launch(&self, harness: Harness) -> Result<Launchable> {
+    pub(super) async fn launch(&self, harness: Harness) -> Result<Launchable> {
         self.launcher.clone().launch(harness).await.map_err(|message| invalid(sentence(message)))
     }
 }

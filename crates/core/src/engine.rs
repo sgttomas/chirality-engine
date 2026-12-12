@@ -204,9 +204,9 @@ impl Engine {
 
     // Accounts
 
-    /// Starts a sign-in with the harness's supplier; its account becomes
-    /// `SigningIn { url }`. `Unsupported` unless the harness declares `SignIn`,
-    /// as are the two below.
+    /// Starts supplier sign-in. For `SigningIn` the caller opens the supplied URL.
+    /// For `BrowserSignIn` the supplier opens the browser and this call waits
+    /// until it finishes or the person cancels it.
     pub async fn sign_in(&self, harness: Harness) -> Result<()> {
         self.core().declares(harness, HarnessAction::SignIn)?;
         self.flushed(self.adapter(harness).sign_in().await).await
@@ -218,7 +218,7 @@ impl Engine {
     }
 
     pub async fn sign_out(&self, harness: Harness) -> Result<()> {
-        self.core().declares(harness, HarnessAction::SignIn)?;
+        self.core().declares(harness, HarnessAction::SignOut)?;
         self.flushed(self.adapter(harness).sign_out().await).await
     }
 

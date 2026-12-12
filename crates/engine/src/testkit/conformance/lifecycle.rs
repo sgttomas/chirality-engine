@@ -87,7 +87,12 @@ fn prepare(root: &Path, harness: Harness) -> OsString {
     let releases = root.join("releases");
     fs::create_dir(&releases).unwrap();
     for version in [old, tested(harness), newer] {
-        fs::write(releases.join(version), tool(&prints(harness, version), "")).unwrap();
+        let release = if harness != Harness::Codex && version == tested(harness) {
+            crate::testkit::sign_in::executable(root, harness, version, "success")
+        } else {
+            tool(&prints(harness, version), "")
+        };
+        fs::write(releases.join(version), release).unwrap();
     }
     crate::harness::managed::install(&root.join("prior"), harness, old, &prints(harness, old), None);
     let empty = root.join("empty-bin");
@@ -141,12 +146,19 @@ impl Site {
             let kept = &before.threads[0];
             assert_eq!((&kept.id, &kept.project, kept.harness), (&previous.id, &previous.project, self.harness));
             assert_eq!(before.projects[0].id, kept.project);
+            if native.is_some() {
+                assert_eq!(self.state(&engine).account, Account::Unknown);
+                engine.sign_in(self.harness).await.unwrap();
+            }
             kept.project.clone()
         } else {
             assert!(before.projects.is_empty() && before.harnesses.iter().all(|h| h.managed && h.install == InstallState::NotInstalled));
             self.first_install(&engine, &mut tape).await;
             if let Some(codex) = &mut codex {
                 codex.apply(&engine, self).await;
+            } else {
+                engine.sign_in(self.harness).await.unwrap();
+                assert_eq!(self.state(&engine).account, Account::SignedIn { email: None, plan: None });
             }
             engine.add_project(self.root.join("project")).await.unwrap().id
         };
@@ -159,11 +171,7 @@ impl Site {
         tape.reads.push((tape.events.len(), view));
         if fresh {
             drive::send(&engine, &thread, text("STUB[hold] Take your time."), &settings).await.unwrap();
-            wait(&mut events, |event| match event {
-                Event::ItemDelta { kind: TextKind::AgentMessage, text, .. }
-                | Event::Item { item: Item { body: ItemBody::AgentMessage { text, .. }, .. }, .. } => text.contains("Holding for Stop."),
-                _ => false,
-            }).await;
+            holding(&mut events).await;
             self.during_turn(&engine, &thread, &mut tape).await;
             engine.interrupt(&thread).await.unwrap();
             ended(&mut events, TurnState::Interrupted).await;
@@ -330,6 +338,14 @@ async fn wait(rx: &mut broadcast::Receiver<Numbered>, done: impl Fn(&Event) -> b
     }).await.expect("recorded event");
 }
 
+async fn holding(events: &mut broadcast::Receiver<Numbered>) {
+    wait(events, |event| match event {
+        Event::ItemDelta { kind: TextKind::AgentMessage, text, .. }
+        | Event::Item { item: Item { body: ItemBody::AgentMessage { text, .. }, .. }, .. } => text.contains("Holding for Stop."),
+        _ => false,
+    }).await;
+}
+
 async fn ended(rx: &mut broadcast::Receiver<Numbered>, expected: TurnState) {
     wait(rx, |event| match event {
         Event::TurnEnded { state, .. } => {
@@ -338,4 +354,73 @@ async fn ended(rx: &mut broadcast::Receiver<Numbered>, expected: TurnState) {
         }
         _ => false,
     }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_in_refreshes_only_its_idle_draft_and_keeps_a_running_turn_stoppable() {
+    for (h, other) in [(Harness::ClaudeCode, Harness::Antigravity), (Harness::Antigravity, Harness::ClaudeCode)] {
+        let (dir, engine) = crate::testkit::sign_in::install(&[h, other], "success").await;
+        let project = engine.add_project(dir.0.join("project")).await.unwrap().id;
+        let first = Recording::read(&recorded(h, "stop")).sessions.remove(0);
+        let prompts: Vec<_> = first.iter().enumerate().filter_map(|(i, entry)| match entry {
+            Entry::ExpectOutbound { label, .. } if matches!(label.as_str(), "user" | "session/prompt") => Some(i),
+            _ => None,
+        }).collect();
+        let sibling = Recording::read(&recorded(other, "stop")).sessions.remove(0);
+        let prompt = sibling.iter().position(|entry| matches!(entry, Entry::ExpectOutbound { label, .. } if matches!(label.as_str(), "user" | "session/prompt"))).unwrap();
+        // One session each, then a replacement only for the supplier the person signs in to.
+        let sessions = vec![first[..prompts[0]].to_vec(), sibling[..prompt].to_vec(), first[..prompts[2]].to_vec()];
+        let native = Native::replay(run::places(&dir.0), &Recording { sessions, files: vec![] });
+        assert!(engine.inner().harnesses.suppliers.set(native.clone()).is_ok());
+        let before = engine.harness_options(&project, h, None, None).await.unwrap();
+        assert!(!before.is_empty());
+        let unchanged = engine.harness_options(&project, other, None, None).await.unwrap();
+        engine.sign_in(h).await.unwrap();
+        assert_eq!(engine.harness_options(&project, other, None, None).await.unwrap(), unchanged);
+        assert_eq!(engine.harness_options(&project, h, None, None).await.unwrap(), before);
+        native.finish();
+        let settings = drive::default_settings(h, &engine);
+        let mut events = engine.subscribe();
+        let thread = drive::start(h, &engine, &project, text("STUB[greet] Say hello."), &settings).await.unwrap();
+        ended(&mut events, TurnState::Completed).await;
+        drive::send(&engine, &thread, text("STUB[hold] Take your time."), &settings).await.unwrap();
+        holding(&mut events).await;
+        let before = engine.read_thread(&thread).await.unwrap();
+        assert_eq!(before.turns.last().unwrap().state, TurnState::Running);
+        engine.sign_in(h).await.unwrap();
+        let after = engine.read_thread(&thread).await.unwrap();
+        assert_eq!(after.turns, before.turns);
+        engine.interrupt(&thread).await.unwrap();
+        ended(&mut events, TurnState::Interrupted).await;
+        engine.shutdown().await;
+        assert_eq!(native.failure(), None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_in_preserves_a_subagents_pending_request_between_turns() {
+    let h = Harness::ClaudeCode;
+    let (dir, engine) = crate::testkit::sign_in::install(&[h], "success").await;
+    let project = engine.add_project(dir.0.join("project")).await.unwrap().id;
+    let mut recording = Recording::read(&crate::testkit::transcript::fixture_of("claude", "subagent_background"));
+    // Only the session before the restart. The request must stay on that process.
+    recording.sessions.truncate(1);
+    let native = Native::replay(run::places(&dir.0), &recording);
+    assert!(engine.inner().harnesses.suppliers.set(native.clone()).is_ok());
+    let mut events = engine.subscribe();
+    let message = text(crate::testkit::claude_subagents_model::BACKGROUND);
+    let thread = engine.start_thread(&project, h, message, crate::unset()).await.unwrap();
+    ended(&mut events, TurnState::Completed).await;
+    wait(&mut events, |event| matches!(event, Event::Pending { .. })).await;
+    let pending = engine.snapshot().pending;
+    assert_eq!(pending.len(), 1);
+    engine.sign_in(h).await.unwrap();
+    let view = engine.read_thread(&thread).await.unwrap();
+    assert_eq!(view.turns.last().unwrap().state, TurnState::Completed);
+    assert_eq!(engine.snapshot().pending, pending);
+    engine.answer(&pending[0].id, Answer::Choice { id: "allow".into() }).await.unwrap();
+    ended(&mut events, TurnState::Completed).await;
+    engine.shutdown().await;
+    assert_eq!(native.failure(), None);
+    native.finish();
 }

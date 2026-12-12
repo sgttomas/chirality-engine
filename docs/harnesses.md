@@ -9,27 +9,21 @@ dependency and `@chirality/engine-ui`. The standard layout supplies the
 harness picker when more than one is ready. Apps that copied
 `permissions/engine.toml` into a custom ACL must refresh that copy.
 
-For Antigravity, set its `path_override` to the installed CLI.
-For the owner's live check, run the following in a terminal as the desktop user,
-using the same executable and profile as the app.
+Choose **Sign in** beside an installed Claude Code or Antigravity on first
+use, or open **Harnesses** in the navigator to sign in again. Finish in the
+supplier's browser page. An existing supplier profile can be used directly.
+Only the person performs this live check. Start a turn, reopen the app and
+send another turn on the same thread to verify the supplier kept the login.
 
-```sh
-"/path/to/agy" acp --login
-```
+Claude Code runs its own `auth login` command with its output discarded.
+Antigravity runs `agy acp` on a separate connection. After initialization the
+engine asks for the advertised `oauth-personal` browser method with
+`authenticate`. It never launches a terminal method or asks for a code or key.
+Both use the verified installation without opening a project or attaching
+tools. The supplier owns the browser callback and stores the login.
+[Google’s ACP guide](https://antigravity.google/docs/ide/extensions/acp/) · [Antigravity terms](https://antigravity.google/terms/)
 
-Google supplies the models and settings available to this account. Chirality
-starts the executable with `acp` and uses its stdio connection.
-[Google’s ACP guide](https://antigravity.google/docs/cli/acp/) · [Antigravity terms](https://antigravity.google/terms/)
-
-For Claude Code, set its `path_override` to the installed `claude`
-executable. The person can run the official sign-in in a terminal, or use one
-of Claude Code’s other built-in authentication methods.
-
-```sh
-"/path/to/claude" auth login
-```
-
-Chirality uses the binary’s streaming CLI. The product runs the binary under
+Chirality uses Claude Code’s streaming CLI for turns. The product runs the binary under
 Anthropic’s Commercial Terms. The end user’s own account or provider is
 billed directly. [Claude Code product terms](https://code.claude.com/docs/en/legal-and-compliance#can-customers-offer-claude-code-in-their-products) · [Programmatic CLI](https://code.claude.com/docs/en/headless)
 
@@ -38,7 +32,8 @@ handle the native choice and form variants when adopting this revision. Hosts
 that construct snapshots or thread summaries by literal give each thread its
 `harness` and each harness its `account` and `models`. For a snapshot with no
 waiting messages, set `queued` to `None`. Exhaustive event matches also
-handle `Queued` and `Dequeued`.
+handle `Queued` and `Dequeued`. Account and action matches need
+`Account::BrowserSignIn` and `HarnessAction::SignOut` respectively.
 
 ## Application tools
 
@@ -329,10 +324,21 @@ contained session contract (`IF-14`, `DEL-06-01` and `DEL-06-02`) takes
 
 Every harness is reached through the same operations: `start_thread` names
 the harness, and `send`, `harness_options`, `sign_in`, `cancel_sign_in` and
-`sign_out` take the thread or harness they act on. `sign_in`, `cancel_sign_in`
-and `sign_out` need the harness to declare `HarnessAction::SignIn` (Codex
-does; Claude Code and Antigravity sign in through their own CLIs), and are
-`Unsupported` otherwise, before anything reaches the adapter. A thread's settings are one
+`sign_out` take the thread or harness they act on. `sign_in` and `cancel_sign_in`
+require `HarnessAction::SignIn`. Only Codex declares `SignOut`, needed by
+`sign_out`. Undeclared actions return `Unsupported` before reaching the adapter.
+
+Codex gives the host a URL in `Account::SigningIn`. For Claude Code and
+Antigravity, `sign_in` waits while the account shows `BrowserSignIn`. A
+successful supplier response sets `SignedIn` without email or plan. Each
+harness allows one attempt at a time. Cancel, failure or a five-minute
+timeout ends the process and returns the account to `Unknown`. The engine
+starts with `Unknown` again on relaunch and leaves the supplier’s profile
+alone. After success the next use of an idle session reopens it with the
+supplier. A running turn or pending Claude Code work keeps its process.
+No message is retried automatically.
+
+A thread's settings are one
 `TurnSettings` on every harness: its `Access` and the supplier's own
 selections by the ids `harness_options` gives (Codex's `model` and `effort`).
 Each harness's account and models are on its `HarnessState`, and change with
@@ -628,8 +634,9 @@ version. A managed `Incompatible` harness shows Update when
 use too. Opening the harnesses view, and opening the workspace while a
 managed harness is installed (once, quietly), call `check_harness_updates`.
 **Sign in with ChatGPT** is enabled whenever Codex's `install` is `Ready`,
-whatever its runtime. First use works with none to three installed. Nothing
-else is shown.
+whatever its runtime. A ready Claude Code or Antigravity offers **Sign in**
+or **Sign in again** on both surfaces. The person can still add a project
+with an existing supplier login.
 
 ### Updating Codex
 

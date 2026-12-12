@@ -22,7 +22,7 @@ describe("the fake engine's workflows", () => {
 });
 
 describe("the fake engine's harnesses", () => {
-  it("keeps Codex's account on its harness, tells each change with it, and has none on another harness", async () => {
+  it("keeps each account on its harness and only signs out of Codex", async () => {
     const engine = new FakeEngine({ instant: true, harnesses: ["codex", "claudeCode"] });
     const told: string[] = [];
     await engine.subscribe((n) => n.event.type === "harness" && told.push(n.event.state.account.state));
@@ -30,8 +30,10 @@ describe("the fake engine's harnesses", () => {
     await engine.signOut("codex");
     await engine.cancelSignIn("codex");
     expect(told).toEqual(["signingIn", "signedIn", "signedOut", "signedOut"]);
-    await expect(engine.signIn("claudeCode")).rejects.toEqual({ kind: "invalid", message: "This action is unavailable for this harness." });
-    expect((await engine.snapshot()).harnesses.map((h) => h.account.state)).toEqual(["signedOut", "unknown", "unknown"]);
+    await engine.signIn("claudeCode");
+    expect(told.slice(-2)).toEqual(["browserSignIn", "signedIn"]);
+    await expect(engine.signOut("claudeCode")).rejects.toEqual({ kind: "invalid", message: "This action is unavailable for this harness." });
+    expect((await engine.snapshot()).harnesses.map((h) => h.account.state)).toEqual(["signedOut", "unknown", "signedIn"]);
   });
 
   it("offers Codex's models and the chosen model's levels, and nothing on another harness", async () => {

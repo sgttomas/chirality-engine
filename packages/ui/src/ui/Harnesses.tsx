@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { HarnessState } from "../engine/types";
 import { harnessNames, hasLiveWork, installText, meetsMinimum } from "../state/harness";
 import { useStore, useStoreHandle } from "../state/store";
+import { SignIn } from "./SignIn";
 import "./styles/harnesses.css";
 
 /** Each harness with its version, Install, Update, Roll back, Apply, progress with Cancel, and
@@ -41,16 +42,20 @@ export function needsAttention(harnesses: HarnessState[]) {
 }
 
 /** A host can limit the actions to installation and repair with `installOnly`. */
-export function HarnessActions({ state, installOnly = false }: { state: HarnessState; installOnly?: boolean }) {
+export function HarnessActions({ state, installOnly = false, showAccount = true }: { state: HarnessState; installOnly?: boolean; showAccount?: boolean }) {
   const store = useStoreHandle();
   const { harness, install, operation } = state;
   const busy = useStore((s) => state.pendingRestart && hasLiveWork(s.model!.snapshot));
   const name = harnessNames[harness];
   const act = (call: () => Promise<void>) => () => void store.attempt(call);
   const engine = store.engine;
+  const signingIn = state.account.state === "browserSignIn" || state.account.state === "signingIn";
+  const account = !installOnly && showAccount && state.capabilities.actions.includes("signIn");
+  const login = account && (install.state === "ready" || signingIn) && <SignIn key="sign-in" harness={harness} />;
   if (operation && operation.state !== "failed") {
     return (
       <div className="harness-actions">
+        {signingIn && login}
         <span className="harness-progress" role="status">
           {operation.state === "updating" ? `Updating to ${operation.toVersion}` : "Installing"} {progress(operation.bytes, operation.total)}
         </span>
@@ -64,6 +69,7 @@ export function HarnessActions({ state, installOnly = false }: { state: HarnessS
   const tooOld = install.state === "incompatible";
   const update = usableUpdate(state);
   const buttons = [];
+  if (login) buttons.push(login);
   if (state.managed && (!installed || (tooOld && !update)) && install.state !== "checking") {
     buttons.push(
       <button key="install" className="primary" aria-label={`Install ${name}`} onClick={act(() => engine.installHarness(harness))}>

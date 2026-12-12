@@ -341,15 +341,33 @@ impl Session {
                 .filter(|t| !t.is_empty())
                 .or_else(|| (!frame.errors.is_empty()).then(|| frame.errors.join("\n")))
                 .unwrap_or_else(|| "Claude Code could not finish the turn.".into());
-            return Ok(TurnState::Failed { message });
+            return Ok(TurnState::Failed { message: failure_message(message) });
         }
         Ok(TurnState::Completed)
+    }
+}
+
+fn failure_message(message: String) -> String {
+    if message.starts_with("Failed to authenticate:") && message.contains("claude auth login") {
+        "Sign in to Claude Code in Harnesses, then try again.".into()
+    } else if message.starts_with("Not logged in") && message.contains("/login") {
+        "Not logged in. Sign in to Claude Code in Harnesses, then try again.".into()
+    } else {
+        message
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_logins_point_to_the_suppliers_sign_in() {
+        let expired = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run claude auth login to sign in again";
+        assert_eq!(failure_message(expired.into()), "Sign in to Claude Code in Harnesses, then try again.");
+        assert_eq!(failure_message("Not logged in · Please run /login".into()), "Not logged in. Sign in to Claude Code in Harnesses, then try again.");
+        assert_eq!(failure_message("Failed to authenticate: invalid API key".into()), "Failed to authenticate: invalid API key");
+    }
 
     #[test]
     fn only_pre_approved_tools_are_allowed_by_name() {

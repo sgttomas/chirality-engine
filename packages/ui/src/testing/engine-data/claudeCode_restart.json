@@ -19,7 +19,8 @@
             "revert",
             "rename",
             "archive",
-            "signIn"
+            "signIn",
+            "signOut"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -54,7 +55,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -81,7 +83,9 @@
       },
       {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -90,6 +94,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -129,7 +134,7 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 25,
+    "seq": 27,
     "threads": [
       {
         "assignedBy": null,
@@ -197,7 +202,8 @@
             "revert",
             "rename",
             "archive",
-            "signIn"
+            "signIn",
+            "signOut"
           ],
           "externalMcpAuth": true,
           "settings": [
@@ -232,7 +238,8 @@
             "stop",
             "approve",
             "question",
-            "resume"
+            "resume",
+            "signIn"
           ],
           "externalMcpAuth": false,
           "settings": [
@@ -268,6 +275,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -337,7 +345,7 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "state": "browserSignIn"
         },
         "capabilities": {
           "actions": [
@@ -346,6 +354,101 @@
             "approve",
             "question",
             "resume",
+            "signIn",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/run/managed/claude-code/2.1.337/claude",
+          "rollbackVersion": "2.1.336",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": true,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "signIn",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/run/managed/claude-code/2.1.337/claude",
+          "rollbackVersion": "2.1.336",
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": true,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -381,7 +484,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -390,6 +495,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -581,7 +687,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -590,6 +698,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -625,7 +734,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -634,6 +745,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -674,7 +786,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -683,6 +797,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -723,7 +838,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -732,6 +849,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -767,7 +885,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -776,6 +896,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -816,7 +937,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -825,6 +948,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -865,7 +989,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -874,6 +1000,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -912,7 +1039,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -921,6 +1050,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -956,7 +1086,9 @@
     {
       "state": {
         "account": {
-          "state": "unknown"
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
         },
         "capabilities": {
           "actions": [
@@ -965,6 +1097,7 @@
             "approve",
             "question",
             "resume",
+            "signIn",
             "fork",
             "stopSubagent"
           ],
@@ -1047,9 +1180,9 @@
   "instructions": {},
   "reads": [
     {
-      "afterEvents": 9,
+      "afterEvents": 11,
       "view": {
-        "seq": 9,
+        "seq": 11,
         "summary": {
           "assignedBy": null,
           "forkedFrom": null,

@@ -18,7 +18,7 @@ use crate::session::Inner;
 /// memory while the thread is loaded and writes it to no file.
 pub(crate) fn capabilities() -> HarnessCapabilities {
     use HarnessAction::*;
-    let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn];
+    let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn, SignOut];
     HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access], tool_pre_approval: true, external_mcp_auth: true }
 }
 

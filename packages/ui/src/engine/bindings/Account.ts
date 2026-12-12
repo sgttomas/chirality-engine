@@ -3,4 +3,4 @@
 /**
  * The person's account with a harness's supplier.
  */
-export type Account = { "state": "unknown" } | { "state": "signedOut" } | { "state": "signingIn", url: string, } | { "state": "signedIn", email: string | null, plan: string | null, };
+export type Account = { "state": "unknown" } | { "state": "signedOut" } | { "state": "signingIn", url: string, } | { "state": "browserSignIn" } | { "state": "signedIn", email: string | null, plan: string | null, };

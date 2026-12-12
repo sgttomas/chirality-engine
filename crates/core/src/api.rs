@@ -81,6 +81,8 @@ pub enum Account {
     SignedOut,
     /// A sign-in with the supplier is under way; the person finishes it at `url`.
     SigningIn { url: String },
+    /// The supplier opens and completes sign-in in the person's browser itself.
+    BrowserSignIn,
     SignedIn { email: Option<String>, plan: Option<String> },
 }
 
