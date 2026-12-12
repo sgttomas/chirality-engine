@@ -103,12 +103,14 @@ impl Server {
         Channels { codex: self.url("/codex/latest"), claude_code: self.url("/claude"), antigravity: self.url("/agy") }
     }
 
-    /// Claude Code `version` as the stable release: its manifest and binary (`checksum` overrides its digest).
+    /// Claude Code `version` on both channels: its manifest and binary (`checksum` overrides its digest).
     pub fn claude(&self, version: &str, binary: &[u8], checksum: Option<&str>) {
         let platform = target(Harness::ClaudeCode).unwrap();
         let checksum = checksum.map(str::to_string).unwrap_or_else(|| hex(&sha2::Sha256::digest(binary)));
         let manifest = serde_json::json!({ "version": version, "platforms": { platform: { "binary": "claude", "checksum": checksum, "size": binary.len() } } });
-        self.set("/claude/stable", Reply::Body(format!("{version}\n").into_bytes()));
+        for channel in ["/claude/stable", "/claude/latest"] {
+            self.set(channel, Reply::Body(format!("{version}\n").into_bytes()));
+        }
         self.set(&format!("/claude/{version}/manifest.json"), Reply::Body(manifest.to_string().into_bytes()));
         self.set(&format!("/claude/{version}/{platform}/claude"), Reply::Body(binary.to_vec()));
     }
