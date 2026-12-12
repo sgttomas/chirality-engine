@@ -40,7 +40,10 @@ function rustStages(root, dataFile, packages) {
     env: { ...process.env, THIN_PATH_OUTPUT: dataFile },
     maxBuffer: 64 * 1024 * 1024,
   });
-  return rustVerdict(`${run.stdout ?? ''}\n${run.stderr ?? ''}`, run.status === 0 && fs.existsSync(dataFile));
+  const out = `${run.stdout ?? ''}\n${run.stderr ?? ''}`;
+  const evidence = out.match(/^thin-path: EngineClient start_thread via Tauri IPC, estimate\.check_estimate admitted$/m);
+  if (evidence) process.stdout.write(`${evidence[0]}\n`);
+  return rustVerdict(out, run.status === 0 && fs.existsSync(dataFile) && !!evidence);
 }
 
 // The Rust stages from the test's output: each passes once it prints
@@ -94,6 +97,7 @@ export function thinPath({ root = process.cwd(), stage, rustPackages = [] }) {
     }
     const ui = uiStage(root, data);
     result.stages['mod05-ui'] = ui.ok ? 'pass' : 'fail';
+    if (ui.ok && data) process.stdout.write('thin-path: store reduced numbered events and marks to the completed thread\n');
     if (!ui.ok) Object.assign(result, { failed: 'mod05-ui', detail: ui.detail });
     return result;
   } finally {

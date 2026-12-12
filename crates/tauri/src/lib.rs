@@ -35,36 +35,7 @@ pub const EVENT: &str = "engine";
 /// What the engine's command names begin with; an application's own commands do not.
 pub const PREFIX: &str = "engine:";
 
-/// The engine's commands, each named [`PREFIX`] and its name here.
-pub const COMMANDS: [&str; 27] = [
-    "snapshot",
-    "sign_in",
-    "cancel_sign_in",
-    "sign_out",
-    "add_project",
-    "remove_project",
-    "workflows",
-    "read_workflow",
-    "read_thread",
-    "start_thread",
-    "harness_options",
-    "send",
-    "interrupt",
-    "stop_subagent",
-    "fork",
-    "revert",
-    "rename",
-    "archive",
-    "mark_read",
-    "answer",
-    "read_file",
-    "check_harness_updates",
-    "install_harness",
-    "update_harness",
-    "cancel_harness_install",
-    "rollback_harness",
-    "apply_harness_update",
-];
+pub use commands::COMMANDS;
 
 /// Sent on [`EVENT`] at most [`MARK_EVERY`] after events: the number of the
 /// last event sent to the webview, so it finds a missed last event too.
@@ -224,3 +195,7 @@ where
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/ipc/mod.rs"]
+mod ipc;

@@ -398,6 +398,13 @@ fn an_application_with_its_own_acl_grants_the_engine_commands_with_the_permissio
 
     let (_app, granted) = app_with(json!(["allow-engine", "allow-own"]));
     assert_eq!(call(&granted, "snapshot", json!({})).unwrap(), json!("the application's snapshot"));
+    // Even without arguments each registered wrapper must answer, either
+    // rejecting the missing argument or reporting the engine's startup error.
+    for name in chirality_engine_tauri::COMMANDS {
+        let command = format!("engine:{name}");
+        let error = call(&granted, &command, Value::Object(Default::default())).unwrap_err().to_string();
+        assert!(error.contains("invalid args") || error.contains("tool namespace"), "{command}: {error}");
+    }
     // The engine answers (its start is refused for the engine's own `chirality` namespace, which the interface is told).
     let answered = call(&granted, "engine:snapshot", json!({})).unwrap_err();
     assert!(answered.to_string().contains("tool namespace"), "{answered}");
