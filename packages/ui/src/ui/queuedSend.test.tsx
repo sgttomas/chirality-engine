@@ -86,9 +86,11 @@ it.each(["text_turn", "claudeCode_queued_send", "antigravity_queued_send"])("swi
   act(() => replay.emit({ type: "harness", state: { ...state, capabilities: { ...capabilities, actions } } }));
   expect(button("Queue")).toBeEnabled();
   expect(button("Steer")).toBeNull();
+  expect(button("Stop")).toBeEnabled();
   act(() => replay.emit({ type: "harness", state: { ...state, capabilities: { ...capabilities, actions: [...actions, "steer"] } } }));
   expect(button("Steer")).toBeEnabled();
   expect(button("Queue")).toBeNull();
+  expect(button("Stop")).toBeNull();
   act(() => replay.emit({ type: "harness", state: { ...state, capabilities: { ...capabilities, actions: [] } } }));
   expect(button("Queue")).toBeNull();
   expect(button("Steer")).toBeNull();

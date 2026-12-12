@@ -71,7 +71,8 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const view = useStore((s) => (s.thread ? s.model!.views[s.thread] : undefined));
   const pending = useStore((s) => pendingFor(s.model!.snapshot, s.thread));
   const workflows = useStore((s) => s.workflows[project]) ?? [];
-  const running = isRunning(view) || summary?.status.state === "working";
+  // A request can arrive before the first read. Once read, the turns distinguish a request between turns.
+  const running = isRunning(view) || summary?.status.state === "working" || (!view && pending?.thread === thread);
   const root = useProjectRoot();
   const read = useWorkflowReader();
   // The draft lives in the store, with its thread (or the project's new thread).
@@ -80,9 +81,7 @@ function ThreadComposer({ harness, picker }: { harness: Harness; picker: ReactNo
   const snapshot = useStore((s) => s.model!.snapshot);
   const edit = (change: Partial<Draft> | ((d: Draft) => Partial<Draft>)) => store.editDraft(key, change);
 
-  // An installation that cannot run says why, in place of its controls, and its settings are not asked for.
-  // A native runtime's failed start keeps the controls, whose Retry asks again; Codex's says why.
-  // A thread on a Codex that runs keeps its controls whatever the installation says of a later start.
+  // Keep a live turn usable even when the installation cannot start another session.
   const state = harnessState(snapshot, harness);
   const supplierMenu = state?.capabilities.settings.some((key) => key === "mode" || key === "permissionMode") ?? false;
   const live = !!thread && isLive(state) && (running || !supplierMenu);
