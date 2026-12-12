@@ -51,7 +51,7 @@ fn a_contained_host_builds_without_the_installs_or_the_assembly() {
     }
 }
 
-/// Every source file of the contained contract and Codex's contained mode.
+/// The contained contract and each supplier's contained lane.
 fn contained_sources() -> Vec<(String, String)> {
     let mut files = Vec::new();
     for dir in ["src/contained", "src/codex/contained"] {
@@ -63,7 +63,9 @@ fn contained_sources() -> Vec<(String, String)> {
             }
         }
     }
-    assert!(files.len() >= 12, "{files:?}");
+    let claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/harness/claude/contained.rs");
+    files.push((claude.display().to_string(), std::fs::read_to_string(claude).unwrap()));
+    assert!(files.len() >= 14, "{files:?}");
     files
 }
 

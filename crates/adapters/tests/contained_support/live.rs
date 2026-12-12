@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use chirality_engine_adapters::frames::{FrameError, FrameSink, FrameSource, Frames, Supplier};
-use chirality_engine_anchor::{Anchor, Pipe, SpawnSpec};
+use chirality_engine_anchor::{Anchor, Pipe, SpawnSpec, SupervisedChild};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -111,7 +111,7 @@ impl Model {
     }
 }
 
-async fn read_http(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+pub(super) async fn read_http(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
     let head_end = loop {
@@ -225,6 +225,22 @@ impl FrameSource for Lines {
                 frame["params"]["installationId"] = json!("00000000-0000-0000-0000-000000000000");
                 text = frame.to_string();
             }
+            if let Ok(mut frame) = serde_json::from_str::<Value>(&text) {
+                if frame["type"] == "control_response" {
+                    if let Some(body) = frame.pointer_mut("/response/response").and_then(Value::as_object_mut) {
+                        body.retain(|key, _| matches!(key.as_str(), "mcp_servers_applied" | "mcpServers"));
+                        if let Some(servers) = body.get_mut("mcpServers").and_then(Value::as_array_mut) {
+                            for server in servers {
+                                server.as_object_mut().unwrap().retain(|key, _| matches!(key.as_str(), "name" | "source" | "status" | "tools"));
+                            }
+                        }
+                    }
+                    text = frame.to_string();
+                } else if frame["type"] == "system" && frame["subtype"] == "init" {
+                    frame.as_object_mut().unwrap().retain(|key, _| matches!(key.as_str(), "type" | "subtype" | "session_id" | "tools" | "mcp_servers" | "claude_code_version" | "user_message_uuids"));
+                    text = frame.to_string();
+                }
+            }
             self.tape.lock().unwrap().push(json!({"type": "inbound", "line": text}));
             return Ok(line);
         }
@@ -245,8 +261,13 @@ impl FrameSink for Input {
         let text = String::from_utf8_lossy(frame).into_owned();
         self.tape.lock().unwrap().push(json!({"type": "outbound", "line": text}));
         let mut line = match serde_json::from_str::<Value>(&text) {
-            Ok(mut start) if start["method"] == "thread/start" => {
-                let servers = start["params"]["config"]["mcp_servers"].as_object_mut().unwrap();
+            Ok(mut start) if start["method"] == "thread/start" || start["request"]["subtype"] == "initialize" => {
+                let (servers, headers) = if start["method"] == "thread/start" {
+                    (&mut start["params"]["config"]["mcp_servers"], "http_headers")
+                } else {
+                    (&mut start["request"]["mcpServers"], "headers")
+                };
+                let servers = servers.as_object_mut().unwrap();
                 for server in servers.values_mut() {
                     let url = server["url"].as_str().unwrap();
                     let (address, path) = url["http://".len()..].split_at(url["http://".len()..].find('/').unwrap());
@@ -254,7 +275,7 @@ impl FrameSink for Input {
                     *self.proxy.target.lock().unwrap() = Some(port);
                     let mut tape = self.tape.lock().unwrap();
                     tape.redactions.push((format!("127.0.0.1:{port}"), "127.0.0.1:<port>".into()));
-                    tape.redactions.push((server["http_headers"]["Authorization"].as_str().unwrap().to_owned(), "Bearer <bearer>".into()));
+                    tape.redactions.push((server[headers]["Authorization"].as_str().unwrap().to_owned(), "Bearer <bearer>".into()));
                     drop(tape);
                     server["url"] = json!(format!("http://127.0.0.1:{}{path}", self.proxy.port));
                 }
@@ -286,7 +307,10 @@ pub fn launch(codex: &Path, root: &Path, tape: Shared, proxy: Arc<Proxy>) -> Fra
     ];
     let args = [OsStr::new("--strict-config"), OsStr::new("app-server")];
     let spec = SpawnSpec { args: &args, env: &env, env_clear: true, current_dir: Some(&root.join("work")), stdin: Pipe::Piped, stdout: Pipe::Piped, stderr: Pipe::Null, lease: None, wrapper: None };
-    let mut child = anchor.spawn(&spec).expect("Codex launches");
+    record(anchor.spawn(&spec).expect("Codex launches"), tape, proxy)
+}
+
+pub fn record(mut child: SupervisedChild, tape: Shared, proxy: Arc<Proxy>) -> Frames {
     let source = Lines { reader: BufReader::new(child.stdout.take().unwrap()), tape: tape.clone() };
     let sink = Input { stdin: tokio::sync::Mutex::new(child.stdin.take()), tape, proxy };
     Frames { source: Box::new(source), sink: Arc::new(sink), supplier: Supplier::new(child.stop_handle(), None) }
@@ -334,12 +358,20 @@ async fn pass(mut client: TcpStream, target: u16, own: u16, tape: Shared) {
     let Some((head, body)) = read_http(&mut client).await else { return };
     let head = head.replace(&format!("127.0.0.1:{own}"), &format!("127.0.0.1:{target}"));
     let method = head.lines().next().unwrap_or_default().split_whitespace().next().unwrap_or_default().to_owned();
+    let negotiation = head.lines().filter(|line| {
+        line.split_once(':').is_some_and(|(key, _)| key.eq_ignore_ascii_case("accept") || key.eq_ignore_ascii_case("mcp-protocol-version"))
+    }).collect::<Vec<_>>();
     let request = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
     // Recorded as it arrives, so a replay makes it where Codex did.
     let seq = {
         let mut tape = tape.lock().unwrap();
         let seq = tape.entries.iter().filter(|e| e["type"] == "mcp_request").count();
-        tape.push(json!({"type": "mcp_request", "seq": seq, "method": method, "request": request}));
+        let mut entry = json!({"type": "mcp_request", "seq": seq, "method": method, "request": request});
+        if method == "GET" || request["method"] == "server/discover" {
+            entry["headers"] = json!(negotiation);
+            entry["body_bytes"] = json!(body.len());
+        }
+        tape.push(entry);
         seq
     };
     let Ok(mut plane) = TcpStream::connect(("127.0.0.1", target)).await else { return };

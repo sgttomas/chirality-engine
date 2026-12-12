@@ -3,7 +3,8 @@
 Part of the engine's design ([PRD.md](PRD.md), REQ-017). `IF-14`, the
 contained session contract, is defined in `crates/adapters/src/contained`
 (crate `chirality-engine-adapters`); each harness's contained mode lives
-beside its standard adapter (Codex: `crates/adapters/src/codex/contained`).
+beside its standard adapter (`src/codex/contained` and
+`src/harness/claude/contained.rs`).
 It replaced the separate Codex contained engine (`crates/embedded`, `IF-02`)
 in `DEL-06-01`: one implementation, on the types, frame transport seam, tool
 plane (`IF-10`) and adapters every standard session uses, with verified
@@ -137,8 +138,8 @@ not handed over, its source's and sink's futures, and the catalog it built.
 
 The host owns line framing, duplicate keys and numeric fidelity. A frame's
 text is at most 131,071 bytes (128 KiB with its line ending) and nests at
-most 127 deep, and is exactly one of a request, a notification or a response
-to a request in flight; anything else is `Protocol(InvalidFrame)`. Decoding
+most 127 deep. A Codex frame is exactly one of a request, a notification
+or a response to a request in flight. Anything else is `Protocol(InvalidFrame)`. Decoding
 never unescapes through serde_json: keys are matched on their raw text, so
 an escaped key matches nothing; identities (ids, thread, turn and item ids,
 at most 256 bytes, no control characters) are unescaped into stack buffers;
@@ -194,8 +195,9 @@ pub enum Method {
 }
 ```
 
-Events are in wire order; `json` is the notification's parameters as sent
-(`{}` when absent). An event is at most 128 bytes beside its strings.
+Events are in wire order. `json` holds the notification's parameters on Codex
+(`{}` when absent) and the complete stream-JSON notification on Claude Code.
+An event is at most 128 bytes beside its strings.
 `Closed` comes last; events not read when the session closes go with it.
 
 ## The terminal cause
@@ -218,15 +220,13 @@ pub enum TerminationCause {     // highest first
   lives; `Closed` carries the cause at close, and a cause raised after it is
   seen through `terminal_cause()`.
 - **The drain.** When the session ends because its transport did, the
-  frames Codex had already sent and the host's source has ready are read
+  frames the supplier had already sent and the host's source has ready are read
   first, without waiting (those the source had ready when the drain began,
   as `FrameSource::ready_len` tells, or at most 1,024 when it cannot tell;
   each charged and freed before the next, nothing published or written; a
   line too long to be a frame is `Protocol(OverBudget)`, as it is when read
-  before), and the highest cause
-  among them is latched; it stops at one nothing from Codex outranks. So a
-  cause Codex stated just before its pipe closed, or as it exited, is not
-  lost to the end of the pipe.
+  before). The highest cause among them is latched. The drain stops when
+  nothing from the supplier can outrank it.
 - **Closing ends the supplier's input**, before `connect` too: the session
   closes the host's sink even while the host still holds it. Closed on a
   thread with no runtime, it leaves that to `finished`, which ends the input
@@ -276,6 +276,43 @@ replays them):
 - A stream cut short is `error` with `willRetry: true` (`Retrying`).
 - `thread/start` without `experimentalApi` is refused (`environments`), as
   the separate engine found at `0.171.0`.
+
+## Claude Code at its Tested Version (2.1.337)
+
+Use `contained::claude::ContainedClaude` with a fresh session UUID. Launch
+in the work folder with `ContainedClaude::arguments(id, &catalog)` and
+`ENABLE_TOOL_SEARCH=false`. The arguments include `--restricted --tools ""
+--strict-mcp-config`, `--no-session-persistence`, and the catalog's
+pre-approved tools in `--allowedTools`. Give `ContainedClaude::new(config, id)`
+the same UUID and catalog in the shared `contained::ContainedConfig`.
+
+- `connect` registers just the bridge in `initialize` on stdin. Claude Code
+  first probes `server/discover` (2026-07-28), then initializes at
+  2025-11-25 and probes for an event stream with a bodyless GET. The bridge
+  answers these optional negotiations with −32601 and 405 (`Allow: POST`).
+  Only `tools/list` registers discovery. The adapter waits for `mcp_status`
+  to report the one dynamic server connected with exactly the catalog's
+  names. Control replies can echo headers and stay private.
+- `send_text` queues one prompt and returns its UUID as the turn ID.
+  The lease starts on that command's `started` frame. It ends at `result`,
+  when `interrupt` queues Stop, or on close. The session UUID is the
+  thread ID. The same limits, events, close, cause and `finished` contract
+  apply as on Codex.
+- The model received exactly `mcp__contained__observe` and
+  `mcp__contained__solve` for the two-tool catalog. Text and reasoning are
+  `Conversation`. A catalog `tool_use` and its `tool_result` are
+  `CatalogToolCall`. The adapter checks every block before publishing the
+  message. An unoffered `mcp__contained__outside` arrived as `tool_use`
+  and ended the session with `Boundary(ForeignOrBuiltInTool)`. A
+  `control_request` ends it with `Boundary(SupplierRequest)` without an
+  answer. A call over the argument limit ended it with
+  `Boundary(BridgeRefusal(InvalidArguments))`.
+
+`crates/adapters/tests/contained_claude.rs` replays the sanitized
+`fixtures/contained/claude_*.ndjson` frames and bridge exchanges. Run its
+ignored test with `CHIRALITY_TEST_CLAUDE` naming the binary to repeat the
+scenarios through `Anchor` against the loopback model. Set
+`CHIRALITY_RECORD_CONTAINED=1` to replace the recordings.
 
 ## The separate engine's checks, ported
 

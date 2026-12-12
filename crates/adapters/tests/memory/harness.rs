@@ -171,7 +171,7 @@ pub fn options() -> ThreadOptions {
 }
 
 /// Runs the session's method `f` on a worker, where it counts.
-pub fn run<T: Send + 'static>(session: &Arc<ContainedCodex>, f: impl FnOnce(Arc<ContainedCodex>) -> Fut<'static, T> + Send + 'static) -> tokio::task::JoinHandle<T> {
+pub fn run<S: Send + Sync + 'static, T: Send + 'static>(session: &Arc<S>, f: impl FnOnce(Arc<S>) -> Fut<'static, T> + Send + 'static) -> tokio::task::JoinHandle<T> {
     let session = session.clone();
     host(|| tokio::spawn(async move { f(session).await }))
 }
@@ -331,13 +331,18 @@ pub struct Plane {
 }
 
 impl Plane {
+    pub fn claude(init: &Value) -> Plane {
+        let server = &init["request"]["mcpServers"][NAMESPACE];
+        Plane { url: server["url"].as_str().unwrap().into(), authorization: server["headers"]["Authorization"].as_str().unwrap().into() }
+    }
+
     fn of(start: &Value) -> Plane {
         let server = &start["params"]["config"]["mcp_servers"][NAMESPACE];
         Plane { url: server["url"].as_str().unwrap().into(), authorization: server["http_headers"]["Authorization"].as_str().unwrap().into() }
     }
 }
 
-type Order = (Plane, String, oneshot::Sender<(u16, Value)>);
+type Order = (Plane, String, Option<Value>, oneshot::Sender<(u16, Value)>);
 
 pub struct Codex {
     orders: mpsc::UnboundedSender<Order>,
@@ -350,9 +355,9 @@ impl Codex {
             meter::host_thread();
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             runtime.block_on(async move {
-                while let Some((plane, body, answer)) = taken.recv().await {
+                while let Some((plane, body, negotiation, answer)) = taken.recv().await {
                     tokio::spawn(async move {
-                        let _ = answer.send(post(&plane, &body).await.unwrap_or_else(|error| (0, Value::String(format!("{error} ({body})")))));
+                        let _ = answer.send(post(&plane, &body, negotiation).await.unwrap_or_else(|error| (0, Value::String(format!("{error} ({body})")))));
                     });
                 }
             });
@@ -362,9 +367,17 @@ impl Codex {
 
     /// Posts `body` as Codex does, at once; its answer, status 0 when the connection fails.
     pub fn post(&self, plane: &Plane, body: impl FnOnce() -> String) -> Fut<'static, (u16, Value)> {
+        self.exchange(plane, body, None)
+    }
+
+    pub fn recorded(&self, plane: &Plane, entry: &Value) -> Fut<'static, (u16, Value)> {
+        self.exchange(plane, || if entry["method"] == "GET" { String::new() } else { entry["request"].to_string() }, Some(entry.clone()))
+    }
+
+    fn exchange(&self, plane: &Plane, body: impl FnOnce() -> String, negotiation: Option<Value>) -> Fut<'static, (u16, Value)> {
         host(|| {
             let (answer, answered) = oneshot::channel();
-            self.orders.send((plane.clone(), body(), answer)).unwrap();
+            self.orders.send((plane.clone(), body(), negotiation, answer)).unwrap();
             Box::pin(async move { bounded("the tool plane's answer", answered).await.unwrap() })
         })
     }
@@ -379,12 +392,15 @@ impl Codex {
     }
 }
 
-async fn post(plane: &Plane, body: &str) -> std::io::Result<(u16, Value)> {
+async fn post(plane: &Plane, body: &str, negotiation: Option<Value>) -> std::io::Result<(u16, Value)> {
     let rest = plane.url.strip_prefix("http://").unwrap();
     let (address, path) = rest.split_at(rest.find('/').unwrap());
     let mut stream = TcpStream::connect(address).await?;
+    let entry = negotiation.unwrap_or(Value::Null);
+    let method = entry["method"].as_str().unwrap_or("POST");
+    let headers: String = entry["headers"].as_array().into_iter().flatten().map(|h| format!("{}\r\n", h.as_str().unwrap())).collect();
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: {}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         plane.authorization,
         body.len()
     );
