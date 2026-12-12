@@ -81,6 +81,14 @@
 //!   before `tools/list`. Neither grants authority. An unoffered tool still
 //!   appears in an assistant `tool_use` block and ends the session. A
 //!   permission request also ends it. Control replies stay private.
+//! - **Antigravity** (`1.5.22`, [`antigravity::ContainedAntigravity`]).
+//!   With the restricted named agent the model sees `call_mcp_tool`,
+//!   `list_resources`, `read_resource` and `manage_task`. Only a call through
+//!   `call_mcp_tool` naming the catalog's server and one of its tools is in
+//!   scope. The turn lease starts on completion of the prompt write and
+//!   ends on the matching reply, interrupt or close. A request for permission
+//!   ends the session unanswered. The host owns the supplier profile. Its
+//!   private session files may retain registration data after close.
 
 pub(crate) mod budget;
 mod cause;

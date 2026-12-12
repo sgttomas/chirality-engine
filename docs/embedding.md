@@ -4,7 +4,7 @@ Part of the engine's design ([PRD.md](PRD.md), REQ-017). `IF-14`, the
 contained session contract, is defined in `crates/adapters/src/contained`
 (crate `chirality-engine-adapters`); each harness's contained mode lives
 beside its standard adapter (`src/codex/contained` and
-`src/harness/claude/contained.rs`).
+`src/harness/{claude,antigravity}/contained.rs`).
 It replaced the separate Codex contained engine (`crates/embedded`, `IF-02`)
 in `DEL-06-01`: one implementation, on the types, frame transport seam, tool
 plane (`IF-10`) and adapters every standard session uses, with verified
@@ -313,6 +313,38 @@ the same UUID and catalog in the shared `contained::ContainedConfig`.
 ignored test with `CHIRALITY_TEST_CLAUDE` naming the binary to repeat the
 scenarios through `Anchor` against the loopback model. Set
 `CHIRALITY_RECORD_CONTAINED=1` to replace the recordings.
+
+## Antigravity at its Tested Version (1.5.22)
+
+The host places `ContainedAntigravity::agent_definition(&catalog)` in
+`.agents/agents/contained.md` in the work folder and launches the supplier
+there with `ContainedAntigravity::ARGUMENTS`. The definition names one
+server and sets `tools: []`. The host must ensure the selected definition
+is present when Antigravity starts. The adapter sends the bridge registration
+in `session/new` over the host's transport and waits for catalog discovery.
+
+- ACP has no turn-start frame. The lease starts when the transport accepts
+  the `session/prompt` write. An interrupt while the write is pending
+  prevents admission. The matching prompt reply, interrupt or close ends
+  the lease. `session/cancel` stops the turn.
+- The model was offered `call_mcp_tool`, `list_resources`, `read_resource`
+  and `manage_task`. Only the first can invoke a catalog tool. Another
+  server or tool, or use of any of the latter three, ends the session with
+  `Boundary(ForeignOrBuiltInTool)`.
+- In a fresh supplier profile an approval request preceded the catalog
+  call. The adapter ended the session with `Boundary(SupplierRequest)`
+  without answering. The successful recording used an isolated profile
+  with the supplier's `always-proceed` preset already selected. The
+  engine never selects this preset.
+- The observed database and sidecar files had mode `0o600`. An ordinary
+  session retained registration metadata. The restricted named agent did
+  not retain the same test label in the observed runs. Hosts must still
+  treat the profile as private. The endpoint closes with its session.
+
+The seven recorded scenarios run in `contained_antigravity`. The live
+test filter `live_antigravity_contained` also selects the separate
+persistence check. Successful scenario replay alone does not establish
+that check.
 
 ## The separate engine's checks, ported
 
