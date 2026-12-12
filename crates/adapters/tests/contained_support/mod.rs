@@ -21,6 +21,14 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
+/// The longest a test waits on the session: one that never answers fails, not hangs.
+pub const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `future`'s output, or a failure naming `what` once [`WAIT`] has passed.
+pub async fn bounded<T>(what: &str, future: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(WAIT, future).await.unwrap_or_else(|_| panic!("{what}: nothing within {WAIT:?}"))
+}
+
 pub const LIMITS: ContainedLimits = ContainedLimits {
     pending_calls: 16,
     calls_per_turn: 1024,
@@ -101,21 +109,24 @@ pub fn options() -> ThreadOptions {
 
 impl Host {
     pub async fn written(&mut self) -> Value {
-        let frame = self.from_session.recv().await.expect("a frame from the session");
+        let frame = bounded("a frame from the session", self.from_session.recv()).await.expect("a frame from the session");
         serde_json::from_slice(&frame).unwrap()
     }
 
     pub async fn feed(&self, frame: impl Into<String>) {
-        self.to_session.send(frame.into().into_bytes()).await.unwrap();
+        bounded("the session takes a frame", self.to_session.send(frame.into().into_bytes())).await.unwrap();
     }
 
     /// Feeds `frame` and returns once the session has taken it: it handles a
     /// frame under its locks as it takes it, so what the frame did is done.
     pub async fn feed_taken(&self, frame: impl Into<String>) {
         self.feed(frame).await;
-        while self.to_session.capacity() < self.to_session.max_capacity() && !self.to_session.is_closed() {
-            tokio::task::yield_now().await;
-        }
+        bounded("the session takes the frame fed", async {
+            while self.to_session.capacity() < self.to_session.max_capacity() && !self.to_session.is_closed() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
     }
 
     pub async fn note(&self, method: &str, params: Value) {
@@ -154,7 +165,7 @@ pub async fn opened(catalog: Catalog) -> (ContainedCodex, ContainedEvents, Host,
     let options = options();
     let (opened, start) = tokio::join!(session.open_thread(&options), open);
     assert_eq!(opened.unwrap().thread.0, THREAD);
-    assert_eq!(events.recv().await, Some(ContainedEvent::RemoteControl { status: chirality_engine_adapters::contained::RemoteControl::Disabled }));
+    assert_eq!(bounded("remote control's status", events.recv()).await, Some(ContainedEvent::RemoteControl { status: chirality_engine_adapters::contained::RemoteControl::Disabled }));
     (session, events, host, start)
 }
 
@@ -180,7 +191,7 @@ pub async fn closed(events: &mut ContainedEvents) -> TerminationCause {
             }
         }
     };
-    tokio::time::timeout(std::time::Duration::from_secs(30), closed).await.expect("the session closed")
+    bounded("the session closed", closed).await
 }
 
 // ---------- Codex's MCP client ----------
@@ -203,7 +214,7 @@ impl Plane {
     /// Posts `body` as Codex does, and reads the status and JSON answer;
     /// status 0 when the connection fails or ends first.
     pub async fn post(&self, body: &str) -> (u16, Value) {
-        self.exchange(body).await.unwrap_or((0, Value::Null))
+        bounded("the tool plane's answer", self.exchange(body)).await.unwrap_or((0, Value::Null))
     }
 
     async fn exchange(&self, body: &str) -> std::io::Result<(u16, Value)> {
@@ -342,7 +353,7 @@ impl Scripting {
     }
 
     pub async fn feed(&self, frame: impl Into<String>) {
-        self.to_session.send(Ok(frame.into().into_bytes())).await.unwrap();
+        bounded("the session takes a frame", self.to_session.send(Ok(frame.into().into_bytes()))).await.unwrap();
     }
 
     /// Puts `frame` where only a poll that does not wait finds it.
@@ -356,7 +367,7 @@ impl Scripting {
     }
 
     pub async fn fail(&self, error: FrameError) {
-        self.to_session.send(Err(error)).await.unwrap();
+        bounded("the session takes an error", self.to_session.send(Err(error))).await.unwrap();
     }
 
     /// Waits until the session has asked for `n` frames to be sent.

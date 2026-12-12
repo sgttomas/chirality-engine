@@ -323,3 +323,31 @@ async fn a_turn_owing_no_one_that_ends_while_an_assignment_opens_is_looked_at_an
     drop(opening);
     assert_eq!(world.fake(Harness::Codex).sent(&lead).len(), 1, "the person's turn reports to no one");
 }
+
+#[tokio::test]
+async fn a_turn_with_only_commentary_reports_its_last_message() {
+    let world = World::new(&root("commentary-only"));
+    let lead = world.thread(Harness::Codex, Access::Ask).await;
+    let worker = assigned(&world, &lead, Harness::Codex, "W").await;
+    let fake = world.fake(Harness::Codex);
+    fake.end_saying(&worker, vec![("First.", Some(MessagePhase::Commentary)), ("Last.", Some(MessagePhase::Commentary))], TurnState::Completed);
+    world.engine.core().gate.flush().await;
+    world.until("the report", || fake.sent(&lead).len() == 2).await;
+    assert_eq!(fake.sent(&lead)[1], marked(&worker, Some("W"), Some(TurnEnd::Completed), "Last."));
+}
+
+#[tokio::test]
+async fn closing_an_assignment_does_not_cancel_a_report_to_another_sender() {
+    let world = World::new(&root("other-sender"));
+    let lead = world.thread(Harness::Codex, Access::Ask).await;
+    let other = world.thread(Harness::Codex, Access::Ask).await;
+    let worker = assigned(&world, &lead, Harness::Codex, "W").await;
+    world.answer(&lead, "close", json!({"thread": worker.0})).await;
+    world.end(&worker, "Brief done.").await;
+    world.settled().await;
+    world.answer(&other, "message", json!({"thread": worker.0, "text": "A question."})).await;
+    world.end(&worker, "An answer.").await;
+    world.settled().await;
+    assert_eq!(world.fake_of(&lead).sent(&lead).len(), 1);
+    assert_eq!(world.fake_of(&other).sent(&other)[1], marked(&worker, Some("W"), Some(TurnEnd::Completed), "An answer."));
+}

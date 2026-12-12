@@ -6,7 +6,7 @@ use chirality_engine_adapters::contained::*;
 use chirality_engine_adapters::mcp::Refusal;
 use serde_json::json;
 
-use super::harness::{Session, THREAD, run};
+use super::harness::{Session, THREAD, bounded, run};
 use super::meter::host;
 use super::{LIMITS, World, scenario};
 
@@ -50,7 +50,7 @@ async fn ends(world: &World, frame: impl FnOnce() -> String, cause: TerminationC
     let mut s = turning(world).await;
     s.host.feed(frame).await;
     assert_eq!(s.closed().await, cause);
-    assert!(s.host.from_session.recv().await.is_none(), "nothing written");
+    assert!(bounded("the session's output closed", s.host.from_session.recv()).await.is_none(), "nothing written");
     s.finish().await;
 }
 
@@ -151,7 +151,7 @@ pub(super) async fn scenarios(world: &World) {
         let (status, _) = world.codex.call(&plane, 2, "solve", || json!({"pad": "a".repeat(LIMITS.argument_bytes as usize)})).await;
         assert_eq!(status, 200);
         assert_eq!(s.closed().await, TerminationCause::Boundary(BoundaryCause::BridgeRefusal(Refusal::InvalidArguments)));
-        assert!(s.host.from_session.recv().await.is_none(), "nothing written");
+        assert!(bounded("the session's output closed", s.host.from_session.recv()).await.is_none(), "nothing written");
         s.finish().await;
     })
     .await;

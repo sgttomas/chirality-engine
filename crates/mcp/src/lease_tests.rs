@@ -138,7 +138,7 @@ async fn revocation_drops_the_bridges_future_and_leaves_the_applications_work_to
     let outstanding = tokio::spawn(async move { call_by(&ep, 1, Some("t")).await });
     timeout(Duration::from_secs(2), started.notified()).await.unwrap();
     drop(lease);
-    assert!(refused(&outstanding.await.unwrap()), "a withdrawn lease's pending call is refused");
+    assert!(refused(&super::tests::cancelled_reply(outstanding).await), "a withdrawn lease's pending call is refused");
     assert!(dropped.load(Ordering::SeqCst));
     b.close().await;
 
@@ -161,7 +161,7 @@ async fn revocation_drops_the_bridges_future_and_leaves_the_applications_work_to
     let _turn = begin(&b, "t", "1", "p");
     let ep = b.endpoint().clone();
     let outstanding = tokio::spawn(async move { rpc_to(&ep, 0, 2, "tools/call", json!({"name":"check","arguments":{"keep":1}})).await });
-    began.recv().await.unwrap();
+    timeout(Duration::from_secs(10), began.recv()).await.expect("the handler starts its work").unwrap();
     timeout(Duration::from_secs(2), b.close()).await.expect("close returns once the bridge's futures are dropped");
     outstanding.abort();
     assert_eq!(timeout(Duration::from_secs(2), done.recv()).await.unwrap().as_deref(), Some(r#"{"keep":1}"#));
@@ -184,10 +184,11 @@ async fn one_endpoint_serves_several_namespaces_or_none_and_never_the_engines() 
     let listed = |reply: &Value| reply["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
     assert_eq!((listed(&first), listed(&second)), (vec!["check".to_owned(), "price".into()], vec!["check".to_owned(), "plot".into()]));
     let _turn = begin(&b, "t", "1", "p");
-    rpc_to(&ep, 1, 4, "tools/call", json!({"name":"plot","arguments":{}})).await;
-    rpc_to(&ep, 0, 5, "tools/call", json!({"name":"check","arguments":{}})).await;
+    let plot = rpc_to(&ep, 1, 4, "tools/call", json!({"name":"plot","arguments":{}})).await;
+    let check = rpc_to(&ep, 0, 5, "tools/call", json!({"name":"check","arguments":{}})).await;
+    assert_eq!((answered_as(&plot), answered_as(&check)), ("t", "t"));
     assert!(refused(&rpc_to(&ep, 0, 6, "tools/call", json!({"name":"plot","arguments":{}})).await), "each namespace offers its own tools");
-    let calls = [seen.recv().await.unwrap(), seen.recv().await.unwrap()];
+    let calls = [seen.try_recv().unwrap(), seen.try_recv().unwrap()];
     assert_eq!(calls.map(|c| (c.namespace, c.tool)), [("survey".into(), "plot".into()), ("estimate".into(), "check".into())]);
     for target in ["/mcp/other", "/mcp", "/mcp/survey?x=1"] {
         assert_eq!(super::tests::post_at(&ep, target, "{}", address(&ep), ep.authorization(), "").await.0, 404, "{target}");

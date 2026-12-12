@@ -144,6 +144,8 @@ mod tests {
         assert_eq!(LIMITS.plane_bytes(), plane);
         assert_eq!(LIMITS.max_bytes(), session + plane);
         assert_eq!((NESTING, SCAN_NESTING), (192, 320));
+        assert_eq!((FRAME_HAND, READ, DECODING, REPLY, WRITER, FIXED, CATALOG_NAMES), (131_072, 1024, 4096, 4096, 131_072, 65_536, 16_384));
+        assert_eq!(LIMITS.max_bytes(), 3_085_312, "the bound at these limits, as measured on every thread");
         // A catalog row, and the encoding that lists it, at their classes.
         let odd = ContainedLimits { catalog_bytes: 96 * 1024 + 1, ..LIMITS };
         let plane = 4 * (64 + 128 + 64 + 128) * KIB + 128 * KIB + mcp::ENDPOINT_BYTES as u64 + mcp::record_bytes(1024) as u64 + CATALOG_NAMES;

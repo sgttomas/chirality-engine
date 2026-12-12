@@ -21,8 +21,8 @@ use super::limits::FIXED;
 pub const fn class(size: u64) -> u64 {
     match size {
         0 => 0,
+        1..=16 => 16,
         _ => match size.checked_next_power_of_two() {
-            Some(p) if p < 16 => 16,
             Some(p) => p,
             None => u64::MAX,
         },

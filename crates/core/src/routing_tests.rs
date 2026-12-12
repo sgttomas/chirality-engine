@@ -310,3 +310,14 @@ fn a_recovered_assignment_is_held_in_memory_alone_until_its_close_is_read() {
     assert_eq!((routes.assignment(&id("w")), routes.unconfirmed(&id("w"))), ((None, false), false));
     assert_eq!((routes.assignment(&id("v")), routes.unconfirmed(&id("v"))), ((Some(id("b")), false), false));
 }
+
+#[test]
+fn a_closed_assignment_assigned_again_is_open_and_the_new_assigners() {
+    let dir = scratch("reassigned");
+    let routes = Routes::load(&dir.0).unwrap();
+    let id = |s: &str| ThreadId(s.into());
+    routes.apply(vec![Change::Record(Harness::Codex, Box::new(thread("w", "p", 1))), Change::Assigned(id("w"), id("a"), None), Change::Closed(id("w"))]);
+    assert_eq!(routes.assignment(&id("w")), (Some(id("a")), true));
+    routes.apply(vec![Change::Assigned(id("w"), id("b"), None)]);
+    assert_eq!(routes.assignment(&id("w")), (Some(id("b")), false));
+}

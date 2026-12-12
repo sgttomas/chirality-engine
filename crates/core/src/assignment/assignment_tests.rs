@@ -20,6 +20,7 @@ async fn every_pair_assigns_messages_finds_reads_hears_reports_and_closes() {
         let made = world.answer(&lead, "assign", json!({"title": "Piles", "brief": "Check the piles.", "harness": to})).await;
         let worker = ThreadId(made["thread"].as_str().unwrap().into());
         assert_eq!((made["harness"].clone(), crate::owner(&worker)), (json!(to), to), "{from:?} to {to:?}");
+        assert!(world.engine.core().working(&worker), "the supplier reports the brief running");
         let summary = world.summary(&worker);
         assert_eq!((summary.assigned_by.as_ref(), summary.title.as_deref()), (Some(&lead), Some("Piles")));
         assert_eq!(world.fake(to).sent(&worker), [marked(&lead, None, None, "Check the piles.")], "the brief is marked as from the assigner");
@@ -173,6 +174,9 @@ async fn assign_names_another_project_and_a_workflow_and_refuses_what_is_not_the
     let lead = world.thread(Harness::Codex, Access::FullAccess).await;
     let made = world.answer(&lead, "assign", json!({"title": "T", "brief": "Go.", "project": "q", "workflow": "estimate", "harness": "claudeCode"})).await;
     assert_eq!(made["project"], "Q");
+    let picked = world.engine.workflows(&world.projects[1].id).await.unwrap().remove(0);
+    let by_id = world.answer(&lead, "assign", json!({"title": "By ID", "brief": "Go.", "project": "q", "workflow": picked.id.0})).await;
+    assert_eq!(by_id["project"], "Q");
     let worker = ThreadId(made["thread"].as_str().unwrap().into());
     assert_eq!(world.summary(&worker).project, ProjectId("q".into()));
     let by_path = world.answer(&lead, "assign", json!({"title": "T", "brief": "Go.", "project": world.projects[1].path})).await;
@@ -218,8 +222,9 @@ async fn the_engines_tools_are_pre_approved_and_its_own_namespace_alone_is_serve
     assert!(own.tools.iter().all(|t| t.approval == ToolApproval::PreApproved));
     assert_eq!(own.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["assign", "message", "threads", "read", "close"]);
     assert!(own.check().is_ok());
-    let asking = tools::namespace(&["read".into()]);
-    assert_eq!(asking.tools.iter().filter(|t| t.approval == ToolApproval::Ask).count(), 1);
+    let asking = Binding::asking(&["read"]).served(None);
+    let tools = &asking.tools().namespaces[0].tools;
+    assert_eq!(tools.iter().filter(|t| t.approval == ToolApproval::Ask).map(|t| t.name.as_str()).collect::<Vec<_>>(), ["read"]);
     let mut changed = own.clone();
     changed.tools[0].description.push('.');
     let handler = Arc::new(|_: ToolCall| async { ToolOutput::text("the application's") });
@@ -335,4 +340,52 @@ async fn assign_says_the_access_the_new_thread_started_at_as_its_adapter_knows_i
     let worker = ThreadId(made["thread"].as_str().unwrap().into());
     assert_eq!(world.summary(&worker).settings.map(|s| s.access), Some(Access::Unknown), "its summary says none");
     assert_eq!(made["access"], "readOnly");
+}
+
+/// A report's look waits while its assigner's `assign` is opening a thread,
+/// since that thread's first turn can end before the assignment is recorded;
+/// another assigner's opening holds it not at all.
+#[tokio::test]
+async fn a_look_waits_until_its_assigner_opens_no_thread() {
+    use std::time::Duration;
+    let assignments = Assignments::default();
+    let (lead, other) = (ThreadId("lead".into()), ThreadId("other".into()));
+    let first = assignments.opening(&lead);
+    tokio::time::timeout(Duration::from_secs(1), assignments.settled(&other)).await.expect("another assigner's opening holds no one");
+    let mut waiting = std::pin::pin!(assignments.settled(&lead));
+    assert!(tokio::time::timeout(Duration::from_millis(50), &mut waiting).await.is_err(), "held while its assign opens a thread");
+    let second = assignments.opening(&lead);
+    drop(first);
+    assert!(tokio::time::timeout(Duration::from_millis(50), &mut waiting).await.is_err(), "held while another of its assigns opens one");
+    drop(second);
+    tokio::time::timeout(Duration::from_secs(1), waiting).await.expect("let go once it opens none");
+}
+
+/// Reports are settled only once every turn end told has been looked at.
+#[tokio::test]
+async fn reports_are_settled_once_every_told_end_is_looked_at() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let world = World::new(&root("reports-settled"));
+    let core = world.engine.core();
+    assert!(world.engine.reports_settled(), "nothing told");
+    core.store.told_ends.fetch_add(1, SeqCst);
+    assert!(!world.engine.reports_settled(), "an end told and not looked at");
+    core.assignments.looked.fetch_add(1, SeqCst);
+    assert!(world.engine.reports_settled(), "every end looked at");
+}
+
+#[tokio::test]
+async fn only_an_assignment_recovered_from_history_awaits_confirmation() {
+    let world = World::new(&root("confirmation"));
+    let lead = world.thread(Harness::Codex, Access::Ask).await;
+    let worker = world.thread(Harness::Codex, Access::Ask).await;
+    let mut summary = world.summary(&worker);
+    summary.assigned_by = Some(lead.clone());
+    let store = &world.engine.core().store;
+    assert!(!store.unconfirmed(&worker));
+    store.apply(Harness::Codex, vec![crate::sink::Update::Thread(summary)]);
+    assert!(store.unconfirmed(&worker));
+    store.confirmed(&worker);
+    assert!(!store.unconfirmed(&worker));
+    assert_eq!(store.assignment(&worker), (Some(lead), false));
 }
