@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { HarnessState } from "../engine/types";
-import { harnessNames, installText } from "../state/harness";
+import { harnessNames, installText, meetsMinimum } from "../state/harness";
 import { useStore, useStoreHandle } from "../state/store";
 import "./styles/harnesses.css";
 
@@ -35,8 +35,7 @@ export function needsAttention(harnesses: HarnessState[]) {
   return harnesses.some((h) => (h.managed && "updateAvailable" in h.install && h.install.updateAvailable) || h.pendingRestart);
 }
 
-/** What can be done with one harness now. `installOnly`: Install and its progress, as first use offers;
- * a managed version too old to use is updated or installed again there as well. */
+/** A host can limit the actions to installation and repair with `installOnly`. */
 export function HarnessActions({ state, installOnly = false }: { state: HarnessState; installOnly?: boolean }) {
   const store = useStoreHandle();
   const { harness, install, operation } = state;
@@ -74,7 +73,13 @@ export function HarnessActions({ state, installOnly = false }: { state: HarnessS
   }
   if (!installOnly && state.managed && installed?.rollbackVersion) {
     buttons.push(
-      <button key="rollback" className="quiet" aria-label={`Roll back ${name}`} onClick={act(() => engine.rollbackHarness(harness))}>
+      <button
+        key="rollback"
+        className="quiet"
+        aria-label={`Roll back ${name}`}
+        disabled={!meetsMinimum(installed.rollbackVersion, state.minimumVersion)}
+        onClick={act(() => engine.rollbackHarness(harness))}
+      >
         Roll back to {installed.rollbackVersion}
       </button>,
     );
