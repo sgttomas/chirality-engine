@@ -3,6 +3,7 @@
 //! The handshake, account and models are answered for it, unless held.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -165,7 +166,38 @@ impl Connector for FakeCodex {
     }
 }
 
-static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Claim a new directory even if a previous process had this PID and left
+/// its projects or startup signals behind. Never open or clear an old run.
+pub(super) fn fresh_root(name: &str) -> PathBuf {
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    let mut n = 0_u64;
+    loop {
+        let root = base.join(format!("chirality-{name}-{pid}-{n}"));
+        match std::fs::create_dir(&root) {
+            Ok(()) => return root,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(error) => panic!("cannot create {}: {error}", root.display()),
+        }
+    }
+}
+
+#[test]
+fn a_reused_pid_neither_inherits_nor_removes_an_earlier_runs_state() {
+    let name = format!("pid-reuse-{}", uuid::Uuid::new_v4());
+    let old = std::env::temp_dir().join(format!("chirality-{name}-{}-0", std::process::id()));
+    std::fs::create_dir(&old).unwrap();
+    std::fs::create_dir(old.join("state")).unwrap();
+    let state = old.join("state/projects.json");
+    std::fs::write(&state, b"earlier run").unwrap();
+
+    let new = fresh_root(&name);
+    assert_ne!(old, new);
+    assert!(new.read_dir().unwrap().next().is_none());
+    assert_eq!(std::fs::read(&state).unwrap(), b"earlier run");
+    std::fs::remove_dir(new).unwrap();
+    std::fs::remove_dir_all(old).unwrap();
+}
 
 /// An engine on the scripted Codex: the engine, the later connections, the
 /// first one, the scripted Codex itself, and a project folder the engine
@@ -177,9 +209,7 @@ pub async fn start_engine(name: &str, tools: Option<AppTools>) -> (Engine, mpsc:
 /// [`start_engine`], with Codex's `path_override` the path `codex` gives for
 /// the run's folder (the project's parent), if any.
 pub async fn start_engine_on(name: &str, tools: Option<AppTools>, codex: impl FnOnce(&std::path::Path) -> Option<std::path::PathBuf>) -> (Engine, mpsc::UnboundedReceiver<Wire>, Wire, Arc<FakeCodex>, std::path::PathBuf) {
-    let n = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let root = std::env::temp_dir().join(format!("chirality-{name}-{}-{n}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = fresh_root(name);
     let config = EngineConfig {
         harnesses: super::harness::harnesses(&root, codex(&root), None, None),
         state_dir: root.join("state"),
