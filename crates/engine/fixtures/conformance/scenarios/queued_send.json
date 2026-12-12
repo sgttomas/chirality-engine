@@ -5,12 +5,14 @@
     "second": { "say": "The second message arrived." }
   },
   "steps": [
+    "tape",
     { "start": { "text": "STUB[hold] Take your time." } },
     { "streams": "Holding for Stop." },
     { "send": { "text": "STUB[first] Sent while the turn ran." } },
     { "send": { "text": "STUB[second] Sent after that." } },
     "stop",
     { "turn_ends": "interrupted" },
-    { "arrives": ["STUB[first] Sent while the turn ran.", "STUB[second] Sent after that."] }
+    { "arrives": ["STUB[first] Sent while the turn ran.", "STUB[second] Sent after that."] },
+    "export"
   ]
 }

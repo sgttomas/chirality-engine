@@ -28,7 +28,7 @@ pub(crate) mod interface;
 pub(super) mod lifecycle;
 mod models;
 mod observe;
-mod pairs;
+pub(super) mod pairs;
 mod restart_routes;
 mod run;
 mod scenario;

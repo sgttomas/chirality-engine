@@ -36,7 +36,9 @@ billed directly. [Claude Code product terms](https://code.claude.com/docs/en/leg
 Rust hosts that exhaustively match the engine's request or answer enums should
 handle the native choice and form variants when adopting this revision. Hosts
 that construct snapshots or thread summaries by literal give each thread its
-`harness` and each harness its `account` and `models`.
+`harness` and each harness its `account` and `models`. For a snapshot with no
+waiting messages, set `queued` to `None`. Exhaustive event matches also
+handle `Queued` and `Dequeued`.
 
 ## Application tools
 
@@ -462,11 +464,13 @@ leaves it as it was.
 ```rust
 pub struct Snapshot {
     pub harnesses: Vec<HarnessState>, // all three, in `Harness` order
-    // `codex`, `harness_capabilities` and the old `harnesses` are removed.
+    pub queued: Option<Vec<QueuedMessage>>,
     // ...
 }
 pub enum Event {
-    Harness { state: HarnessState }, // replaces `Event::Codex`
+    Harness { state: HarnessState },
+    Queued { queued: QueuedMessage },
+    Dequeued { id: u64 },
     // ...
 }
 #[serde(rename_all = "camelCase")]
@@ -516,6 +520,12 @@ pub enum HarnessRuntime {
   marked with the thread that sent it if another thread did. What waits for a
   thread archived or removed, or sent by one, is dropped, and one still
   waiting when the engine stops is not delivered.
+- **`queued`** lists the person's waiting messages across threads in send
+  order. The field is absent on the wire when empty. A `Queued` event
+  carries the same id, thread and message as the snapshot. Keep one entry
+  per id in ascending order and remove it on `Dequeued`. A dropped message
+  also leaves the queue, so only the turn's user item shows that it was sent.
+  After a gap, replace the list from the fresh snapshot.
 - **`managed`** says whether the interface offers Install, Update and Roll
   back for that harness. When it is `false`, a `NotInstalled` harness shows
   no Install.

@@ -8,10 +8,37 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use regex::Regex;
+use serde::Serialize;
 use serde_json::Value;
 
 use super::child::{self, Mode};
-use crate::api::Harness;
+use crate::api::{Event, Harness, Snapshot, ThreadView, Workflow, WorkflowId};
+use crate::testkit::harness::Tape;
+
+#[derive(Serialize)]
+pub(super) struct Data {
+    before: Snapshot,
+    events: Vec<Event>,
+    pub(super) after: Snapshot,
+    reads: Vec<Read>,
+    workflows: Vec<Workflow>,
+    instructions: std::collections::BTreeMap<WorkflowId, String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Read {
+    after_events: usize,
+    view: ThreadView,
+}
+
+impl Data {
+    pub(super) fn from_tape(before: Snapshot, tape: Tape, after: Snapshot, workflows: Vec<Workflow>) -> Self {
+        let (events, reads) = crate::testkit::export::collapse(tape.events, tape.reads, 0);
+        let reads = reads.into_iter().map(|(after_events, view)| Read { after_events, view }).collect();
+        Data { before, events, reads, after, workflows, instructions: Default::default() }
+    }
+}
 
 /// The name a harness's first flow's recording is kept under; another's is this, `_` and the flow's.
 const NAME: &str = "interface";
@@ -37,6 +64,15 @@ pub fn flows(harness: Harness) -> Vec<Flow> {
         .collect();
     flows.sort_by(|a, b| a.name.cmp(&b.name));
     flows
+}
+
+/// Replay the shared queued-send scenario from its own recording alongside
+/// the interface-only flows, without recording the scenario a second time.
+pub fn exports(harness: Harness) -> impl Iterator<Item = Flow> {
+    let name = "queued_send";
+    let path = super::scenario::folder().join("scenarios").join(format!("{name}.json"));
+    let data = format!("{}_{name}", child::key(harness));
+    flows(harness).into_iter().chain([Flow { name: name.into(), path, data }])
 }
 
 /// Where the interface package keeps the data of `flow`.

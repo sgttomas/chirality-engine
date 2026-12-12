@@ -197,7 +197,7 @@ async fn interface_data() {
         use super::conformance::interface;
         let mut written = Vec::new();
         for harness in [crate::api::Harness::ClaudeCode, crate::api::Harness::Antigravity] {
-            for flow in interface::flows(harness) {
+            for flow in interface::exports(harness) {
                 written.push((interface::data(harness, &flow).await, interface::data_path(&flow)));
             }
         }
@@ -206,6 +206,7 @@ async fn interface_data() {
                 written.push((data, out_dir().join(format!("{name}.json"))));
             }
         }
+        written.push((super::conformance::pairs::assignment_data().await, out_dir().join("assignment_cross_harness.json")));
         written.push((super::native_subagents::interface_data().await, out_dir().join("antigravity_subagent.json")));
         for name in super::claude_subagents::interface_names() {
             written.push((super::claude_subagents::interface_data(&name).await, out_dir().join(format!("{name}.json"))));
