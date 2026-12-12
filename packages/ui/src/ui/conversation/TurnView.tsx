@@ -2,7 +2,7 @@ import { Fragment, useContext, useState, type ReactNode } from "react";
 
 import type { Item, ThreadId, Turn, Workflow } from "../../engine/types";
 import { supports } from "../../state/harness";
-import { useStore, useStoreHandle } from "../../state/store";
+import { useOpenThread, useStore, useStoreHandle } from "../../state/store";
 import { Icon } from "../Icon";
 import { blocksOf } from "./group";
 import { ItemView } from "./itemView";
@@ -13,6 +13,7 @@ import { AgentMessage, ErrorItem, FileChange, Plan, UserMessage, Work } from "./
 export function TurnView(props: { thread: ThreadId; turn: Turn; workflows: Workflow[]; canAct: boolean }) {
   const { thread, turn, workflows, canAct } = props;
   const store = useStoreHandle();
+  const openThread = useOpenThread();
   const harness = useStore((s) => s.model!.snapshot.threads.find((t) => t.id === thread)?.harness ?? "codex");
   const canFork = useStore((s) => supports(s.model!.snapshot, harness, "fork"));
   const canRevert = useStore((s) => supports(s.model!.snapshot, harness, "revert"));
@@ -25,7 +26,7 @@ export function TurnView(props: { thread: ThreadId; turn: Turn; workflows: Workf
 
   const fork = async () => {
     const id = await store.attempt(() => store.engine.fork(thread, turn.id));
-    if (id) await store.selectThread(id);
+    if (id) await openThread(id);
   };
   const revert = async () => {
     setConfirmRevert(false);

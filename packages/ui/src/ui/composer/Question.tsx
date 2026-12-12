@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { PendingRequest } from "../../engine/types";
-import { useStoreHandle } from "../../state/store";
+import { useScopedConversation, useStoreHandle } from "../../state/store";
 import { NativeForm } from "./NativeForm";
 import { forShortcut } from "./shortcuts";
 
@@ -34,7 +34,9 @@ function Questions({ pending }: { pending: PendingRequest }) {
     void store.attempt(() => store.engine.answer(pending.id, { kind: "answers", answers: all })).then(() => setSent(false));
   };
 
+  const scoped = useScopedConversation();
   useEffect(() => {
+    if (scoped) return;
     const keys = (e: KeyboardEvent) => {
       if (!forShortcut(e)) return;
       const n = Number(e.key);

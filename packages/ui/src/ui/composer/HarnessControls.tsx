@@ -22,7 +22,7 @@ export function useHarnessOptions(project: ProjectId, thread: ThreadId | null, h
       const options = await engine.harnessOptions(project, harness, thread, settings);
       if (ticket === latest.current) {
         setMenu({ state: "ready", options });
-        if (thread && store.get().thread === thread && !store.get().model?.views[thread]) void store.reload(thread);
+        if (thread && store.inView(thread) && !store.get().model?.views[thread]) void store.reload(thread);
       }
     } catch (e) {
       if (ticket === latest.current) setMenu({ state: "failed", message: describe(e) });
