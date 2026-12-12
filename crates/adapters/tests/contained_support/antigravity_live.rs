@@ -43,7 +43,7 @@ fn function(case: &str) -> Value {
     match case {
         "list_resources" => json!({"name":case,"args":{"ServerName":NAMESPACE}}),
         "read_resource" => json!({"name":case,"args":{"ServerName":NAMESPACE,"Uri":"test://local"}}),
-        "manage_task" => json!({"name":case,"args":{"TaskName":"Test"}}),
+        "manage_task" => json!({"name":case,"args":{"Action":"list"}}),
         _ => {
             let tool = if case == "foreign" { "outside" } else { "solve" };
             json!({"name":"call_mcp_tool","args":{"ServerName":NAMESPACE,"ToolName":tool,"Arguments":{"value":7}}})
@@ -164,6 +164,13 @@ fn verify(case: &str, entries: &[Value], session: &ContainedAntigravity, calls: 
     assert_eq!(first["permission"], if case == "approval" { Value::Null } else { json!("always-proceed") });
     let offers = entries.iter().filter(|e| e["type"] == "model_request").collect::<Vec<_>>();
     assert_eq!(offers[0]["part"]["functionCall"], function(case));
+    if case == "manage_task" {
+        let started = entries.iter().filter(|e| e["type"] == "inbound").map(line).any(|frame| {
+            let update = &frame["params"]["update"];
+            update["name"] == "manage_task" && update["rawInput"]["Action"] == "list" && update["status"] == "in_progress"
+        });
+        assert!(started, "the supplier must accept the task-list arguments before the session ends");
+    }
     for request in &offers {
         let mut names: Vec<_> = request["tools"]
             .as_array()
