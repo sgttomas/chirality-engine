@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { HarnessState } from "../engine/types";
-import { harnessNames, installText, meetsMinimum } from "../state/harness";
+import { harnessNames, hasLiveWork, installText, meetsMinimum } from "../state/harness";
 import { useStore, useStoreHandle } from "../state/store";
 import "./styles/harnesses.css";
 
@@ -44,6 +44,7 @@ export function needsAttention(harnesses: HarnessState[]) {
 export function HarnessActions({ state, installOnly = false }: { state: HarnessState; installOnly?: boolean }) {
   const store = useStoreHandle();
   const { harness, install, operation } = state;
+  const busy = useStore((s) => state.pendingRestart && hasLiveWork(s.model!.snapshot));
   const name = harnessNames[harness];
   const act = (call: () => Promise<void>) => () => void store.attempt(call);
   const engine = store.engine;
@@ -93,7 +94,7 @@ export function HarnessActions({ state, installOnly = false }: { state: HarnessS
   if (!installOnly && state.pendingRestart) {
     buttons.push(<span key="running" className="faint">Running {state.runningVersion}</span>);
     buttons.push(
-      <button key="apply" aria-label={`Apply ${name} update`} onClick={act(() => engine.applyHarnessUpdate(harness))}>
+      <button key="apply" aria-label={`Apply ${name} update`} disabled={busy} onClick={act(() => engine.applyHarnessUpdate(harness))}>
         Apply
       </button>,
     );

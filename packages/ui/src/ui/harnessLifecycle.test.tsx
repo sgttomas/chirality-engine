@@ -44,7 +44,7 @@ function manager(engine: ReplayTransport, harness: Harness, checkTurn?: () => vo
     if (operation?.state === "failed") expect(row().getByText(operation.message)).toBeVisible();
     if (harness === "codex" && state.pendingRestart) {
       expect(row().getByText((text, node) => node?.tagName === "SPAN" && text.includes(state.runningVersion!))).toBeVisible();
-      expect(button(`Apply ${name} update`)).toBeEnabled();
+      expect(button(`Apply ${name} update`)).toBeVisible();
     } else {
       expect(list().queryByRole("button", { name: /^Apply / })).not.toBeInTheDocument();
     }
@@ -137,6 +137,7 @@ describe.each(["codex", "claudeCode", "antigravity"] as const)("%s managed relea
           const active = pending.install.version;
           expect(pending.runningVersion).not.toBe(active);
           expect(store.get().project).toBeNull();
+          expect(screen.getByRole("button", { name: `Apply ${name} update` })).toBeEnabled();
           await press(`Apply ${name} update`, "apply_harness_update");
           const applied = await advance((s) => s.runningVersion === active);
           expect(applied.pendingRestart).toBe(false);
@@ -183,6 +184,14 @@ describe.each(["codex", "claudeCode", "antigravity"] as const)("%s managed relea
     expect(row().queryByText(failed.operation.message)).not.toBeInTheDocument();
     expect(row().getByRole("button", { name: rollback })).toHaveTextContent(original.version);
     expect(promoted.pendingRestart).toBe(harness === "codex");
+    if (promoted.pendingRestart) {
+      const apply = row().getByRole("button", { name: `Apply ${name} update` });
+      expect(apply).toBeDisabled();
+      const calls = engine.harnessCalls.length;
+      await userEvent.click(apply);
+      expect(engine.harnessCalls).toHaveLength(calls);
+      stillRunning();
+    }
     await press(rollback, "rollback_harness");
     const restored = await advance();
     expect(restored.install).toMatchObject({ state: "ready", version: original.version });
