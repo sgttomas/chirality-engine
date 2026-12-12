@@ -1,0 +1,2503 @@
+{
+  "after": {
+    "harnesses": [
+      {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "codex",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "0.174.0"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/supplier",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 89,
+    "threads": [
+      {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[assign] Assign the piles.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "acceptEdits"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": true,
+        "updatedAt": 1795000000
+      }
+    ]
+  },
+  "before": {
+    "harnesses": [
+      {
+        "account": {
+          "email": null,
+          "plan": null,
+          "state": "signedIn"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "steer",
+            "attach",
+            "mention",
+            "fork",
+            "revert",
+            "rename",
+            "archive",
+            "signIn"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "access"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "codex",
+        "install": {
+          "path": "codex",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "0.174.0"
+        },
+        "managed": false,
+        "minimumVersion": "0.174.0",
+        "models": [
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-sol",
+            "isDefault": true,
+            "name": "GPT-6.2-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.2-astra",
+            "isDefault": false,
+            "name": "GPT-6.2-Astra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-terra",
+            "isDefault": false,
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6.1-sol",
+            "isDefault": false,
+            "name": "GPT-6.1-Sol"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-astra",
+            "isDefault": false,
+            "name": "GPT-6-Astra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-6-sol",
+            "isDefault": false,
+            "name": "GPT-6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-6-luna",
+            "isDefault": false,
+            "name": "GPT-6-Luna"
+          },
+          {
+            "defaultEffort": "low",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-sol",
+            "isDefault": false,
+            "name": "GPT-5.6-Sol"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "id": "gpt-5.6-terra",
+            "isDefault": false,
+            "name": "GPT-5.6-Terra"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "id": "gpt-5.6-luna",
+            "isDefault": false,
+            "name": "GPT-5.6-Luna"
+          },
+          {
+            "defaultEffort": "medium",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "id": "gpt-5.5",
+            "isDefault": false,
+            "name": "GPT-5.5"
+          }
+        ],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": "0.174.0",
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "0.174.0"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume"
+          ],
+          "externalMcpAuth": false,
+          "settings": [
+            "model",
+            "effort",
+            "mode"
+          ],
+          "toolPreApproval": false
+        },
+        "harness": "antigravity",
+        "install": {
+          "message": "Antigravity at /work/run/absent-Antigravity cannot be used: the file cannot be read.",
+          "state": "failed"
+        },
+        "managed": false,
+        "minimumVersion": "1.5.22",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "1.5.22"
+      },
+      {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/supplier",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "idle"
+        },
+        "testedVersion": "2.1.337"
+      }
+    ],
+    "pending": [],
+    "projects": [
+      {
+        "id": "project-1",
+        "name": "project",
+        "path": "/work/run/project"
+      }
+    ],
+    "seq": 0,
+    "threads": []
+  },
+  "events": [
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": null,
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000003",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[assign] Assign the piles.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-000000000004"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000003",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[assign] Assign the piles.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "00000000-0000-0000-0000-000000000004"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000003",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": "STUB[brief] Check the piles.",
+          "thread": null,
+          "tool": "assign"
+        },
+        "done": false,
+        "id": "call_assign_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000003",
+      "type": "item"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/supplier",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "starting"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "state": {
+        "account": {
+          "state": "unknown"
+        },
+        "capabilities": {
+          "actions": [
+            "send",
+            "stop",
+            "approve",
+            "question",
+            "resume",
+            "fork",
+            "stopSubagent"
+          ],
+          "externalMcpAuth": true,
+          "settings": [
+            "model",
+            "effort",
+            "permissionMode"
+          ],
+          "toolPreApproval": true
+        },
+        "harness": "claudeCode",
+        "install": {
+          "path": "/work/supplier",
+          "rollbackVersion": null,
+          "state": "ready",
+          "updateAvailable": null,
+          "version": "2.1.337"
+        },
+        "managed": false,
+        "minimumVersion": "2.1.337",
+        "models": [],
+        "operation": null,
+        "pendingRestart": false,
+        "runningVersion": null,
+        "runtime": {
+          "state": "running"
+        },
+        "testedVersion": "2.1.337"
+      },
+      "type": "harness"
+    },
+    {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "acceptEdits"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": false,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-1",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": {
+            "report": null,
+            "thread": "00000000-0000-0000-0000-000000000002",
+            "title": null
+          },
+          "kind": "userMessage",
+          "text": "STUB[brief] Check the piles.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-1"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "completed",
+          "text": "STUB[brief] Check the piles.",
+          "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "tool": "assign"
+        },
+        "done": true,
+        "id": "call_assign_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000003",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_assign_1"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000003",
+      "type": "item"
+    },
+    {
+      "item": "msg_assign_1",
+      "kind": "agentMessage",
+      "text": "Assigned.",
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000003",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Assigned."
+        },
+        "done": true,
+        "id": "msg_assign_1"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000003",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": null,
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000003",
+      "type": "turnEnded"
+    },
+    {
+      "item": "claude-msg_0-0",
+      "kind": "agentMessage",
+      "text": "The piles are fine. STUB[heard]",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-1",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "The piles are fine. STUB[heard]"
+        },
+        "done": true,
+        "id": "claude-msg_0-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-1",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "acceptEdits"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-1",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": null,
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000007",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": {
+            "report": "completed",
+            "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+            "title": "Piles"
+          },
+          "kind": "userMessage",
+          "text": "The piles are fine. STUB[heard]",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-000000000008"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000007",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": {
+            "report": "completed",
+            "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+            "title": "Piles"
+          },
+          "kind": "userMessage",
+          "text": "The piles are fine. STUB[heard]",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "00000000-0000-0000-0000-000000000008"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000007",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_heard_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000007",
+      "type": "item"
+    },
+    {
+      "item": "msg_heard_0",
+      "kind": "agentMessage",
+      "text": "Heard the report.",
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000007",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Heard the report."
+        },
+        "done": true,
+        "id": "msg_heard_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000007",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": null,
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000007",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[assign] Assign the piles.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[find] Find the thread you assigned and read it.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-000000000011"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[find] Find the thread you assigned and read it.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "00000000-0000-0000-0000-000000000011"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": null,
+          "thread": null,
+          "tool": "threads"
+        },
+        "done": false,
+        "id": "call_find_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "completed",
+          "text": null,
+          "thread": null,
+          "tool": "threads"
+        },
+        "done": true,
+        "id": "call_find_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": null,
+          "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "tool": "read"
+        },
+        "done": false,
+        "id": "call_find_1"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "completed",
+          "text": null,
+          "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "tool": "read"
+        },
+        "done": true,
+        "id": "call_find_1"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_find_2"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
+    },
+    {
+      "item": "msg_find_2",
+      "kind": "agentMessage",
+      "text": "Found and read it.",
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Found and read it."
+        },
+        "done": true,
+        "id": "msg_find_2"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[assign] Assign the piles.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000010",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[assign] Assign the piles.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000013",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[ask] Ask it about the deck.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-000000000014"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000013",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[ask] Ask it about the deck.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "00000000-0000-0000-0000-000000000014"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000013",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": "STUB[deck] And the deck?",
+          "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "tool": "message"
+        },
+        "done": false,
+        "id": "call_ask_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000013",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "acceptEdits"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-2",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": {
+            "report": null,
+            "thread": "00000000-0000-0000-0000-000000000002",
+            "title": "STUB[assign] Assign the piles."
+          },
+          "kind": "userMessage",
+          "text": "STUB[deck] And the deck?",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-2"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "completed",
+          "text": "STUB[deck] And the deck?",
+          "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "tool": "message"
+        },
+        "done": true,
+        "id": "call_ask_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000013",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_ask_1"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000013",
+      "type": "item"
+    },
+    {
+      "item": "msg_ask_1",
+      "kind": "agentMessage",
+      "text": "Asked.",
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000013",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Asked."
+        },
+        "done": true,
+        "id": "msg_ask_1"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000013",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[assign] Assign the piles.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000013",
+      "type": "turnEnded"
+    },
+    {
+      "item": "claude-msg_1-0",
+      "kind": "agentMessage",
+      "text": "The deck is fine. STUB[again]",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-2",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "The deck is fine. STUB[again]"
+        },
+        "done": true,
+        "id": "claude-msg_1-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-2",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "acceptEdits"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-2",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[assign] Assign the piles.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000016",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": {
+            "report": "completed",
+            "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+            "title": "Piles"
+          },
+          "kind": "userMessage",
+          "text": "The deck is fine. STUB[again]",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-000000000017"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000016",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": {
+            "report": "completed",
+            "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+            "title": "Piles"
+          },
+          "kind": "userMessage",
+          "text": "The deck is fine. STUB[again]",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "00000000-0000-0000-0000-000000000017"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000016",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_again_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000016",
+      "type": "item"
+    },
+    {
+      "item": "msg_again_0",
+      "kind": "agentMessage",
+      "text": "Heard again.",
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000016",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Heard again."
+        },
+        "done": true,
+        "id": "msg_again_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000016",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[assign] Assign the piles.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000016",
+      "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[assign] Assign the piles.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[close] Close it and ask once more.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-000000000020"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[close] Close it and ask once more.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "00000000-0000-0000-0000-000000000020"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": null,
+          "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "tool": "close"
+        },
+        "done": false,
+        "id": "call_close_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "completed",
+          "text": null,
+          "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "tool": "close"
+        },
+        "done": true,
+        "id": "call_close_0"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "running",
+          "text": "STUB[after] One more look.",
+          "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "tool": "message"
+        },
+        "done": false,
+        "id": "call_close_1"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "acceptEdits"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-3",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": {
+            "report": null,
+            "thread": "00000000-0000-0000-0000-000000000002",
+            "title": "STUB[assign] Assign the piles."
+          },
+          "kind": "userMessage",
+          "text": "STUB[after] One more look.",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "user-3"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-3",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "threadTool",
+          "status": "completed",
+          "text": "STUB[after] One more look.",
+          "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "tool": "message"
+        },
+        "done": true,
+        "id": "call_close_1"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_close_2"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "item"
+    },
+    {
+      "item": "msg_close_2",
+      "kind": "agentMessage",
+      "text": "Closed it and asked once more.",
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Closed it and asked once more."
+        },
+        "done": true,
+        "id": "msg_close_2"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "ask",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[assign] Assign the piles.",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000019",
+      "type": "turnEnded"
+    },
+    {
+      "item": "claude-msg_2-0",
+      "kind": "agentMessage",
+      "text": "Looked again. STUB[never]",
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-3",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Looked again. STUB[never]"
+        },
+        "done": true,
+        "id": "claude-msg_2-0"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-3",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": "00000000-0000-0000-0000-000000000002",
+        "forkedFrom": null,
+        "harness": "claudeCode",
+        "id": "claudeCode:00000000-0000-0000-0000-000000000005",
+        "project": "project-1",
+        "settings": {
+          "access": "unknown",
+          "values": {
+            "effort": "default",
+            "model": "default",
+            "permissionMode": "acceptEdits"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "Piles",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+      "turn": "turn-3",
+      "type": "turnEnded"
+    }
+  ],
+  "instructions": {},
+  "options": [
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Default (recommended)"
+        },
+        {
+          "id": "opus",
+          "label": "Opus"
+        },
+        {
+          "id": "fable",
+          "label": "Fable"
+        },
+        {
+          "id": "sonnet",
+          "label": "Sonnet"
+        },
+        {
+          "id": "haiku",
+          "label": "Haiku"
+        }
+      ],
+      "current": "default",
+      "id": "model",
+      "label": "Model"
+    },
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Model default"
+        },
+        {
+          "id": "low",
+          "label": "low"
+        },
+        {
+          "id": "medium",
+          "label": "medium"
+        },
+        {
+          "id": "high",
+          "label": "high"
+        },
+        {
+          "id": "xhigh",
+          "label": "xhigh"
+        },
+        {
+          "id": "max",
+          "label": "max"
+        }
+      ],
+      "current": "default",
+      "id": "effort",
+      "label": "Effort"
+    },
+    {
+      "choices": [
+        {
+          "id": "default",
+          "label": "Manual"
+        },
+        {
+          "id": "plan",
+          "label": "Plan"
+        },
+        {
+          "id": "acceptEdits",
+          "label": "Accept edits"
+        },
+        {
+          "id": "dontAsk",
+          "label": "Don’t ask"
+        },
+        {
+          "id": "auto",
+          "label": "Auto"
+        }
+      ],
+      "current": "acceptEdits",
+      "id": "permissionMode",
+      "label": "Permission mode"
+    }
+  ],
+  "reads": [
+    {
+      "afterEvents": 89,
+      "view": {
+        "seq": 89,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "codex",
+          "id": "00000000-0000-0000-0000-000000000002",
+          "project": "project-1",
+          "settings": {
+            "access": "ask",
+            "values": {
+              "effort": "low",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[assign] Assign the piles.",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "00000000-0000-0000-0000-000000000003",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[assign] Assign the piles.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-000000000004"
+              },
+              {
+                "body": {
+                  "kind": "threadTool",
+                  "status": "completed",
+                  "text": "STUB[brief] Check the piles.",
+                  "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+                  "tool": "assign"
+                },
+                "done": true,
+                "id": "call_assign_0"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Assigned."
+                },
+                "done": true,
+                "id": "msg_assign_1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000007",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": {
+                    "report": "completed",
+                    "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+                    "title": "Piles"
+                  },
+                  "kind": "userMessage",
+                  "text": "The piles are fine. STUB[heard]",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-000000000008"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Heard the report."
+                },
+                "done": true,
+                "id": "msg_heard_0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000010",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[find] Find the thread you assigned and read it.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-000000000011"
+              },
+              {
+                "body": {
+                  "kind": "threadTool",
+                  "status": "completed",
+                  "text": null,
+                  "thread": null,
+                  "tool": "threads"
+                },
+                "done": true,
+                "id": "call_find_0"
+              },
+              {
+                "body": {
+                  "kind": "threadTool",
+                  "status": "completed",
+                  "text": null,
+                  "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+                  "tool": "read"
+                },
+                "done": true,
+                "id": "call_find_1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Found and read it."
+                },
+                "done": true,
+                "id": "msg_find_2"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000013",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[ask] Ask it about the deck.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-000000000014"
+              },
+              {
+                "body": {
+                  "kind": "threadTool",
+                  "status": "completed",
+                  "text": "STUB[deck] And the deck?",
+                  "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+                  "tool": "message"
+                },
+                "done": true,
+                "id": "call_ask_0"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Asked."
+                },
+                "done": true,
+                "id": "msg_ask_1"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000016",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": {
+                    "report": "completed",
+                    "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+                    "title": "Piles"
+                  },
+                  "kind": "userMessage",
+                  "text": "The deck is fine. STUB[again]",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-000000000017"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Heard again."
+                },
+                "done": true,
+                "id": "msg_again_0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000019",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[close] Close it and ask once more.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-000000000020"
+              },
+              {
+                "body": {
+                  "kind": "threadTool",
+                  "status": "completed",
+                  "text": null,
+                  "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+                  "tool": "close"
+                },
+                "done": true,
+                "id": "call_close_0"
+              },
+              {
+                "body": {
+                  "kind": "threadTool",
+                  "status": "completed",
+                  "text": "STUB[after] One more look.",
+                  "thread": "claudeCode:00000000-0000-0000-0000-000000000005",
+                  "tool": "message"
+                },
+                "done": true,
+                "id": "call_close_1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Closed it and asked once more."
+                },
+                "done": true,
+                "id": "msg_close_2"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 89,
+      "view": {
+        "seq": 89,
+        "summary": {
+          "assignedBy": "00000000-0000-0000-0000-000000000002",
+          "forkedFrom": null,
+          "harness": "claudeCode",
+          "id": "claudeCode:00000000-0000-0000-0000-000000000005",
+          "project": "project-1",
+          "settings": {
+            "access": "unknown",
+            "values": {
+              "effort": "default",
+              "model": "default",
+              "permissionMode": "acceptEdits"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "Piles",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": {
+                    "report": null,
+                    "thread": "00000000-0000-0000-0000-000000000002",
+                    "title": null
+                  },
+                  "kind": "userMessage",
+                  "text": "STUB[brief] Check the piles.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-1"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The piles are fine. STUB[heard]"
+                },
+                "done": true,
+                "id": "claude-msg_0-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-2",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": {
+                    "report": null,
+                    "thread": "00000000-0000-0000-0000-000000000002",
+                    "title": "STUB[assign] Assign the piles."
+                  },
+                  "kind": "userMessage",
+                  "text": "STUB[deck] And the deck?",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-2"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "The deck is fine. STUB[again]"
+                },
+                "done": true,
+                "id": "claude-msg_1-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "turn-3",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": {
+                    "report": null,
+                    "thread": "00000000-0000-0000-0000-000000000002",
+                    "title": "STUB[assign] Assign the piles."
+                  },
+                  "kind": "userMessage",
+                  "text": "STUB[after] One more look.",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "user-3"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Looked again. STUB[never]"
+                },
+                "done": true,
+                "id": "claude-msg_2-0"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "workflows": []
+}

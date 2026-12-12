@@ -319,6 +319,7 @@ pub async fn asked(root: &Path, harness: Harness) {
 pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
     let pair = harnesses_from_env();
     let (engine, supplies) = engine(root, &pair, &Binding::new()).await;
+    let capture = (!supplies.live && (from, to) == super::export::PAIR).then(|| super::export::Capture::start(&engine));
     let project = engine.snapshot().projects[0].id.clone();
     let mut person = Person::new(&engine, told(root, &engine, &supplies));
     let settings = assigner_settings((from, to), &engine);
@@ -367,13 +368,18 @@ pub async fn run(root: &Path, (from, to): (Harness, Harness)) {
 
     // A pre-approved tool runs with no prompt where its harness can pre-approve; on Antigravity the person is asked.
     let asked = person.asked.lock().unwrap().get(&lead).copied().unwrap_or_default();
-    let calls = thread_tools(&person.turns(&lead).await).len();
+    let view = engine.read_thread(&lead).await.expect("the thread reads");
+    let calls = thread_tools(&view.turns).len();
     match engine.snapshot().harnesses.into_iter().find(|h| h.harness == from).unwrap().capabilities.tool_pre_approval {
         true => assert_eq!(asked, 0, "the engine's tools are pre-approved"),
         false => assert_eq!(asked, calls, "Antigravity asks the person before each call"),
     }
     assert_eq!(*person.unanswered.lock().unwrap(), Vec::<RequestId>::new(), "only the person answers");
     index_holds_title_alone(root, "after the close");
+    if let Some(capture) = capture {
+        supplies.replay.as_ref().unwrap().finish();
+        capture.write(root, &engine, view, &worker).await;
+    }
     let scenario = format!("{}-{}", super::super::child::key(from), super::super::child::key(to));
     finish(root, engine, supplies, &scenario).await;
 }
