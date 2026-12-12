@@ -59,3 +59,15 @@ it("shows Antigravity's invocation once as a tool call without a subagent action
   expect(store.get().model!.snapshot.threads).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Stop subagent" })).toBeNull();
 });
+
+it("withdraws only the native child's Stop when the harness drops stopSubagent", async () => {
+  const { engine, store, agent, view } = await claude("stop");
+  const state = store.get().model!.snapshot.harnesses.find((h) => h.harness === "claudeCode")!;
+  const actions = state.capabilities.actions.filter((action) => action !== "stopSubagent");
+  act(() => engine.emit({ type: "harness", state: { ...state, capabilities: { ...state.capabilities, actions } } }));
+  expect(screen.getByRole("region", { name: agent.task })).toBeVisible();
+  expect(view.queryByRole("button", { name: "Stop subagent" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  act(() => engine.emit({ type: "harness", state }));
+  expect(view.getByRole("button", { name: "Stop subagent" })).toBeEnabled();
+});

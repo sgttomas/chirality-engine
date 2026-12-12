@@ -40,6 +40,14 @@ it("targets Stop at a running Codex child through its own thread", async () => {
   if (child?.type !== "thread") throw new Error("Missing subagent");
   await act(async () => void replay.play((e) => e.type === "turnStarted" && e.thread === child.thread.id));
   await act(() => store.selectThread(child.thread.id));
+  const state = store.get().model!.snapshot.harnesses.find((h) => h.harness === "codex")!;
+  const actions = state.capabilities.actions.filter((action) => action !== "stop");
+  expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  act(() => replay.emit({ type: "harness", state: { ...state, capabilities: { ...state.capabilities, actions } } }));
+  expect(store.get().thread).toBe(child.thread.id);
+  expect(store.get().model!.views[child.thread.id].turns.at(-1)?.state.state).toBe("running");
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  act(() => replay.emit({ type: "harness", state }));
   await userEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(interrupt.mock.calls).toEqual([[child.thread.id]]);
   expect(replay.calls).not.toContain("stop_subagent");
