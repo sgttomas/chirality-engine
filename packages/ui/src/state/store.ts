@@ -3,8 +3,9 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import type { EngineClient, Host } from "../engine/client";
-import type { Event, Harness, Numbered, ProjectId, ThreadId, ThreadView, TurnId, TurnSettings, Workflow } from "../engine/types";
+import type { EngineError, Event, Harness, Numbered, ProjectId, ThreadId, ThreadView, TurnId, TurnSettings, Workflow } from "../engine/types";
 import { afterSend, emptyDraft, messageOf, type Draft } from "./drafts";
+import { harnessNames } from "./harness";
 import { applyEvent, applyToView, keepPlan, threadOf, type Model } from "./reduce";
 
 export interface State {
@@ -404,10 +405,13 @@ export class Store {
 
 export function describe(error: unknown): string {
   if (error && typeof error === "object" && "kind" in error) {
-    const e = error as { kind: string; message?: string; what?: string };
+    const e = error as Partial<EngineError>;
     if (e.kind === "notFound") return `Not found: ${e.what}`;
-    if (e.kind === "codexUnavailable") return `Codex isn't running: ${e.message}`;
-    return e.message ?? String(error);
+    if (e.kind === "unavailable" && e.harness && Object.hasOwn(harnessNames, e.harness) && typeof e.message === "string") {
+      const name = harnessNames[e.harness];
+      return e.message.includes(name) ? e.message : `${name} — ${e.message}`;
+    }
+    if ("message" in e && typeof e.message === "string") return e.message;
   }
   return error instanceof Error ? error.message : String(error);
 }
