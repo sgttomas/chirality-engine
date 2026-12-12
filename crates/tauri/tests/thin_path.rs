@@ -11,9 +11,8 @@
 //! plays the transcript's frames back over stdio. No installed Codex, live model or outside connection.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,11 +21,12 @@ use chirality_engine_tauri::chirality_engine::{
     ToolApproval, ToolCall, ToolCallStatus, ToolNamespace, ToolOutput, TurnState,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
+use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::ipc::{CallbackFn, InvokeBody};
-use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets};
-use tauri::webview::InvokeRequest;
-use tauri::{Listener, WebviewWindow, WebviewWindowBuilder};
+use tauri::test::{mock_builder, mock_context, noop_assets};
+use tauri::{Listener, WebviewWindowBuilder};
+
+mod webview;
 
 #[path = "../../engine/src/testkit/mcp_replay.rs"]
 mod mcp_replay;
@@ -150,38 +150,6 @@ async fn play_transcript() {
 
 // ---------- the path ----------
 
-fn call(webview: &WebviewWindow<MockRuntime>, cmd: &str, args: Value) -> Result<Value, Value> {
-    let request = InvokeRequest {
-        cmd: cmd.into(),
-        callback: CallbackFn(0),
-        error: CallbackFn(1),
-        url: "tauri://localhost".parse().unwrap(),
-        body: InvokeBody::Json(args),
-        headers: Default::default(),
-        invoke_key: INVOKE_KEY.to_string(),
-    };
-    get_ipc_response(webview, request).map(|body| body.deserialize::<Value>().unwrap())
-}
-
-/// Send the typed client's actual request to the headless Tauri window.
-fn start(webview: &WebviewWindow<MockRuntime>, project: &Project) -> ThreadId {
-    let mut client = Command::new("node")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/client.mts"))
-        .arg(&project.id.0)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("Node 24 runs the interface client");
-    let mut line = String::new();
-    BufReader::new(client.stdout.take().unwrap()).read_line(&mut line).unwrap();
-    let request: Value = serde_json::from_str(&line).expect("the client's invocation");
-    assert_eq!(request["command"], "engine:start_thread");
-    let answer = call(webview, request["command"].as_str().unwrap(), request["args"].clone()).expect("IPC start");
-    writeln!(client.stdin.take().unwrap(), "{answer}").unwrap();
-    assert!(client.wait().unwrap().success(), "the client received the thread");
-    serde_json::from_value(answer).unwrap()
-}
-
 fn config(codex: PathBuf, root: &Path, calls: Arc<Mutex<Vec<ToolCall>>>) -> EngineConfig {
     EngineConfig {
         harnesses: HarnessesConfig {
@@ -227,6 +195,16 @@ fn stage_ok(stage: &str) {
     let _ = std::io::stdout().flush();
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Replay {
+    before: Snapshot,
+    frames: Vec<Value>,
+    after: Snapshot,
+    after_events: usize,
+    view: ThreadView,
+}
+
 fn the_thin_path() {
     // A frame the recording lacks leaves a call unanswered: fail, not hang.
     std::thread::spawn(|| {
@@ -265,9 +243,10 @@ fn the_thin_path() {
     let engine = tauri::async_runtime::block_on(engine(app.handle())).expect("mod02-engine: the engine starts");
     let mut events = engine.subscribe();
     let before = engine.snapshot();
-    let ipc_before = call(&webview, "engine:snapshot", json!({}));
-    let project: Project = serde_json::from_value(call(&webview, "engine:add_project", json!({ "path": project_dir })).unwrap()).unwrap();
-    let thread = start(&webview, &project);
+    let mut client = webview::Client::new(&project_dir, "turn");
+    let ipc_before: Snapshot = client.invoke(&webview, "engine:snapshot").unwrap();
+    let project: Project = client.invoke(&webview, "engine:add_project").unwrap();
+    let thread: ThreadId = client.invoke(&webview, "engine:start_thread").unwrap();
     let mut numbered: Vec<Numbered> = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(30);
     let ended = tauri::async_runtime::block_on(async {
@@ -304,10 +283,8 @@ fn the_thin_path() {
     stage_ok("mod02-engine");
 
     // MOD-04: the thread read, the same events and the snapshot, carried through IPC.
-    let ipc_before: Snapshot = serde_json::from_value(ipc_before.expect("mod04-tauri: engine:snapshot")).expect("mod04-tauri: a snapshot");
     assert_eq!(ipc_before.seq, before.seq, "mod04-tauri: the first snapshot");
-    let ipc_view: Value = call(&webview, "engine:read_thread", json!({ "thread": thread })).expect("mod04-tauri: engine:read_thread");
-    let read: ThreadView = serde_json::from_value(ipc_view.clone()).expect("mod04-tauri: a thread view");
+    let read: ThreadView = client.invoke(&webview, "engine:read_thread").expect("mod04-tauri: engine:read_thread");
     assert_eq!(agent_text(&read), ANSWER, "mod04-tauri: the thread read");
     let [turn] = &read.turns[..] else { panic!("one recorded turn") };
     {
@@ -332,8 +309,9 @@ fn the_thin_path() {
     assert!(gap_free(&numbered), "mod04-tauri: the engine's events after the read are numbered without gaps");
     let after = engine.snapshot();
     assert_eq!(after.seq, numbered.last().unwrap().seq, "mod04-tauri: the snapshot holds the last event");
-    let ipc_after: Value = call(&webview, "engine:snapshot", json!({})).expect("mod04-tauri: engine:snapshot");
-    assert_eq!(ipc_after, serde_json::to_value(&after).unwrap(), "mod04-tauri: the snapshot as the engine has it");
+    let ipc_after: Snapshot = client.invoke(&webview, "engine:snapshot").expect("mod04-tauri: engine:snapshot");
+    client.finish();
+    assert_eq!(serde_json::to_value(&ipc_after).unwrap(), serde_json::to_value(&after).unwrap(), "mod04-tauri: the snapshot as the engine has it");
     let sent = forwarded.lock().unwrap().clone();
     let carried: Vec<Value> = sent.iter().filter(|v| v.get("event").is_some() && v["seq"].as_u64().is_some_and(|s| s >= first && s <= after.seq)).cloned().collect();
     let expected: Vec<Value> = numbered.iter().map(|n| serde_json::to_value(n).unwrap()).collect();
@@ -344,15 +322,13 @@ fn the_thin_path() {
 
     // The data the adapter carried, as the interface's replay reads it.
     if let Some(out) = std::env::var_os("THIN_PATH_OUTPUT") {
-        let reads_at = carried.iter().filter(|v| v["seq"].as_u64() <= Some(read.seq)).count();
-        let data = json!({
-            "before": serde_json::to_value(&ipc_before).unwrap(),
-            "frames": sent.iter().filter(|v| v["seq"].as_u64().or_else(|| v["last"].as_u64()).is_some_and(|seq| seq >= first && seq <= after.seq)).collect::<Vec<_>>(),
-            "after": ipc_after,
-            "reads": [{ "afterEvents": reads_at, "view": ipc_view }],
-            "workflows": [],
-            "instructions": {},
-        });
+        let data = Replay {
+            before: ipc_before,
+            frames: sent.into_iter().filter(|v| v["seq"].as_u64().or_else(|| v["last"].as_u64()).is_some_and(|seq| seq >= first && seq <= after.seq)).collect(),
+            after: ipc_after,
+            after_events: carried.iter().filter(|v| v["seq"].as_u64() <= Some(read.seq)).count(),
+            view: read,
+        };
         std::fs::write(&out, serde_json::to_string_pretty(&data).unwrap()).expect("the engine data is written");
     }
 

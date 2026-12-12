@@ -53,9 +53,6 @@ mod subagent;
 pub use subagent::*;
 pub use settings::*;
 
-#[cfg(test)]
-mod operations;
-
 /// Everything an interface shows, at one moment: every harness, in
 /// [`Harness`] order, with its account and models, and the rest. `seq` is the
 /// [`Numbered::seq`] of the last event it includes (0 before any).

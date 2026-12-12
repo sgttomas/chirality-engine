@@ -12,6 +12,8 @@ tauri = { version = "2", features = [] }
 tokio.workspace = true
 
 [dev-dependencies]
+syn = { version = "2", features = ["full"] }
+ts-rs.workspace = true
 tauri = { version = "2", features = ["test"] }
 serde_json.workspace = true
 tauri-utils = "2"

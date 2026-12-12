@@ -1,10 +1,13 @@
 //! The operations available over IPC. The event channel carries `subscribe`.
 //! The declaration uses the engine's Rust signatures. The compiler checks
 //! each call, and ts-rs supplies the corresponding interface types.
-use super::*;
-use crate::Engine;
 use std::collections::BTreeSet;
-use std::fs;
+use std::path::PathBuf;
+
+use serde::Serialize;
+use ts_rs::TS;
+
+use super::*;
 
 #[derive(Serialize)]
 struct Type {
@@ -13,8 +16,10 @@ struct Type {
 }
 
 #[derive(Serialize)]
-struct Operation {
-    name: &'static str,
+pub(super) struct Operation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    method: Option<&'static str>,
+    pub(super) name: &'static str,
     kind: &'static str,
     inputs: Vec<(&'static str, Type)>,
     output: Type,
@@ -27,7 +32,7 @@ macro_rules! binding {
 }
 
 macro_rules! returned {
-    (sync, $value:expr) => { Ok($value) };
+    (sync, $value:expr) => {{ let value = $value; Ok(value) }};
     (async, $value:expr) => { $value.await };
 }
 
@@ -42,6 +47,7 @@ macro_rules! operations {
             let _ = $name;
         )+
         vec![$(Operation {
+            method: None,
             name: stringify!($name),
             kind: stringify!($kind),
             inputs: vec![$((stringify!($arg), binding!($ty))),*],
@@ -50,8 +56,8 @@ macro_rules! operations {
     }};
 }
 
-fn declaration() -> Vec<Operation> {
-    operations! {
+pub(super) fn declaration() -> Vec<Operation> {
+    let operations = operations! {
         sync snapshot() -> Snapshot;
         async sign_in(harness: Harness) -> ();
         async cancel_sign_in(harness: Harness) -> ();
@@ -65,6 +71,7 @@ fn declaration() -> Vec<Operation> {
         async harness_options(project: &ProjectId, harness: Harness, thread: Option<&ThreadId>, settings: Option<TurnSettings>) -> Vec<HarnessOption>;
         async send(thread: &ThreadId, message: Message, settings: TurnSettings) -> ();
         async interrupt(thread: &ThreadId) -> ();
+        async stop_subagent(thread: &ThreadId, subagent: &str) -> ();
         async fork(thread: &ThreadId, through: &TurnId) -> ThreadId;
         async revert(thread: &ThreadId, from: &TurnId) -> ();
         async rename(thread: &ThreadId, title: String) -> ();
@@ -78,18 +85,17 @@ fn declaration() -> Vec<Operation> {
         async cancel_harness_install(harness: Harness) -> ();
         async rollback_harness(harness: Harness) -> ();
         async apply_harness_update(harness: Harness) -> ();
-    }
-}
-
-#[test]
-fn export_bindings_operations() {
-    let operations = declaration();
+    };
     let names: BTreeSet<_> = operations.iter().map(|op| op.name).collect();
     assert_eq!(names.len(), operations.len(), "each operation has a unique name");
     assert!(!names.contains("subscribe"));
-    if let Some(path) = std::env::var_os("TS_RS_EXPORT_DIR") {
-        let dir = PathBuf::from(path);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("operations.json"), serde_json::to_vec_pretty(&operations).unwrap()).unwrap();
-    }
+    operations
+}
+
+/// A second command for a test application, backed by a real engine operation.
+pub(super) fn trial() -> Vec<Operation> {
+    let named = |name| declaration().into_iter().find(|op| op.name == name).unwrap();
+    let first = named("snapshot");
+    let add = named("add_project");
+    vec![first, Operation { name: "probe_project", method: Some(add.name), ..add }]
 }

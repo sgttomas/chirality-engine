@@ -14,9 +14,17 @@ import { engineData, ReplayTransport, type EngineData } from "./testing/replay";
 
 const given: string | undefined = import.meta.env.THIN_PATH_DATA;
 type Frame = Numbered | Mark;
-const ipc: (Omit<EngineData, "events"> & { frames: Frame[] }) | undefined = given && JSON.parse(given);
+type Replay = Pick<EngineData, "before" | "after"> & EngineData["reads"][number] & { frames: Frame[] };
+const ipc: Replay | undefined = given && JSON.parse(given);
 const data: EngineData = ipc
-  ? { ...ipc, events: ipc.frames.flatMap((frame) => "event" in frame ? [frame.event] : []) }
+  ? {
+      before: ipc.before,
+      after: ipc.after,
+      events: ipc.frames.flatMap((frame) => "event" in frame ? [frame.event] : []),
+      reads: [{ afterEvents: ipc.afterEvents, view: ipc.view }],
+      workflows: [],
+      instructions: {},
+    }
   : engineData("text_turn");
 
 // ReplayTransport advances the read cursor. On the full path deliver the
