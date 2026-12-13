@@ -15,6 +15,9 @@ interface from. See [docs/PRD.md](docs/PRD.md).
 The Chirality App (`sgttomas/chirality-app`) is the plain application built
 from them.
 
+[Chirality at scale](docs/chirality-at-scale.md) is a design paper about how
+people and agents could discover dependencies across independently managed work.
+
 ## Acknowledgements
 
 T3 Code guided the design of Chirality’s harness adapters and conversation
