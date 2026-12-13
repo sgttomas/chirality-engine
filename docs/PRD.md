@@ -1,259 +1,558 @@
-# Chirality engine: product requirements
+# Chirality Engine product requirements
 
-Living product intent for the engine and the parts applications build on.
-Technical contracts live in code and types, or in the documents
-`execution/PRODUCT_STRUCTURE.md` lists as each Interface's `DefinedBy`.
-Where this document and the code disagree, either the code is wrong or this
-document needs changing: say which.
+**Discussion draft toward v1.0.** The [product intentions](#product-intentions-for-discussion)
+and [experiments](#experiments-for-the-next-direction) propose a direction
+beyond [v0.5.0](https://github.com/sgttomas/chirality-engine/releases/tag/v0.5.0).
+The choice of implementation and release remains open.
 
 ## 1. Purpose and scope
 
-The Chirality engine gives an application a built-in agent working on
-workflows and on the application's own domain tools. It is an embeddable,
-framework-free Rust library that runs the agent harness chosen for each
-thread (Codex, Claude Code or Antigravity) and exposes projects,
-conversations, workflows and the person's part in them through one typed
-Rust API. With it come optional parts an application composes as it wants:
+Chirality Engine is an embeddable Rust library. Today an application can
+let a person choose the agent runtime (the *harness*), use a workflow
+in conversation and work with the application's own tools. Our aim is to
+give applications reusable ways for the person and agent to develop
+**the work, the method and the instruments together**.
 
-- a Tauri adapter (`crates/tauri`, crate `chirality-engine-tauri`);
-- an interface package (`packages/ui`, `@chirality/engine-ui`) of parts and a
-  `StandardLayout` built from them.
+A person can begin with a question, point out a mistake, demonstrate a
+better way or try something the agent makes. In doing so they may discover
+what is worth doing and acquire a capability they would not have known
+to ask for. Sometimes the answer alone is worth keeping.
 
-Goals:
+### A decision that changes the method
 
-1. A person does real work with an agent on a project folder, with the
-   experience of a current agent interface, not a governance tool.
-2. A workflow is a first-class thing to pick and use in a conversation.
-3. The engine is embeddable: no dependency on an application or its
-   framework, one typed API, and the parts use nothing the engine does not
-   expose.
-4. Any supported harness is an equal citizen: what an application or person
-   can do does not depend on which harness a thread runs, except where a
-   supplier does not offer it.
-5. The code is exemplary: small modules, typed boundaries, tests on what each
-   harness really sends, and nothing that does not serve a goal above.
+A project lead wants to finish a job earlier. A workflow asks who is available.
+The agent proposes moving production into an empty afternoon. The lead
+points to three rows in a filtered workbook. The person with the empty
+calendar is the only one qualified to review those jobs.
 
-In scope: the engine, its harness adapters and managed installs, its MCP
-tool plane, the embedded/contained engine, the Tauri adapter and the
-interface package. Out of scope: any application's own domain, interface,
-authorization or release.
+The agent makes a comparison that shows which reviews would go uncovered
+if the lead moved the work. The lead corrects one interval. Together they
+try a different allocation and add a question to the workflow. *Who could
+take over the reviews?* The comparison may itself be worth using again.
 
-## 2. Consumers
+Then the lead says, “Check these every Friday.” Do they mean those three
+jobs, whatever matches the filter on Friday, or jobs like these examples?
+Today the answers coincide. Next week a fourth job qualifies and one drops
+out. The agent can show the lead that case now, while the choice is still
+open. The lead can choose, revise the idea or leave it there.
 
-Every consumer is a standalone application in its own repository that pins
-one engine revision.
+Engine must make room for this exchange in many applications. Staffing,
+the meaning of qualification and the value of an earlier finish belong
+with the people and programs doing that work.
 
-| Archetype | What it is | What it relies on |
+### Goals
+
+1. Let a person work with an agent on a project, even when what they
+   want becomes clear only through trying something.
+2. Make Workflow a first-class instrument. A person can pick and use a
+   method in conversation, discover a way to improve it and try the revision.
+3. Let independent applications compose the capabilities they need through
+   one typed API, with no application or UI framework dependency in the core.
+4. Give each supported harness equal standing. Expose differences that
+   matter to the undertaking and let a better implementation take over
+   wherever it can preserve what the person relies on.
+5. Keep the implementation exemplary, with small, single-purpose modules,
+   typed boundaries and evidence from what the real suppliers do.
+
+### Provisional vocabulary
+
+These terms describe roles something can play in use. A workbook can be
+an artifact someone hands over, an instrument they calculate with and a
+representation of a plan, all at once.
+
+| Term | Meaning here |
+| --- | --- |
+| Undertaking | What someone is trying to accomplish or understand. Its identity can change as the work develops. |
+| Artifact | An expression or result of work that someone can examine, change, retain or exchange. |
+| Instrument | A means of examining, expressing or doing work. |
+| Workflow | An instrument expressing a method that someone can read, use with an agent and revise. |
+| Representation | A way the work is expressed, such as a drawing of a model. The view can change while the model stays the same. |
+| Shared attention | The person and agent can establish what each is referring to and direct one another back to it. |
+| Reciprocal development | Using an instrument changes what the participants understand or can do. They can change the instrument in turn and try it again. |
+
+### Four perspectives on the same decision
+
+| Perspective | In the example | Question for Engine development |
 | --- | --- | --- |
-| General-purpose workflow application (`sgttomas/chirality-app`) | A thin shell composing the engine, the Tauri adapter, `StandardLayout` and a workflow library | The whole standard experience: harnesses, projects, threads, workflows, approvals, diffs |
-| Standalone domain applications (for example a project-estimating application) | Separate repositories with their own domain UI and their own domain tools exposed over stateless MCP; the template for new projects | `EngineClient`, store hooks and parts (`ItemView`, approvals and questions, the `Harnesses` manager) composed into its own layout without being forced into `StandardLayout`; its tools reaching every harness |
-| Contained / strict hosts (for example `SWBPIPE` and future engineering or regulated hosts) | Applications that own process launch, session admission, OS sandboxing and domain authorization | Digest-verified launch (`Anchor`), strict catalog-only tool enforcement, bounded memory, one deterministic terminal cause; migrating onto the unified multi-harness, managed-install and stateless MCP foundation |
+| Ontology | Production capacity and review capacity make different claims on the same hours. | Which distinctions must survive a change of representation? |
+| Epistemology | An empty calendar omits a review commitment. | Can someone inspect the basis of an answer and show where it fails? |
+| Praxeology | Move an interval, examine the consequences, then try a substitute reviewer. | Can a person change the way the work is done while doing it? |
+| Axiology | An earlier finish may leave essential work unchecked. | Can the person compare what matters to them and decide what to keep? |
 
-## 3. Architecture: four layers
+A correction can communicate a distinction the person has never put into
+words. The four perspectives guide design and judgment. The practitioner
+can leave that knowledge implicit.
 
-Direction confirmed by the owner at Checkpoint A (2026-12-04). Details may
-still move; the layering is the direction.
+## 2. Consumers and responsibilities
 
-1. **Managed harnesses and verified launch.** Codex, Claude Code and
-   Antigravity are optional, equal, unmodified official supplier runtimes,
-   managed in one user-level shared folder: Install, Ready, Update, Cancel,
-   Roll back, and Apply for Codex's pending restart. No bundled harness binaries, no `PATH` lookup, the
-   person's own supplier sign-ins and profiles, checksum verification, and
-   every launch through the digest-anchored `Anchor`. A Rust-only
-   `path_override` serves tests and specialized hosts.
-2. **Stateless Streamable HTTP MCP tool plane.** Transport-stateless MCP over
-   Streamable HTTP (`POST /mcp`, JSON responses, no SSE, no stdio child
-   processes) is the one tool contract for all three harnesses and for `0..N`
-   tool namespaces: in-process Rust tools served by `mcp::Bridge`,
-   application-supplied stateless HTTP MCP servers, and the engine's own
-   `chirality` orchestration tools.
-3. **Symmetric harness adapters, standard and contained.** Codex, Claude Code
-   and Antigravity are equal adapters under a harness-agnostic core,
-   inverting the `v0.4.0` shape in which Codex is the core and the others are
-   added beside it. Each supports standard desktop sessions and contained
-   sessions (catalog-only tool policy, bounded buffers, a deterministic
-   `TerminationCause`).
-4. **Harness-agnostic core and optional desktop kit.** One typed Rust API
-   (projects, threads, turns, a numbered event stream, live workflow
-   discovery and selection, approvals and questions passed straight through,
-   cross-harness assignment and orchestration, subagent visibility where a
-   supplier exposes it), plus the optional Tauri adapter (`engine:*`
-   commands) and `@chirality/engine-ui` parts and `StandardLayout`.
+A host is the application embedding Engine. The program that controls the
+work may be the host itself or a separate program it connects to.
+
+| Participant | Responsibility |
+| --- | --- |
+| Practitioner and collaborators | Decide what they mean, what matters, what to share and which results or methods to rely on. |
+| Engine | Supply reusable interactions, harness integration, typed operations and optional interface parts. The proposed scope includes reusable connections to other programs and ways to try and retain new instruments. |
+| Chirality App | Compose the general-purpose scratchpad. Choose the workspace, available instruments and how someone points, tries, compares and keeps work. Workflow is its first instrument. |
+| Domain applications | Define objects, calculations, permitted changes and invariants. A standalone host can use selected parts without adopting App or its layout. |
+| Program responsible for the work | Resolve references, report live state and enforce the changes, preconditions and recovery it supports. |
+| Contained hosts | Choose the launch, sandbox, session admission, model relay and domain authorization. Use the contained contract independently of the desktop. |
+| Chirality Library | Supply reusable methods in identifiable editions. A variation belongs to the project that made it. The project can propose it to the Library without changing the original edition. |
+| Chirality Root | Maintain coherence and continuously improve the relationships between projects in the Chirality program. Help the owner and agents examine how experience in one project changes what another considers worth doing, how it works and what happens in use. |
+
+A person can keep a comparison, discard the proposed allocation and
+share only the question that changed their method. The recipient decides
+what to adopt within their authority. The exchange requires neither central
+registration nor automatic propagation. Engine can be used independently
+of Root.
+
+## 3. Architecture and principles
+
+### Four layers in v0.5.0
+
+1. **Managed harnesses and verified launch.** Optional, unmodified Codex,
+   Claude Code and Antigravity runtimes share a managed installation folder.
+   The [verified launcher](../crates/anchor/src/lib.rs) runs the file it checked.
+2. **Tool plane.** The supplier-facing tool contract is stateless Streamable
+   HTTP MCP with JSON responses to POST. The loopback bridge serves in-process
+   tools. Standard sessions can also connect directly to external servers.
+   The two paths have different authority boundaries (§4).
+3. **Harness adapters.** An adapter for each supplier implements the
+   core's ports. Standard and contained sessions share adapter code. Contained
+   hosts supply their own transport and a single catalog.
+4. **Core and optional desktop kit.** A framework-free Rust library exposes
+   projects, threads, turns, events, workflows and the person's actions.
+   Hosts can compose the Tauri adapter, UI parts and state hooks, or use
+   the standard layout.
+
+### Principles for extending Engine
+
+- **Keep the person's indication, the agent's interpretation and permission
+  to act distinct.** A selection may be an example. Focus alone grants
+  nothing. A proposal may help even when no change is authorized.
+- **Preserve the distinctions the work depends on.** A useful reference
+  might identify a saved object, a draft, a computed result or a transient
+  selection. Some have no durable identity. Carry the owner's meaning and
+  limits through the exchange.
+- **Make the means replaceable.** Engine may supply an interaction directly,
+  through an optional connector, through the host or through a harness.
+  Equivalence depends on the use. Reopening three jobs can satisfy a request
+  for those jobs. It cannot reproduce a changing filter. A weaker alternative
+  needs a fresh choice, even if it gives the same answer today.
+- **Let existing instruments do what they already do well.** Prefer the
+  smallest useful intervention. Leave people free to use ordinary files,
+  a familiar program or a richer supplier capability independently.
+
+### Two possibilities to investigate
+
+A reusable connector supplied by Engine could let a host select and
+authorize access to a running program. For instance, a connector could
+maintain a LibreOffice UNO connection or speak MCP over stdio with GridCraft
+and expose selected operations through `AppTools`. Today
+`EngineConfig::external` accepts stateless HTTP servers. A stdio service
+cannot be registered there directly. Translating the transport alone
+would establish neither the target of an edit nor its safety.
+
+A host could offer a catalog of parts with defined operations, such as
+reading a particular result or making a working copy. Engine could let the
+agent compose those parts into an instrument and write missing software
+where composition falls short. The host protects what must remain true,
+such as keeping an issued estimate unchanged when repricing a copy.
+A future harness might supply much of this interaction. The trials in §5
+should tell us what to build, reuse or stop maintaining.
 
 ## 4. Requirements
 
-Standing: **Baseline** is built in `v0.4.0`. **Target** is the `v0.5.0+`
-direction and is not yet built; a target requirement is not evidence that it
-works. Where a requirement is part built, both are stated.
+### How to read the commitments
 
-| Ref | Requirement | Standing | Basis | Examined by |
-| --- | --- | --- | --- | --- |
-| REQ-001 | The engine depends on no application or UI framework and offers one typed Rust API; the interface's TypeScript types are generated from it and nothing crosses between engine and interface as hand-built JSON. | Baseline | Goal 3; `IF-03` | Bindings zero-drift; consumer check |
-| REQ-002 | The person chooses a harness when creating a thread and then the models and settings that harness offers; the association outlives a change of default and a restart. Each harness starts independently: an absent executable, sign-in need or start failure affects only that harness. | Baseline | Goal 4 | Engine tests per adapter |
-| REQ-003 | Each harness is the person's managed install in the shared folder: Install, Ready, Update, Cancel, Roll back. Running work is not disturbed: a Claude Code or Antigravity process keeps the binary it started with and new sessions use the promoted version; Codex's one app-server shows a pending restart, moves to the new version once nothing runs, and the person can Apply it at once when nothing runs. Nothing is bundled, nothing is looked up on `PATH`, nothing downloads unless the person asks, and a failed or cancelled update leaves the working version. Releases are the supplier's unmodified official ones, checked against the published checksum and a version probe. Each harness has a Minimum Version and a Tested Version, both in the snapshot; a release below the Minimum Version is never installed, updated or rolled back to, and one made active below it is Incompatible and never started. | Baseline | Owner design (2026-12-03); `IF-04` | Install tests; owner's live check at release |
-| REQ-004 | Every harness launch goes through the `Anchor`: nothing runs before its digest is checked, the file hashed is the file run, and where a platform cannot establish that the launch fails with a typed error. | Baseline | `IF-01` | Anchor tests |
-| REQ-005 | Supplier authentication and profiles belong to the supplier runtime; the engine never enters, reads or stores a credential. | Baseline | Supplier terms; `AGENTS.md` boundaries | Review; adapter tests with scratch profiles |
-| REQ-006 | In Rust only, a host may name a harness executable (`path_override`); such a harness is not managed and the standard interface has no such mode. | Baseline | Tests and contained hosts | Engine tests |
-| REQ-007 | An application's tools reach every harness through one stateless Streamable HTTP MCP contract (`POST /mcp`, JSON responses, no SSE, no stdio child processes). | Baseline on all three harnesses for standard sessions; for contained sessions, Baseline on Codex and Target on Claude Code and Antigravity | Owner direction, Checkpoint A | Bridge tests; adapter tests at the Tested Versions |
-| REQ-008 | The MCP endpoint is loopback only, admits only a bearer private to the one supplier process or session it serves, compared in constant time. The bearer is registered privately with that supplier only, and is kept out of the endpoint's formatting and serialization, logs and engine persistence. Discovery is allowed before the first prompt, a call is admitted only under its calling thread's own active `TurnLease`, and authority is withdrawn on Stop, completion and shutdown. Payloads, concurrency, time and the encoding's memory are bounded, reuse of an admitted tool-call request ID by the same caller and tool server is refused, and a host may read the raw arguments. | Baseline | `IF-10` | Bridge tests |
-| REQ-009 | A session can carry `0..N` tool namespaces over the same contract: application namespaces, application-supplied stateless HTTP MCP servers, and the engine's `chirality` namespace. An application cannot take a reserved namespace. | Baseline for `0..N` application namespaces over one endpoint, the reserved-namespace check, application-supplied servers wired directly to standard sessions with a per-session header where the harness declares `external_mcp_auth`, and the engine's `chirality` namespace served over the tool plane to every standard session; contained sessions carry none | Owner direction, Checkpoint A; `OQ-004` | Bridge tests; external-server tests with a stub server at the Tested Versions |
-| REQ-010 | A harness-agnostic core owns projects, threads, turns, the event stream, workflows and the person's part; each harness is an adapter beneath it and no harness is privileged in the core. | Baseline: the core is its own crate (`crates/core`), depends on no adapter and reaches Codex, Claude Code and Antigravity only through the harness ports (`IF-13`); the public API names no harness outside `Harness` and capability values, and every harness is reached through the same operations | Owner direction, Checkpoint A | Engine tests run identically per adapter |
-| REQ-011 | The interface offers each action according to the selected harness's declared capabilities; the engine never fakes a capability or event a supplier does not offer. | Baseline: each adapter declares its actions and supplier settings, shown in the snapshot; the core refuses an undeclared action, including a message's attachments or thread mentions, before it reaches the supplier; on a harness without mid-turn steer, a message sent while a turn runs waits in memory and starts a turn of its own when that turn ends (`OQ-005`). The conversation parts use the declared actions for Send, Stop, Steer, Queue (Send without Steer during a turn), Fork, Revert, attachments and mentions. They use the engine’s waiting list to show queued messages | Goal 4; v4 lessons | Adapter tests; conformance scenarios per harness; interface tests on engine data |
-| REQ-012 | Approvals and questions are the harness's own, passed straight through to the person and answered through the API; nothing is answered on the person's behalf and no permission model is added over the harness's. | Baseline | Non-goals | Adapter tests |
-| REQ-013 | Workflows are discovered in the folders the application names each time they are asked for, read for the person with their name, summary and source, and picked into a message so the agent follows them in that conversation. | Baseline | Goal 2 | Engine tests with a Library edition |
-| REQ-014 | Every engine event is numbered; the snapshot and each thread read carry the last number they hold, so a gap is detected and repaired by reading again. Conversation history is the supplier's: the engine writes no durable copy of transcripts. Native adapters load supplier history when a thread opens and hold the live conversation in memory; a Codex read takes its event number before requesting history, so the history it returns can overlap later events, and every event after that number is applied over it. | Baseline | Non-goals | Engine and interface tests |
-| REQ-015 | One thread can assign work to another, message it, list and read threads, and close the assignment, whichever harnesses the two threads run. An assigned thread never starts above its assigner's access level; a higher level is reached only through the harness's own permission request. | Baseline for eight of nine harness pairs (`docs/assignment.md`, `IF-06`). Assigning to Antigravity requires full access on Codex or an explicitly selected and confirmed Full access turn on Claude Code. Antigravity cannot establish that ceiling for another Antigravity thread. | Owner direction, Checkpoint A | Recorded transcripts for each of the nine harness pairs |
-| REQ-016 | Where a supplier exposes subagents, each is shown under the thread that started it, read and followed live, and stoppable. | Baseline on Codex and Claude Code; on Antigravity 1.5.22, `invoke_subagent` is shown as a tool call and what Antigravity emits on the parent session is shown as that session's (no subagent read or Stop declared) | Owner direction, Checkpoint A | Adapter tests on real runtime output |
-| REQ-017 | A contained host can run a session on any harness over its own launch and transport with: digest-verified launch, a strict catalog-only policy that ends the session on anything outside the catalog, memory reserved up front and never grown, typed refusals and item classes, and one terminal cause with fixed precedence, readable after close. | Baseline on Codex (`IF-14` contained mode, `crates/adapters/src/contained`); Claude Code's application-catalog tool policy is Baseline; Target on Claude Code and Antigravity (`DEL-06-02`) | Contained-host needs; owner direction | Contained-mode tests (`crates/adapters/tests/contained_*`); contained-host qualification |
-| REQ-018 | An application owns its domain tool catalog, authorization and outcomes. Each admitted call reaches its handler with the calling thread and turn and, always, its project, and the application keeps custody of work it admitted if the caller goes away. | Baseline: `ToolCall::project` is always set; a call from a thread in none of the engine's projects is refused | `IF-10`; domain applications | Bridge and engine tests |
-| REQ-019 | The Tauri adapter carries one `engine:<method>` command per IPC-callable engine operation (`Engine::subscribe` is served by the event channel instead) and every event with marks. The interface package's parts work inside an application's own layout, and `StandardLayout` composes them; the parts use nothing the engine does not expose. | Baseline | `IF-07`, `IF-08` | Command-set check; consumer check; interface tests |
-| REQ-020 | Engine tests run each harness's real supplier runtime at its Tested Version against a local stub model with scratch profiles; interface tests use data the engine produced; steps that need the owner's sign-in are recorded as such. | Baseline for Codex, and for Claude Code and Antigravity through real-CLI scratch-profile tests against loopback models and interface replay of engine data; Target for the target capabilities above and formal Tested Version qualification of every harness | Goal 5 | The tests themselves; release qualification |
-| REQ-021 | When the engine stops a supplier process, or the process dies, the processes that supplier started are ended with it where the operating system allows: each supplier starts in a process group of its own, and the group is ended while the supplier is still unreaped. | Baseline (a process that has left its supplier's group, by a session or process group of its own, is not ended) | `IF-01` | Supervisor tests; lifecycle tests per adapter |
+**Principles** guide choices across implementations. **Established
+capabilities** describe what the released product supplies, with the limits
+below. **Product intentions** describe outcomes proposed for development.
+A **hypothesis** suggests a way to achieve or investigate an outcome.
+An **open question** identifies a decision that the evidence cannot yet
+settle. An experiment can disprove a hypothesis while leaving the intention
+worth pursuing.
 
-## 5. Done means
+### Product intentions for discussion
 
-1. **First use and harness lifecycle.** A person opens an application with no
-   harness installed, installs one from inside it (with progress and
-   Cancel), signs in through that supplier, adds a project, and starts. Later
-   they update and roll back from the harnesses view without disturbing
-   running turns; for Codex they apply the pending restart when nothing runs,
-   and a person without Codex never needs to. They come back after quitting and find
-   every thread where it was.
-2. **Standalone domain application.** A domain application in its own
-   repository composes `EngineClient`, store hooks and chosen parts in its own
-   layout, gives the engine its domain tools, and those tools are discovered
-   and called on a thread of each installed harness, with each call admitted
-   only during a running turn and refused after Stop.
-3. **Contained session.** A contained host launches a harness executable it
-   names by digest, runs one strict session against its catalog, and on any activity
-   outside the catalog the session ends with one terminal cause the host can
-   read after close, within the memory reserved at start. Target: the same on
-   each harness.
-4. **Cross-harness workflow and assignment.** A person picks a workflow in a
-   thread, approves what the agent asks, reviews its changes as diffs, and forks the
-   thread at a message to try an alternative (Baseline on Codex; on other
-   harnesses per `OQ-005`). The agent assigns part of the work to a thread on another harness, messages
-   it, reads where it stands, and receives its report; the person can open,
-   talk to and stop either thread. Eight of nine pairs can assign today.
-   Antigravity to Antigravity remains a target subject to the same access ceiling.
-5. **Test fidelity.** For each harness, engine tests run that supplier's real
-   runtime against a stub model, and the interface's tests replay data the
-   engine produced from those runs.
+A host should be able to compose the following capabilities as needed.
+The experiments in §5 examine what each would require.
+
+- **INT-01 · Conversation and agency.** Let a practitioner show an example,
+  try an interpretation and correct it through the work itself. An agent can
+  show where plausible interpretations diverge before applying one more
+  widely. Keep a one-off correction local unless the person chooses to
+  generalize it. See EXP-01.
+- **INT-02 · Shared attention.** Let either participant direct the other
+  to the intended work without changing it. Preserve what was indicated
+  when the person pointed, including unsaved state where available. Following
+  subsequent selections is a separate choice. If the reference expires or
+  cannot be resolved, invite a fresh choice. Never silently substitute the
+  current focus, a saved copy or another view. See EXP-02.
+- **INT-03 · Instruments.** Let hosts reuse Engine-supplied connections and
+  interaction parts. A host must be able to tell what can be identified,
+  revisited, examined or changed, on what evidence and with what authority.
+  Preserve the owning program's conditions and its decision. Distinguish
+  a proposed change, an applied one, a refusal and an uncertain outcome.
+  See EXP-02.
+- **INT-04 · Development through use.** Let the person and agent compose,
+  try, inspect and revise a calculation, control or other software in the
+  undertaking where the need arises. The host controls where it can run
+  and what it can reach. Generating or keeping an instrument confers no
+  extra authority. See EXP-03.
+- **INT-05 · Continuity.** Let people keep, share and improve the selected
+  result, method and instrument independently. When a result is offered
+  for reliance, make its actual basis distinguishable from a later
+  alternative, including what can no longer be established. Revising a
+  method must leave earlier decisions intelligible. A recipient can try a
+  variation with another supported harness without the original chat.
+  Re-establish live references, capabilities and authority in the receiving
+  context. No handoff conveys a session, account or permission. See EXP-01
+  and EXP-03.
+
+### Established capabilities and inherited requirements
+
+v0.5.0 shipped with the required pull request checks. Extended release
+qualification, including the owner's live desktop sign-in walkthrough
+and the revised live Antigravity registration check, remained incomplete
+at publication. The [product structure](../execution/PRODUCT_STRUCTURE.md)
+identifies the technical contracts and where each is defined.
+
+#### Hosting and lifecycle
+
+- **REQ-001.** The engine is independent of applications and UI frameworks.
+  It offers one typed Rust API with generated TypeScript types. Engine and
+  interface exchange typed data throughout.
+- **REQ-002.** The person chooses a harness for a new thread, then the
+  model and settings it offers. A thread keeps its harness and saved
+  settings across changes of default and restart. A missing executable,
+  sign-in need or startup failure affects only that harness.
+- **REQ-003.** The person can install, cancel, update and roll back official
+  runtimes from the desktop. Downloads require their request. Engine bundles
+  no harness and searches no `PATH`. Each release is checked by checksum and
+  version probe. The snapshot reports Minimum and Tested Versions. A
+  below-minimum release cannot be installed, promoted, restored or started.
+  An active one shows as incompatible. Failure or cancellation preserves
+  the working installation. Running sessions continue on their version.
+  New native sessions use the promoted version. Codex moves its shared
+  process only when idle, with Apply available for a pending restart.
+- **REQ-004.** Every Engine launch of a harness uses `Anchor`. It checks the
+  digest before execution, runs the same file it checked and returns a
+  typed error if the platform cannot establish that identity.
+- **REQ-005.** Each supplier owns its profile and authentication. Engine
+  never enters, reads or stores a supplier credential. The desktop offers
+  sign-in, cancellation and renewal through the supplier. A supplier can
+  reuse a valid profile across restarts.
+- **REQ-006.** A Rust host may supply an executable through `path_override`.
+  That installation is unmanaged. The standard interface has no such mode.
+
+#### Tools and authority
+
+- **REQ-007.** All three harnesses receive application tools through the
+  same stateless Streamable HTTP MCP contract in standard and contained
+  mode. The tool plane uses POST with JSON responses, without SSE or
+  stdio child servers.
+- **REQ-008.** The loopback bridge privately registers a bearer for one
+  supplier process or session. It compares it in constant time and keeps
+  it out of formatting, serialization, logs and Engine persistence.
+  Discovery can precede a prompt. A tool call requires the caller's own
+  active turn lease. Stop, completion and shutdown withdraw authority.
+  Payloads, concurrency, time and encoding memory are bounded. A caller
+  cannot reuse an admitted request ID on the same server. The host may
+  inspect raw arguments.
+- **REQ-009.** Standard sessions can carry zero or more application tool
+  namespaces, direct external servers and Engine's reserved `chirality`
+  namespace. Applications cannot claim reserved names. A restricted
+  application-catalog launch excludes orchestration. The application and
+  its direct server enforce admission, attribution and revocation. Only
+  a supporting harness receives a per-session external authentication header.
+  Contained sessions carry one host catalog and exclude external servers
+  and Engine orchestration.
+
+#### Conversation and work
+
+- **REQ-010.** The core owns projects, threads, turns, numbered events,
+  workflows and the person's actions. It reaches every harness through
+  the same ports and depends on no adapter. Public operations identify
+  the harness by `Harness` and its declared capabilities.
+- **REQ-011.** The interface offers actions by declared capabilities.
+  Engine refuses undeclared actions, including unsupported attachments
+  and mentions, before they reach the supplier. It fabricates no event.
+  Without mid-turn steering, messages sent during a turn wait in memory
+  for delivery in order as separate turns. The waiting list comes from Engine.
+- **REQ-012.** In standard sessions the supplier's approvals and questions
+  reach the person through the API. Their answer goes back unaltered.
+  Engine never answers on the person's behalf or adds a permission model
+  over the supplier's. A contained session ends on a supplier request.
+- **REQ-013.** Engine discovers workflows afresh in configured roots and
+  the project. The person can inspect name, summary, source and instructions
+  and select a workflow for a message. The instructions read for that
+  message enter the conversation. A workflow path alone cannot establish
+  which text produced a past result.
+- **REQ-014.** Each event is numbered. Snapshots and thread reads carry
+  sequence positions so gaps can be detected and repaired by reading
+  again. Apply every event after the read's position, including where a
+  Codex history response overlaps later events. Native adapters load
+  history on open and keep the live conversation in memory. Durable
+  history stays with the supplier.
+- **REQ-015.** An agent can assign work, message another thread, list and
+  read threads and close an assignment. The receiving thread cannot start
+  above the assigner's access. An increase requires a supplier permission
+  request to the person. [Eight of nine pairs](assignment.md) can assign.
+  Antigravity as recipient requires Full access on Codex or an explicitly
+  selected and confirmed Full access turn on Claude Code. Antigravity
+  cannot establish that ceiling for another Antigravity thread.
+- **REQ-016.** Subagents can be seen, followed, read and stopped where the
+  supplier exposes those actions. Codex and Claude Code support them.
+  Antigravity exposes the tool call and activity on the parent session
+  without a separate subagent read or Stop.
+
+#### Containment, composition and evidence
+
+- **REQ-017.** A contained host can use each harness with verified launch
+  and its own transport. Engine enforces a catalog-only policy on activity
+  it observes. A violation ends the session. Engine reserves bounded
+  session memory at startup without subsequent capacity growth. Engine supplies
+  typed refusals, item classes and one terminal cause with fixed precedence,
+  readable after close. The [contained host contract](embedding.md)
+  describes what each runtime can still offer and what the host must enforce.
+  The host supplies the launch. The session cannot independently certify
+  how the host launched the process.
+- **REQ-018.** The application owns its catalog, authorization and outcomes.
+  Every admitted application call through the bridge reaches its handler
+  with project, thread and turn. The application retains custody of work
+  already admitted if the caller goes away. Stop does not undo an edit.
+- **REQ-019.** The Tauri adapter carries one `engine:<method>` command per
+  IPC-callable operation. Subscription uses the marked event channel.
+  Applications can compose UI parts and independent conversation views in
+  their own layouts. `StandardLayout` uses the same parts. All use only
+  public Engine operations and state.
+- **REQ-020.** Exercise each supplier at its Tested Version with a scratch
+  profile and a local stub model. Interface tests replay Engine-produced
+  data. Distinguish replay, real runtime exercises and steps requiring the
+  owner's sign-in. A control replay cannot establish browser handoff or
+  successful authenticated use.
+- **REQ-021.** Each supplier starts in its own process group. When the
+  supplier exits or Engine stops it, Engine ends the processes it started
+  where the OS permits. On Unix, processes that leave the group escape
+  that guarantee.
+
+## 5. What would show that Engine works?
+
+### Continuing scenarios
+
+1. **First use and harness lifecycle.** With each harness alone, install
+   from the desktop, observe progress, cancel and retry. Use the supplier's
+   own sign-in, add a project and obtain a reply. Renew an expired login
+   from an open project. Update and roll back without disturbing a running
+   turn. Apply a pending Codex restart when idle. Quit and find the threads
+   under their original projects. A person using another harness never
+   needs Codex.
+2. **Standalone domain application.** From a separate repository, compose
+   the client, state hooks and selected parts without `StandardLayout`.
+   Exercise the application's tools on each harness. Confirm each call
+   reaches the right project and active turn, and a new call after Stop
+   is refused.
+3. **Contained session.** Launch each harness by digest under the host's
+   restrictions. Exercise the catalog, an out-of-catalog action and a
+   refusal. Check termination, the cause after close, revocation and the
+   memory bound against [IF-14](embedding.md). Distinguish the supplier's
+   actual offers from what the bridge will admit.
+4. **Cross-harness workflow and assignment.** Pick a workflow, answer a
+   supplier request, examine a diff and fork where supported. Assign work
+   across harnesses, exchange messages, read the reply and receive a
+   report. Open, address and stop either thread. Check refusal where the
+   access ceiling cannot be established.
+5. **Test fidelity.** Compare real runtime exercises with recordings at
+   the [reference versions](harnesses.md#reference-versions).
+   Check the interface against data the engine produced. Include failures,
+   interruptions and a return to work after restart.
+
+### Experiments for the next direction
+
+The following are hypotheses to try with practitioners. Start with the
+least machinery the question needs. A useful answer can end an experiment
+or change which one comes next.
+
+#### EXP-01 · Can a discovery travel without the conversation?
+
+**Hypothesis.** Ordinary files and a project workflow may be enough for
+another practitioner to use and improve the distinction the lead discovered.
+
+Keep last week's comparison and the method actually used. Let the lead
+adapt a Library workflow in the project and revise the calculation
+separately. Give a colleague the chosen artifacts through their usual means
+of exchange, without the original chat. Can they tell which result used
+the supplied edition, which used the adaptation and what a newer edition
+would change?
+
+Let the colleague adopt just the revised question. Can they see that the
+old calculation cannot answer it? With another harness and a different
+job, can they discover the substitute reviewer exception and return a
+variation the lead can try without losing last week's result?
+
+Watch where either person needs the original author to reconstruct an
+assumption. If the ordinary exchange suffices, keep it. If an earlier
+decision silently acquires the newest method as its apparent basis,
+identify what was lost before designing a remedy.
+
+#### EXP-02 · Can the participants act on the same work?
+
+**Hypothesis.** The same interaction for pointing, proposing and inspecting
+an outcome may serve a familiar program and a specialist host. What counts
+as the same work comes from each owner.
+
+- **A workbook.** Point at a filtered range with unsaved changes, then
+  change focus. Add the fourth job from §1. Try naming the original rows
+  and reapplying the filter. Ask the agent to point back to the affected
+  cells. Repeat with a different connection. Before acting, establish
+  whether the view is still available, what access was granted and whether
+  the connection sees unsaved work. Try a second workbook outside the
+  grant and check that the connection refuses it. A window is one way to
+  stage the trial. A host may have no window at all.
+- **An estimate.** Give a base, a saved alternative and an unsaved preview
+  the same finish date but different staffing requirements. Ask for a new
+  alternative incorporating the previewed change. For a host that requires
+  a separate Run, confirm that creating the alternative preserves the draft,
+  copies the intended inputs and starts no calculation. The finish date alone
+  would conceal a copy of the wrong proposal.
+- **A model and its rules.** Change a rule pack while a proposed edit
+  spans that pack and a pipe model. The selected pipe and model revision
+  can still match. Can the host check both preconditions together and
+  refuse the whole edit without changing history? After the model changes,
+  Stop must still reach the named request and prevent further tool calls
+  under that request.
+
+If another input can change between a check and a write, a fresh read
+alone cannot guarantee a protected edit. Where that guarantee matters,
+offer a proposal or separate copy until the owner can enforce it. Interrupt
+an operation and establish what happened from the owning program before
+retrying. Discarding an unapplied proposal must preserve intervening human
+edits. If the supplier can act outside the connection, limit claims about
+control to the actions actually mediated.
+
+#### EXP-03 · Can a useful instrument emerge during the work?
+
+**Hypothesis.** A practitioner can develop a missing instrument with an
+agent and judge its usefulness before deciding whether to keep it.
+
+Have the agent rearrange the existing comparison so the lead can move a
+review interval and see which other reviews lose cover. Then have the
+lead change how overlapping reviews count. Where does a different view
+suffice, and where must the calculation or its inputs change? Try the
+working instrument immediately on a copy, including an earlier case, an
+exception and a case with missing qualifications.
+
+Examine the whole instrument even if each part was trusted. Can a
+rearrangement hide the missing qualification? Can the lead see why an
+answer changed or why no conclusion is justified? Keep the control while
+declining its recommendation. Reopen it with narrower access. Discard
+it and check the original work.
+
+If an ordinary worksheet formula serves as well, that finding should change
+the proposed investment in software generation. A control that works only
+with its author's hidden session state has yet to demonstrate continuity.
+
+### How to judge the experiments
+
+For verification, compare what Engine identifies and reports with the
+owning program's actual state, decisions and effects. Compare what each
+alternative examined. “No uncovered reviews” may also be the answer
+when a replacement read zero jobs.
+
+For validation, have the practitioner compare the outcome with their
+usual tools and agent conversation. Which consequential assumption did they catch, what new
+question could they investigate, or what better alternative could they
+act on? Include the effort of correction, recovery and explanation to
+another person. A technically correct exchange can still be of little use.
 
 ## 6. Platform and compatibility
 
-- **Platform.** macOS on Apple silicon is primary while the engine is built
-  out. Platform seams (`Anchor`, process lifecycle, paths) stay clean so
-  Windows and Linux can follow later without redesign.
-- **One revision.** An application pins one engine revision for its crates
-  and the interface package, from this repository, with no registry.
-- **Breaking changes.** No compatibility shims or deprecated forms are kept
-  across engine revisions; each standalone application pins its revision and
-  updates when it adopts a newer one.
-- **Shared folder.** The managed-harness folder layout (`IF-04`) stays
-  compatible across engine revisions, because applications at different
-  revisions share it, unless a change is explicitly versioned.
+- **Platform.** macOS on Apple silicon is primary. Keep platform seams
+  clean so Windows and Linux can follow without redesign.
+- **Delivery.** Each application has its own repository and pins one
+  Engine revision for its crates and interface package, with no registry.
+  A contained host can take just the parts it uses.
+- **Breaking changes.** Applications update when adopting a revision.
+  Engine carries no compatibility shims or deprecated forms between
+  revisions. The shared managed-harness folder layout (`IF-04`) stays
+  compatible across revisions unless explicitly versioned.
 
 ## 7. Non-goals
 
-These made v4 unusable. None of them is built.
-
-- Explanatory text, warnings and disclosures the person did not ask for.
-- A records store, ledger, or second store of conversations a harness
-  already keeps.
-- A permission or trust model of our own on top of a harness's own.
-- State words and counters the person has to interpret.
-- Requirements, tests or reviews about the wording of the interface.
-- Hand-shaped data between engine and interface.
-- Files over about 600 lines; one module doing several jobs.
-- Stages, staleness tracking, or a declared workflow position in the engine.
-  These may come later, in an application that shows it needs them.
-- A standalone daemon, CLI or network-service mode of the engine.
-- Applications hosted inside another application: every consumer is its own
-  standalone repository.
+- A second store of supplier conversations, a general records ledger,
+  workflow stages, staleness tracking or a declared workflow position.
+  An owning program can check a revision when a particular act requires it.
+- A permission or trust model layered over the supplier's own. Domain
+  authorization and operating-system containment remain with the host.
+- A universal document model, editing vocabulary, renderer or window
+  manager. Engine does not prescribe an application's interface or decide
+  its domain rules, adoption policy or release.
+- Applications hosted inside another application, or a standalone Engine
+  daemon, CLI or network service. The prospect of generating a control
+  leaves its execution environment open.
+- Unrequested explanations, warnings and disclosures, state words and
+  counters the person has to interpret, or requirements, tests and reviews
+  about interface wording.
+- Hand-shaped data between Engine and interface, product files over about
+  600 lines or modules with several jobs. The mechanical size check was
+  deferred beyond v0.5.0.
 
 ## 8. Design references
 
-Read these before designing a part.
+- [Product structure](../execution/PRODUCT_STRUCTURE.md) identifies the
+  Modules, Interfaces and their technical contracts. [Harnesses](harnesses.md),
+  [assignment](assignment.md) and [contained sessions](embedding.md)
+  describe supplier behavior, guarantees and limits.
+- [T3 Code](https://github.com/pingdotgg/t3code) and the
+  [patterns examined here](t3code-patterns.md) inform harness integration
+  and conversation design. Chirality 3.0.1 at `cf4653526d2aa24976069275878f4fd4bedd0b9c`
+  is a reference for visual language. Chirality App v4 at
+  `app-v4/reference-main` and `app-v4/reference-interface` informs §7.
+- The App's scratchpad proposal and examples from EPC and SWBPIPE
+  inform the trials. These are illustrations, including proposed behavior.
+  The Library's [scratchpad discussion](https://github.com/sgttomas/chirality-library/blob/library-v3.10.0/docs/thesis/04_architecture.md#485-a-scratchpad-within-the-application)
+  and [example of a check that examined nothing](https://github.com/sgttomas/chirality-library/blob/library-v3.10.0/docs/thesis/08_implementation.md#857-an-experiment-with-the-means-of-examination)
+  inform the questions of composition and evidence. These references
+  imply no dependency on a particular edition, editor or supplier roadmap.
 
-| Reference | Use it for | Where |
+## 9. Decisions and learning
+
+### What v0.5.0 settled
+
+| Ref | Decision or finding carried forward |
+| --- | --- |
+| OQ-001 | Codex uses MCP for application tools in standard and contained sessions. An action the supplier never exposes cannot be observed by Engine. |
+| OQ-002 | Subagent visibility and Stop depend on what the supplier exposes (REQ-016). |
+| OQ-003 | The routing index retains thread identity and assignment relationships. The supplier retains conversation history (REQ-014, REQ-015). |
+| OQ-004 | Direct external servers own access enforcement with the application. Antigravity 1.5.22 is refused an authenticated external server because standard sessions can retain headers. A live Codex connection retains its header until unload or restart. |
+| OQ-005 | Adapters declare capabilities. Engine supplies queued delivery where mid-turn steering is absent (REQ-011). |
+
+### What remains open
+
+| Ref | Decision and evidence needed | Who decides and when |
 | --- | --- | --- |
-| T3 Code | The pattern: wrapping a harness, driving Codex's app-server, threads, forks, approvals and questions, diffs, the side panel, background work | `github.com/pingdotgg/t3code` (MIT); `docs/t3code-patterns.md` |
-| Chirality 3.0.1 | Design language only: layout, type, colour, spacing, the feel of the navigator and conversation | Chirality repository history, `projects/chirality-app-dev/frontend` at `cf4653526d2aa24976069275878f4fd4bedd0b9c` |
-| Chirality App v4 | Mostly what not to do (§7); positively, what was learned about Codex | `sgttomas/chirality-app`, tags `app-v4/reference-main`, `app-v4/reference-interface` |
-| Supplier protocols | Codex app-server, Claude Code stream-JSON, Antigravity ACP, at their Tested Versions | `docs/harnesses.md` §Reference versions |
+| OQ-006 | What must travel with a result and a method, and what is better left implicit? Try the handoff in EXP-01 with ordinary files before introducing a new representation. | Engine and App owners with the receiving practitioner, before promising a reusable handoff. |
+| OQ-007 | Which operations can be supplied interchangeably? Compare a real connection and an alternative against the same indication, changing inputs, loss of access and interruption in EXP-02. | Engine and the participating host owner, before declaring equivalence or promising protected edits. |
+| OQ-008 | Where can newly made software run, what may it reach, and what must travel with it? Examine every access path and reopen the instrument in a fresh workspace in EXP-03. | The host owner decides execution and admission before live use. Engine's owner decides what is reusable before offering a common facility. |
+| OQ-009 | Which parts earn a shared implementation? Try a second host or supplier and identify what it can take unchanged, what it must supply and what it would lose. | Engine's owner with the affected projects before committing to a common connector, component or API. |
 
-## 9. Open questions
+### How use changes this document
 
-**OQ-001 — Codex on stateless HTTP MCP.**
-Found at Codex `0.174.0` (`DEL-05-02`): per-thread Streamable HTTP
-`mcp_servers` in the request `config` hold across start, resume in a new
-process and fork; subagents inherit them and name their own thread in
-`_meta.threadId`; under `approvalPolicy="on-request"` a call not pre-approved
-per tool is asked of the person, and under Full access (`"never"`,
-`dangerFullAccess`) Codex runs it with no prompt. Found at Codex `0.174.0`
-(`DEL-06-01`): a strict catalog-only mode holds. With Codex's features turned
-off, the model is offered the catalog's namespace and the three MCP-resource
-stubs alone. Each stub invoked, and any call outside the catalog that Codex
-puts on the wire, ends the session (`IF-14`). A call to a tool Codex did not
-offer is answered by Codex itself and never reaches the wire. Contained Codex
-sessions are on MCP with no dynamic tools, and the separate contained Codex
-engine (`crates/embedded`, `IF-02`) is retired. Affects: REQ-009, REQ-015,
-REQ-017. Status: answered for Codex; contained sessions on Claude Code and
-Antigravity are `DEL-06-02`'s; standard-session application tools are on
-MCP.
+There is a precedent. Experience during the Engine’s
+[decomposition](https://github.com/sgttomas/chirality-engine/pull/47)
+and [setup](https://github.com/sgttomas/chirality-engine/pull/49) informed
+two different improvements to the Library. One changed
+[what an examiner looks for](https://github.com/sgttomas/chirality-library/pull/71).
+Another changed [what a validator checks](https://github.com/sgttomas/chirality-library/pull/72).
+A project can take up either lesson independently.
 
-**OQ-002 — Subagent visibility outside Codex.**
-Found at Claude Code `2.1.337` and Antigravity `1.5.22` (`DEL-04-05`). Claude
-Code's stream-JSON gives each subagent as a task of the turn that started it:
-`system/task_*` frames, its own frames marked with `parent_tool_use_id`, and
-its permission requests on the parent's session. `stop_task` ends that
-subagent alone while the parent's turn goes on. A background subagent outlives
-the turn that started it, and Claude Code then starts a turn of its own. Its
-conversation is kept beside the session's. Antigravity's ACP gives
-`invoke_subagent` as one tool call, and the subagent's own tool calls and
-approvals arrive on the parent's session. `session/cancel` ends the parent and
-the subagent together, and nothing stops one subagent alone. Basis: the engine
-never fakes unsupported events (REQ-011). Affects: REQ-016. Owner: engine
-agent verifies against the real runtimes; owner decides. Status: answered
-(`DEL-04-05`). On Claude Code each subagent is one item of the turn that
-started it, read live and from history, and stoppable. On Antigravity the tool
-call, and what it sends on the parent's session, are shown as that session's,
-with no subagent read or Stop declared.
+After a consequential trial, revisit the relevant passage. Identify the
+example, what someone discovered and the limits of that evidence. State
+which hypothesis held or failed, what is worth keeping and the next
+useful question. A proposal becomes an established capability only to
+the extent demonstrated.
 
-**OQ-003 — Cross-harness assignment metadata.**
-Unknown: the least routing metadata (harness, native session ID, assigner and
-closed relation; never transcripts) that replaces Codex's in-message mark on
-every harness, and where it is kept. Basis: the "no second store of
-conversations" non-goal. Affects: REQ-015. Owner: owner decides on the engine
-agent's proposal. Needed: before cross-harness assignment is designed.
-Status: built (`DEL-02-04`): the routing index keeps, beside each thread's
-harness and native session, only who assigned it and whether that assignment
-is closed; the mark at the head of each brief, message and report names its
-sender on every harness and is read back from the supplier's history.
-
-**OQ-004 — Application-supplied MCP servers.**
-Unknown: whether wiring an application's own stateless HTTP MCP server
-directly to the harness (the application owning its auth) suffices, or an
-optional engine proxy under `TurnLease` admission is needed. Basis: the
-application owns its tools' authorization (REQ-018) and admission is
-turn-scoped (REQ-008). Affects: REQ-009, REQ-018. Owner: owner decides on the engine agent's proposal.
-Needed: before REQ-009 is designed. Status: decided (decomposition S1.4,
-`D-16`) and built (`DEL-05-03`): the server is wired directly, with no engine
-proxy, and the application enforces admission, attribution and revocation
-with the per-session header its callback issues; Antigravity, which keeps the
-header on disk, is refused an authenticated server. On Codex `0.174.0` a
-live connection keeps its header until the thread unloads or Codex restarts
-(the owner's decision, `G2-11`).
-
-**OQ-005 — Harness-specific capabilities.**
-Unknown: for capabilities some suppliers lack (`fork`, mid-turn steer,
-supplier-specific access or reasoning options), whether the engine only
-flags the capability or also provides a fallback (for example queued
-delivery where mid-turn steer is absent). Basis: harnesses are equal (goal
-4) and the engine never fakes a capability (REQ-011). Affects: REQ-011,
-REQ-010, §5 scenario 4.
-Owner: owner decides. Needed: before `software-decomp` of the target.
-Status: decided (decomposition S1.4): adapters declare honest capability
-flags, and where a harness does not declare mid-turn steer, a message sent
-during a running turn is queued and delivered when the turn ends.
+Engine Agent 0 maintains the account with the owner. Findings can correct
+a factual claim or a hypothesis. Changes to purpose, commitments and values
+are the owner's decisions. Git preserves the earlier account. Other projects
+can examine a finding and take up just the part that helps them.
