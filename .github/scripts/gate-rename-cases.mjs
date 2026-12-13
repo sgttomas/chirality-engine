@@ -262,6 +262,28 @@ export function renameCases() {
       }
     });
 
+    test('a merge base with an unclaimed crate gives no move credit; an unbound head still fails', () => {
+      const manifest = 'Cargo.toml';
+      const broken = BASE[manifest].replace('"crates/b"', '"crates/b", "crates/extra"');
+      const { dir, base } = scratchRepo({
+        ...BASE,
+        [manifest]: broken,
+        'crates/extra/Cargo.toml': pkg('extra'),
+        'crates/extra/src/lib.rs': KEPT,
+      });
+      const to = 'crates/b/src/moved.rs';
+      const head = moveCommit(dir, base, [
+        ['crates/a/src/moved.rs', to],
+        { write: [manifest, BASE[manifest]] },
+        { write: ['crates/a/src/lib.rs', (t) => t.replace('pub mod moved;', '')] },
+        declare(['moved']),
+      ]);
+      assert.ok(renames(dir, base, head).some((r) => r.path === to));
+      assert.deepEqual(rustLines(dir, base, head)[to].lines, every(MOVED));
+      const invalid = moveCommit(dir, head, [{ write: [manifest, broken] }]);
+      assert.throws(() => rustLines(dir, head, invalid), /no Module claims extra/);
+    });
+
     test('a source outside every Module at the merge base that the head structure would place', () => {
       const files = { ...BASE, 'tools/gen.rs': MOVED.replace(/moved/g, 'tool') };
       const { dir, base } = scratchRepo(files);

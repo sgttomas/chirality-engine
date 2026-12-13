@@ -5,7 +5,7 @@
 // mutation.
 
 import path from 'node:path';
-import { STRUCTURE_PATH, homesOf, parseStructure } from './product-structure.mjs';
+import { homesOf } from './product-structure.mjs';
 import { changedFiles, mergeBase, renames, resolveCommit, showFile } from './git-diff.mjs';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -125,7 +125,7 @@ function ungatedLines(oldText, newText, move) {
 // or more) that was, at the merge base, a product file of the kind it now
 // is, and for Rust one a production target compiled. A Rust move also counts lines it takes out of `#[cfg(test)]`
 // items. Any other source (an outside, test, test-only or uncompiled file,
-// another kind, or a merge base whose structure does not parse), a change
+// another kind, or a merge base whose structure cannot be resolved), a change
 // holding a NUL byte, a copy, the unpaired part of a split and a rewrite
 // below the threshold leave every line added.
 function movedProductLines(root, pair, changes, kindAtHead) {
@@ -134,11 +134,10 @@ function movedProductLines(root, pair, changes, kindAtHead) {
   if (added.size === 0 || deleted.size === 0) return new Map();
   const moves = renames(root, pair.mergeBase, pair.head).filter((r) => added.has(r.path) && deleted.has(r.from) && !r.binary);
   if (moves.length === 0) return new Map();
-  const text = showFile(root, pair.mergeBase, STRUCTURE_PATH);
-  const parsed = text === null ? null : parseStructure(text);
-  if (!parsed || parsed.problems.length > 0) return new Map();
-  const [structure, rust] = structureAt(root, pair.mergeBase, (s, dir) =>
-    [s, classifyFiles(s, dir, moves.map((m) => m.from))]);
+  const source = structureAt(root, pair.mergeBase, (s, dir) =>
+    [s, classifyFiles(s, dir, moves.map((m) => m.from))], { optional: true });
+  if (!source) return new Map();
+  const [structure, rust] = source;
   const out = new Map();
   for (const move of moves) {
     const kind = kindAtHead(move.path);

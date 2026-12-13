@@ -77,7 +77,7 @@ export function routeOf(files) {
 export function workspaceAt(root, rev) {
   const crates = rev ? atRevision(root, rev, cargoCrates) : cargoCrates(root);
   return crates.map(({ name, dir, edges }) => ({
-    name, dir, deps: crates.filter((c) => edges.some((d) => d.dir === c.dir)).map((c) => c.name),
+    name, dir, deps: crates.filter((c) => c.dir !== dir && edges.some((d) => d.dir === c.dir)).map((c) => c.name),
   }));
 }
 

@@ -83,11 +83,23 @@ export function crateOrderProblems(structure) {
   return problems;
 }
 
-export function structureAt(root, rev, visit = (s) => s) {
+function boundStructure(dir, rev, files) {
+  const { structure, problems } = parseStructure(fs.readFileSync(path.join(dir, STRUCTURE_PATH), 'utf8'));
+  if (!problems.length) problems.push(...bindPackages(structure, dir, files));
+  if (problems.length) throw new Error(`${STRUCTURE_PATH} at ${rev}: ${problems[0].message}`);
+  return structure;
+}
+
+export function structureAt(root, rev, visit = (s) => s, { optional = false } = {}) {
   return atRevision(root, rev, (dir) => {
-    const { structure, problems } = parseStructure(fs.readFileSync(path.join(dir, STRUCTURE_PATH), 'utf8'));
-    if (!problems.length) problems.push(...bindPackages(structure, dir, git(root, ['ls-tree', '-r', '--name-only', '-z', rev]).split('\0')));
-    if (problems.length) throw new Error(`${STRUCTURE_PATH} at ${rev}: ${problems[0].message}`);
+    const files = git(root, ['ls-tree', '-r', '--name-only', '-z', rev]).split('\0');
+    let structure;
+    try {
+      structure = boundStructure(dir, rev, files);
+    } catch (error) {
+      if (optional) return null;
+      throw error;
+    }
     return visit(structure, dir);
   });
 }

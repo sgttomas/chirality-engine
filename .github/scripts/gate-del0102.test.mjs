@@ -91,6 +91,7 @@ describe('REQ-002 routes', () => {
   test('REQ-003 every live crate reaches itself and every crate that depends on it', () => {
     assert.ok(ALL_CRATES.length > 0 && ALL_CRATES.includes(ENGINE_CRATE), ALL_CRATES.join(', '));
     for (const c of WORKSPACE) {
+      assert.ok(!c.deps.includes(c.name), c.name);
       const picked = rustPackagesFor(WORKSPACE, [`${c.dir}/src/lib.rs`]);
       assert.ok(picked.includes(c.name), c.name);
       assert.deepEqual(picked, ALL_CRATES.filter((n) => picked.includes(n)), 'in member order');
