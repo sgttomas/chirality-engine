@@ -6,10 +6,9 @@ and [experiments](#experiments-for-the-next-direction) are open for discussion.
 
 ## 1. Purpose and scope
 
-Chirality Engine makes **agent harnesses available to applications** and
-**application capabilities available to agents**. It provides the interfaces
-through which a person can direct an agent, work with it on the same
-document or model and see the effects of its actions.
+Chirality Engine makes **agent harnesses available to applications**,
+makes **application capabilities available to agents** and supplies
+**reusable ways for people and agents to interact over shared work**.
 
 A host application embeds Engine as a Rust library. A harness is a
 supplier's runtime for an agent. Today a host can offer Codex, Claude Code
@@ -17,8 +16,9 @@ and Antigravity through one API, compose a conversation interface and
 expose tools to the agents. Each application decides what it offers and
 what changes it will accept.
 
-The proposed next step is to make interaction with other running
-applications just as accessible to a host.
+As a harness gains capabilities, Engine should let hosts extend the
+interactions they already offer. A third-party application where the person
+works can itself become a place to interact with the agent.
 
 ### An example of the intended experience
 
@@ -42,8 +42,9 @@ a row, a change or a valid comparison means.
 
 ### Goals
 
-1. Let a person direct an agent on a real project and inspect its work
-   through the application they are using.
+1. Give applications reusable ways for a person and an agent to direct
+   each other's attention, act on a project and inspect the effects
+   together where the work is happening.
 2. Make Workflow a first-class instrument. A person can choose a method,
    inspect its source and give it to the agent with a message.
 3. Let independent applications embed a framework-free engine through one
@@ -62,20 +63,25 @@ Chirality App uses Engine to provide a general-purpose scratchpad.
 App owns the workspace and chooses how a person interacts with the
 instruments it offers. Workflow is the first of those instruments.
 
-Engine supports two directions of control. App uses the first today.
-The second is available to any host that provides tools.
+Engine supports three relationships.
 
 - **App directs a harness through Engine.** App can use Engine's workflow
   picker or build its own. It selects a harness for a new thread and
   sends the chosen workflow with a message. Engine supplies the
   instructions to that harness and returns events, questions and
-  approval requests.
-  The person can respond or stop the turn through App.
+  approval requests. The person can respond or stop the turn through App.
 - **An agent invokes a host operation through Engine.** The host registers
   tools, for example a way to read an estimate. When the harness calls
   a tool through Engine's bridge, Engine identifies the project, thread
   and active turn. The host's handler decides whether to perform the
   operation and returns the outcome. Engine carries it back to the harness.
+- **A person and an agent interact over shared work.** Engine supplies
+  reusable parts for conversation, questions, approvals and examining
+  changes. The proposal is to extend that exchange into connected
+  applications. A person could ask about a selection in a spreadsheet
+  and the agent could highlight the affected cells in that same sheet.
+  App and a specialist host could offer this through the same Engine
+  capability, each choosing how to present it.
 
 These interfaces can be used without adopting App's layout. A host can
 also use the Rust API without any desktop interface.
@@ -142,6 +148,10 @@ the model.
   a host tool or a harness-native facility can supply an operation. Judge
   equivalence for the particular use, including what was examined, what
   could change and what can be recovered after failure.
+- **Let an interaction grow in parts.** A harness might gain the ability
+  to read a live selection while a connector still supplies highlighting.
+  Engine should let a host use both together. Adding a way to read must
+  never silently extend permission to write.
 - **Respect the limits of control.** State which operations Engine actually
   mediates. A supplier with an independent route to a file can act outside
   a connector. A host that requires exclusive control must constrain every
@@ -396,6 +406,12 @@ which jobs match the filter. Reading the original three jobs and applying
 the filter again now give different answers. An implementation may
 support one, both or neither. Try a workbook outside the grant and verify
 that the connection refuses it.
+
+Where a harness can read the selection directly, try replacing just that
+part of the connection. Can the agent still point back through the
+spreadsheet's own controls? Check that the two routes agree on the rows,
+the unsaved values and the scope of access. If they disagree, the host
+needs to know which part of the interaction it can still offer.
 
 Now change a contributing cell while an edit is under consideration.
 A fresh read alone cannot protect a subsequent write from another edit.
