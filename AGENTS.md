@@ -98,7 +98,7 @@ hold or required check, and does not replace independent review.
 ## How to work
 
 - Use roles and workflows from `sgttomas/chirality-library` at
-  `library-v3.8.0` (`535a3b299f499eb42656f482530d97f18b4eafb2`).
+  `library-v3.11.0` (`ba23c9108b9ddb267ea1fc6ea1c12d5e4368740f`).
 - Consult the references in `docs/PRD.md` §8 before design.
 - Keep modules single-purpose and about 600 lines at most. Type every
   boundary. Never hand-build JSON between Engine and the interface.
