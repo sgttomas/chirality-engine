@@ -1,8 +1,10 @@
 # Chirality engine
 
-A Rust engine that runs the chosen agent harness and gives an application a
-built-in agent working on workflows, with the parts an application builds its
-interface from. See [docs/PRD.md](docs/PRD.md).
+Applications embed Chirality Engine as a Rust library to run Codex, Claude
+Code or Antigravity. A host chooses which [tools](docs/harnesses.md#application-tools)
+to offer agents and what each call may read or change. Engine supplies
+reusable interface parts for conversations, workflows, questions, approvals
+and inspecting changes. See the [product requirements](docs/PRD.md).
 
 | Part | Where | Name |
 | --- | --- | --- |
@@ -12,8 +14,11 @@ interface from. See [docs/PRD.md](docs/PRD.md).
 | The Tauri adapter | `crates/tauri` | crate `chirality-engine-tauri` |
 | The interface parts | `packages/ui` | package `@chirality/engine-ui` |
 
-The Chirality App (`sgttomas/chirality-app`) is the plain application built
-from them.
+[Chirality App](https://github.com/sgttomas/chirality-app) uses Engine for
+its general-purpose scratchpad. Workflow is its first instrument. Other
+applications embed Engine directly and can compose their own interface or
+use the Rust API alone. [Contained hosts](docs/embedding.md) supply their own
+launch, sandbox and transport.
 
 [Chirality at scale](docs/chirality-at-scale.md) is a design paper about how
 people and agents could discover dependencies across independently managed work.
@@ -84,8 +89,8 @@ own, so they need no permission unless the app has its own ACL manifest
 }
 ```
 
-No application bundles or names a harness. Codex, Antigravity and Claude Code
-are each used from the person's managed install in the shared Chirality folder
+By default, Engine uses the person's managed installations of Codex,
+Antigravity and Claude Code in the shared Chirality folder
 (`EngineConfig::harnesses`, [Managed harnesses](docs/harnesses.md#managed-harnesses-v040));
 the snapshot gives each one's state. Tests and specialized hosts can name an
 executable instead, in Rust only:
@@ -150,10 +155,11 @@ Unscoped parts follow that selection.
 Every engine event reaches the interface numbered, with a mark after each
 burst. On a gap or a mark past what arrived, the store reads the snapshot
 and each thread still in view again.
-A thread read is Codex's history, numbered from before the read; a view
-skips the events it already holds. Text Codex did not keep (a reply a Stop
-cut short) is in the view while it is open, and not when the thread is read
-again. `@chirality/engine-ui/fake` runs an interface in a
+A thread read returns history from that thread's harness and a sequence
+number so the view can skip events it already holds. For example, if Codex
+did not keep a reply cut short by Stop, its text remains in the open view
+but disappears when the thread is read again.
+`@chirality/engine-ui/fake` runs an interface in a
 browser on a scripted engine; `@chirality/engine-ui/testing` (with
 `@testing-library/react`) has the data the engine produced from recorded Codex
 sessions and a transport that replays it. The IBM Plex font licence is shipped
