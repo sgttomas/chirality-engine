@@ -5,11 +5,14 @@
 // mutation.
 
 import path from 'node:path';
-import { STRUCTURE_PATH, homesOf, parseStructure } from './product-structure.mjs';
-import { changedFiles, git, mergeBase, renames, resolveCommit, showFile } from './git-diff.mjs';
-import { cfgTestItems, declaredFiles, moduleItems, productionFiles } from './rust-modules.mjs';
+import { homesOf } from './product-structure.mjs';
+import { changedFiles, mergeBase, renames, resolveCommit, showFile } from './git-diff.mjs';
+import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { structureAt } from './native-structure.mjs';
+import { cfgTestRanges, fileGatedOnTest } from './rust-test-lines.mjs';
 
-export { cfgTestItems };
+export { cfgTestRanges };
 
 const UI_MODULE = 'MOD-05';
 const UI_CODE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
@@ -21,58 +24,72 @@ export function isRustTestFile(file) {
   return base === 'tests.rs' || base.endsWith('_tests.rs');
 }
 
-function lsTree(root, rev) {
-  return git(root, ['ls-tree', '-r', '-z', '--name-only', rev]).split('\0').filter(Boolean);
+// rustc emits dep-info after module expansion, before the separate Cargo type check.
+function targetInputs(dir, build, test, target) {
+  const files = new Set();
+  const cfg = build.features.flatMap((f) => ['--cfg', 'feature=' + JSON.stringify(f)]);
+  if (test) cfg.push('--cfg', 'test');
+  if (target) cfg.push('--target', target);
+  for (const { source, edition } of build.targets) {
+    const output = path.join(dir, '.engine-deps');
+    fs.rmSync(output, { force: true });
+    // A no_core wrapper lets rustc expand the real module tree without a foreign standard library.
+    const input = target ? `#![no_core]\n#[path = ${JSON.stringify(source)}] mod subject;\n` : undefined;
+    const result = spawnSync('rustc', [
+      '--crate-type=lib', '--crate-name', 'inputs', '--edition', edition, '--emit=dep-info',
+      '--error-format=short', ...cfg, target ? '-' : source, '-o', output,
+    ], { cwd: dir, input, stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, CARGO_MANIFEST_DIR: path.join(dir, build.dir) } });
+    if (result.error) throw result.error;
+    if (result.signal || !fs.existsSync(output)) return null;
+    const listed = fs.readFileSync(output, 'utf8').split('\n').slice(2).filter((l) => l.endsWith('.rs:'))
+      .map((l) => path.posix.normalize(l.slice(0, -1).replaceAll('\\ ', ' ')));
+    if (!listed.includes(source)) return null;
+    for (const file of listed) files.add(file);
+  }
+  return files;
 }
 
-// Outside tests (`crates/*/tests/` and the like) are never product code and
-// say nothing about which product files are test-only.
-const OUTSIDE_TESTS = /^crates\/[^/]+\/(?:tests|benches|examples)\//;
+const PLATFORMS = { win32: 'x86_64-pc-windows-msvc', darwin: 'aarch64-apple-darwin', linux: 'x86_64-unknown-linux-gnu' };
 
-// The Rust files at `rev` a production target compiles, and a test of
-// whether a file is one only `#[cfg(test)]` code reaches: through a gated
-// declaration, any declaration of a file so reached, or a directory under
-// one. A file a production target compiles never is.
-function rustFileClasses(root, rev, files = lsTree(root, rev)) {
-  const texts = new Map();
-  const read = (f) => {
-    if (!texts.has(f)) texts.set(f, showFile(root, rev, f));
-    return texts.get(f);
-  };
-  const production = productionFiles(files, read);
-  const queue = [];
-  for (const file of files.filter((f) => f.startsWith('crates/') && f.endsWith('.rs') && !OUTSIDE_TESTS.test(f))) {
-    const text = read(file);
-    if (text === null || !text.includes('cfg')) continue;
-    const loaded = /^crates\/[^/]+\/src\/(?:lib|main|bin\/[^/]+)\.rs$/.test(file) ? 'root' : 'module';
-    for (const item of moduleItems(text)) {
-      if (item.test && item.kind !== 'inline') queue.push(...declaredFiles(file, loaded, item));
+// A file used in production on any supported platform wins over a test-only use on this host.
+function inputs(dir, build, test, candidates) {
+  const files = targetInputs(dir, build, test);
+  if (!files) return null;
+  for (const [platform, target] of Object.entries(PLATFORMS)) {
+    if (candidates.every((file) => files.has(file))) break;
+    if (platform === process.platform) continue;
+    const other = targetInputs(dir, build, test, target);
+    if (!other) return null;
+    for (const file of other) files.add(file);
+  }
+  return files;
+}
+
+function classifyFiles(structure, dir, candidates) {
+  const production = new Set();
+  const tests = new Set();
+  for (const { build } of structure.modules) {
+    if (build?.kind !== 'crate') continue;
+    const files = candidates.filter((f) => f.startsWith(build.dir + '/') && f.endsWith('.rs') &&
+      !isRustTestFile(f) && moduleOf(structure, f));
+    if (!files.length) continue;
+    const normal = inputs(dir, build, false, files);
+    if (!normal) continue;
+    let test;
+    for (const file of files) {
+      if (normal.has(file) && !fileGatedOnTest(fs.readFileSync(path.join(dir, file), 'utf8'))) {
+        production.add(file);
+      } else {
+        if (test === undefined) test = inputs(dir, build, true, files);
+        if (test?.has(file)) tests.add(file);
+      }
     }
   }
-  const testOnly = new Set();
-  const seen = new Set();
-  while (queue.length > 0) {
-    const { file, loaded } = queue.pop();
-    if (seen.has(`${loaded} ${file}`)) continue;
-    seen.add(`${loaded} ${file}`);
-    testOnly.add(file);
-    const text = read(file);
-    if (text !== null) for (const item of moduleItems(text)) queue.push(...declaredFiles(file, loaded, item));
-  }
-  const prefixes = [...testOnly].map((f) => (f.endsWith('/mod.rs') ? f.slice(0, -'mod.rs'.length) : `${f.slice(0, -'.rs'.length)}/`));
-  return { production, testOnly: (file) => !production.has(file) && (testOnly.has(file) || prefixes.some((p) => file.startsWith(p))) };
+  return { production, testOnly: (file) => tests.has(file) };
 }
 
-export function rustTestOnlyFiles(root, rev, files) {
-  return rustFileClasses(root, rev, files).testOnly;
-}
-
-// The Modules whose Locations name a crate or the `crates` root: every one
-// but the interface package's. External Modules have no Locations and so are
-// never here.
-const namesCrates = (token) => token === 'crates' || token.startsWith('crates/');
 export function rustModules(structure) {
-  return new Set(structure.modules.filter((m) => m.id && m.id !== UI_MODULE && m.includes.some(namesCrates)).map((m) => m.id));
+  return new Set(structure.modules.filter((m) => m.build?.kind === 'crate').map((m) => m.id));
 }
 
 function moduleOf(structure, file) {
@@ -105,8 +122,8 @@ export function resolvePair(root, base, head) {
 // are not now: unchanged lines, mapped through the move's hunks.
 function ungatedLines(oldText, newText, move) {
   const inRanges = (ranges) => (n) => ranges.some(([a, b]) => n >= a && n <= b);
-  const wasTest = inRanges(cfgTestItems(oldText).ranges);
-  const isTest = inRanges(cfgTestItems(newText).ranges);
+  const wasTest = inRanges(cfgTestRanges(oldText));
+  const isTest = inRanges(cfgTestRanges(newText));
   const removed = new Set(move.removed.map((r) => r.line));
   const added = new Set(move.added.map((a) => a.line));
   const out = [];
@@ -125,7 +142,7 @@ function ungatedLines(oldText, newText, move) {
 // or more) that was, at the merge base, a product file of the kind it now
 // is, and for Rust one a production target compiled. A Rust move also counts lines it takes out of `#[cfg(test)]`
 // items. Any other source (an outside, test, test-only or uncompiled file,
-// another kind, or a merge base whose structure does not parse), a change
+// another kind, or a merge base whose structure cannot be resolved), a change
 // holding a NUL byte, a copy, the unpaired part of a split and a rewrite
 // below the threshold leave every line added.
 function movedProductLines(root, pair, changes, kindAtHead) {
@@ -134,14 +151,14 @@ function movedProductLines(root, pair, changes, kindAtHead) {
   if (added.size === 0 || deleted.size === 0) return new Map();
   const moves = renames(root, pair.mergeBase, pair.head).filter((r) => added.has(r.path) && deleted.has(r.from) && !r.binary);
   if (moves.length === 0) return new Map();
-  const text = showFile(root, pair.mergeBase, STRUCTURE_PATH);
-  const parsed = text === null ? null : parseStructure(text);
-  if (!parsed || parsed.problems.length > 0) return new Map();
-  const rust = moves.some((r) => r.from.endsWith('.rs')) ? rustFileClasses(root, pair.mergeBase) : { production: new Set(), testOnly: () => false };
+  const source = structureAt(root, pair.mergeBase, (s, dir) =>
+    [s, classifyFiles(s, dir, moves.map((m) => m.from))], { optional: true });
+  if (!source) return new Map();
+  const [structure, rust] = source;
   const out = new Map();
   for (const move of moves) {
     const kind = kindAtHead(move.path);
-    if (productKind(parsed.structure, move.from, rust.testOnly) !== kind) continue;
+    if (productKind(structure, move.from, rust.testOnly) !== kind) continue;
     if (kind !== 'rust') {
       out.set(move.path, move);
       continue;
@@ -158,12 +175,9 @@ function movedProductLines(root, pair, changes, kindAtHead) {
 // moved file came from. `kinds` limits it to 'rust' and/or 'ui'.
 export function changedProductLines({ root, base, head, kinds = ['rust', 'ui'] }) {
   const pair = resolvePair(root, base, head);
-  const structureText = showFile(root, pair.head, STRUCTURE_PATH);
-  if (structureText === null) throw new Error(`${STRUCTURE_PATH} is absent at ${pair.head}`);
-  const { structure, problems } = parseStructure(structureText);
-  if (problems.length > 0) throw new Error(`${STRUCTURE_PATH} does not parse at ${pair.head}: ${problems[0].message}`);
   const all = changedFiles(root, pair.mergeBase, pair.head);
-  const testOnly = all.some((c) => c.status !== 'D' && c.path.endsWith('.rs')) ? rustTestOnlyFiles(root, pair.head) : () => false;
+  const candidates = kinds.includes('rust') ? all.filter((c) => c.status !== 'D').map((c) => c.path) : [];
+  const [structure, { testOnly }] = structureAt(root, pair.head, (s, dir) => [s, classifyFiles(s, dir, candidates)]);
   const kindAtHead = (file) => {
     const kind = productKind(structure, file, testOnly);
     return kind && kinds.includes(kind) ? kind : null;
@@ -176,7 +190,7 @@ export function changedProductLines({ root, base, head, kinds = ['rust', 'ui'] }
     const move = moved.get(change.path);
     let lines = (move ? move.added : change.added).map((a) => a.line);
     if (lines.length > 0 && kind === 'rust') {
-      const { ranges } = cfgTestItems(showFile(root, pair.head, change.path) ?? '');
+      const ranges = cfgTestRanges(showFile(root, pair.head, change.path) ?? '');
       lines = lines.filter((n) => !ranges.some(([from, to]) => n >= from && n <= to));
     }
     if (lines.length > 0) files.push({ path: change.path, kind, module: moduleOf(structure, change.path), lines: [...new Set(lines)].sort((a, b) => a - b), ...(move ? { from: move.from } : {}) });

@@ -138,7 +138,10 @@ Every PR must meet three conditions before merge.
 1. **Passing `harness` check.** See `.github/workflows/checks.yml` and
    `.github/scripts/gate-route.mjs` for the route. All routes check safety
    (conflict markers, secrets, forbidden files and source comments), boundaries
-   and warrants, and report the review route. Docs and structure need no build.
+   and warrants, and report the review route. The boundary check uses Cargo
+   metadata and the npm package contents, rejects dependency departures and
+   limits Module-owned Rust and TypeScript sources to 600 lines per file.
+   Docs and structure need no build.
    The interface route adds UI checks and the `MOD-05` thin path. The engine
    route also checks Rust, bindings and the full thin path.
 

@@ -12,22 +12,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { commit, makeBaseRepo, read, runScript, sh, write } from './gate-test-repo.mjs';
-import { cfgTestItems, changedProductLines, rustTestOnlyFiles } from './changed-lines.mjs';
+import { FORWARD_METADATA, commit, makeBaseRepo, read, runScript, sh, write } from './gate-test-repo.mjs';
+import { cfgTestRanges, changedProductLines } from './changed-lines.mjs';
 import { patchOf, patchPath } from './diff-mutants.mjs';
 import { classify } from './gate-route.mjs';
 import { changedFiles, renames } from './git-diff.mjs';
 
-const row = (id, locations) => `| ${id} | ${id} | - | - | PKG-02 | - | Rust library | exists | yes | ${locations} | - |`;
+const row = (id, name) => `| ${id} | ${id} | - | - | PKG-02 | - | Rust library | exists | yes | \`${name}\` | - |`;
 const STRUCTURE = [
   '### Modules, in dependency order',
   '',
-  '| ModuleID | Name | Responsibility | Hides | StewardPackageID | DependsOn | Runtime | Standing | HighConsequence | Locations | Notes |',
+  '| ModuleID | Name | Responsibility | Hides | StewardPackageID | DependsOn | Runtime | Standing | HighConsequence | Package | Notes |',
   '|---|---|---|---|---|---|---|---|---|---|---|',
   '| MOD-06 | Runtimes | - | - | PKG-04 | - | Separate processes | external | yes | - | - |',
-  row('MOD-01', '`crates/a` `!crates/a/tests`'),
-  row('MOD-02', '`crates/b`'),
-  row('MOD-05', '`packages/ui`'),
+  row('MOD-01', 'a'),
+  row('MOD-02', 'b'),
+  row('MOD-05', 'ui'),
   '',
   '### Outside the product partition',
   '',
@@ -35,6 +35,7 @@ const STRUCTURE = [
   '|---|---|',
   '| (top-level files) | - |',
   '| `execution` | - |',
+  '| `crates/a/tests` | - |',
   '',
   '### Recorded departures from dependency order',
   '',
@@ -72,6 +73,7 @@ export const BASE = {
   'crates/a/tests/outside.rs': OUTSIDE,
   'crates/b/Cargo.toml': pkg('b', 'a = { path = "../a" }\n'),
   'crates/b/src/lib.rs': 'pub fn b_probe() -> u32 {\n    1\n}\n',
+  'packages/ui/package.json': JSON.stringify({name:'ui',version:'0.1.0',files:['src']}),
   'packages/ui/src/old/calc.ts': UI,
 };
 
@@ -112,7 +114,7 @@ const linesOf = (text) => text.split('\n').length - (text.endsWith('\n') ? 1 : 0
 const every = (text) => Array.from({ length: linesOf(text) }, (_, i) => i + 1);
 // The lines of an added Rust file the gate counts: all but #[cfg(test)] items.
 const productLines = (text) => {
-  const { ranges } = cfgTestItems(text);
+  const ranges = cfgTestRanges(text);
   return every(text).filter((n) => !ranges.some(([a, b]) => n >= a && n <= b));
 };
 const rustLines = (dir, base, head) => Object.fromEntries(changedProductLines({ root: dir, base, head }).files.map((f) => [f.path, f]));
@@ -260,6 +262,28 @@ export function renameCases() {
       }
     });
 
+    test('a merge base with an unclaimed crate gives no move credit; an unbound head still fails', () => {
+      const manifest = 'Cargo.toml';
+      const broken = BASE[manifest].replace('"crates/b"', '"crates/b", "crates/extra"');
+      const { dir, base } = scratchRepo({
+        ...BASE,
+        [manifest]: broken,
+        'crates/extra/Cargo.toml': pkg('extra'),
+        'crates/extra/src/lib.rs': KEPT,
+      });
+      const to = 'crates/b/src/moved.rs';
+      const head = moveCommit(dir, base, [
+        ['crates/a/src/moved.rs', to],
+        { write: [manifest, BASE[manifest]] },
+        { write: ['crates/a/src/lib.rs', (t) => t.replace('pub mod moved;', '')] },
+        declare(['moved']),
+      ]);
+      assert.ok(renames(dir, base, head).some((r) => r.path === to));
+      assert.deepEqual(rustLines(dir, base, head)[to].lines, every(MOVED));
+      const invalid = moveCommit(dir, head, [{ write: [manifest, broken] }]);
+      assert.throws(() => rustLines(dir, head, invalid), /no Module claims extra/);
+    });
+
     test('a source outside every Module at the merge base that the head structure would place', () => {
       const files = { ...BASE, 'tools/gen.rs': MOVED.replace(/moved/g, 'tool') };
       const { dir, base } = scratchRepo(files);
@@ -275,13 +299,50 @@ export function renameCases() {
     };
     const A_LIB = BASE['crates/a/src/lib.rs'];
 
+    test('a platform-specific product move counts only its edit on every host', () => {
+      const platforms = ['windows', 'macos', 'linux'];
+      const files = { ...BASE };
+      for (const os of platforms) {
+        files['crates/a/src/lib.rs'] += `#[cfg(target_os = "${os}")]\n#[path = "${os}.rs"]\nmod platform;\n`;
+        files[`crates/a/src/${os}.rs`] = fns(os, 6);
+      }
+      const { dir, base } = scratchRepo(files);
+      const head = moveCommit(dir, base, [
+        { write: ['crates/a/src/lib.rs', A_LIB] },
+        ...platforms.flatMap((os) => {
+          const to = `crates/b/src/${os}.rs`;
+          return [[`crates/a/src/${os}.rs`, to], { write: [to, (t) => t + 'pub fn added() {}\n'] }];
+        }),
+        declare(platforms),
+      ]);
+      const moved = rustLines(dir, base, head);
+      for (const os of platforms) {
+        const from = `crates/a/src/${os}.rs`;
+        const file = moved[`crates/b/src/${os}.rs`];
+        assert.deepEqual(file.lines, [linesOf(files[from]) + 1], os);
+        assert.equal(file.from, from);
+      }
+    });
+
+    test('production on another platform outweighs a local test declaration', () => {
+      const lib = A_LIB + '#[cfg(any(test, windows))]\nmod shared;\n#[cfg(all(test, windows))]\nmod checks;\n';
+      const { dir, base, head } = scenario(
+        { 'crates/a/src/lib.rs': lib, 'crates/a/src/shared.rs': fns('shared', 5), 'crates/a/src/checks.rs': fns('checks', 5) },
+        ['shared', 'checks'].map((name) => ({ write: [`crates/a/src/${name}.rs`, (t) => t + 'pub fn added() {}\n'] })),
+      );
+      const files = rustLines(dir, base, head);
+      assert.deepEqual(files['crates/a/src/shared.rs'].lines, [linesOf(fns('shared', 5)) + 1]);
+      assert.equal(files['crates/a/src/checks.rs'], undefined);
+    });
+
     test('a file only a #[cfg(test)] module reaches, by #[path], is test-only and counts every line moved', () => {
       const deep = fns('deep', 6);
       const { dir, base, head } = scenario(
         { 'crates/a/src/lib.rs': `${A_LIB}#[cfg(test)]\nmod harness;\n`, 'crates/a/src/harness.rs': '#[path = "fixtures/deep.rs"]\nmod deep;\n', 'crates/a/src/fixtures/deep.rs': deep },
         [['crates/a/src/fixtures/deep.rs', 'crates/b/src/deep.rs'], declare(['deep'])],
       );
-      assert.ok(rustTestOnlyFiles(dir, base)('crates/a/src/fixtures/deep.rs'));
+      const edited = moveCommit(dir, base, [{ write: ['crates/a/src/fixtures/deep.rs', (t) => t + '\n'] }]);
+      assert.equal(rustLines(dir, base, edited)['crates/a/src/fixtures/deep.rs'], undefined);
       assert.ok(renames(dir, base, head).some((r) => r.path === 'crates/b/src/deep.rs'));
       assert.deepEqual(rustLines(dir, base, head)['crates/b/src/deep.rs'].lines, every(deep));
     });
@@ -396,7 +457,7 @@ export function renameCases() {
 // A stand-in `cargo` that keeps each `--in-diff` patch it is given.
 function patchCapture() {
   const dir = tempDir('gate-rename-cargo-');
-  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\nconst a = process.argv.slice(2);\nconst i = a.indexOf('--in-diff');\nif (i !== -1) fs.appendFileSync(${JSON.stringify(path.join(dir, 'patches.txt'))}, fs.readFileSync(a[i + 1], 'utf8'));\nprocess.exit(0);\n`);
+  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\n${FORWARD_METADATA}\nconst a = process.argv.slice(2);\nconst i = a.indexOf('--in-diff');\nif (i !== -1) fs.appendFileSync(${JSON.stringify(path.join(dir, 'patches.txt'))}, fs.readFileSync(a[i + 1], 'utf8'));\nprocess.exit(0);\n`);
   fs.chmodSync(path.join(dir, 'cargo'), 0o755);
   return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, patches: () => (fs.existsSync(path.join(dir, 'patches.txt')) ? read(dir, 'patches.txt') : '') };
 }
@@ -456,7 +517,7 @@ export function renameAttacks() {
     }
 
     test('moving a product file across crates with an untested function added counts only that function', () => {
-      const to = 'crates/engine/src/tauri_commands.rs';
+      const to = 'crates/mcp/src/tauri_commands.rs';
       const head = moveCommit(repo, base, [['crates/tauri/src/commands.rs', to], { write: [to, (t) => t + ADDED_FN] }]);
       const text = read(repo, to);
       const at = linesOf(text) - linesOf(ADDED_FN) + 1;
@@ -470,7 +531,7 @@ export function renameAttacks() {
     });
 
     test('moving a product file unchanged counts nothing', () => {
-      const head = moveCommit(repo, base, [['crates/tauri/src/commands.rs', 'crates/engine/src/tauri_commands.rs']]);
+      const head = moveCommit(repo, base, [['crates/tauri/src/commands.rs', 'crates/mcp/src/tauri_commands.rs']]);
       const r = gate(head);
       assert.deepEqual(r.changed, {});
       assert.equal(r.cov.status, 0, r.cov.stdout + r.cov.stderr);

@@ -121,7 +121,7 @@ function commitEdits(copy, base, edits, message) {
   if (!edits || edits.length === 0) return base;
   applyEdits(
     edits,
-    (f) => fs.readFileSync(path.join(copy, f), 'utf8'),
+    (f) => fs.existsSync(path.join(copy, f)) ? fs.readFileSync(path.join(copy, f), 'utf8') : null,
     (f, text) => fs.writeFileSync(path.join(copy, f), text),
   );
   git(copy, ['add', '-A', '--', ...new Set(edits.map((e) => e.file))]);
@@ -201,8 +201,8 @@ export function missing(root, cases) {
   const out = [];
   const ids = new Set(cases.map((c) => c.id));
   if (cases.some((c) => c.needsUi) && !fs.existsSync(path.join(root, 'packages', 'ui', 'node_modules', '.bin', 'vitest'))) out.push('packages/ui/node_modules (npm ci in packages/ui)');
-  if (cases.some((c) => c.needsUi) && !have('npm', ['--version'])) out.push('npm');
-  if ([3, 4, 5, 6].some((id) => ids.has(id)) && !have('cargo', ['--version'])) out.push('cargo');
+  if (cases.length && !have('npm', ['--version'])) out.push('npm');
+  if (cases.length && !have('cargo', ['--version'])) out.push('cargo');
   if (ids.has(3) && !have('cargo', ['clippy', '--version'])) out.push('clippy (rustup component add clippy)');
   if (ids.has(5) && !have('cargo', ['llvm-cov', '--version'])) out.push('cargo-llvm-cov 0.9.3 and llvm-tools-preview');
   if (ids.has(6) && !have('cargo', ['mutants', '--version'])) out.push('cargo-mutants 27.1.0');

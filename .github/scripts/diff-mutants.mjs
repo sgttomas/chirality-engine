@@ -150,7 +150,7 @@ export function diffMutants({ root = process.cwd(), base, head = 'HEAD', rustPac
   const dirty = git(root, ['status', '--porcelain', '--untracked-files=no', '--', ...changed.files.map((f) => f.path)]).trim();
   if (dirty) throw new Error(`the changed files differ from the head in the working tree:\n${dirty}`);
 
-  const workspace = workspaceAt(readTree(root));
+  const workspace = workspaceAt(root, changed.head);
   const plan = mutationPlan(workspace, changed.files.map((f) => f.path), rustPackages);
   const names = new Set(workspace.map((c) => c.name));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'diff-mutants-'));

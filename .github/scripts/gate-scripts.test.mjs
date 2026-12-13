@@ -7,7 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import { runBoundaryCheck } from './boundary-check.mjs';
 import { parseStructure, splitRow, tokenMatches } from './product-structure.mjs';
 import { importSpecifiers, stringLiterals } from './js-imports.mjs';
-import { cargoDependencies } from './dependency-rules.mjs';
+import { cargoCrates } from './native-structure.mjs';
 import {
   REPO,
   append,
@@ -19,38 +19,14 @@ import {
   runScript,
   stage,
   write,
+  manifestFixture,
 } from './gate-test-repo.mjs';
 import { routerCases } from './gate-router-cases.mjs';
 
 const STRUCTURE = 'execution/PRODUCT_STRUCTURE.md';
-const PROBE = 'crates/core/src/probe/mod.rs';
-const USER = 'crates/core/src/probe_user.rs';
-
-// Split the test crate only in scratch copies. The live core is one Module.
-function carveCore(d) {
-  replaceOnce(d, STRUCTURE, '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` |', '| PKG-02 | - | Rust library (host process) | exists | yes | `crates/core` `!crates/core/src/probe` |');
-  // Every Module that depends on the core's crate depends on the probe too, so the fixture is valid whole.
-  const lines = read(d, STRUCTURE).split('\n').map((l) => {
-    const cells = /^\| MOD-(07|08|09|10) \|/.test(l) ? splitRow(l) : null;
-    if (!cells) return l;
-    cells[5] = `${cells[5]}, MOD-11`;
-    return `| ${cells.join(' | ')} |`;
-  });
-  const at = lines.findIndex((l) => l.startsWith('| MOD-02 |'));
-  lines.splice(at + 1, 0, '| MOD-11 | Probe | - | - | PKG-02 | - | Rust submodule (host process) | exists | no | `crates/core/src/probe` | - |');
-  write(d, STRUCTURE, lines.join('\n'));
-  write(d, PROBE, 'pub struct Probe;\n');
-  write(d, USER, 'pub fn probe_user() {}\n');
-}
-
 function departure(d, from, to, file) {
   const header = '| From | To | Path | Reason |\n|---|---|---|---|';
   replaceOnce(d, STRUCTURE, header, `${header}\n| ${from} | ${to} | \`${file}\` | Test dependency |`);
-}
-
-function useProbe(d, imports = 'use crate::probe::Probe;') {
-  carveCore(d);
-  append(d, USER, `\n${imports}\n`);
 }
 
 let base;
@@ -86,14 +62,13 @@ describe('AC-001 the check passes on the repository as it stands', () => {
     assert.match(r.stdout.trim(), /^boundary-check: ok \(\d+ tracked files, \d+ Modules, \d+ outside roots, no departures applied\)$/);
   });
 
-  test('CLI names the file and dependency covered by a recorded departure', () => {
-    const dir = cloneRepo(base);
-    useProbe(dir);
-    departure(dir, 'MOD-02', 'MOD-11', USER);
-    stage(dir);
-    const r = runScript('boundary-check.mjs', ['--root', dir]);
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout.trim(), /, 1 departure applied: crates\/core\/src\/probe_user\.rs \(MOD-02 -> MOD-11, 1 references\)\)$/);
+  test('a departure cannot excuse a crate dependency', () => {
+    const r = broken((d) => {
+      append(d, 'crates/tauri/Cargo.toml', '\n[build-dependencies]\nprobe = { package = "chirality-engine-anchor", path = "../anchor" }\n');
+      departure(d, 'MOD-04', 'MOD-01', 'crates/tauri/Cargo.toml');
+    });
+    assertFails(r, 'REQ-004', /departures are not permitted/);
+    assertFails(r, 'REQ-004', /MOD-04 .* -> MOD-01 .* by build dependency/);
   });
 });
 
@@ -120,12 +95,12 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
 
   test('REQ-001 path tokens that match no tracked file', () => {
     const r = broken((d) => {
-      replaceOnce(d, STRUCTURE, '`crates/tauri` `!crates/tauri/tests`', '`crates/tauri` `crates/tauri-gone` `!crates/tauri/tests`');
+      replaceOnce(d, STRUCTURE, '| `chirality-engine-tauri` |', '| `missing-crate` |');
       replaceOnce(d, STRUCTURE, '| `.github` |', '| `.gitlab` |');
       replaceOnce(d, STRUCTURE, '`crates/anchor/src/lib.rs`', '`crates/anchor/src/lib_gone.rs`');
       replaceOnce(d, STRUCTURE, 'Routed with: `crates/core/src/api.rs`', 'Routed with: `crates/core/src/api_gone.rs`');
     });
-    assertFails(r, 'REQ-001', /Locations: path token `crates\/tauri-gone` matches no tracked file/);
+    assertFails(r, 'REQ-001', /MOD-04: expected one unclaimed build package missing-crate/);
     assertFails(r, 'REQ-001', /outside Root: path token `\.gitlab` matches no tracked file/);
     assertFails(r, 'REQ-001', /IF-01 DefinedBy: path token `crates\/anchor\/src\/lib_gone\.rs`/);
     assertFails(r, 'REQ-001', /IF-03 Routed with: path token `crates\/core\/src\/api_gone\.rs`/);
@@ -146,9 +121,14 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
     assertFails(r, 'REQ-002', /^crates\/core\/src\/engine\.rs: 2 homes \(MOD-02, outside root crates\/core\/src\/engine\.rs\)/);
   });
 
-  test('REQ-002 exclusion set nowhere else', () => {
-    const r = broken((d) => replaceOnce(d, STRUCTURE, '`crates/core` | Crate', '`crates/core` `!crates/core/src/engine.rs` | Crate'));
-    assertFails(r, 'REQ-002', /MOD-02 exclusion `!crates\/core\/src\/engine\.rs` is neither an outside root nor another Module's included token/);
+  test('REQ-002 an unpacked UI file needs an outside root', () => {
+    const r = broken((d) => write(d, 'packages/ui/unshipped.ts', 'export const n=0;\n'));
+    assertFails(r, 'REQ-002', /unshipped.ts: no home/);
+  });
+
+  test('REQ-002 a packed file cannot be set outside', () => {
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '| `docs` | Design documents |', '| `docs` | Design documents |\n| `packages/ui/src/index.ts` | conflict |'));
+    assertFails(r, 'REQ-002', /index.ts: 2 homes/);
   });
 
   test('REQ-003 DependsOn cycle', () => {
@@ -168,31 +148,20 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
     assert.ok(!r.problems.some((p) => /cycle/.test(p.message)), 'an order break is not a cycle');
   });
 
-  test('REQ-004 Cargo dependency against the order', () => {
-    const r = broken((d) => {
-      carveCore(d);
-      replaceOnce(d, 'crates/anchor/Cargo.toml', '[dependencies]\n', '[dependencies]\nchirality-engine-core = { path = "../core" }\n');
+  for (const [kind, section] of [['normal', 'dependencies'], ['build', 'build-dependencies'], ['dev', 'dev-dependencies']]) {
+    test('REQ-004 renamed, target-specific ' + kind + ' dependency', () => {
+      const r = broken((d) => {
+        append(d, 'crates/anchor/Cargo.toml', `\n[target.'cfg(all(unix))'.${section}]\nprobe = { package = "chirality-engine-core", path = "../core" }\n`);
+      });
+      if (kind === 'dev') assert.deepEqual(r.problems, []);
+      else assertFails(r, 'REQ-004', /MOD-01 .* -> MOD-02 .*chirality-engine-core/);
     });
-    assertFails(r, 'REQ-004', /crates\/anchor\/Cargo\.toml:\d+: MOD-01 -> MOD-02 by Cargo dependency chirality-engine-core/);
-    assertFails(r, 'REQ-004', /MOD-01 -> MOD-11 by Cargo dependency chirality-engine-core/);
-  });
+  }
 
-  test('REQ-004 Rust path against the order', () => {
-    const r = broken((d) => useProbe(d));
-    assertFails(r, 'REQ-004', /crates\/core\/src\/probe_user\.rs:\d+: MOD-02 -> MOD-11 by Rust path crate::probe::Probe/);
-  });
-
-  test('REQ-004 a departure excuses only its recorded file', () => {
-    const withDeparture = (file) => broken((d) => {
-      useProbe(d);
-      departure(d, 'MOD-02', 'MOD-11', file);
-    });
-    const allowed = withDeparture(USER);
-    assert.deepEqual(allowed.problems, []);
-    assert.deepEqual(allowed.departures, [`${USER} (MOD-02 -> MOD-11, 1 references)`]);
-    const wrong = withDeparture('crates/core/src/engine.rs');
-    assertFails(wrong, 'REQ-004', /^crates\/core\/src\/probe_user\.rs:\d+: MOD-02 -> MOD-11/);
-    assertFails(wrong, 'REQ-004', /departure MOD-02 -> MOD-11 at `crates\/core\/src\/engine\.rs` excuses no dependency/);
+  test('REQ-001 two Modules cannot claim the same build package', () => {
+    const r = broken((d) => replaceOnce(d, STRUCTURE, '| `chirality-engine-tauri` |', '| `chirality-engine-core` |'));
+    assertFails(r, 'REQ-001', /MOD-04: expected one unclaimed build package chirality-engine-core/);
+    assertFails(r, 'REQ-001', /no Module claims chirality-engine-tauri/);
   });
 
   test('REQ-005 generated bindings imported outside the barrel', () => {
@@ -253,17 +222,12 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
       replaceOnce(d, 'crates/tauri/Cargo.toml', 'chirality-engine = { path = "../engine" }', 'chirality-engine = { workspace = true }');
       replaceOnce(d, STRUCTURE, '| PKG-07 | MOD-10 | Rust / Tauri', '| PKG-07 | - | Rust / Tauri');
     });
-    assertFails(r, 'REQ-004', /^crates\/tauri\/Cargo\.toml:\d+: MOD-04 -> MOD-10 by Cargo dependency chirality-engine \(crates\/engine\)/);
+    assertFails(r, 'REQ-004', /MOD-04 .* -> MOD-10 .*chirality-engine/);
   });
 
   test('REQ-004 a Cargo path with a trailing slash names the same crate', () => {
     const r = broken((d) => replaceOnce(d, 'crates/tauri/Cargo.toml', '{ path = "../engine" }', '{ path = "../engine/" }'));
     assert.deepEqual(r.problems, []);
-  });
-
-  test('REQ-004 Rust path through an alias of the crate root', () => {
-    const r = broken((d) => useProbe(d, 'use crate as root;\nuse root::probe::Probe;'));
-    assertFails(r, 'REQ-004', /crates\/core\/src\/probe_user\.rs:\d+: MOD-02 -> MOD-11 by Rust path root::probe::Probe/);
   });
 
   test('REQ-004 interface imports of IF-03 need its provider in MOD-05 DependsOn', () => {
@@ -284,97 +248,17 @@ describe('AC-002 each rule broken on a scratch copy fails naming that rule', () 
   test('CLI exits non-zero naming each broken rule', () => {
     const dir = cloneRepo(base);
     write(dir, 'crates/orphan/notes.txt', 'x\n');
-    useProbe(dir);
+    replaceOnce(dir, STRUCTURE, '| PKG-07 | MOD-10 | Rust / Tauri', '| PKG-07 | - | Rust / Tauri');
     stage(dir);
     const r = runScript('boundary-check.mjs', ['--root', dir]);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /^boundary-check failed:\n/);
     assert.match(r.stderr, /  - REQ-002: crates\/orphan\/notes\.txt: no home/);
-    assert.match(r.stderr, /  - REQ-004: crates\/core\/src\/probe_user\.rs:\d+: MOD-02 -> MOD-11/);
+    assert.match(r.stderr, /  - REQ-004: .*MOD-04 .* -> MOD-10/);
   });
 });
 
-describe('REQ-004 Rust paths into a Module carved inside a crate', () => {
-  // A probe Module carved out of crates/core: each case is appended to a core
-  // file of MOD-02, which does not depend on it; `fails` is the boundary verdict.
-  const cases = [
-    { name: 'forbidden use', file: USER, text: 'use crate::probe::Probe;', fails: true },
-    { name: 'aliased use', file: USER, text: 'use crate::probe as r#a;', fails: true },
-    { name: 'raw identifier use', file: USER, text: 'use crate::r#probe::Probe;', fails: true },
-    { name: 'nested use', file: USER, text: 'use crate::{session, probe::{Probe}};', fails: true },
-    { name: 'super use', file: USER, text: 'use super::probe;', fails: true },
-    { name: 'qualified path', file: USER, text: 'fn f() { let _ = crate::probe::Probe; }', fails: true },
-    { name: 'bare path', file: USER, text: 'fn f() { let _ = probe::Probe; }', fails: true },
-    { name: 'crate root alias', file: USER, text: 'use crate as root;\nuse root::probe::Probe;', fails: true },
-    { name: 'alias of an alias', file: USER, text: 'use crate::{self as root};\nuse root as top;\nuse top::{probe::Probe};', fails: true },
-    { name: 'extern crate self alias', file: USER, text: 'extern crate self as me;\nuse me::probe;', fails: true },
-    { name: 'alias of a sibling module', file: USER, text: 'use crate::session as root;\nuse root::probe_count;', fails: false },
-    { name: 'string mention', file: USER, text: 'const S: &str = "crate::probe::Probe";', fails: false },
-    { name: 'raw string mention', file: USER, text: 'const S: &str = r#"use crate::probe;"#;', fails: false },
-    { name: 'line comment', file: USER, text: '// Never names crate::probe::Probe.', fails: false },
-    { name: 'block comment', file: USER, text: '/* crate::probe::X /* nested */ probe:: */', fails: false },
-    { name: 'alias named as the module', file: USER, text: 'use crate::session as probe;', fails: false },
-    { name: 'similar identifier', file: USER, text: 'fn probe_count() -> usize { 0 }', fails: false },
-    { name: 'the carved Module names itself', file: PROBE, text: 'use crate::probe::Probe as Again;', fails: false },
-  ];
-  for (const c of cases) {
-    test(`${c.name}: ${c.fails ? 'fails' : 'passes'}`, () => {
-      const check = broken((d) => {
-        carveCore(d);
-        append(d, c.file, `\n${c.text}\n`);
-      });
-      const crossing = check.problems.filter((p) => p.rule === 'REQ-004' && p.message.startsWith(c.file));
-      assert.equal(crossing.length > 0, c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
-      assert.equal(check.ok, !c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
-    });
-  }
-
-  test('carved and untouched, the fixture passes whole', () => {
-    const check = broken(carveCore);
-    assert.deepEqual(check.problems, []);
-    assert.equal(check.ok, true);
-  });
-});
-
-describe('REQ-004 a Module carved inside a crate with a root outside every Module', () => {
-  // A probe Module carved out of crates/engine, whose testkit is outside every Module.
-  const PROBE = 'crates/engine/src/probe/mod.rs';
-  const carve = (d) => {
-    replaceOnce(d, STRUCTURE, '`crates/engine` `!crates/engine/src/testkit` `!crates/engine/fixtures` |', '`crates/engine` `!crates/engine/src/testkit` `!crates/engine/fixtures` `!crates/engine/src/probe` |');
-    const lines = read(d, STRUCTURE).split('\n').map((l) => {
-      const cells = /^\| MOD-04 \|/.test(l) ? splitRow(l) : null;
-      if (!cells) return l;
-      cells[5] = `${cells[5]}, MOD-11`;
-      return `| ${cells.join(' | ')} |`;
-    });
-    const at = lines.findIndex((l) => l.startsWith('| MOD-10 |'));
-    lines.splice(at + 1, 0, '| MOD-11 | Probe | - | - | PKG-02 | - | Rust submodule (host process) | exists | no | `crates/engine/src/probe` | - |');
-    write(d, STRUCTURE, lines.join('\n'));
-    write(d, PROBE, 'pub struct Probe;\n');
-  };
-  const cases = [
-    { name: 'from the Module the probe was carved out of', file: 'crates/engine/src/managed.rs', fails: true },
-    { name: 'from the testkit, outside every Module', file: 'crates/engine/src/testkit/mod.rs', fails: false },
-  ];
-  for (const c of cases) {
-    test(`${c.name}: ${c.fails ? 'fails' : 'passes'}`, () => {
-      const check = broken((d) => {
-        carve(d);
-        append(d, c.file, '\nuse crate::probe::Probe;\n');
-      });
-      const crossing = check.problems.filter((p) => p.rule === 'REQ-004' && p.message.startsWith(c.file));
-      assert.equal(crossing.length > 0, c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
-      assert.equal(check.ok, !c.fails, check.problems.map((p) => `${p.rule}: ${p.message}`).join('\n'));
-    });
-  }
-
-  test('carved and untouched, the fixture passes whole', () => {
-    const check = broken(carve);
-    assert.deepEqual(check.problems, []);
-  });
-});
-
-describe('the safety scan', () => {
+describe('safety scan', () => {
   test('the safety scan passes on the repository', () => {
     const scan = runScript('safety-scan.mjs', []);
     assert.equal(scan.status, 0, scan.stderr);
@@ -432,21 +316,18 @@ describe('parsing units', () => {
     assert.deepEqual(stringLiterals(src).map((s) => [s.value, s.line]), [['engine:y', 6]]);
   });
 
-  test('cargo path dependencies: inline, dotted, table and target forms; not dev', () => {
-    const deps = cargoDependencies([
-      '[dependencies]',
-      'a = { path = "../a" }',
-      'b.path = "../b"',
-      '[dependencies.c]',
-      'path = "../c"',
-      "[target.'cfg(unix)'.dependencies]",
-      'd = { version = "1", path = "../d" }',
-      '[workspace.dependencies.f]',
-      'path = "crates/f"',
-      '[dev-dependencies]',
-      'e = { path = "../e" }',
-    ].join('\n'));
-    assert.deepEqual(deps.filter((d) => d.path).map((d) => [d.name, d.path]), [['a', '../a'], ['b', '../b'], ['c', '../c'], ['d', '../d'], ['f', 'crates/f']]);
+  test('Cargo resolves inline, dotted, table, inherited, target and development dependencies', () => {
+    const names = ['a','b','c','d','e','f','consumer'];
+    const files = { 'Cargo.toml': '[workspace]\nmembers=["crates/*"]\n[workspace.dependencies.f]\npath="crates/f"\n' };
+    for (const name of names) files[`crates/${name}/Cargo.toml`] = `[package]\nname="${name}"\n`;
+    files['crates/consumer/Cargo.toml'] += [
+      '[dependencies]', 'a = { path = "../a" }', 'b.path = "../b"', 'f.workspace = true',
+      '[dependencies.c]', 'path = "../c"', "[target.'cfg(unix)'.dependencies]",
+      'd = { path = "../d" }', '[dev-dependencies]', 'e = { path = "../e" }',
+    ].join('\n');
+    const pkg = cargoCrates(manifestFixture(files)).find((c) => c.name === 'consumer');
+    assert.deepEqual(pkg.edges.filter((d) => d.kind !== 'dev').map((d) => d.dir).sort(), ['crates/a','crates/b','crates/c','crates/d','crates/f']);
+    assert.deepEqual(pkg.edges.filter((d) => d.kind === 'dev').map((d) => d.dir), ['crates/e']);
   });
 });
 

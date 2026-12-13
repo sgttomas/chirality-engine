@@ -6,7 +6,7 @@ export const STRUCTURE_PATH = 'execution/PRODUCT_STRUCTURE.md';
 export const TOP_LEVEL_FILES = '(top-level files)';
 
 const SECTIONS = {
-  modules: { heading: '### Modules, in dependency order', columns: ['ModuleID', 'DependsOn', 'HighConsequence', 'Locations'] },
+  modules: { heading: '### Modules, in dependency order', columns: ['ModuleID', 'DependsOn', 'HighConsequence', 'Package', 'Standing'] },
   outside: { heading: '### Outside the product partition', columns: ['Root'] },
   departures: { heading: '### Recorded departures from dependency order', columns: ['From', 'To', 'Path'] },
   interfaces: { heading: '## 2. Interface Register', columns: ['InterfaceID', 'ProviderModuleID', 'DefinedBy', 'Notes'] },
@@ -141,15 +141,17 @@ function parseModules(rows, problems) {
     if (row.HighConsequence !== 'yes' && row.HighConsequence !== 'no') {
       problems.push(problem('REQ-001', `${where} HighConsequence: expected yes or no, found "${row.HighConsequence}"`));
     }
-    const tokens = tokenList(row.Locations, `${where} Locations`, problems, { allowDash: true });
+    const name = /^`([@a-zA-Z0-9_./-]+)`$/.exec(row.Package)?.[1];
+    if (row.Standing === 'external' ? row.Package !== '-' : !name) {
+      problems.push(problem('REQ-001', `${where} Package: name a build package, or - for an external Module`));
+    }
     return {
       id,
       name: row.Name ?? '',
       line: row.line,
       dependsOn,
       highConsequence: row.HighConsequence === 'yes',
-      includes: tokens.filter((t) => !t.startsWith('!')),
-      excludes: tokens.filter((t) => t.startsWith('!')).map((t) => t.slice(1)),
+      package: name,
     };
   });
 }
@@ -272,21 +274,21 @@ export function tokenMatches(token, file) {
   return file === token || file.startsWith(`${token}/`);
 }
 
-export function moduleMatches(module, file) {
-  return module.includes.some((t) => tokenMatches(t, file)) && !module.excludes.some((t) => tokenMatches(t, file));
-}
-
-// Every home `file` has: `{ module }` for each Module and `{ outside }` for
-// each outside root that matches it. One home is the rule; this reports all.
+// Cargo owns the crate tree except declared test and fixture directories.
+// A packed npm file is shipped even when a competing outside rule names it.
 export function homesOf(structure, file) {
+  const outside = structure.outside.filter((o) => tokenMatches(o.root, file)).map((o) => ({ outside: o.root }));
   const homes = [];
-  for (const m of structure.modules) {
-    if (m.id && moduleMatches(m, file)) homes.push({ module: m.id });
+  for (const { id, build } of structure.modules) {
+    if (!build) continue;
+    if (build.kind === 'npm') {
+      if (build.packed.has(file)) homes.push({ module: id });
+    } else if (file.startsWith(build.dir + '/')) {
+      const rel = file.slice(build.dir.length + 1);
+      if (!outside.length || !/^(tests|fixtures|src\/testkit)\//.test(rel)) homes.push({ module: id });
+    }
   }
-  for (const o of structure.outside) {
-    if (tokenMatches(o.root, file)) homes.push({ outside: o.root });
-  }
-  return homes;
+  return homes.concat(outside);
 }
 
 export function homeLabel(home) {
@@ -301,11 +303,6 @@ export function unmatchedTokens(structure, files) {
   const check = (token, where) => {
     if (!matchesAny(token)) problems.push(problem('REQ-001', `${where}: path token \`${token}\` matches no tracked file`));
   };
-  for (const m of structure.modules) {
-    const where = `${STRUCTURE_PATH}:${m.line} ${m.id} Locations`;
-    for (const t of m.includes) check(t, where);
-    for (const t of m.excludes) check(t, `${where} (exclusion)`);
-  }
   for (const o of structure.outside) {
     if (o.root !== TOP_LEVEL_FILES) check(o.root, `${STRUCTURE_PATH}:${o.line} outside Root`);
   }

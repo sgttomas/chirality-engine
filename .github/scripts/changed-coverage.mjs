@@ -82,14 +82,8 @@ function uiLcov(root, files, dir) {
 
 // The packages a Rust change's coverage is measured with: each changed
 // crate and every crate that depends on it.
-function packagesFor(root, files) {
-  const workspace = workspaceAt((f) => {
-    try {
-      return fs.readFileSync(path.join(root, f), 'utf8');
-    } catch {
-      return null;
-    }
-  });
+function packagesFor(root, files, head) {
+  const workspace = workspaceAt(root, head);
   const seeds = workspace.filter((c) => files.some((f) => f.path.startsWith(`${c.dir}/`))).map((c) => c.name);
   return dependents(workspace, seeds);
 }
@@ -104,7 +98,7 @@ export function changedCoverage({ root = process.cwd(), base, head, scope = 'all
       const files = changed.files.filter((f) => f.kind === kind);
       if (files.length === 0) continue;
       let lcov = kind === 'rust' ? lcovRust : lcovUi;
-      if (!lcov) lcov = kind === 'rust' ? rustLcov(root, rustPackages ?? packagesFor(root, files), tmp) : uiLcov(root, files.map((f) => f.path), tmp);
+      if (!lcov) lcov = kind === 'rust' ? rustLcov(root, rustPackages ?? packagesFor(root, files, changed.head), tmp) : uiLcov(root, files.map((f) => f.path), tmp);
       const baseDir = kind === 'rust' ? root : path.join(root, UI_DIR);
       results.push(...assess(files, parseLcov(fs.readFileSync(lcov, 'utf8'), baseDir, root)));
     }

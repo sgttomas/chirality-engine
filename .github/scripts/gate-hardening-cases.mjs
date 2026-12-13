@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, test } from 'node:test';
-import { REPO, SYNTHETIC_WORKSPACE, WORKSPACE, ownerOf, reach, read, runScript, sh, stubCargo, write } from './gate-test-repo.mjs';
+import { FORWARD_METADATA, REPO, SYNTHETIC_WORKSPACE, WORKSPACE, ownerOf, reach, read, runScript, sh, stubCargo, manifestFixture, write } from './gate-test-repo.mjs';
 import { bindingsCrate, workspaceAt } from './gate-route.mjs';
 import { exactName, mutationPlan } from './diff-mutants.mjs';
 import { featureDifferences, featureSets, parseFeatureSets } from './cargo-features.mjs';
@@ -27,6 +27,7 @@ function stubMutants(plan) {
   const script = `#!/usr/bin/env node
 const fs = require('fs');
 const path = require('path');
+${FORWARD_METADATA}
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(path.join(dir, 'log.txt'))}, JSON.stringify(args) + '\\n');
 const values = (flag) => args.flatMap((a, i) => (a === flag ? [args[i + 1]] : []));
@@ -81,7 +82,7 @@ export function hardeningCases(ctx) {
     };
 
     test('the plan: one run per crate, its dependents for the survivors; explicit packages make one run', () => {
-      const ws = workspaceAt((f) => SYNTHETIC_WORKSPACE[f] ?? null);
+      const ws = workspaceAt(manifestFixture(SYNTHETIC_WORKSPACE));
       const files = ['crates/app/src/main.rs', 'crates/core/src/a.rs', 'crates/core/src/b.rs', 'crates/install/src/lib.rs'];
       assert.deepEqual(mutationPlan(ws, files), [
         { crate: 'core', files: ['crates/core/src/a.rs', 'crates/core/src/b.rs'], own: ['core'], dependents: ['adapters', 'install', 'mcp', 'app'] },
@@ -356,7 +357,7 @@ export function hardeningCases(ctx) {
     test('builds without incremental compilation, as harness does', () => {
       const head = ctx.change({ 'crates/engine/src/marker.rs': '\n' });
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-cargo-env-'));
-      write(dir, 'cargo', `#!/usr/bin/env node\nrequire('fs').appendFileSync(${JSON.stringify(path.join(dir, 'log'))}, JSON.stringify([process.argv[2], process.env.CARGO_INCREMENTAL, process.env.CARGO_TERM_COLOR]) + '\\n');\n`);
+      write(dir, 'cargo', `#!/usr/bin/env node\n${FORWARD_METADATA}\nrequire('fs').appendFileSync(${JSON.stringify(path.join(dir, 'log'))}, JSON.stringify([process.argv[2], process.env.CARGO_INCREMENTAL, process.env.CARGO_TERM_COLOR]) + '\\n');\n`);
       fs.chmodSync(path.join(dir, 'cargo'), 0o755);
       try {
         runScript('local-coverage.mjs', ['--base', ctx.base(), '--head', head, '--root', ctx.repo()], REPO, { PATH: `${dir}${path.delimiter}${process.env.PATH}`, CARGO_INCREMENTAL: '1' });

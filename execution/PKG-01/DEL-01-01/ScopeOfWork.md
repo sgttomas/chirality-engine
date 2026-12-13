@@ -28,9 +28,9 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 
 **Terms.**
 
-- *Module, path token, Location, exclusion, outside root, recorded departure, Interface, `DefinedBy`, `Routed with:`, `HighConsequence`*: as `execution/PRODUCT_STRUCTURE.md` defines them under "Reading the tables".
+- *Module, path token, build package, outside root, recorded departure, Interface, `DefinedBy`, `Routed with:`, `HighConsequence`*: as `execution/PRODUCT_STRUCTURE.md` defines them under "Reading the tables".
 - *Home.* The one Module, or the one outside root, a tracked file belongs to.
-- *Product dependency.* A Cargo `[dependencies]` path dependency between workspace crates; a Rust path (`use` or qualified) between Modules that share a crate; a TypeScript import in `packages/ui` that crosses into the generated bindings or names an `engine:` command.
+- *Product dependency.* A Cargo normal or build dependency between workspace crates, or a TypeScript import in the UI crossing into a published Interface or naming an `engine:` command.
 - *Trigger.* A property of a diff that sends a pull request to targeted examination. The triggers are:
   - (a) a test, fixture or gate weakened or deleted: a deleted test file or fixture, a removed or loosened assertion, a changed expected value, or an edit under `.github/`;
   - (b) an added suppression marker: `#[ignore]`, `#[allow(...)]`, `#![allow(...)]`, `.skip`, `.only`, `.todo`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
@@ -49,10 +49,10 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 
 ### Requirements
 
-- **REQ-001** — The check parses the Module table, the outside table, the recorded departures table and the Interface Register of `execution/PRODUCT_STRUCTURE.md` as "Reading the tables" defines them, and fails on a malformed row, an unknown `MOD-NN` in `DependsOn`, `From` or `To`, or a path token (Location, outside root, departure `Path`, repository `DefinedBy` or `Routed with:` path) that matches no tracked file.
-- **REQ-002** — Every tracked file has exactly one home. A file with none or with two fails, as does an exclusion that does not appear verbatim as an outside root or as an included token of another Module.
+- **REQ-001** — The check parses the Module table, the outside table, the recorded departures table and the Interface Register of `execution/PRODUCT_STRUCTURE.md` as "Reading the tables" defines them, and fails on a malformed row, an unknown `MOD-NN` in `DependsOn`, `From` or `To`, a missing or multiply claimed build package, or a path token (outside root, departure `Path`, repository `DefinedBy` or `Routed with:` path) that matches no tracked file.
+- **REQ-002** — Every tracked file has exactly one home under the native package and outside-root rules. A file with none or with two fails.
 - **REQ-003** — `DependsOn` has no cycle, and the Module table lists each Module after every Module it depends on.
-- **REQ-004** — Every product dependency runs from a Module to one its `DependsOn` names, except a recorded departure at its recorded file. A Cargo dependency on a crate is a dependency on every Module whose Locations lie in that crate.
+- **REQ-004** — Every product dependency runs from a Module to one its `DependsOn` names. Any recorded departure fails.
 - **REQ-005** — Within `packages/ui`, from outside `src/engine/bindings/` only `src/engine/types.ts`, the generated bindings barrel, imports the generated bindings, and only `src/engine/commands.ts` names an `engine:` command.
 - **REQ-006** — The router's verdict and reasons depend only on the base and head commits: the same pair gives byte-identical output. Each reason names its trigger letter and the file, line or row that set it.
 - **REQ-007** — The router applies every trigger (a) to (f) the Ontology lists, and each is shown to fire on a case built for it and to stay silent on an ordinary change.
@@ -60,8 +60,8 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 
 ### Acceptance criteria
 
-- **AC-001** — At the head commit that delivers it, the check passes on the repository as it stands, and the recorded departure in `crates/engine/src/lib.rs` is the only dependency it excuses.
-- **AC-002** — For each of REQ-001 to REQ-005, a test case that breaks the rule (a malformed row, an orphan file, a file with two homes, a cycle, a dependency against the order in Cargo, in Rust and in TypeScript) makes the check fail with a reason naming that rule.
+- **AC-001** — The check passes on the delivering head and permits no dependency departure.
+- **AC-002** — For each of REQ-001 to REQ-005, a test case that breaks the rule (a malformed row, an orphan file, a file with two homes, a cycle, a Cargo normal or build dependency against the order, a TypeScript dependency against the order, a recorded departure) makes the check fail with a reason naming that rule.
 - **AC-003** — For each trigger (a) to (f), a case built for it gives `targeted-examination` with that trigger's reason, and a change that touches only a `HighConsequence: no` Module's ordinary code, with no trigger, gives `ordinary`.
 - **AC-004** — Running the router twice on the same commit pair gives byte-identical output.
 - **AC-005** — The new check agrees with the safety scan's core-layering check on every case that check covers, so it neither weakens nor contradicts it. Retired in `DEL-02-04`: that deliverable retired the safety scan's core-layering check once `crates/core` became a separate crate depending on no other workspace crate.
@@ -71,9 +71,7 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 
 **Method choices.**
 
-- The check and the router are scripts under `.github/scripts/`, in the same zero-dependency Node style as `safety-scan.mjs`, so the gate needs nothing installed beyond Node.
-- The structure file is the only source of Module boundaries. The scripts hold no second copy of any Location, dependency or flag.
-- Rust paths are read with comments and strings stripped, as the safety scan did for its core-layering rule until `DEL-02-04` retired it.
+- Use the workspace and package tools offline, without installing project dependencies. The structure file supplies the allowed order and classifications.
 
 **How each criterion is examined.**
 
@@ -85,14 +83,14 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 
 ## Governing Values and Decisions — Axiology
 
-- **AX-001** — *Boundaries held by checks.* Better is more of the recorded structure held by a check that fails on a breach; the target is every boundary in `execution/PRODUCT_STRUCTURE.md`. This is never bought by excusing a breach the structure does not record as a departure.
+- **AX-001** — *Boundaries held by checks.* Better is more of the recorded structure held by a check that fails on a breach; the target is every boundary in `execution/PRODUCT_STRUCTURE.md`. No breach is excused.
 - **AX-002** — *Few false alarms.* Better is fewer ordinary changes sent to targeted examination. This is never bought by dropping a trigger the Ontology lists.
 
 ## Output and Evaluation Matrix
 
 | Output | Objective refs | Requirement/claim refs | Acceptance refs | Verification refs | Evidence expectation |
 |---|---|---|---|---|---|
-| OUT-001 | SOW-001 OBJ-001 | REQ-001 REQ-002 REQ-003 REQ-004 REQ-005 | AC-001 | VER-001 | The check passes at the head commit with the `lib.rs` departure as its only excuse |
+| OUT-001 | SOW-001 OBJ-001 | REQ-001 REQ-002 REQ-003 REQ-004 REQ-005 | AC-001 | VER-001 | The check passes at the head commit with no departures |
 | OUT-001 | SOW-001 OBJ-001 | REQ-001 REQ-002 REQ-003 REQ-004 REQ-005 | AC-002 | VER-002 | Each rule broken on a scratch copy fails with that rule named |
 | OUT-001 | SOW-001 OBJ-001 | REQ-004 | AC-005 | VER-004 | Retired in `DEL-02-04` with the safety scan's core-layering check |
 | OUT-002 | SOW-002 OBJ-002 | REQ-006 REQ-007 | AC-003 AC-004 | VER-003 | Each trigger fires on its own case, an ordinary change stays ordinary, and repeated runs match byte for byte |

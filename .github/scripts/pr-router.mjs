@@ -9,7 +9,8 @@
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { STRUCTURE_PATH, parseStructure } from './product-structure.mjs';
+import { STRUCTURE_PATH } from './product-structure.mjs';
+import { structureAt } from './native-structure.mjs';
 import { changedFiles, mergeBase, resolveCommit, showFile } from './git-diff.mjs';
 import { triggerA, triggerB, triggerC, triggerD, triggerE, triggerF } from './router-triggers.mjs';
 
@@ -22,17 +23,13 @@ const TRIGGERS = {
   f: 'standing rules or product meaning edited',
 };
 
-function structureAt(root, rev, side, reasons) {
-  const text = showFile(root, rev, STRUCTURE_PATH);
-  if (text === null) {
-    reasons.push({ trigger: 'c', file: STRUCTURE_PATH, line: 0, detail: `absent at ${side}; routed by no structure there` });
+function readSide(root, rev, side, reasons) {
+  try {
+    return structureAt(root, rev);
+  } catch {
+    reasons.push({ trigger: 'c', file: STRUCTURE_PATH, line: 0, detail: `cannot resolve build packages or structure at ${side}` });
     return null;
   }
-  const { structure, problems } = parseStructure(text);
-  if (problems.length > 0) {
-    reasons.push({ trigger: 'c', file: STRUCTURE_PATH, line: 0, detail: `does not parse at ${side} (${problems.length} problems; first: ${problems[0].message})` });
-  }
-  return structure;
 }
 
 function byteCompare(a, b) {
@@ -44,7 +41,7 @@ export function route({ root = process.cwd(), base, head }) {
   const headSha = resolveCommit(root, head);
   const from = mergeBase(root, baseSha, headSha);
   const reasons = [];
-  const structures = [structureAt(root, from, 'base', reasons), structureAt(root, headSha, 'head', reasons)].filter(Boolean);
+  const structures = [readSide(root, from, 'base', reasons), readSide(root, headSha, 'head', reasons)].filter(Boolean);
   const changes = changedFiles(root, from, headSha);
   for (const change of changes) {
     const texts = { base: () => showFile(root, from, change.path), head: () => showFile(root, headSha, change.path) };
