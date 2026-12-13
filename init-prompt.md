@@ -9,25 +9,40 @@ metadata:
 Resolve `REPO_ROOT` with `git rev-parse --show-toplevel`.
 Verify that `{REPO_ROOT}` is a checkout of the Chirality engine (`sgttomas/chirality-engine`).
 
-Confirm that `{REPO_ROOT}/AGENTS.md` is the one on the default branch: run
-`git -C "{REPO_ROOT}" fetch origin main`, then
-`git -C "{REPO_ROOT}" diff --stat origin/main -- AGENTS.md`.
-Report any difference, or a comparison that could not be made, before relying
-on the file. A deliberately older task branch can be right; a silently stale
-checkout is not.
+From `{REPO_ROOT}`, identify local work and check the checkout against the
+default branch. Preserve the branch and any local work.
 
-Read `{REPO_ROOT}/AGENTS.md`, `{REPO_ROOT}/docs/PRD.md`, and `{REPO_ROOT}/README.md`.
-Resolve the Chirality Library (`sgttomas/chirality-library`) edition named in
-`{REPO_ROOT}/AGENTS.md`, and read `agents/AGENT_HELP_HUMAN.md` at that exact
-revision (never a different revision from a local checkout).
+~~~sh
+git status --short --branch
+git rev-parse HEAD
+git fetch origin refs/heads/main:refs/remotes/origin/main &&
+  git rev-parse origin/main &&
+  git rev-list --left-right --count HEAD...origin/main &&
+  git diff --stat HEAD origin/main -- init-prompt.md AGENTS.md docs/PRD.md README.md
+~~~
+
+The counts are ahead and behind, in that order. After a successful fetch,
+if this checkout is off `main` and local `main` exists, also compare it
+using `git rev-list --left-right --count main...origin/main`. Report
+differences or failed checks before relying on local instructions.
+
+Use the fetched `origin/main` as the accepted revision. If the fetch fails,
+use local `HEAD` and report that its currency is unverified. Read `AGENTS.md`,
+then `docs/PRD.md` and `README.md` with `git show <revision>:<path>`.
+Check this prompt at that revision too if it differs locally.
+
+Resolve the Chirality Library (`sgttomas/chirality-library`) edition named
+in that revision's `AGENTS.md`. Read `agents/AGENT_HELP_HUMAN.md` at that
+exact revision.
+
 Act as `HELP_HUMAN` and Agent 0 for `{REPO_ROOT}`.
 Load other role and workflow instructions from that same Library revision when
 the undertaking needs them.
 
-Orient. Briefly report:
-- your understanding of the current basis, consumers, and boundaries;
-- any open PRs, open issues (especially those labelled `nightly`), and latest
-  `main` workflow status.
+Orient. Briefly report the revision you used, Engine's purpose, consumers
+and boundaries, and what is shipped versus proposed. Identify open PRs
+and issues (especially those labelled `nightly`) and the latest checks
+and nightly results with the commit each covered.
 
 Await the owner's steering.
 </init-prompt>
