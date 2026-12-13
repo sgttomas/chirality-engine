@@ -40,14 +40,13 @@ export function routerCases(baseRepo) {
   const b = () => baseRepo();
 
   test('AC-003 ordinary: a HighConsequence: no Module code change', () => {
-    const { result } = pair(b(), (d) => append(d, 'packages/ui/src/state/store.ts', '\nexport const routerCase = 1;\n'));
+    const { result } = pair(b(), (d) => append(d, 'packages/ui/src/ui/unifiedDiff.ts', '\nexport const routerCase = 1;\n'));
     assertOrdinary(result);
   });
 
-  test('AC-003 ordinary: a new test added and a description-only scope edit', () => {
+  test('AC-003 ordinary: a new test added with a needs reconciliation', () => {
     const { result } = pair(b(), (d) => {
       write(d, TS_TEST, 'import { expect, test } from "vitest";\ntest("x", () => expect(1).toBe(1));\n');
-      replaceOnce(d, SOW, 'It serves SOW-003', 'It serves, in order, SOW-003');
       replaceOnce(d, 'execution/PKG-01/DEL-01-02/deliverable.yaml', '    when: Before the steps that call them are added to harness.', '    when: Before any step that calls them is added to harness.');
     });
     assertOrdinary(result);
@@ -117,7 +116,7 @@ export function routerCases(baseRepo) {
   test('AC-003 ordinary: a new standalone test in an existing UI test file and an edit inside MOD-05 code', () => {
     const { result } = pair(b(), (d) => {
       replaceOnce(d, 'packages/ui/src/state/selectors.test.ts', "  it(\"put a subagent's request before its parent too", '  it("router case", () => {\n    expect([1, 2]).toEqual([\n      1,\n      2,\n    ]);\n  });\n\n  it("put a subagent\'s request before its parent too');
-      replaceOnce(d, 'packages/ui/src/state/store.ts', 'export function describe(error: unknown): string {\n', 'export function describe(error: unknown): string {\n  void error;\n');
+      replaceOnce(d, 'packages/ui/src/ui/unifiedDiff.ts', 'export function parseDiff(diff: string): ParsedDiff {\n', 'export function parseDiff(diff: string): ParsedDiff {\n  void diff;\n');
     });
     assertOrdinary(result);
   });
@@ -182,13 +181,16 @@ export function routerCases(baseRepo) {
         '// @ts-expect-error',
         'import { describe, it, test } from "vitest";',
         'describe.skip("a", () => {});',
+        'it.skipIf(true)("conditional", () => {});',
+        'test.runIf(false)("conditional", () => {});',
+        'test.fails("inverted", () => {});',
         'it.only("b", () => {});',
         'test.todo("c");',
       ].join('\n') + '\n');
     });
     const fired = result.reasons.filter((r) => r.trigger === 'b').map((r) => r.detail.replace(/ at line \d+$/, '').replace(/^adds /, ''));
     assert.deepEqual([...new Set(fired)].sort(), [
-      '#![allow(...)]', '#[allow(...)]', '#[ignore]', '.only', '.skip', '.todo',
+      '#![allow(...)]', '#[allow(...)]', '#[ignore]', '.fails', '.only', '.runIf', '.skip', '.skipIf', '.todo',
       '@ts-expect-error', '@ts-ignore', '@ts-nocheck', 'eslint-disable',
     ]);
     assert.ok(!result.reasons.some((r) => r.file.endsWith('.rs') && r.detail.includes('.skip')), 'Rust iterator .skip is not a test skip');
@@ -216,7 +218,7 @@ export function routerCases(baseRepo) {
   });
 
   test('AC-003 ordinary: a property named skip in MOD-05 code', () => {
-    const { result } = pair(b(), (d) => append(d, 'packages/ui/src/state/store.ts', '\nexport function routerCase(options: { skip?: boolean; only?: boolean }) {\n  if (options.skip || options.only) return;\n}\n'));
+    const { result } = pair(b(), (d) => append(d, 'packages/ui/src/ui/unifiedDiff.ts', '\nexport function routerCase(options: { skip?: boolean; only?: boolean }) {\n  if (options.skip || options.only) return;\n}\n'));
     assertOrdinary(result);
   });
 
@@ -240,6 +242,32 @@ export function routerCases(baseRepo) {
   test('AC-003 (c) DefinedBy file', () => {
     const { result } = pair(b(), (d) => append(d, 'packages/ui/package.json', '\n'));
     assertReason(result, 'c', /^packages\/ui\/package\.json: IF-08 DefinedBy `packages\/ui\/package\.json`$/);
+  });
+
+  test('all published package entries, state, approvals and sign-in route to review', () => {
+    const entries = Object.values(JSON.parse(read(b(), 'packages/ui/package.json')).exports);
+    const paths = [...entries, './src/state/store.ts', './src/ui/composer/Approval.tsx', './src/ui/SignIn.tsx'];
+    const files = paths.map((p) => path.posix.join('packages/ui', p));
+    const { result } = pair(b(), (d) => files.forEach((f) => append(d, f, '\n')));
+    for (const file of files) {
+      assert.ok(result.reasons.some((r) => r.trigger === 'c' && r.file === file && r.detail.startsWith('IF-08 ')), file);
+    }
+  });
+
+  test('lockfiles, build, consumer, test and lint configuration route to review', () => {
+    const files = ['Cargo.lock', 'packages/ui/package-lock.json', 'packages/ui/scripts/consumer-check.mjs',
+      'packages/ui/tsconfig.json', 'packages/ui/vite.config.ts', 'packages/ui/src/test-setup.ts'];
+    const { result } = pair(b(), (d) => {
+      for (const file of files) append(d, file, '\n');
+      write(d, 'clippy.toml', '\n');
+    });
+    assertReason(result, 'a', /^clippy\.toml: build or check configuration edited/);
+    for (const file of files) assert.ok(result.reasons.some((r) => r.trigger === 'a' && r.file === file), file);
+  });
+
+  test('every scope edit routes even outside the recognized entries', () => {
+    const { result } = pair(b(), (d) => replaceOnce(d, SOW, 'It serves SOW-003', 'It serves, in order, SOW-003'));
+    assertReason(result, 'd', /ScopeOfWork\.md: scope edited/);
   });
 
   test('AC-003 (d) acceptance criterion, verification entry and matrix row', () => {
@@ -281,16 +309,20 @@ export function routerCases(baseRepo) {
   test('AC-003 (f) standing rules and docs', () => {
     const { result } = pair(b(), (d) => {
       append(d, 'AGENTS.md', '\n');
+      append(d, 'init-prompt.md', '\n');
+      append(d, 'execution/_Decomposition/DECOMPOSITION.md', '\n');
       append(d, 'docs/PRD.md', '\n');
     });
     assertReason(result, 'f', /^AGENTS\.md: /);
+    assertReason(result, 'f', /^init-prompt\.md: /);
+    assertReason(result, 'f', /_Decomposition\/DECOMPOSITION\.md: /);
     assertReason(result, 'f', /^docs\/PRD\.md: /);
   });
 
   test('AC-004 the same pair gives byte-identical output, text and JSON', () => {
     const { dir, from, to } = pair(b(), (d) => {
       append(d, 'crates/tauri/src/lib.rs', '\n#[allow(dead_code)]\nfn x() {}\n');
-      append(d, 'packages/ui/src/state/store.ts', '\n');
+      append(d, 'packages/ui/src/ui/unifiedDiff.ts', '\n');
     });
     for (const extra of [[], ['--json']]) {
       const args = ['--base', from, '--head', to, '--root', dir, ...extra];

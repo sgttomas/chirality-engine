@@ -1,11 +1,13 @@
-// Wiring and router (b) cases for gate-attacks.test.mjs: a step or job
-// switched off in checks.yml however YAML spells it, read as not wired; an
-// added mutants::skip attribute routed.
+// Wiring and router cases for gate-attacks.test.mjs. Each routing case
+// must fail when its own trigger is switched off.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { jobFields, wired } from './gate-attack-wiring.mjs';
 import { entry, quoted, scalar } from './yaml-fields.mjs';
+import { commit, replaceOnce } from './gate-test-repo.mjs';
+import { renderText, runSuite, selectCases } from './gate-attacks.mjs';
 import { triggerB } from './router-triggers.mjs';
 
 // Ways of writing `continue-on-error: true` or `if: false` that YAML reads as
@@ -39,7 +41,30 @@ export const OFF_CONDITIONS = [
   `"steps.route.outputs.rust == 'true' &&\n__false"`,
 ];
 
-export function wiringCases({ WORKFLOW, CONTROLS, editStep }) {
+export function wiringCases({ WORKFLOW, CONTROLS, editStep, scratch }) {
+  describe('the router must name each trigger on its own case', () => {
+    for (const [letter, id] of [['A', 2], ['B', 3], ['C', 10], ['D', 11], ['E', 12], ['F', 13], ['A', 14]]) {
+      it(`case ${id} fails with trigger ${letter} disabled`, () => {
+        const { repo, work } = scratch();
+        try {
+          const declaration = `export function trigger${letter}(`;
+          replaceOnce(repo, '.github/scripts/router-triggers.mjs', declaration, `${declaration}) { return []; }\nfunction turnedOff(`);
+          commit(repo, 'disable a single trigger');
+          const [one] = selectCases(String(id));
+          const cases = [{ id, attack: one.attack, controls: one.controls.filter((c) => c.step === 'Router report') }];
+          const result = runSuite({ root: repo, work, cases });
+          const [control] = result.cases[0].controls;
+          assert.equal(result.ok, false, renderText(result));
+          assert.equal(control.unattacked.ok, true, renderText(result));
+          assert.equal(control.attacked.exit, 0, renderText(result));
+          assert.equal(control.attacked.ok, false, renderText(result));
+        } finally {
+          fs.rmSync(work, { recursive: true, force: true });
+        }
+      });
+    }
+  });
+
   const jobOf = (k) => k.wiring.job ?? 'harness';
   const jobs = [...new Set(CONTROLS.map(jobOf))];
   // `if:` of job `job` set to `cond` (continuation lines marked `__`).

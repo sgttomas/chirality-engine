@@ -15,10 +15,10 @@ import { changedFiles, mergeBase, resolveCommit, showFile } from './git-diff.mjs
 import { triggerA, triggerB, triggerC, triggerD, triggerE, triggerF } from './router-triggers.mjs';
 
 const TRIGGERS = {
-  a: 'test, fixture or gate weakened or deleted',
+  a: 'test, fixture or gate input changed',
   b: 'suppression marker added',
   c: 'product structure or Interface file edited',
-  d: 'ScopeOfWork acceptance, verification or matrix edited',
+  d: 'ScopeOfWork edited',
   e: 'HighConsequence Module edited',
   f: 'standing rules or product meaning edited',
 };

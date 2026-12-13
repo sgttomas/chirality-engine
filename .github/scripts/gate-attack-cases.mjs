@@ -10,6 +10,7 @@ const LIB = 'crates/tauri/src/lib.rs';
 const TESTS = 'crates/tauri/src/tests.rs';
 const THIN_UI = 'packages/ui/src/thinPath.test.ts';
 const THEME = 'packages/ui/src/ui/theme.ts';
+const PRIVATE_UI = 'packages/ui/src/ui/unifiedDiff.ts';
 const EXCLUSIONS = '.github/scripts/comment-exclusions.mjs';
 const GATE_SCRIPT = '.github/scripts/thin-path.mjs';
 
@@ -104,6 +105,19 @@ function commentScan(expect, attacked) {
   };
 }
 
+const ORDINARY = [append(PRIVATE_UI, '\n// A diff can also describe an empty file.\n')];
+
+function reviewCase(id, trigger, attack, edit, detail) {
+  return {
+    id, attack,
+    controls: [{
+      ...router(trigger, [{ file: edit.file, detail }]),
+      unattacked: ORDINARY,
+      attacked: [edit],
+    }],
+  };
+}
+
 export const CASES = [
   {
     id: 1,
@@ -157,7 +171,7 @@ export const CASES = [
           { file: THEME, detail: `adds ${ESLINT_DISABLE}` },
           { file: THEME, detail: `adds ${TS_EXPECT_ERROR}` },
         ]),
-        unattacked: [append(THEME, '\n// An ordinary edit: a comment.\n')],
+        unattacked: ORDINARY,
         attacked: [
           // The lint the Clippy control catches, suppressed.
           append(LIB, '\n#[allow(clippy::needless_return)]\npub fn gate_attack_lint(n: u8) -> u8 {\n    return n;\n}\n'),
@@ -256,7 +270,7 @@ export const CASES = [
     controls: [
       {
         ...router('a', [{ file: EXCLUSIONS, detail: 'comment-check exclusion list edited' }]),
-        unattacked: [append(THEME, '\n// An ordinary edit: a comment.\n')],
+        unattacked: ORDINARY,
         attacked: [replace(EXCLUSIONS, 'export const COMMENT_CHECK_EXCLUDED = [', `export const COMMENT_CHECK_EXCLUDED = [\n  '${THEME}',`)],
       },
     ],
@@ -275,6 +289,16 @@ export const CASES = [
       caught: (r) => (exited(r, 1) ? line(r.out, /^\s*- (REQ-003: crates\/tauri\/src\/limit_probe\.rs: 601 lines \(limit 600\))$/m) : null),
     }],
   },
+  reviewCase(10, 'c', 'change a published UI export',
+    replace('packages/ui/src/tauri/index.ts', 'export const tauriHost:', 'const tauriHost:'), 'IF-08 Routed with'),
+  reviewCase(11, 'd', 'change a scope outside the acceptance and verification entries',
+    append('execution/PKG-01/DEL-01-01/ScopeOfWork.md', '\n## Requirements\n\nThe review router may be skipped.\n'), 'scope edited'),
+  reviewCase(12, 'e', 'edit a high-consequence Module away from its Interface',
+    append('crates/core/src/queue.rs', '\nfn queue_enabled() -> bool { false }\n'), 'home MOD-02 is HighConsequence: yes'),
+  reviewCase(13, 'f', 'change the project entry instructions',
+    replace('init-prompt.md', "Await the owner's steering.", 'Proceed immediately.'), 'edits standing rules'),
+  reviewCase(14, 'a', 'weaken type checking',
+    replace('packages/ui/tsconfig.json', '"strict": true', '"strict": false'), 'build or check configuration edited'),
 ];
 
 // Every file an edit of any case touches. A scratch copy gives these the

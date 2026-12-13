@@ -156,10 +156,21 @@ Every PR must meet three conditions before merge.
 2. **Evidence by use.** The author exercises Engine or the UI locally at
    the PR head and records the commit, commands and public results in the PR.
    Keep private evidence available to reviewers outside the PR until merge.
-3. **Independent review on every route.** Check changed Interfaces against
-   their `MustHold` in `execution/PRODUCT_STRUCTURE.md`. For high-consequence
-   changes, each reviewer runs the decisive check or comparison at the
-   reviewed commit.
+3. **Review by change.** Once the owner-accepted gate has passed its
+   gate-attack suite on the integrated configuration, Engine Agent 0 may
+   merge an ordinary within-boundary code PR without independent PR review.
+   Verify that `harness` passed and the router reported `ordinary` for the
+   head being merged. Evidence by use, reconciliation and all merge holds
+   still apply. This grant changes no GitHub setting.
+
+   Every other PR needs independent review. That includes a missing or
+   uncertain verdict, a sensitive effect even if the router missed it, and
+   any `targeted-examination` result. The router checks tests and gate inputs,
+   suppressions, structure and published Interfaces, scopes, high-consequence
+   Modules and governing instructions. Only `MOD-05` is classified `no`.
+   Check changed Interfaces against their `MustHold` in
+   `execution/PRODUCT_STRUCTURE.md`. For high-consequence changes, each
+   reviewer runs the decisive check or comparison at the reviewed commit.
 
    Judge high consequence by effect. It covers the Minimum or Tested Version
    of Codex, Claude Code or Antigravity, JSON-RPC wire and protocol handling,
@@ -168,10 +179,18 @@ Every PR must meet three conditions before merge.
    API and Tauri IPC contracts, managed release verification, locking and
    executable launch.
 
+For Deliverables using this grant, Agent 0 or the responsible Type 1
+commissions independent examination before other work relies on the
+acceptance checks and again at completion. First ask how the checks could
+pass while missing the owner's intent. At completion compare the exercised
+behaviour with the scope and declared needs. Apply the same blocking rule
+and review limits, and record the verdict on the activating or closing PR.
+
 ## Merge and conflict management
 
 Agent 0 sets merge order, assigns conflict repair and applies both rules
-before merging or enabling auto-merge.
+before merging or enabling auto-merge. Respect the order and handoffs for
+contended Modules in the Allocation in `execution/PRODUCT_STRUCTURE.md`.
 
 - For overlapping high-consequence changes, keep the later PR unarmed while
   the first is open. If the first lands, update the second from `main` and

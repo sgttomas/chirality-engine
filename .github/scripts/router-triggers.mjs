@@ -50,7 +50,7 @@ const RUST_ONLY_MARKERS = [
   { name: 'mutants::skip', re: /#\s*!?\s*\[\s*(?:cfg_attr\s*\([^\]]*?)?\bmutants\s*::\s*skip\b/g },
 ];
 // A test runner's skip, focus or pending marker, read across line breaks in code.
-const JS_MARKER = /(?<![A-Za-z0-9_$])(?:it|test|describe|suite|bench|context|specify)(?:\s*\.\s*[A-Za-z_$][\w$]*)*?\s*\.\s*(skip|only|todo)\b/g;
+const JS_MARKER = /(?<![A-Za-z0-9_$])(?:it|test|describe|suite|bench|context|specify)(?:\s*\.\s*[A-Za-z_$][\w$]*)*?\s*\.\s*(skip|skipIf|runIf|only|todo|fails)\b/g;
 // Brackets opened on these lines hold new tests, not an existing one.
 const CONTAINER = { rust: /^\s*(?:(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+|impl\b)/, js: /(?<![A-Za-z0-9_$.])(?:describe|suite|context)\s*[.(]/ };
 // A line that is only an anonymous callback's body opener: the call whose
@@ -58,8 +58,14 @@ const CONTAINER = { rust: /^\s*(?:(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+|impl\b)/, j
 const CALLBACK = /^\s*(?:async\s+)?(?:(?:\([^()]*\)|[A-Za-z_$][\w$]*)(?:\s*:[^=]*)?\s*=>|function\s*\*?\s*\([^()]*\)(?:\s*:[^{]*)?)\s*\{\s*(?:\/\/.*)?$/;
 const IMPORT_LINE = /^\s*(?:import\b|export\s*\{|(?:pub(?:\([^)]*\))?\s+)?use\s)/;
 
-const STANDING_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'SPEC.md']);
-const STANDING_DIR = 'docs/';
+const MANIFEST = /(?:^|\/)(?:Cargo\.toml|Cargo\.lock|package\.json|package-lock\.json)$/;
+function gateInput(file) {
+  return MANIFEST.test(file) || file.startsWith('packages/ui/scripts/') ||
+    /^(?:\.cargo\/|\.config\/|\.git(?:ignore|attributes)$)/.test(file) ||
+    /(?:^|\/)(?:\.?clippy\.toml|rust-toolchain(?:\.toml)?|\.npmrc|tsconfig[^/]*\.json|(?:vite|vitest|eslint)\.config\.[cm]?[jt]s|test-setup\.ts)$/.test(file);
+}
+
+const GOVERNING = /^(?:docs|agents|workflows|execution)\//;
 
 export const isTestPath = (file) => TEST_PATH.some((re) => re.test(file));
 export const isExpectedData = (file) => EXPECTED_DATA.some((re) => re.test(file));
@@ -150,6 +156,7 @@ export function triggerA(change, texts = {}) {
   const { path: file, status } = change;
   const out = [];
   if (file.startsWith('.github/')) out.push(reason('a', file, 'edit under .github/'));
+  if (gateInput(file)) out.push(reason('a', file, 'build or check configuration edited'));
   if (file === COMMENT_EXCLUSIONS_FILE) out.push(reason('a', file, 'comment-check exclusion list edited'));
   if (status === 'D' && (isTestPath(file) || isExpectedData(file))) {
     out.push(reason('a', file, 'test or fixture deleted'));
@@ -321,7 +328,7 @@ export function scopeEntries(text) {
   return labels;
 }
 
-// (d) an acceptance criterion, verification entry or matrix row of a ScopeOfWork.md.
+// (d) Route the whole scope. Give more precise reasons for the entries we can identify.
 export function triggerD(change, baseText, headText) {
   const file = change.path;
   if (path.posix.basename(file) !== 'ScopeOfWork.md') return [];
@@ -334,6 +341,7 @@ export function triggerD(change, baseText, headText) {
   };
   for (const l of change.removed) if (base.has(l.line)) note(base.get(l.line), 'base ', l.line);
   for (const l of change.added) if (head.has(l.line)) note(head.get(l.line), '', l.line);
+  if (!hits.size) return [reason('d', file, 'scope edited')];
   return [...hits.values()].map((h) => reason('d', file, `${h.label} edited at ${h.side}line ${h.line}`, h.line));
 }
 
@@ -352,7 +360,9 @@ export function triggerE(change, structures) {
 // (f) standing rules and the product's meaning.
 export function triggerF(change) {
   const file = change.path;
-  if (STANDING_FILES.has(file) || file.startsWith(STANDING_DIR)) {
+  if (file === STRUCTURE_PATH || path.posix.basename(file) === 'ScopeOfWork.md') return [];
+  if (/^execution\/PKG-\d+\/DEL-\d+-\d+\/deliverable\.yaml$/.test(file)) return [];
+  if (GOVERNING.test(file) || file.endsWith('.md')) {
     return [reason('f', file, 'edits standing rules or the product meaning')];
   }
   return [];

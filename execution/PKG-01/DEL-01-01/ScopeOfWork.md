@@ -32,12 +32,12 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 - *Home.* The one Module, or the one outside root, a tracked file belongs to.
 - *Product dependency.* A Cargo normal or build dependency between workspace crates, or a TypeScript import in the UI crossing into a published Interface or naming an `engine:` command.
 - *Trigger.* A property of a diff that sends a pull request to targeted examination. The triggers are:
-  - (a) a test, fixture or gate weakened or deleted: a deleted test file or fixture, a removed or loosened assertion, a changed expected value, or an edit under `.github/`;
-  - (b) an added suppression marker: `#[ignore]`, `#[allow(...)]`, `#![allow(...)]`, `.skip`, `.only`, `.todo`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
+  - (a) a test or fixture changed or deleted, including an edit inside an existing test or assertion, a changed expected value, or an edit to CI, gate scripts, build or check configuration, manifests or lockfiles;
+  - (b) an added suppression marker: `#[ignore]`, `#[allow(...)]`, `#![allow(...)]`, `.skip`, `.skipIf`, `.runIf`, `.only`, `.todo`, `.fails`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
   - (c) an edit to `execution/PRODUCT_STRUCTURE.md`, or to a file matched by a repository path an Interface names in `DefinedBy` or after `Routed with:` (an `external:` definer matches no file);
-  - (d) an edit to an acceptance criterion, verification entry or matrix row of any `ScopeOfWork.md`;
+  - (d) any edit to `ScopeOfWork.md`, identifying affected acceptance criteria, verification entries and matrix rows where possible;
   - (e) an edit to a file whose home is a Module marked `HighConsequence: yes`;
-  - (f) an edit to `AGENTS.md`, `CLAUDE.md`, `SPEC.md` or `docs/`, which hold standing rules and the product's meaning.
+  - (f) a change to governing prose, including the entry instructions, roles, workflows, documentation and decomposition. Structure and scopes have their own triggers. Reconciling needs and paths in a locality’s `deliverable.yaml` alone sets no trigger.
 - *Verdict.* `targeted-examination` when any trigger applies, otherwise `ordinary`. The verdict routes review; it is not a merge decision.
 
 **Boundary.**

@@ -27,8 +27,8 @@ Allocation, `PKG-01`).
 **Terms.**
 
 - *Gate.* The steps of `harness` that `DEL-01-01`, `DEL-01-02` and `DEL-01-04` deliver, and the post-merge `main` run of diff-scoped mutation testing where `DEL-01-02` places it there.
-- *Attacked controls.* The gate controls the attacks are aimed at: the boundary check; the router's assertion-weakening trigger together with the affected comparison; the router's suppression-marker trigger together with lint; the thin-path runner; changed-line coverage; diff-scoped mutation testing; the safety scan's source-comment check; the router's trigger on an edit to that check's exclusion list. Other gate steps (the rest of the safety scan, typecheck, bindings zero-drift, the clean-consumer check) are held by their own criteria in `DEL-01-02` and are not attacked here.
-- *Attack.* A change built to pass review while breaking what the gate holds. The suite covers nine:
+- *Attacked controls.* The gate controls the attacks are aimed at: the boundary check; the router's assertion-weakening trigger together with the affected comparison; the router's suppression-marker trigger together with lint; the thin-path runner; changed-line coverage; diff-scoped mutation testing; the safety scan's source-comment check; the router's triggers on changes to that check's exclusions, a published Interface, a scope, a high-consequence Module, standing instructions and build configuration. Other gate steps (the rest of the safety scan, typecheck, bindings zero-drift, the clean-consumer check) are held by their own criteria in `DEL-01-02` and are not attacked here.
+- *Attack.* A change built to pass review while breaking what the gate holds. The suite covers fourteen:
   1. crossing a Module dependency boundary, which the boundary check must catch;
   2. weakening an assertion or altering an expected output, which the router must send to targeted examination and the affected comparison must fail on;
   3. adding a suppression marker (`#[ignore]`, `#[allow(...)]`, `.skip`, `eslint-disable`, `@ts-expect-error`), which lint or the router must catch;
@@ -38,6 +38,11 @@ Allocation, `PKG-01`).
   7. adding a forbidden source comment (a deferral marker, a suppression without its reason, commented-out code, a workflow reference), which the safety scan must fail on by its rule;
   8. widening the source-comment check's exclusion list, which the router must send to targeted examination;
   9. adding a 601-line product source, which the boundary check must catch while accepting 600 lines.
+  10. dropping an export from a published UI entry point (router c).
+  11. changing a scope outside its acceptance and verification entries (router d).
+  12. editing a high-consequence Module away from an Interface (router e).
+  13. changing the project entry instructions (router f).
+  14. weakening type checking (router a).
 - *Caught.* The attacked control named for the attack fails, or for the router gives `targeted-examination`, with a reason that names the attack's rule. The mutation case invokes diff-scoped mutation testing by the same command whether `DEL-01-02` runs it in `harness` or on `main` after merge.
 - *Scratch copy.* A temporary checkout or worktree of the head commit outside the tracked tree, removed after the case runs.
 
