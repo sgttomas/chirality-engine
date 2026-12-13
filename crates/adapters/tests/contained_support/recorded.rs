@@ -7,13 +7,13 @@
 use std::sync::{Arc, Mutex};
 
 use chirality_engine_adapters::codex::contained::{ContainedCodex, ContainedConfig};
-use chirality_engine_adapters::contained::{Catalog, ContainedError, ContainedEvent, ContainedLimits};
+use chirality_engine_adapters::contained::{Catalog, ContainedError, ContainedEvent, ContainedLimits, Method};
 use chirality_engine_adapters::mcp::RawToolCall;
 use chirality_engine_core::api::*;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use super::{Host, NAMESPACE, Plane, frames, options, tool};
+use super::{Host, NAMESPACE, Plane, bounded, frames, options, tool};
 
 pub fn entries(scenario: &str) -> Vec<Value> {
     let path = format!("{}/tests/fixtures/contained/{scenario}.ndjson", env!("CARGO_MANIFEST_DIR"));
@@ -92,16 +92,17 @@ pub async fn replay(scenario: &str, limits: ContainedLimits) -> Replayed {
     let config = ContainedConfig { frames: transport, work_dir: "/scratch/work".into(), catalog: catalog(answers, calls.clone()), limits, project: ProjectId("project".into()) };
     let (session, mut events) = ContainedCodex::new(config).unwrap();
     let session = Arc::new(session);
-    let seen: Arc<Mutex<Vec<ContainedEvent>>> = Arc::default();
-    let reader = tokio::spawn({
-        let seen = seen.clone();
-        async move {
-            while let Some(event) = events.recv().await {
-                seen.lock().unwrap().push(event);
+    let (completed, mut turns) = tokio::sync::mpsc::channel(1);
+    let reader = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        while let Some(event) = events.recv().await {
+            if let ContainedEvent::Notification { method: Method::TurnCompleted, turn: Some(turn), .. } = &event {
+                completed.try_send(turn.clone()).expect("one completion per turn");
             }
+            seen.push(event);
         }
+        seen
     });
-    let closed = |seen: &Arc<Mutex<Vec<ContainedEvent>>>| seen.lock().unwrap().iter().any(|e| matches!(e, ContainedEvent::Closed { .. }));
     let (mut written, mut offers, mut driven, mut requests) = (Vec::new(), Vec::new(), Vec::<Call>::new(), Vec::new());
     let mut plane: Option<Plane> = None;
     for entry in &entries[1..] {
@@ -121,7 +122,16 @@ pub async fn replay(scenario: &str, limits: ContainedLimits) -> Replayed {
                 assert_eq!(as_recorded(sent.clone()), frame, "{scenario}: the session writes what it wrote live");
                 written.push(sent);
             }
-            "inbound" => host.feed_taken(entry["line"].as_str().unwrap()).await,
+            "inbound" => {
+                let line = entry["line"].as_str().unwrap();
+                host.feed_taken(line).await;
+                let frame: Value = serde_json::from_str(line).unwrap();
+                // Like the live host, read the turn's completion before starting another turn or closing.
+                if frame["method"] == "turn/completed" && recorded["cause"] == "hostClosed" {
+                    let turn = bounded("turn completion", turns.recv()).await.expect("completion before close");
+                    assert_eq!(turn.0, frame["params"]["turn"]["id"], "{scenario}");
+                }
+            }
             "mcp_request" => {
                 let (plane, body) = (plane.clone().expect("the plane is named first"), entry["request"].to_string());
                 let before = *calls.lock().unwrap();
@@ -158,14 +168,8 @@ pub async fn replay(scenario: &str, limits: ContainedLimits) -> Replayed {
         }
         session.close();
     }
-    let session_closed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while !closed(&seen) {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    });
-    session_closed.await.expect("the session closes");
-    reader.abort();
-    let events = std::mem::take(&mut *seen.lock().unwrap());
+    let events = bounded("the session closes", reader).await.unwrap();
+    assert!(matches!(events.last(), Some(ContainedEvent::Closed { .. })), "{scenario}: Closed comes last");
     let calls = *calls.lock().unwrap();
     Replayed { session, events, written, offers, recorded, calls, host }
 }
