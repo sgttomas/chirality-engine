@@ -9,29 +9,30 @@ metadata:
 Resolve `REPO_ROOT` with `git rev-parse --show-toplevel`.
 Verify that `{REPO_ROOT}` is a checkout of the Chirality engine (`sgttomas/chirality-engine`).
 
-From `{REPO_ROOT}`, check the checkout against the default branch.
+From `{REPO_ROOT}`, identify local work and check the checkout against the
+default branch. Preserve the branch and any local work.
 
 ~~~sh
-git fetch origin main
 git status --short --branch
-git rev-parse HEAD origin/main
-git rev-list --left-right --count HEAD...origin/main
-git diff --stat origin/main -- init-prompt.md AGENTS.md docs/PRD.md README.md
+git rev-parse HEAD
+git fetch origin refs/heads/main:refs/remotes/origin/main &&
+  git rev-parse origin/main &&
+  git rev-list --left-right --count HEAD...origin/main &&
+  git diff --stat HEAD origin/main -- init-prompt.md AGENTS.md docs/PRD.md README.md
 ~~~
 
-The counts are ahead and behind, in that order. If this checkout is
-off `main` and local `main` exists, also compare it with the fetched branch
-using `git rev-list --left-right --count main...origin/main`.
-Report differences or failed checks before relying on local instructions.
-Preserve the branch and any local work.
+The counts are ahead and behind, in that order. After a successful fetch,
+if this checkout is off `main` and local `main` exists, also compare it
+using `git rev-list --left-right --count main...origin/main`. Report
+differences or failed checks before relying on local instructions.
 
-Read `AGENTS.md`, then `docs/PRD.md` and `README.md`. After a successful
-fetch, use `git show origin/main:<path>` for the accepted version of any
-differing file. Distinguish that version from local work. If the fetch
-failed, identify the revision used and report that its currency is unverified.
+Use the fetched `origin/main` as the accepted revision. If the fetch fails,
+use local `HEAD` and report that its currency is unverified. Read `AGENTS.md`,
+then `docs/PRD.md` and `README.md` with `git show <revision>:<path>`.
+Check this prompt at that revision too if it differs locally.
 
 Resolve the Chirality Library (`sgttomas/chirality-library`) edition named
-in the accepted `AGENTS.md`. Read `agents/AGENT_HELP_HUMAN.md` at that
+in that revision's `AGENTS.md`. Read `agents/AGENT_HELP_HUMAN.md` at that
 exact revision.
 
 Act as `HELP_HUMAN` and Agent 0 for `{REPO_ROOT}`.

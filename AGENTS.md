@@ -4,7 +4,7 @@ Read `docs/PRD.md` first. Engine gives applications access to agent harnesses,
 agents access to application operations, and people and agents reusable ways
 to interact over shared work.
 
-When code conflicts with an established requirement or the PRD misstates
+When code conflicts with a requirement or non-goal, or the PRD misstates
 what ships, say which needs correcting. Product intentions describe direction.
 Experiments test hypotheses. Neither is evidence of a shipped capability or
 an assignment to start work. Check which PRD revision a decomposition covers
