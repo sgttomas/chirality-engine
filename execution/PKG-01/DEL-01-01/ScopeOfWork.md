@@ -33,7 +33,7 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 - *Product dependency.* A Cargo normal or build dependency between workspace crates, or a TypeScript import in the UI crossing into a published Interface or naming an `engine:` command.
 - *Trigger.* A property of a diff that sends a pull request to targeted examination. The triggers are:
   - (a) a test or fixture changed or deleted, including an edit inside an existing test or assertion, a changed expected value, or an edit to CI, gate scripts, build or check configuration, manifests or lockfiles;
-  - (b) an added suppression marker: `#[ignore]`, `#[allow(...)]`, `#![allow(...)]`, `.skip`, `.skipIf`, `.runIf`, `.only`, `.todo`, `.fails`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
+  - (b) an added suppression marker: `#[ignore]`, `#[allow(...)]`, `#![allow(...)]`, `.skip`, `.skipIf`, `.runIf`, `.only`, `.todo`, `.fails`, the equivalent test options or context skip, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
   - (c) an edit to `execution/PRODUCT_STRUCTURE.md`, or to a file matched by a repository path an Interface names in `DefinedBy` or after `Routed with:` (an `external:` definer matches no file);
   - (d) any edit to `ScopeOfWork.md`, identifying affected acceptance criteria, verification entries and matrix rows where possible;
   - (e) an edit to a file whose home is a Module marked `HighConsequence: yes`;

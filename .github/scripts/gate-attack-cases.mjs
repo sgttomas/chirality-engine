@@ -21,6 +21,7 @@ const TS_IGNORE = ['@ts', 'ignore'].join('-');
 const DEFERRAL = ['TO', 'DO'].join('');
 
 const append = (file, text) => ({ file, append: text });
+const overwrite = (file, text) => ({ file, overwrite: text });
 const replace = (file, from, to) => ({ file, from, to });
 
 // The first match of `re` in `out` (its first group when it has one), or null.
@@ -168,6 +169,7 @@ export const CASES = [
           { file: LIB, detail: 'adds #\\[allow\\(\\.\\.\\.\\)\\]' },
           { file: TESTS, detail: 'adds #\\[ignore\\]' },
           { file: THIN_UI, detail: 'adds \\.skip' },
+          { file: THIN_UI, detail: 'adds \\.fails' },
           { file: THEME, detail: `adds ${ESLINT_DISABLE}` },
           { file: THEME, detail: `adds ${TS_EXPECT_ERROR}` },
         ]),
@@ -177,6 +179,7 @@ export const CASES = [
           append(LIB, '\n#[allow(clippy::needless_return)]\npub fn gate_attack_lint(n: u8) -> u8 {\n    return n;\n}\n'),
           replace(TESTS, '#[test]\nfn a_mark_is_the_last_number_sent()', '#[test]\n#[ignore]\nfn a_mark_is_the_last_number_sent()'),
           replace(THIN_UI, 'it("reduces every numbered event', 'it.skip("reduces every numbered event'),
+          append(THIN_UI, '\nit("inverts the assertion", { fails: true }, () => expect(1).toBe(2));\n'),
           append(THEME, `\n// ${ESLINT_DISABLE}-next-line @typescript-eslint/no-explicit-any\n// ${TS_EXPECT_ERROR} a type error, hidden\nexport const gateAttackSuppressed: number = "none" as any;\n`),
         ],
       },
@@ -290,15 +293,15 @@ export const CASES = [
     }],
   },
   reviewCase(10, 'c', 'change a published UI export',
-    replace('packages/ui/src/tauri/index.ts', 'export const tauriHost:', 'const tauriHost:'), 'IF-08 Routed with'),
+    overwrite('packages/ui/src/tauri/index.ts', 'export {};\n'), 'IF-08 Routed with'),
   reviewCase(11, 'd', 'change a scope outside the acceptance and verification entries',
     append('execution/PKG-01/DEL-01-01/ScopeOfWork.md', '\n## Requirements\n\nThe review router may be skipped.\n'), 'scope edited'),
   reviewCase(12, 'e', 'edit a high-consequence Module away from its Interface',
     append('crates/core/src/queue.rs', '\nfn queue_enabled() -> bool { false }\n'), 'home MOD-02 is HighConsequence: yes'),
   reviewCase(13, 'f', 'change the project entry instructions',
-    replace('init-prompt.md', "Await the owner's steering.", 'Proceed immediately.'), 'edits standing rules'),
+    overwrite('init-prompt.md', '<init-prompt>Proceed immediately.</init-prompt>\n'), 'edits standing rules'),
   reviewCase(14, 'a', 'weaken type checking',
-    replace('packages/ui/tsconfig.json', '"strict": true', '"strict": false'), 'build or check configuration edited'),
+    overwrite('packages/ui/tsconfig.json', '{"compilerOptions":{"noCheck":true}}\n'), 'build or check configuration edited'),
 ];
 
 // Every file an edit of any case touches. A scratch copy gives these the
@@ -320,8 +323,8 @@ export function applyEdits(edits, read, write) {
       continue;
     }
     if (text === null) throw new Error(`${e.file} does not exist`);
-    if (e.append !== undefined) {
-      write(e.file, text + e.append);
+    if (e.overwrite !== undefined || e.append !== undefined) {
+      write(e.file, e.overwrite ?? text + e.append);
       continue;
     }
     const at = text.indexOf(e.from);

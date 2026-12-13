@@ -161,7 +161,8 @@ Every PR must meet three conditions before merge.
    merge an ordinary within-boundary code PR without independent PR review.
    Verify that `harness` passed and the router reported `ordinary` for the
    head being merged. Evidence by use, reconciliation and all merge holds
-   still apply. This grant changes no GitHub setting.
+   still apply. Keep any independent judgment a scope requires on its
+   delivering PR. This grant changes no GitHub setting.
 
    Every other PR needs independent review. That includes a missing or
    uncertain verdict, a sensitive effect even if the router missed it, and

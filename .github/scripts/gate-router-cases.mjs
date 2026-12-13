@@ -211,6 +211,21 @@ export function routerCases(baseRepo) {
     assert.ok(!result.reasons.some((r) => r.trigger === 'b'), lines(result).join('\n'));
   });
 
+  test('Vitest options and context skips in a new file require examination', () => {
+    const { result } = pair(b(), (d) => write(d, TS_TEST, [
+      'import { it, expect } from "vitest";',
+      'it("normal", () => expect(1).toBe(1));',
+      'it("conditional", { skip: true }, () => expect(2).toBe(3));',
+      'it("context", ({skip}) => { skip(); expect(2).toBe(3); });',
+      'it("inverted", { fails: true }, () => expect(2).toBe(3));',
+      'it("focus", { "only": true }, () => {});',
+      'it("pending", { todo: true }, () => {});',
+    ].join('\n')));
+    for (const [line, marker] of [[3, 'skip'], [4, 'skip'], [5, 'fails'], [6, 'only'], [7, 'todo']]) {
+      assertReason(result, 'b', new RegExp(`adds \\.${marker} at line ${line}$`));
+    }
+  });
+
   test('AC-003 (b) a test skip split across lines', () => {
     const { result } = pair(b(), (d) => write(d, TS_TEST, 'import { it } from "vitest";\nit.\nskip("a", () => {});\ntest\n  .only("b", () => {});\n'));
     assertReason(result, 'b', /router-case\.test\.ts: adds \.skip at line 2$/);

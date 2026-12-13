@@ -51,6 +51,8 @@ const RUST_ONLY_MARKERS = [
 ];
 // A test runner's skip, focus or pending marker, read across line breaks in code.
 const JS_MARKER = /(?<![A-Za-z0-9_$])(?:it|test|describe|suite|bench|context|specify)(?:\s*\.\s*[A-Za-z_$][\w$]*)*?\s*\.\s*(skip|skipIf|runIf|only|todo|fails)\b/g;
+// Vitest also accepts options on the call and exposes skip() in its test context.
+const JS_TEST_MARKER = /(?<![\w$])(skip|only|todo|fails|skipIf|runIf)(?=\s*[:(,}])/g;
 // Brackets opened on these lines hold new tests, not an existing one.
 const CONTAINER = { rust: /^\s*(?:(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+|impl\b)/, js: /(?<![A-Za-z0-9_$.])(?:describe|suite|context)\s*[.(]/ };
 // A line that is only an anonymous callback's body opener: the call whose
@@ -108,7 +110,12 @@ function unpaired(lines, others) {
 function codeOf(file, text) {
   if (typeof text !== 'string') return null;
   if (RUST.test(file)) return stripRustCommentsAndStrings(text);
-  if (JS.test(file)) return lexJs(text).code;
+  if (JS.test(file)) {
+    const { code, strings } = lexJs(text);
+    if (!isTestPath(file)) return code;
+    // Restore quoted option keys only. Test names, messages and comments stay out.
+    return code.replace(/"#(\d+)"(?=\s*:)/g, (key, i) => /^\w+$/.test(strings[i].value) ? strings[i].value : key);
+  }
   return null;
 }
 
@@ -258,8 +265,11 @@ export function triggerB(change, texts = {}) {
   const code = RUST.test(file) || JS.test(file) ? codeOf(file, lazy(texts.head)()) : null;
   const addedLines = new Set(added.map((l) => l.line));
   if (code !== null && RUST.test(file)) hits.push(...spanHits(code, [...RUST_MARKERS, ...RUST_ONLY_MARKERS], addedLines));
-  else if (code !== null) hits.push(...spanHits(code, [{ re: JS_MARKER }], addedLines));
-  else if (!JS.test(file)) {
+  else if (code !== null) {
+    const markers = [{ re: JS_MARKER }];
+    if (isTestPath(file)) markers.push({ re: JS_TEST_MARKER });
+    hits.push(...spanHits(code, markers, addedLines));
+  } else if (!JS.test(file)) {
     for (const l of added) {
       for (const s of RUST.test(file) ? [...RUST_MARKERS, ...RUST_ONLY_MARKERS] : RUST_MARKERS) if (new RegExp(s.re.source).test(l.text)) hits.push({ name: s.name, line: l.line });
     }

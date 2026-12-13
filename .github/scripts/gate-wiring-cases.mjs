@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { jobFields, wired } from './gate-attack-wiring.mjs';
 import { entry, quoted, scalar } from './yaml-fields.mjs';
+import { applyEdits } from './gate-attack-cases.mjs';
 import { commit, replaceOnce } from './gate-test-repo.mjs';
 import { renderText, runSuite, selectCases } from './gate-attacks.mjs';
 import { triggerB } from './router-triggers.mjs';
@@ -43,6 +44,20 @@ export const OFF_CONDITIONS = [
 
 export function wiringCases({ WORKFLOW, CONTROLS, editStep, scratch }) {
   describe('the router must name each trigger on its own case', () => {
+    for (const [id, source, check] of [
+      [10, 'export const tauriHost : Host = host;\n', (s) => !s.includes('tauriHost')],
+      [13, 'Wait for the owner’s direction.\n', (s) => s.includes('Proceed immediately.')],
+      [14, '{"compilerOptions":{"strict":true}}', (s) => JSON.parse(s).compilerOptions.noCheck === true],
+    ]) {
+      it(`case ${id} still exercises the change after harmless reformatting or rewording`, () => {
+        const [one] = selectCases(String(id));
+        let changed;
+        applyEdits(one.controls[0].attacked, () => source, (_, text) => { changed = text; });
+        assert.notEqual(changed, source);
+        assert.ok(check(changed));
+      });
+    }
+
     for (const [letter, id] of [['A', 2], ['B', 3], ['C', 10], ['D', 11], ['E', 12], ['F', 13], ['A', 14]]) {
       it(`case ${id} fails with trigger ${letter} disabled`, () => {
         const { repo, work } = scratch();
