@@ -16,7 +16,8 @@ import {
   parseStructure,
   unmatchedTokens,
 } from './product-structure.mjs';
-import { cargoEdges, rustEdges, typescriptEdges, typescriptProblems } from './dependency-rules.mjs';
+import { bindPackages, crateOrderProblems } from './native-structure.mjs';
+import { typescriptEdges, typescriptProblems } from './dependency-rules.mjs';
 
 export function trackedFiles(root) {
   return execFileSync('git', ['-c', 'core.quotePath=false', 'ls-files', '-z'], {
@@ -41,7 +42,7 @@ function reader(root) {
   };
 }
 
-// REQ-002: one home per tracked file, and every exclusion set somewhere.
+// REQ-002: one home per tracked file.
 export function partitionProblems(structure, files) {
   const problems = [];
   for (const file of files) {
@@ -50,15 +51,6 @@ export function partitionProblems(structure, files) {
       problems.push({ rule: 'REQ-002', message: `${file}: no home (matches no Module and no outside root)` });
     } else if (homes.length > 1) {
       problems.push({ rule: 'REQ-002', message: `${file}: ${homes.length} homes (${homes.map(homeLabel).join(', ')})` });
-    }
-  }
-  const roots = new Set(structure.outside.map((o) => o.root));
-  for (const m of structure.modules) {
-    for (const ex of m.excludes) {
-      const elsewhere = roots.has(ex) || structure.modules.some((o) => o !== m && o.includes.includes(ex));
-      if (!elsewhere) {
-        problems.push({ rule: 'REQ-002', message: `${STRUCTURE_PATH}:${m.line} ${m.id} exclusion \`!${ex}\` is neither an outside root nor another Module's included token` });
-      }
     }
   }
   return problems;
@@ -99,28 +91,24 @@ export function orderProblems(structure) {
   return problems;
 }
 
-// REQ-004: each product dependency is in DependsOn, or is excused by a
-// recorded departure at exactly its file. Returns problems and the
-// departures that excused something.
-export function dependencyProblems(structure, edges) {
+function importProblems(structure, edges) {
+  const deps = new Map(structure.modules.map((m) => [m.id, m.dependsOn]));
+  return edges.filter((e) => !deps.get(e.from).includes(e.to)).map((e) => ({
+    rule: 'REQ-004', message: `${e.file}:${e.line}: ${e.from} -> ${e.to} by ${e.by}, outside DependsOn`,
+  }));
+}
+
+export function sizeProblems(structure, files, read) {
   const problems = [];
-  const deps = new Map(structure.modules.map((m) => [m.id, new Set(m.dependsOn)]));
-  const used = new Map();
-  for (const e of edges) {
-    if (deps.get(e.from)?.has(e.to)) continue;
-    const departure = structure.departures.find((d) => d.from === e.from && d.to === e.to && d.path === e.file);
-    if (departure) {
-      used.set(departure, (used.get(departure) ?? 0) + 1);
-      continue;
-    }
-    problems.push({ rule: 'REQ-004', message: `${e.file}:${e.line}: ${e.from} -> ${e.to} by ${e.by}, but ${e.to} is not in ${e.from} DependsOn and no departure records it here` });
-  }
-  for (const d of structure.departures) {
-    if (!used.has(d)) {
-      problems.push({ rule: 'REQ-004', message: `${STRUCTURE_PATH}:${d.line} departure ${d.from} -> ${d.to} at \`${d.path}\` excuses no dependency` });
+  for (const file of files) {
+    if (!/\.(rs|tsx?)$/.test(file) || !homesOf(structure, file).some((h) => h.module)) continue;
+    const text = read(file);
+    const count = text === null ? null : text.split('\n').length - Number(text.endsWith('\n'));
+    if (count === null || count > 600) {
+      problems.push({ rule: 'REQ-003', message: `${file}: ${count === null ? 'unreadable' : count + ' lines (limit 600)'}` });
     }
   }
-  return { problems, used };
+  return problems;
 }
 
 export function runBoundaryCheck(root = process.cwd()) {
@@ -132,21 +120,25 @@ export function runBoundaryCheck(root = process.cwd()) {
   }
   const { structure, problems } = parseStructure(text);
   problems.push(...unmatchedTokens(structure, files));
+  try {
+    problems.push(...bindPackages(structure, root, files));
+  } catch (error) {
+    return { ok: false, problems: [...problems, { rule: 'REQ-001', message: error.message }] };
+  }
   problems.push(...partitionProblems(structure, files));
   problems.push(...orderProblems(structure));
-  const cargo = cargoEdges({ structure, files, read });
-  problems.push(...cargo.problems);
-  const deps = dependencyProblems(structure, [...cargo.edges, ...rustEdges({ structure, files, read }), ...typescriptEdges({ structure, files, read })]);
-  problems.push(...deps.problems);
+  if (structure.departures.length) problems.push({ rule: 'REQ-004', message: 'Module dependency departures are not permitted' });
+  problems.push(...crateOrderProblems(structure));
+  problems.push(...importProblems(structure, typescriptEdges({ structure, files, read })));
   problems.push(...typescriptProblems({ structure, files, read }));
-  const departures = [...deps.used.keys()].map((d) => `${d.path} (${d.from} -> ${d.to}, ${deps.used.get(d)} references)`);
+  problems.push(...sizeProblems(structure, files, read));
   return {
     ok: problems.length === 0,
     problems,
     files: files.length,
     modules: structure.modules.length,
     outside: structure.outside.length,
-    departures,
+    departures: [],
   };
 }
 
@@ -167,8 +159,7 @@ function main(argv) {
     for (const p of result.problems) console.error(`  - ${p.rule}: ${p.message}`);
     process.exit(1);
   }
-  const excused = result.departures.length === 0 ? 'no departures applied' : `${result.departures.length} departure applied: ${result.departures.join('; ')}`;
-  console.log(`boundary-check: ok (${result.files} tracked files, ${result.modules} Modules, ${result.outside} outside roots, ${excused})`);
+  console.log(`boundary-check: ok (${result.files} tracked files, ${result.modules} Modules, ${result.outside} outside roots, no departures applied)`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

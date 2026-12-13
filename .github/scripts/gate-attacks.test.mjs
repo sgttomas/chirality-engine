@@ -307,7 +307,7 @@ describe('suite environment (REQ-003)', () => {
 
 describe('cases (REQ-001, REQ-002)', () => {
   it('has one case per attack of the Ontology, each with an unattacked and an attacked run', () => {
-    assert.deepEqual(CASES.map((c) => c.id), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(CASES.map((c) => c.id), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     for (const c of CASES) {
       assert.ok(c.controls.length > 0);
       for (const k of c.controls) {
@@ -337,14 +337,14 @@ describe('cases (REQ-001, REQ-002)', () => {
   });
 
   it('dates every edited file anew in a copy', () => {
-    assert.deepEqual(editedFiles(), ['.github/scripts/comment-exclusions.mjs', '.github/scripts/thin-path.mjs', 'crates/tauri/Cargo.toml', 'crates/tauri/src/lib.rs', 'crates/tauri/src/tests.rs', 'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/theme.ts']);
+    assert.deepEqual(editedFiles(), ['.github/scripts/comment-exclusions.mjs', '.github/scripts/thin-path.mjs', 'crates/tauri/Cargo.toml', 'crates/tauri/src/lib.rs', 'crates/tauri/src/limit_probe.rs', 'crates/tauri/src/tests.rs', 'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/theme.ts']);
   });
 
   it('takes a caught run only with its rule in the reason', () => {
     const boundary = CASES[0].controls[0];
     assert.equal(boundary.caught({ status: 1, out: 'boundary-check failed:\n  - REQ-002: x: no home\n' }), null);
-    assert.match(boundary.caught({ status: 1, out: '  - REQ-004: crates/tauri/Cargo.toml:10: MOD-04 -> MOD-01 by Cargo dependency\n' }), /^REQ-004/);
-    assert.equal(boundary.caught({ status: 0, out: '  - REQ-004: crates/tauri/Cargo.toml:10: MOD-04 -> MOD-01 by x\n' }), null);
+    assert.match(boundary.caught({ status: 1, out: '  - REQ-004: crates/tauri/Cargo.toml: MOD-04 (chirality-engine-tauri) -> MOD-01 (chirality-engine-anchor) by Cargo dependency\n' }), /^REQ-004/);
+    assert.equal(boundary.caught({ status: 0, out: '  - REQ-004: crates/tauri/Cargo.toml: MOD-04 (chirality-engine-tauri) -> MOD-01 (chirality-engine-anchor) by x\n' }), null);
     const router = CASES[1].controls[0];
     assert.equal(router.caught({ status: 0, out: 'verdict: targeted-examination\n(e) packages/ui/src/thinPath.test.ts: other\n' }), null);
     assert.equal(router.pass({ status: 0, out: 'verdict: targeted-examination\n' }), null);
@@ -354,8 +354,8 @@ describe('cases (REQ-001, REQ-002)', () => {
 
   it('selects cases by number', () => {
     assert.deepEqual(selectCases('2,5').map((c) => c.id), [2, 5]);
-    assert.equal(selectCases(undefined).length, 8);
-    assert.throws(() => selectCases('9'), /1 to 8/);
+    assert.equal(selectCases(undefined).length, 9);
+    assert.throws(() => selectCases('10'), /1 to 9/);
   });
 });
 
@@ -543,6 +543,19 @@ describe('cases 7 and 8 with their control switched off in its script (AC-002)',
     const result = run(null, '7,8');
     assert.equal(result.ok, true, renderText(result));
   });
+
+  for (const [id, statement] of [
+    ['1', 'problems.push(...crateOrderProblems(structure));'],
+    ['9', 'problems.push(...sizeProblems(structure, files, read));'],
+  ]) {
+    it(`case ${id} fails with only its own check disabled`, () => {
+      const result = run((repo) => replaceOnce(repo, '.github/scripts/boundary-check.mjs', statement, ''), id);
+      const [control] = result.cases[0].controls;
+      assert.equal(result.ok, false);
+      assert.equal(control.unattacked.ok, true, renderText(result));
+      assert.equal(control.attacked.exit, 0, renderText(result));
+    });
+  }
 
   it('case 7 fails on every attack when the safety scan stops reading comments', () => {
     const result = run((repo) => replaceOnce(repo, '.github/scripts/safety-scan.mjs', 'violations.push(...checkComments(file, text).map((p) => formatProblem(file, p)));', ''), '7');

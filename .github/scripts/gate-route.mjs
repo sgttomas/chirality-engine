@@ -11,8 +11,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { cargoDependencies } from './dependency-rules.mjs';
-import { changedFiles, showFile } from './git-diff.mjs';
+import { atRevision, cargoCrates } from './native-structure.mjs';
+import { changedFiles } from './git-diff.mjs';
 import { resolvePair } from './changed-lines.mjs';
 
 export const STRUCTURE_FILE = 'execution/PRODUCT_STRUCTURE.md';
@@ -73,29 +73,12 @@ export function routeOf(files) {
   return { route: 'doc', reason: 'docs only' };
 }
 
-const crateDir = (p) => path.posix.normalize(p).replace(/\/+$/, '') || '.';
-// Development dependencies build the tests this route runs, so they are edges here.
-const withDevDependencies = (text) => text.replace(/^(\s*\[\s*(?:target\s*\.\s*(?:"[^"]*"|'[^']*'|[^\].]+)\s*\.\s*)?)dev-dependencies\b/gm, '$1dependencies');
-
-// The workspace at `rev`: `[{ name, dir, deps: [name] }]`, in member order. A
-// member's `name.workspace = true` takes its path from the root's
-// `[workspace.dependencies]`.
-export function workspaceAt(read) {
-  const rootToml = read('Cargo.toml');
-  if (rootToml === null) return [];
-  const members = /members\s*=\s*\[([^\]]*)\]/m.exec(rootToml)?.[1] ?? '';
-  const dirs = [...members.matchAll(/"([^"]+)"/g)].map((m) => crateDir(m[1]));
-  const inherited = new Map(cargoDependencies(rootToml).filter((d) => d.path).map((d) => [d.name, crateDir(d.path)]));
-  const crates = dirs.map((dir) => {
-    const text = read(`${dir}/Cargo.toml`) ?? '';
-    const pkg = /^\s*\[package\]\s*$([\s\S]*?)(?=^\s*\[|$(?![\s\S]))/m.exec(text)?.[1] ?? '';
-    const name = /^\s*name\s*=\s*"([^"]+)"/m.exec(pkg)?.[1] ?? path.posix.basename(dir);
-    const pathDeps = cargoDependencies(withDevDependencies(text))
-      .map((d) => (d.path ? crateDir(path.posix.join(dir, d.path)) : d.workspace ? inherited.get(d.name) : null))
-      .filter(Boolean);
-    return { name, dir, pathDeps };
-  });
-  return crates.map((c) => ({ name: c.name, dir: c.dir, deps: crates.filter((o) => o !== c && c.pathDeps.includes(o.dir)).map((o) => o.name) }));
+// Tests compile development dependencies too. Preserve Cargo's workspace order.
+export function workspaceAt(root, rev) {
+  const crates = rev ? atRevision(root, rev, cargoCrates) : cargoCrates(root);
+  return crates.map(({ name, dir, edges }) => ({
+    name, dir, deps: crates.filter((c) => edges.some((d) => d.dir === c.dir)).map((c) => c.name),
+  }));
 }
 
 // `seeds` and every workspace crate that depends on one of them, in member order.
@@ -161,14 +144,6 @@ export function stepsOf(result) {
 }
 
 export function classify({ root = process.cwd(), base, head }) {
-  const atHead = (rev) => (file) => {
-    if (rev) return showFile(root, rev, file);
-    try {
-      return fs.readFileSync(path.join(root, file), 'utf8');
-    } catch {
-      return null;
-    }
-  };
   let pair = null;
   let fallback = null;
   if (!base || !head) {
@@ -182,12 +157,12 @@ export function classify({ root = process.cwd(), base, head }) {
   }
   if (!pair) {
     // The checked-out tree is the head's.
-    const workspace = workspaceAt(atHead(null));
+    const workspace = workspaceAt(root);
     return { ...engineRoute(workspace, fallback, null), base: null, head: null, mergeBase: null, changedFiles: [] };
   }
   const files = changedFiles(root, pair.mergeBase, pair.head).map((c) => c.path);
   const { route, reason } = routeOf(files);
-  const body = route === 'engine' ? engineRoute(workspaceAt(atHead(pair.head)), reason, files.length > 0 ? files : null) : { route, reason, ...ROUTES[route] };
+  const body = route === 'engine' ? engineRoute(workspaceAt(root, pair.head), reason, files.length > 0 ? files : null) : { route, reason, ...ROUTES[route] };
   return { ...body, base: pair.base, head: pair.head, mergeBase: pair.mergeBase, changedFiles: files };
 }
 

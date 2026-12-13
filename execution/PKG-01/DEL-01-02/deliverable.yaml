@@ -9,8 +9,8 @@ needs:
     when: Before the steps that call them are added to harness.
   - from: doc:execution/PRODUCT_STRUCTURE.md
     condition: >-
-      Each Module's Locations and DependsOn, used to derive which fast tests a
-      change runs and which lines count as product lines.
+      The build package for each Module and the outside roots, used with the
+      native workspace graph to select product lines and affected tests.
 code_paths:
   - .github/workflows/**
   - .github/scripts/**

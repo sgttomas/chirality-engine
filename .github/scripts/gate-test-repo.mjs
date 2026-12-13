@@ -56,7 +56,7 @@ export function makeBaseRepo() {
 
 export function cloneRepo(base) {
   const dir = tempDir();
-  sh(dir, ['clone', '-q', base, '.']);
+  sh(dir, ['clone', '--shared', '-q', base, '.']);
   return dir;
 }
 
@@ -101,7 +101,16 @@ export function runScript(script, args, cwd = REPO, env = {}) {
 
 // The live workspace, read as the gate reads it: every crate in member order,
 // the crate holding a file, and the crates a change to that file reaches.
-export const WORKSPACE = workspaceAt((f) => (fs.existsSync(path.join(REPO, f)) ? read(REPO, f) : null));
+export function manifestFixture(files) {
+  const dir = tempDir();
+  for (const [file, text] of Object.entries(files)) {
+    write(dir, file, text);
+    if (file.endsWith('/Cargo.toml')) write(dir, path.join(path.dirname(file), 'src/lib.rs'), '');
+  }
+  return dir;
+}
+
+export const WORKSPACE = workspaceAt(REPO);
 export const ALL_CRATES = WORKSPACE.map((c) => c.name);
 export const ownerOf = (file) => WORKSPACE.find((c) => file.startsWith(`${c.dir}/`)).name;
 export const reach = (file) => dependents(WORKSPACE, [ownerOf(file)]);
@@ -117,11 +126,17 @@ export const SYNTHETIC_WORKSPACE = {
   'crates/app/Cargo.toml': '[package]\nname = "app"\n\n[dependencies]\ninstall = { path = "../install" }\nmcp = { path = "../mcp" }\n',
 };
 
+export const FORWARD_METADATA = `if (process.argv[2] === 'metadata') {
+  const env = { ...process.env, PATH: process.env.PATH.split(require('node:path').delimiter).slice(1).join(require('node:path').delimiter) };
+  const result = require('node:child_process').spawnSync('cargo', process.argv.slice(2), { stdio: 'inherit', env });
+  process.exit(result.status ?? 2);
+}`;
+
 // A stand-in `cargo` on PATH: logs its arguments, prints `out`, exits `status`.
 export function stubCargo({ out = '', status = 0 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-cargo-'));
   write(dir, 'out.txt', out);
-  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\nfs.appendFileSync(${JSON.stringify(path.join(dir, 'log.txt'))}, JSON.stringify(process.argv.slice(2)) + '\\n');\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(path.join(dir, 'out.txt'))}, 'utf8'));\nprocess.exit(${status});\n`);
+  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\n${FORWARD_METADATA}\nfs.appendFileSync(${JSON.stringify(path.join(dir, 'log.txt'))}, JSON.stringify(process.argv.slice(2)) + '\\n');\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(path.join(dir, 'out.txt'))}, 'utf8'));\nprocess.exit(${status});\n`);
   fs.chmodSync(path.join(dir, 'cargo'), 0o755);
   const calls = () => (fs.existsSync(path.join(dir, 'log.txt')) ? read(dir, 'log.txt').trim().split('\n').map((l) => JSON.parse(l)) : []);
   return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, calls, done: () => fs.rmSync(dir, { recursive: true, force: true }) };

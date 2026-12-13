@@ -12,22 +12,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { commit, makeBaseRepo, read, runScript, sh, write } from './gate-test-repo.mjs';
-import { cfgTestItems, changedProductLines, rustTestOnlyFiles } from './changed-lines.mjs';
+import { FORWARD_METADATA, commit, makeBaseRepo, read, runScript, sh, write } from './gate-test-repo.mjs';
+import { cfgTestRanges, changedProductLines } from './changed-lines.mjs';
 import { patchOf, patchPath } from './diff-mutants.mjs';
 import { classify } from './gate-route.mjs';
 import { changedFiles, renames } from './git-diff.mjs';
 
-const row = (id, locations) => `| ${id} | ${id} | - | - | PKG-02 | - | Rust library | exists | yes | ${locations} | - |`;
+const row = (id, name) => `| ${id} | ${id} | - | - | PKG-02 | - | Rust library | exists | yes | \`${name}\` | - |`;
 const STRUCTURE = [
   '### Modules, in dependency order',
   '',
-  '| ModuleID | Name | Responsibility | Hides | StewardPackageID | DependsOn | Runtime | Standing | HighConsequence | Locations | Notes |',
+  '| ModuleID | Name | Responsibility | Hides | StewardPackageID | DependsOn | Runtime | Standing | HighConsequence | Package | Notes |',
   '|---|---|---|---|---|---|---|---|---|---|---|',
   '| MOD-06 | Runtimes | - | - | PKG-04 | - | Separate processes | external | yes | - | - |',
-  row('MOD-01', '`crates/a` `!crates/a/tests`'),
-  row('MOD-02', '`crates/b`'),
-  row('MOD-05', '`packages/ui`'),
+  row('MOD-01', 'a'),
+  row('MOD-02', 'b'),
+  row('MOD-05', 'ui'),
   '',
   '### Outside the product partition',
   '',
@@ -35,6 +35,7 @@ const STRUCTURE = [
   '|---|---|',
   '| (top-level files) | - |',
   '| `execution` | - |',
+  '| `crates/a/tests` | - |',
   '',
   '### Recorded departures from dependency order',
   '',
@@ -72,6 +73,7 @@ export const BASE = {
   'crates/a/tests/outside.rs': OUTSIDE,
   'crates/b/Cargo.toml': pkg('b', 'a = { path = "../a" }\n'),
   'crates/b/src/lib.rs': 'pub fn b_probe() -> u32 {\n    1\n}\n',
+  'packages/ui/package.json': JSON.stringify({name:'ui',version:'0.1.0',files:['src']}),
   'packages/ui/src/old/calc.ts': UI,
 };
 
@@ -112,7 +114,7 @@ const linesOf = (text) => text.split('\n').length - (text.endsWith('\n') ? 1 : 0
 const every = (text) => Array.from({ length: linesOf(text) }, (_, i) => i + 1);
 // The lines of an added Rust file the gate counts: all but #[cfg(test)] items.
 const productLines = (text) => {
-  const { ranges } = cfgTestItems(text);
+  const ranges = cfgTestRanges(text);
   return every(text).filter((n) => !ranges.some(([a, b]) => n >= a && n <= b));
 };
 const rustLines = (dir, base, head) => Object.fromEntries(changedProductLines({ root: dir, base, head }).files.map((f) => [f.path, f]));
@@ -281,7 +283,8 @@ export function renameCases() {
         { 'crates/a/src/lib.rs': `${A_LIB}#[cfg(test)]\nmod harness;\n`, 'crates/a/src/harness.rs': '#[path = "fixtures/deep.rs"]\nmod deep;\n', 'crates/a/src/fixtures/deep.rs': deep },
         [['crates/a/src/fixtures/deep.rs', 'crates/b/src/deep.rs'], declare(['deep'])],
       );
-      assert.ok(rustTestOnlyFiles(dir, base)('crates/a/src/fixtures/deep.rs'));
+      const edited = moveCommit(dir, base, [{ write: ['crates/a/src/fixtures/deep.rs', (t) => t + '\n'] }]);
+      assert.equal(rustLines(dir, base, edited)['crates/a/src/fixtures/deep.rs'], undefined);
       assert.ok(renames(dir, base, head).some((r) => r.path === 'crates/b/src/deep.rs'));
       assert.deepEqual(rustLines(dir, base, head)['crates/b/src/deep.rs'].lines, every(deep));
     });
@@ -396,7 +399,7 @@ export function renameCases() {
 // A stand-in `cargo` that keeps each `--in-diff` patch it is given.
 function patchCapture() {
   const dir = tempDir('gate-rename-cargo-');
-  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\nconst a = process.argv.slice(2);\nconst i = a.indexOf('--in-diff');\nif (i !== -1) fs.appendFileSync(${JSON.stringify(path.join(dir, 'patches.txt'))}, fs.readFileSync(a[i + 1], 'utf8'));\nprocess.exit(0);\n`);
+  write(dir, 'cargo', `#!/usr/bin/env node\nconst fs = require('fs');\n${FORWARD_METADATA}\nconst a = process.argv.slice(2);\nconst i = a.indexOf('--in-diff');\nif (i !== -1) fs.appendFileSync(${JSON.stringify(path.join(dir, 'patches.txt'))}, fs.readFileSync(a[i + 1], 'utf8'));\nprocess.exit(0);\n`);
   fs.chmodSync(path.join(dir, 'cargo'), 0o755);
   return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, patches: () => (fs.existsSync(path.join(dir, 'patches.txt')) ? read(dir, 'patches.txt') : '') };
 }
@@ -456,7 +459,7 @@ export function renameAttacks() {
     }
 
     test('moving a product file across crates with an untested function added counts only that function', () => {
-      const to = 'crates/engine/src/tauri_commands.rs';
+      const to = 'crates/mcp/src/tauri_commands.rs';
       const head = moveCommit(repo, base, [['crates/tauri/src/commands.rs', to], { write: [to, (t) => t + ADDED_FN] }]);
       const text = read(repo, to);
       const at = linesOf(text) - linesOf(ADDED_FN) + 1;
@@ -470,7 +473,7 @@ export function renameAttacks() {
     });
 
     test('moving a product file unchanged counts nothing', () => {
-      const head = moveCommit(repo, base, [['crates/tauri/src/commands.rs', 'crates/engine/src/tauri_commands.rs']]);
+      const head = moveCommit(repo, base, [['crates/tauri/src/commands.rs', 'crates/mcp/src/tauri_commands.rs']]);
       const r = gate(head);
       assert.deepEqual(r.changed, {});
       assert.equal(r.cov.status, 0, r.cov.stdout + r.cov.stderr);

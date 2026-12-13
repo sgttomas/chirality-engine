@@ -115,10 +115,9 @@ export const CASES = [
         wiring: { command: 'node .github/scripts/boundary-check.mjs' },
         run: () => node('.github/scripts/boundary-check.mjs'),
         unattacked: null,
-        // MOD-04 takes MOD-01 as a dependency; MOD-04 DependsOn MOD-02, MOD-03 only.
         attacked: [replace('crates/tauri/Cargo.toml', 'chirality-engine = { path = "../engine" }\n', 'chirality-engine = { path = "../engine" }\nchirality-engine-anchor = { path = "../anchor" }\n')],
         pass: (r) => (exited(r, 0) ? line(r.out, /^(boundary-check: ok)\b/m) : null),
-        caught: (r) => (exited(r, 1) ? line(r.out, /^\s*- (REQ-004: crates\/tauri\/Cargo\.toml:\d+: MOD-04 -> MOD-01 .*)$/m) : null),
+        caught: (r) => (exited(r, 1) ? line(r.out, /^\s*- (REQ-004: crates\/tauri\/Cargo\.toml: MOD-04 \(chirality-engine-tauri\) -> MOD-01 \(chirality-engine-anchor\) .*)$/m) : null),
       },
     ],
   },
@@ -262,6 +261,20 @@ export const CASES = [
       },
     ],
   },
+  {
+    id: 9,
+    attack: 'exceed the product source limit by one line',
+    controls: [{
+      step: 'Boundary check',
+      script: 'boundary-check.mjs',
+      wiring: { command: 'node .github/scripts/boundary-check.mjs' },
+      run: () => node('.github/scripts/boundary-check.mjs'),
+      unattacked: [{ file: 'crates/tauri/src/limit_probe.rs', create: 'const _: () = ();\n'.repeat(600) }],
+      attacked: [{ file: 'crates/tauri/src/limit_probe.rs', create: 'const _: () = ();\n'.repeat(600) + 'const _: () = ();' }],
+      pass: (r) => (exited(r, 0) ? line(r.out, /^(boundary-check: ok)\b/m) : null),
+      caught: (r) => (exited(r, 1) ? line(r.out, /^\s*- (REQ-003: crates\/tauri\/src\/limit_probe\.rs: 601 lines \(limit 600\))$/m) : null),
+    }],
+  },
 ];
 
 // Every file an edit of any case touches. A scratch copy gives these the
@@ -277,6 +290,11 @@ export function editedFiles(cases = CASES) {
 export function applyEdits(edits, read, write) {
   for (const e of edits) {
     const text = read(e.file);
+    if (e.create !== undefined) {
+      if (text !== null) throw new Error(`${e.file} already exists`);
+      write(e.file, e.create);
+      continue;
+    }
     if (text === null) throw new Error(`${e.file} does not exist`);
     if (e.append !== undefined) {
       write(e.file, text + e.append);

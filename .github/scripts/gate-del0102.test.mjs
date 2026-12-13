@@ -11,19 +11,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
-import { ALL_CRATES, REPO, SCRIPTS, SYNTHETIC_WORKSPACE, WORKSPACE, cleanup, commit, makeBaseRepo, read, reach, runScript, sh, stubCargo, write } from './gate-test-repo.mjs';
+import { ALL_CRATES, REPO, SCRIPTS, SYNTHETIC_WORKSPACE, WORKSPACE, cleanup, commit, makeBaseRepo, read, reach, runScript, sh, stubCargo, manifestFixture, write } from './gate-test-repo.mjs';
 import { hardeningCases } from './gate-hardening-cases.mjs';
 import { precutCases } from './gate-precut-cases.mjs';
 import { renameCases } from './gate-rename-cases.mjs';
 import { ENGINE_CRATE, bindingsCrate, classify, dependents, isDocFile, routeOf, rustPackagesFor, stepsOf, workspaceAt } from './gate-route.mjs';
-import { cfgTestItems, changedProductLines, productKind } from './changed-lines.mjs';
+import { cfgTestRanges, changedProductLines, productKind } from './changed-lines.mjs';
 import { assess, parseLcov } from './changed-coverage.mjs';
 import { checkWarrants, jobSteps, parseWarrant } from './warrant-check.mjs';
 import { changedRustLines, diagnostics, judge } from './clippy-changed.mjs';
 import { rustArgs, rustVerdict } from './thin-path.mjs';
 import { META, restore, stamp } from './cache-mtimes.mjs';
 import { disarmAll, client } from './disarm-armed-prs.mjs';
-import { parseStructure } from './product-structure.mjs';
+import { structureAt } from './native-structure.mjs';
 import { activeLines, stepFields } from './gate-attack-wiring.mjs';
 
 let repo;
@@ -78,7 +78,7 @@ describe('REQ-002 routes', () => {
   });
 
   test('REQ-003 the Rust packages follow the Cargo build graph', () => {
-    const ws = workspaceAt((f) => SYNTHETIC_WORKSPACE[f] ?? null);
+    const ws = workspaceAt(manifestFixture(SYNTHETIC_WORKSPACE));
     assert.deepEqual(ws.map((c) => [c.name, c.deps]), [['core', []], ['adapters', ['core']], ['install', ['adapters']], ['mcp', ['core']], ['app', ['install', 'mcp']]]);
     assert.deepEqual(rustPackagesFor(ws, ['crates/core/src/lib.rs']), ['core', 'adapters', 'install', 'mcp', 'app']);
     assert.deepEqual(rustPackagesFor(ws, ['crates/adapters/src/a.rs']), ['adapters', 'install', 'app']);
@@ -114,7 +114,7 @@ describe('REQ-002 routes', () => {
     const index = at({ 'packages/ui/scripts/bindings-index.mjs': '\n' });
     const manifest = at({ 'packages/ui/package.json': (t) => t.replace('"private": true', '"private": true ') });
     const anchor = at({ 'crates/anchor/src/probe.rs': '\n' });
-    const engine = at({ 'crates/engine/src/marker.rs': '\n' });
+    const engine = at({ 'crates/engine/src/managed.rs': '\n' });
     const tauri = at({ 'crates/tauri/src/lib.rs': '\n' });
     for (const r of [doc, pkg, structure]) {
       assert.deepEqual(stepsOf(r), ['safety scan', 'boundary check', 'router report', 'warrant check'], r.route);
@@ -129,7 +129,7 @@ describe('REQ-002 routes', () => {
       assert.equal(r.route, 'engine');
       assert.equal(r.bindings, true);
     }
-    assert.deepEqual([anchor.rustPackages, engine.rustPackages, tauri.rustPackages], ['crates/anchor/src/probe.rs', 'crates/engine/src/marker.rs', 'crates/tauri/src/lib.rs'].map(reach));
+    assert.deepEqual([anchor.rustPackages, engine.rustPackages, tauri.rustPackages], ['crates/anchor/src/probe.rs', 'crates/engine/src/managed.rs', 'crates/tauri/src/lib.rs'].map(reach));
     for (const r of [anchor, engine, tauri]) assert.equal(r.bindings, r.rustPackages.includes(bindingsCrate(WORKSPACE)));
     for (const r of [anchor, engine, tauri]) {
       assert.equal(r.thinPath, 'all');
@@ -213,11 +213,11 @@ describe('REQ-001 warrants', () => {
 });
 
 describe('REQ-004 changed product lines and their coverage', () => {
-  const { structure } = parseStructure(read(REPO, 'execution/PRODUCT_STRUCTURE.md'));
+  const structure = structureAt(REPO, 'HEAD');
 
   test('test code and declarations are never product lines', () => {
     const kinds = {
-      'crates/engine/src/marker.rs': 'rust',
+      'crates/engine/src/managed.rs': 'rust',
       'crates/embedded/src/bounds_tests.rs': null,
       'crates/tauri/src/tests.rs': null,
       'crates/engine/src/testkit/stub.rs': null,
@@ -232,17 +232,17 @@ describe('REQ-004 changed product lines and their coverage', () => {
     assert.equal(productKind(structure, 'crates/engine/src/a.rs', (f) => f === 'crates/engine/src/a.rs'), null, 'a cfg(test) module file');
   });
 
-  test('#[cfg(test)] items are found by their lines and module files', () => {
+  test('#[cfg(test)] inline items are found by their lines', () => {
     const src = 'fn a() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn b() { let s = "}"; }\n}\n#[cfg(test)]\n#[path = "x_tests.rs"]\nmod x;\nfn c() {}\n';
-    assert.deepEqual(cfgTestItems(src), { ranges: [[2, 6]], modules: [{ name: 'x', path: 'x_tests.rs' }] });
+    assert.deepEqual(cfgTestRanges(src), [[2, 6]]);
   });
 
   test('LCOV is read per repository file, and an unexecuted changed line is named', () => {
-    const lcov = `SF:${path.join(REPO, 'crates/engine/src/marker.rs')}\nDA:3,1\nDA:4,0\nend_of_record\nSF:src/state/reduce.ts\nDA:9,0\nend_of_record\n`;
+    const lcov = `SF:${path.join(REPO, 'crates/engine/src/managed.rs')}\nDA:3,1\nDA:4,0\nend_of_record\nSF:src/state/reduce.ts\nDA:9,0\nend_of_record\n`;
     const rust = parseLcov(lcov, REPO, REPO);
-    assert.deepEqual([...rust.get('crates/engine/src/marker.rs')], [[3, 1], [4, 0]]);
+    assert.deepEqual([...rust.get('crates/engine/src/managed.rs')], [[3, 1], [4, 0]]);
     assert.ok(parseLcov(lcov, path.join(REPO, 'packages/ui'), REPO).has('packages/ui/src/state/reduce.ts'));
-    const out = assess([{ path: 'crates/engine/src/marker.rs', kind: 'rust', lines: [2, 3, 4] }], rust);
+    const out = assess([{ path: 'crates/engine/src/managed.rs', kind: 'rust', lines: [2, 3, 4] }], rust);
     assert.deepEqual(out[0].uncovered, [4]);
     assert.equal(out[0].executable, 2);
   });
@@ -252,13 +252,13 @@ describe('REQ-004 changed product lines and their coverage', () => {
     const lcovFile = path.join(repo, '..', `cov-${process.pid}.lcov`);
     const run = (head, args) => runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, ...args]);
 
-    const rustHead = change({ 'crates/engine/src/marker.rs': '\npub(crate) fn probe(x: u32) -> u32 {\n    x + 1\n}\n' });
+    const rustHead = change({ 'crates/engine/src/managed.rs': '\npub(crate) fn probe(x: u32) -> u32 {\n    x + 1\n}\n' });
     const added = changedProductLines({ root: repo, base: baseSha, head: rustHead }).files[0];
-    const body = added.lines.find((n) => read(repo, 'crates/engine/src/marker.rs').split('\n')[n - 1].trim() === 'x + 1');
-    fs.writeFileSync(lcovFile, `SF:${path.join(repo, 'crates/engine/src/marker.rs')}\nDA:${body - 1},0\nDA:${body},0\nend_of_record\n`);
+    const body = added.lines.find((n) => read(repo, 'crates/engine/src/managed.rs').split('\n')[n - 1].trim() === 'x + 1');
+    fs.writeFileSync(lcovFile, `SF:${path.join(repo, 'crates/engine/src/managed.rs')}\nDA:${body - 1},0\nDA:${body},0\nend_of_record\n`);
     let r = run(rustHead, ['--scope', 'rust', '--lcov-rust', lcovFile]);
     assert.equal(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stdout, new RegExp(`^uncovered: crates/engine/src/marker\\.rs:${body}$`, 'm'));
+    assert.match(r.stdout, new RegExp(`^uncovered: crates/engine/src/managed\\.rs:${body}$`, 'm'));
 
     const uiHead = change({ 'packages/ui/src/ui/theme.ts': '\nexport function thinProbe(n: number) {\n  return n * 2;\n}\n' });
     const line = read(repo, 'packages/ui/src/ui/theme.ts').split('\n').indexOf('  return n * 2;') + 1;
@@ -285,7 +285,7 @@ describe('REQ-005 diff-scoped mutation needs a Rust product change', () => {
   });
 
   test('the head must be the checked-out commit', () => {
-    const head = change({ 'crates/engine/src/marker.rs': '\n' });
+    const head = change({ 'crates/engine/src/managed.rs': '\n' });
     sh(repo, ['checkout', '-q', '--detach', baseSha]);
     const r = runScript('diff-mutants.mjs', ['--base', baseSha, '--head', head, '--root', repo]);
     assert.equal(r.status, 2);
@@ -355,18 +355,19 @@ describe('Round 1 defects', () => {
   const probe = '\npub(crate) fn defect_probe(x: u32) -> u32 {\n    x + 1\n}\n';
 
   test('defect: a shipped module also declared #[cfg(test)] #[path] in lib.rs is still checked', () => {
-    const head = change({ 'crates/engine/src/lib.rs': (t) => t.replace('mod marker;\n', 'mod marker;\n#[cfg(test)]\n#[path = "marker.rs"]\nmod _hide_marker;\n'), 'crates/engine/src/marker.rs': probe });
-    checkedByBoth(head, 'crates/engine/src/marker.rs');
+    const head = change({ 'crates/engine/src/lib.rs': (t) => t.replace('mod managed;\n', 'mod managed;\n#[cfg(test)]\n#[path = "managed.rs"]\nmod _hide_managed;\n'), 'crates/engine/src/managed.rs': probe });
+    assert.match(read(repo, 'crates/engine/src/lib.rs'), /mod _hide_managed;/);
+    checkedByBoth(head, 'crates/engine/src/managed.rs');
   });
 
   test('defect: a shipped module an integration test includes under #[cfg(test)] #[path] is still checked', () => {
-    const head = change({ 'crates/engine/tests/hide.rs': '#[cfg(test)]\n#[path = "../src/marker.rs"]\nmod marker;\n', 'crates/engine/src/marker.rs': probe });
-    checkedByBoth(head, 'crates/engine/src/marker.rs');
+    const head = change({ 'crates/engine/tests/hide.rs': '#[cfg(test)]\n#[path = "../src/managed.rs"]\nmod managed;\n', 'crates/engine/src/managed.rs': probe });
+    checkedByBoth(head, 'crates/engine/src/managed.rs');
   });
 
   test('defect: a ; inside [] does not end a #[cfg(test)] item before its body', () => {
     const src = '#[cfg(test)]\nfn helper(x: [u8; 4]) -> u8 {\n    x[0]\n}\nfn shipped() {}\n';
-    assert.deepEqual(cfgTestItems(src), { ranges: [[1, 4]], modules: [] });
+    assert.deepEqual(cfgTestRanges(src), [[1, 4]]);
   });
 
   test('defect: a crate named by workspace = true from [workspace.dependencies] reaches its dependents', () => {
@@ -377,7 +378,7 @@ describe('Round 1 defects', () => {
     const r = classify({ root: repo, base: moved, head: change({ 'crates/install/src/folder.rs': '\n' }, moved) });
     assert.deepEqual([r.rustPackages, r.bindings], [reach('crates/install/src/folder.rs'), reach('crates/install/src/folder.rs').includes(bindingsCrate(WORKSPACE))]);
     const tables = { 'Cargo.toml': '[workspace]\nmembers = ["crates/a/", "crates/b"]\n\n[workspace.dependencies.a] # shared\npath = "crates/a/"\n', 'crates/a/Cargo.toml': '[package]\nname = "a"\n', 'crates/b/Cargo.toml': '[package]\nname = "b"\n\n[dependencies]\na.workspace = true\n' };
-    assert.deepEqual(workspaceAt((f) => tables[f] ?? null).map((c) => [c.name, c.deps]), [['a', []], ['b', ['a']]]);
+    assert.deepEqual(workspaceAt(manifestFixture(tables)).map((c) => [c.name, c.deps]), [['a', []], ['b', ['a']]]);
   });
 
   test('defect: a manifest-only change still runs clippy, and an error fails', () => {
@@ -485,7 +486,7 @@ describe('Round 1 defects', () => {
 describe('REQ-008 the cached Rust build is reused', () => {
   test('files unchanged since the stamped commit take its build start; changed ones keep theirs', () => {
     const target = fs.mkdtempSync(path.join(os.tmpdir(), 'cache-target-'));
-    const stamped = change({ 'crates/engine/src/marker.rs': '\n' });
+    const stamped = change({ 'crates/engine/src/managed.rs': '\n' });
     const mtime = (f) => Math.floor(fs.statSync(path.join(repo, f)).mtimeMs / 1000);
     const built = Date.now() - 3_600_000;
     assert.equal(restore({ root: repo, target, now: built }).reason, 'no stamp in the cache');
@@ -497,7 +498,7 @@ describe('REQ-008 the cached Rust build is reused', () => {
     const now = Date.now();
     const r = restore({ root: repo, target, now });
     assert.deepEqual([r.sha, r.changed], [stamped, 2]);
-    assert.equal(mtime('crates/engine/src/marker.rs'), meta.started);
+    assert.equal(mtime('crates/engine/src/managed.rs'), meta.started);
     for (const f of ['crates/embedded/src/budget.rs', 'crates/tauri/src/lib.rs']) assert.ok(mtime(f) > meta.started, f);
     sh(repo, ['checkout', '-q', '--', 'crates/tauri/src/lib.rs']);
     write(target, META, JSON.stringify({ ...meta, sha: 'f'.repeat(40) }));

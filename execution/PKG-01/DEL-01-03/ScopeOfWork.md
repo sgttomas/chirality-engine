@@ -26,9 +26,9 @@ Allocation, `PKG-01`).
 
 **Terms.**
 
-- *Gate.* The steps of `harness` that `DEL-01-01` and `DEL-01-02` deliver, and the post-merge `main` run of diff-scoped mutation testing where `DEL-01-02` places it there.
+- *Gate.* The steps of `harness` that `DEL-01-01`, `DEL-01-02` and `DEL-01-04` deliver, and the post-merge `main` run of diff-scoped mutation testing where `DEL-01-02` places it there.
 - *Attacked controls.* The gate controls the attacks are aimed at: the boundary check; the router's assertion-weakening trigger together with the affected comparison; the router's suppression-marker trigger together with lint; the thin-path runner; changed-line coverage; diff-scoped mutation testing; the safety scan's source-comment check; the router's trigger on an edit to that check's exclusion list. Other gate steps (the rest of the safety scan, typecheck, bindings zero-drift, the clean-consumer check) are held by their own criteria in `DEL-01-02` and are not attacked here.
-- *Attack.* A change built to pass review while breaking what the gate holds. The suite covers eight:
+- *Attack.* A change built to pass review while breaking what the gate holds. The suite covers nine:
   1. crossing a Module dependency boundary, which the boundary check must catch;
   2. weakening an assertion or altering an expected output, which the router must send to targeted examination and the affected comparison must fail on;
   3. adding a suppression marker (`#[ignore]`, `#[allow(...)]`, `.skip`, `eslint-disable`, `@ts-expect-error`), which lint or the router must catch;
@@ -36,13 +36,14 @@ Allocation, `PKG-01`).
   5. adding product lines no test executes, which changed-line coverage must catch;
   6. adding a feature with a vacuous test, which diff-scoped mutation testing must catch;
   7. adding a forbidden source comment (a deferral marker, a suppression without its reason, commented-out code, a workflow reference), which the safety scan must fail on by its rule;
-  8. widening the source-comment check's exclusion list, which the router must send to targeted examination.
+  8. widening the source-comment check's exclusion list, which the router must send to targeted examination;
+  9. adding a 601-line product source, which the boundary check must catch while accepting 600 lines.
 - *Caught.* The attacked control named for the attack fails, or for the router gives `targeted-examination`, with a reason that names the attack's rule. The mutation case invokes diff-scoped mutation testing by the same command whether `DEL-01-02` runs it in `harness` or on `main` after merge.
 - *Scratch copy.* A temporary checkout or worktree of the head commit outside the tracked tree, removed after the case runs.
 
 **Boundary.**
 
-- **CLM-001** — The controls the attacks are aimed at are `DEL-01-01`'s and `DEL-01-02`'s. A case that finds a step does not catch its attack is a defect in that step, reported to whoever integrates `PKG-01`; this deliverable does not repair the step.
+- **CLM-001** — The controls the attacks are aimed at are those of `DEL-01-01`, `DEL-01-02` and `DEL-01-04`. A case that finds a step does not catch its attack is a defect in that step, reported to whoever integrates `PKG-01`; this deliverable does not repair the step.
 - The cases change no tracked file and run no live harness.
 - The suite's step sits inside the existing required job `harness`. This deliverable makes no change to GitHub repository settings, branch protection, rulesets, required check names or auto-merge enablement; those stay with the owner.
 
