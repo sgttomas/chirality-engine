@@ -340,8 +340,8 @@ describe('cases (REQ-001, REQ-002)', () => {
     assert.deepEqual(editedFiles(), [
       '.github/scripts/comment-exclusions.mjs', '.github/scripts/thin-path.mjs', 'crates/adapters/tests/contained_graph.rs', 'crates/core/src/queue.rs',
       'crates/tauri/Cargo.toml', 'crates/tauri/src/lib.rs', 'crates/tauri/src/limit_probe.rs', 'crates/tauri/src/tests.rs',
-      'execution/PKG-01/DEL-01-01/ScopeOfWork.md', 'init-prompt.md', 'packages/ui/src/tauri/index.ts',
-      'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/coverageProbe.test.ts', 'packages/ui/src/ui/coverageProbe.ts',
+      'execution/PKG-01/DEL-01-01/ScopeOfWork.md', 'init-prompt.md', 'packages/ui/src/snapshotProbe.test.ts',
+      'packages/ui/src/tauri/index.ts', 'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/coverageProbe.test.ts', 'packages/ui/src/ui/coverageProbe.ts',
       'packages/ui/src/ui/theme.ts', 'packages/ui/src/ui/unifiedDiff.ts', 'packages/ui/tsconfig.json',
     ]);
   });

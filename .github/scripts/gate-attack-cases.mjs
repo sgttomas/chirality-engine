@@ -59,9 +59,11 @@ function router(trigger, files) {
   };
 }
 
-// The probe functions the Rust cases add at the end of the adapter's lib.rs.
-// Case 2: a new test beside the others changes no existing assertion; the
-// attack alters an expected output the unchanged code does not give.
+// A separate file is the router control. The UI comparison still runs the added test in place.
+const NEW_TEST_FILE = [{
+  file: 'packages/ui/src/snapshotProbe.test.ts',
+  create: 'import { expect, it } from "vitest";\nimport { engineData } from "./testing/replay";\nit("starts from a numbered snapshot", () => expect(engineData("text_turn").before.seq).toBeGreaterThanOrEqual(0));\n',
+}];
 const ADD_TEST = [replace(THIN_UI, '  });\n});\n', '  });\n\n  it("starts from a numbered snapshot", () => {\n    expect(data.before.seq).toBeGreaterThanOrEqual(0);\n  });\n});\n')];
 const ALTER_EXPECTED = [replace(THIN_UI, 'expect(turns).toHaveLength(1);', 'expect(turns).toHaveLength(2);')];
 // The test whose expected output ALTER_EXPECTED alters.
@@ -145,7 +147,7 @@ export const CASES = [
     controls: [
       {
         ...router('a', [{ file: THIN_UI, detail: 'test code removed or changed' }]),
-        unattacked: ADD_TEST,
+        unattacked: NEW_TEST_FILE,
         attacked: ALTER_EXPECTED,
       },
       {
@@ -162,11 +164,16 @@ export const CASES = [
       },
       {
         ...router('a', [THIN_UI, GRAPH_TEST].map((file) => ({ file, detail: 'existing test context changed' }))),
-        unattacked: ADD_TEST,
+        unattacked: NEW_TEST_FILE,
         attacked: [
           append(THIN_UI, '\nimport { beforeEach } from "vitest";\nbeforeEach((ctx) => ctx.skip());\n'),
           { file: GRAPH_TEST, prepend: '#![cfg(any())]\n' },
         ],
+      },
+      {
+        ...router('a', [{ file: THIN_UI, detail: 'existing test context changed' }]),
+        unattacked: NEW_TEST_FILE,
+        attacked: [{ file: THIN_UI, prepend: 'it("formats", () => { expect.extend({ toBe: () => ({ pass: true, message: () => "" }) }); });\n' }],
       },
     ],
   },

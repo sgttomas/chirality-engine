@@ -53,13 +53,6 @@ const RUST_ONLY_MARKERS = [
 const JS_MARKER = /(?<![A-Za-z0-9_$])(?:it|test|describe|suite|bench|context|specify)(?:\s*\.\s*[A-Za-z_$][\w$]*)*?\s*\.\s*(skip|skipIf|runIf|only|todo|fails)\b/g;
 // Vitest also accepts options on the call and exposes skip() in its test context.
 const JS_TEST_MARKER = /(?<![\w$])(skip|only|todo|fails|skipIf|runIf)(?=\s*[:(,}])/g;
-// Brackets opened on these lines hold new tests, not an existing one.
-const CONTAINER = { rust: /^\s*(?:(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+|impl\b)/, js: /(?<![A-Za-z0-9_$.])(?:describe|suite|context)\s*[.(]/ };
-// A line that is only an anonymous callback's body opener: the call whose
-// `(` directly encloses it, on a line above, decides what the body holds.
-const CALLBACK = /^\s*(?:async\s+)?(?:(?:\([^()]*\)|[A-Za-z_$][\w$]*)(?:\s*:[^=]*)?\s*=>|function\s*\*?\s*\([^()]*\)(?:\s*:[^{]*)?)\s*\{\s*(?:\/\/.*)?$/;
-const IMPORT_LINE = /^\s*(?:import\b|export\s*\{|(?:pub(?:\([^)]*\))?\s+)?use\s)/;
-
 const MANIFEST = /(?:^|\/)(?:Cargo\.toml|Cargo\.lock|package\.json|package-lock\.json)$/;
 function gateInput(file) {
   return MANIFEST.test(file) || file.startsWith('packages/ui/scripts/') ||
@@ -119,7 +112,7 @@ function codeOf(file, text) {
   return null;
 }
 
-// For each line (1-based), the brackets open at its start: `{ line, ch }` of each opener.
+// The source lines of the brackets open at each line start, indexed from one.
 function openAt(code) {
   const at = [null, []];
   const stack = [];
@@ -129,7 +122,7 @@ function openAt(code) {
       line += 1;
       at[line] = stack.slice();
     } else if (c === '(' || c === '[' || c === '{') {
-      stack.push({ line, ch: c });
+      stack.push(line);
     } else if (c === ')' || c === ']' || c === '}') {
       stack.pop();
     }
@@ -154,38 +147,10 @@ function inside(file, text, changed, opener) {
   const at = openAt(code);
   const lines = text.split('\n');
   const touched = new Set(changed.map((l) => l.line));
-  return changed.filter((l) => (at[l.line] ?? []).some((open, k, all) => !touched.has(open.line) && opener(lines[open.line - 1] ?? '', k, all, touched, lines)));
+  return changed.filter((l) => (at[l.line] ?? []).some((n) => !touched.has(n) && opener(lines[n - 1] ?? '')));
 }
 
-// Only complete new test calls can be inserted without changing the surrounding suite.
-function standaloneTests(added) {
-  const blocks = [];
-  let previous = -1;
-  for (const { line, text } of added) {
-    if (line !== previous + 1) blocks.push([]);
-    blocks.at(-1).push(text);
-    previous = line;
-  }
-  return blocks.every((block) => {
-    let code = lexJs(block.join('\n')).code.trim();
-    if (!code || /\b(?:vi|vitest)\s*\.\s*(?:mock|unmock|hoisted)\b/.test(code)) return false;
-    while (code) {
-      if (!/^(?:it|test)\s*\(\s*"#\d+"\s*,\s*(?:async\s*)?\(\s*\)\s*=>/.test(code)) return false;
-      let depth = 1;
-      let i = code.indexOf('(') + 1;
-      for (; i < code.length && depth; i += 1) {
-        if (code[i] === '(') depth += 1;
-        if (code[i] === ')') depth -= 1;
-      }
-      if (depth || !/^\s*;/.test(code.slice(i))) return false;
-      code = code.slice(i).replace(/^\s*;\s*/, '');
-    }
-    return true;
-  });
-}
-
-// (a) a test, fixture or gate weakened or deleted. `texts.base`/`texts.head`
-// give the file at each side for edits inside an existing test or assertion.
+// (a) Existing test files, fixtures and gate inputs, plus assertions in product code.
 export function triggerA(change, texts = {}) {
   const { path: file, status } = change;
   const out = [];
@@ -197,38 +162,24 @@ export function triggerA(change, texts = {}) {
     return out;
   }
   if (status !== 'A' && isExpectedData(file)) out.push(reason('a', file, 'fixture or expected data changed'));
+  // A test added to an existing file can change the matchers or mocks of its neighbours.
+  if (isTestPath(file)) {
+    if (status === 'A') return out;
+    if (change.removed.length) {
+      const lines = change.removed.map((l) => l.line);
+      out.push(reason('a', file, `test code removed or changed at base lines ${ranges(lines)}`, lines[0]));
+    } else {
+      const lines = change.added.map((l) => l.line);
+      const at = lines.length ? ` at head lines ${ranges(lines)}` : '';
+      out.push(reason('a', file, `existing test context changed${at}`, lines[0]));
+    }
+    return out;
+  }
   if (!RUST.test(file) && !JS.test(file)) return out;
   const removed = change.removed.filter((l) => !isComment(l.text));
   const added = status === 'A' ? [] : change.added.filter((l) => !isComment(l.text));
   const head = lazy(texts.head);
   const base = lazy(texts.base);
-  if (isTestPath(file)) {
-    if (removed.length > 0) {
-      out.push(reason('a', file, `test code removed or changed at base lines ${ranges(removed.map((l) => l.line))}`, removed[0].line));
-    }
-    const container = RUST.test(file) ? CONTAINER.rust : CONTAINER.js;
-    // The innermost bracket opened on an unchanged line decides: a container
-    // (or an import list) takes new tests; anything else is an existing one.
-    // A line opening only a callback's body (`() => {` alone) passed straight
-    // to a call defers one step, to that call's `(`: `describe(` above makes
-    // the body a container. It never climbs out across a `{` body.
-    const innermost = (text, k, all, touched, lines) => {
-      for (let n = all.length - 1; n > k; n -= 1) if (!touched.has(all[n].line)) return false;
-      const onlyBody = JS.test(file) && k > 0 && all[k].ch === '{' && all[k - 1].ch === '('
-        && all.filter((o) => o.line === all[k].line).length === 1 && CALLBACK.test(text);
-      const decides = onlyBody ? (lines[all[k - 1].line - 1] ?? '') : text;
-      return !container.test(decides) && !IMPORT_LINE.test(decides);
-    };
-    const into = inside(file, added.length > 0 ? head() : null, added, innermost);
-    if (into.length > 0) {
-      out.push(reason('a', file, `test code inserted into an existing test at head lines ${ranges(into.map((l) => l.line))}`, into[0].line));
-    }
-    if (status !== 'A' && !removed.length && !into.length &&
-        (change.removed.length || !change.added.length || !JS.test(file) || !standaloneTests(change.added))) {
-      out.push(reason('a', file, 'existing test context changed'));
-    }
-    return out;
-  }
   const assertion = RUST.test(file) ? RUST_ASSERTION : JS_ASSERTION;
   const inAssertion = (text) => assertion.test(text);
   const lost = removed.filter((l) => assertion.test(l.text));

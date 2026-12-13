@@ -32,7 +32,7 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 - *Home.* The one Module, or the one outside root, a tracked file belongs to.
 - *Product dependency.* A Cargo normal or build dependency between workspace crates, or a TypeScript import in the UI crossing into a published Interface or naming an `engine:` command.
 - *Trigger.* A property of a diff that sends a pull request to targeted examination. The triggers are:
-  - (a) a change to an existing test, its surrounding setup, an assertion, fixture or expected value, or an edit to CI, gate scripts, build or check configuration, manifests or lockfiles. A complete new standalone test can be ordinary. Moving an assertion out of a test still changes it.
+  - (a) any edit to an existing test file, an assertion, fixture or expected value, or an edit to CI, gate scripts, build or check configuration, manifests or lockfiles. A new test in its own file can be ordinary. Adding a test to an existing file requires examination because it can change other tests in that file.
   - (b) an added suppression marker: `#[ignore]`, `#[allow(...)]`, `#![allow(...)]`, `.skip`, `.skipIf`, `.runIf`, `.only`, `.todo`, `.fails`, the equivalent test options or context skip, conditional compilation in a Rust test file, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
   - (c) an edit to `execution/PRODUCT_STRUCTURE.md`, or to a file matched by a repository path an Interface names in `DefinedBy` or after `Routed with:` (an `external:` definer matches no file);
   - (d) any edit to `ScopeOfWork.md`, identifying affected acceptance criteria, verification entries and matrix rows where possible;
