@@ -5,10 +5,9 @@ agents access to application operations, and people and agents reusable ways
 to interact over shared work.
 
 When code conflicts with a requirement or non-goal, or the PRD misstates
-what ships, say which needs correcting. Product intentions describe direction.
-Experiments test hypotheses. Neither is evidence of a shipped capability or
-an assignment to start work. Check which PRD revision a decomposition covers
-before using its deliverables to plan new work.
+what ships, say which needs correcting. Don't infer delivery or authorization
+from intentions or experiments. Check the decomposition's PRD revision before
+planning new work.
 
 ## How the work is organised
 
@@ -98,134 +97,95 @@ hold or required check, and does not replace independent review.
 
 ## How to work
 
-- Roles and shared workflows come from the Chirality Library
-  (`sgttomas/chirality-library`). The selected edition is tag
-  `library-v3.8.0` (commit `535a3b299f499eb42656f482530d97f18b4eafb2`);
-  changing it is a deliberate change.
-- Learn from the references in `docs/PRD.md` before designing a part. T3 Code is
-  the pattern; v4 is mostly what not to do.
-- Keep modules small and single-purpose (about 600 lines at most). Types at
-  every boundary; nothing crosses between engine and interface as hand-built
-  JSON.
-- Test what each harness really does: engine tests run its real runtime at
-  its Tested Version against a local stub model; interface tests use data the
-  engine produced.
-- Interface text: say what the person needs, once. No explanatory text,
-  warnings or disclosures they did not ask for. No reviews of wording.
+- Use roles and workflows from `sgttomas/chirality-library` at
+  `library-v3.8.0` (`535a3b299f499eb42656f482530d97f18b4eafb2`).
+- Consult the references in `docs/PRD.md` §8 before design.
+- Keep modules single-purpose and about 600 lines at most. Type every
+  boundary. Never hand-build JSON between Engine and the interface.
+- Test each real harness at its Tested Version against a local stub model.
+  Use Engine-produced data in interface tests.
+- In the interface, say what the person needs once. Omit unsolicited
+  explanations, warnings and disclosures. No wording reviews.
 
 ## Product structure and work
 
-- `execution/PRODUCT_STRUCTURE.md` names the product's Modules, the Interfaces
-  each publishes and what must hold across them, and where each Deliverable's
-  work lands. It is the one source for Module boundaries, dependency order and
-  which code is high-consequence. Correct it in the change that adds, splits or
-  moves a Module.
-- Pilot and post-`v0.4.0` work is carried in Deliverables; work before
-  `v0.4.0` is not backfilled.
-- Keep prose to judgment and meaning: intent, scopes and product structure,
-  stated short. Delete prose that repeats the code, and comments that record a
-  workaround or deprecation for later agents to imitate. Where a rule can be
-  enforced by a type, lint or check, enforce it there and delete the prose.
+- `execution/PRODUCT_STRUCTURE.md` governs Module boundaries, dependencies,
+  Interfaces and high-consequence classifications. Update it in the same
+  change that adds, splits or moves a Module.
+- Use Deliverables for pilot and post-`v0.4.0` work. Do not backfill earlier work.
+- Keep prose for intent and judgment. Delete restatements of code and
+  comments preserving workarounds or deprecations. Where a type, lint or
+  check can enforce a rule, use it and remove the redundant prose.
 
 ## Boundaries
 
-- Development and tests use a scratch Codex home, never `~/.codex`.
-- No agent signs in, enters or reads a credential. Live model turns need the
-  owner's own sign-in.
-- Ordinary packages from npm and crates.io may be added and are pinned in the
-  lockfiles. Any other download (a binary, an archive) needs the owner's yes,
-  naming the file, source and size.
-- Do not commit secrets, Codex homes, session records or downloaded binaries.
-- Any change to repository settings, branch protection, rulesets, or required
-  checks requires the owner's approval first.
-- Agents may read GitHub issues but never write them: no opening, commenting,
-  labelling, reopening or closing.
+- Develop and test with a scratch Codex home, never `~/.codex`.
+- Never sign in, enter or read credentials. The owner signs in for live turns.
+- You may add ordinary npm and crates.io packages with lockfiles. For other
+  downloads, get owner approval first, naming the file, source and size.
+- Never commit secrets, Codex homes, session records or downloaded binaries.
+- Get owner approval before changing repository settings, branch protection,
+  rulesets or required checks.
+- GitHub issues are read-only for agents.
 
 ## Git and pull requests
 
-Branch from `main` with a prefix naming the author (`claude/`, `codex/`,
-`gemini/`). Merge through a pull request. No force pushes or history rewrites.
+Branch from `main` with the author's prefix (`claude/`, `codex/`, `gemini/`).
+Merge through a pull request. No force pushes or history rewrites.
 
-Pull requests are change records, not test gates. Before a PR merges, three
-things are required:
+Every PR must meet three conditions before merge.
 
-1. **Required check (`harness` in `.github/workflows/checks.yml`):**
-   `.github/scripts/gate-route.mjs` gives each change one route. Every route
-   runs the safety scan (merge conflict markers; forbidden files and secrets:
-   credentials, API tokens, private keys, `.env` files, Codex homes, session
-   records, binaries; source comments in tracked Rust, TypeScript and JavaScript
-   carry no deferral marker, reasonless suppression, commented-out code or
-   workflow reference, and Rust lint attributes give a `reason`), the
-   boundary check, the router report and the warrant check.
-   Docs (root `*.md`, `LICENSE*`, `docs/**/*.md`, Markdown and YAML under
-   `execution/PKG-*/`) and `execution/PRODUCT_STRUCTURE.md` run nothing more.
-   Code only under `packages/ui` (outside the generated bindings, their
-   generator, the manifests and the files Rust tests read) adds the interface
-   install, typecheck, tests with changed-line coverage, the consumer check
-   and the thin path's `MOD-05` stage, and no Rust step. Any other change runs
-   all of these and clippy (failing on its changed lines), the fast Rust tests
-   of every crate the change reaches with changed-line coverage, bindings
-   zero-drift and the whole thin path (`thin-path.mjs --stage all`).
-   Diff-scoped mutation testing runs in `checks.yml`'s `mutation` job on each
-   push to `main` that takes a Rust route; run
-   `node .github/scripts/diff-mutants.mjs --base origin/main --jobs 2`, alone
-   and never beside another heavy build, before opening a pull request that
-   changes Rust product code, and
-   `node .github/scripts/local-coverage.mjs --base origin/main` to measure
-   Rust changed-line coverage in `harness`'s order. Every step names in one line
-   what it holds (`# Warrant:` above it): an acceptance criterion, an
-   Interface's `MustHold`, a boundary rule, or a fixed defect's check;
-   `warrant-check.mjs` fails a step without one. A check that names none is
-   removed, with the owner's approval.
-2. **Evidence by use:** The author exercises the engine or UI locally at the
-   head commit and records that commit, the commands run, and safe-to-publish
-   outputs in the PR. This repository is public; private evidence stays out of
-   the PR and is kept where reviewers can read it until merge.
-3. **Independent review**, as `## How agents are organised` states, with no
-   exception for any route. A change to a Module's Interface is examined
-   against what that
-   Interface says `MustHold` in `execution/PRODUCT_STRUCTURE.md`. For
-   high-consequence changes — judged by effect, not file alone: any harness's
-   Minimum or Tested Version (Codex, Claude Code and Antigravity alike) or
-   JSON-RPC wire/protocol handling, approvals/questions/access levels or
-   tool/subagent permission boundaries, persistence/turn-session lifecycle or
-   embedded memory bounds, generated API/Tauri IPC contracts, or managed
-   release verification, locking or executable launch — each reviewer runs the
-   decisive check or comparison themselves at the reviewed commit rather than
-   relying on the author's record.
+1. **Passing `harness` check.** See `.github/workflows/checks.yml` and
+   `.github/scripts/gate-route.mjs` for the route. All routes check safety
+   (conflict markers, secrets, forbidden files and source comments), boundaries
+   and warrants, and report the review route. Docs and structure need no build.
+   The interface route adds UI checks and the `MOD-05` thin path. The engine
+   route also checks Rust, bindings and the full thin path.
+
+   Before opening a PR that changes Rust product code, run
+   `node .github/scripts/diff-mutants.mjs --base origin/main --jobs 2`
+   without concurrent heavy builds. Measure Rust changed-line coverage with
+   `node .github/scripts/local-coverage.mjs --base origin/main`.
+
+   Above each step, put a one-line `# Warrant:` naming an acceptance criterion,
+   Interface `MustHold`, boundary rule or fixed defect's check. Get owner
+   approval to remove any check without a warrant.
+2. **Evidence by use.** The author exercises Engine or the UI locally at
+   the PR head and records the commit, commands and public results in the PR.
+   Keep private evidence available to reviewers outside the PR until merge.
+3. **Independent review on every route.** Check changed Interfaces against
+   their `MustHold` in `execution/PRODUCT_STRUCTURE.md`. For high-consequence
+   changes, each reviewer runs the decisive check or comparison at the
+   reviewed commit.
+
+   Judge high consequence by effect. It covers the Minimum or Tested Version
+   of Codex, Claude Code or Antigravity, JSON-RPC wire and protocol handling,
+   approvals, questions, access levels, tool and subagent permissions,
+   persistence, turn and session lifecycle, embedded memory bounds, generated
+   API and Tauri IPC contracts, managed release verification, locking and
+   executable launch.
 
 ## Merge and conflict management
 
-These rules bind both merging and arming auto-merge:
+Agent 0 sets merge order, assigns conflict repair and applies both rules
+before merging or enabling auto-merge.
 
-- Agent 0 manages landing order and assigns conflict repair. A PR that merges
-  cleanly is not updated or re-run merely because another PR touched the same
-  file, **except** for overlapping high-consequence changes: while an earlier
-  PR touching the same high-consequence area is open or armed, the later PR
-  stays unarmed; once an earlier overlapping change lands on `main`, the later
-  PR takes `main` and its reviewers repeat the decisive verification before it
-  merges or is armed.
-- **Failing `main` comes first:** Before merging or arming auto-merge, Agent 0
-  checks open `nightly` / main-failure issues and the latest runs on `main`
-  (absence of an issue does not prove `main` passed). A failing `main` is
-  repaired or reverted before anything else merges or is armed, and
-  already-armed PRs are disarmed (`disarm-on-main-failure.yml` does this as
-  soon as `checks.yml` or `nightly.yml` fails on `main`). Only the repairing
-  PR may merge.
+- For overlapping high-consequence changes, keep the later PR unarmed while
+  the first is open. If the first lands, update the second from `main` and
+  have its reviewers repeat the decisive verification. Otherwise, don't
+  update or rerun a clean PR solely because another touched the same file.
+- Check open `nightly` and main-failure issues **and** the latest runs on
+  `main`. If `main` fails, disarm pending merges. Only a repair or revert
+  may merge or be armed until `main` passes.
 
 ## Post-merge, nightly, and release qualification
 
-- `.github/workflows/checks.yml` (`harness`) runs again on every push to `main`
-  and opens or updates a `nightly`-labelled issue if it fails on `main`.
-- `.github/workflows/nightly.yml` runs the full suite
-  (`cargo test --workspace --locked`, and in `packages/ui`: `npm ci`,
-  `npm run typecheck`, `npm test`, `npm run consumer`) on `main` nightly and on
-  Agent 0's dispatch after a batch of merges. A scheduled run is skipped
-  **only** when the most recently finished `nightly.yml` run on `main` passed
-  at `main`'s current head (a pass followed by a failure at the same head does
-  not skip; manual dispatch never skips). A failure opens or reopens a
-  `nightly`-labelled issue naming the commit and run URL.
-- Live harness tests at each Tested Version (`CHIRALITY_TEST_CODEX=...`,
-  `CHIRALITY_TEST_CLAUDE=...`, `CHIRALITY_TEST_AGY=... cargo test --workspace`),
-  re-recording when a harness's Tested Version changes, and downstream desktop
-  app verification run once per release or Tested Version change, not per PR.
+- `checks.yml` repeats `harness` on every push to `main` and runs mutation
+  tests on the Rust route.
+- Agent 0 dispatches `nightly.yml` after a batch of merges. Only scheduled
+  runs can skip the full suite, and only when the last completed nightly
+  verified the current `main` commit successfully.
+- At each release or Tested Version change, verify the downstream desktop
+  app and run live tests at each Tested Version with
+  `CHIRALITY_TEST_CODEX=... CHIRALITY_TEST_CLAUDE=... CHIRALITY_TEST_AGY=... cargo test --workspace`.
+  Re-record when a Tested Version changes.
