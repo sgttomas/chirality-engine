@@ -24,26 +24,43 @@ export function isRustTestFile(file) {
   return base === 'tests.rs' || base.endsWith('_tests.rs');
 }
 
-// rustc emits its input list after module expansion, before type checking.
-// No dependency artifacts are supplied here. The separate Cargo build checks
-// types. Never grant a move credit or test-only exclusion on a missing list.
-function inputs(dir, build, test) {
+// rustc emits dep-info after module expansion, before the separate Cargo type check.
+function targetInputs(dir, build, test, target) {
   const files = new Set();
   const cfg = build.features.flatMap((f) => ['--cfg', 'feature=' + JSON.stringify(f)]);
   if (test) cfg.push('--cfg', 'test');
+  if (target) cfg.push('--target', target);
   for (const { source, edition } of build.targets) {
     const output = path.join(dir, '.engine-deps');
     fs.rmSync(output, { force: true });
+    // A no_core wrapper lets rustc expand the real module tree without a foreign standard library.
+    const input = target ? `#![no_core]\n#[path = ${JSON.stringify(source)}] mod subject;\n` : undefined;
     const result = spawnSync('rustc', [
       '--crate-type=lib', '--crate-name', 'inputs', '--edition', edition, '--emit=dep-info',
-      '--error-format=short', ...cfg, source, '-o', output,
-    ], { cwd: dir, stdio: 'ignore', env: { ...process.env, CARGO_MANIFEST_DIR: path.join(dir, build.dir) } });
+      '--error-format=short', ...cfg, target ? '-' : source, '-o', output,
+    ], { cwd: dir, input, stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, CARGO_MANIFEST_DIR: path.join(dir, build.dir) } });
     if (result.error) throw result.error;
     if (result.signal || !fs.existsSync(output)) return null;
     const listed = fs.readFileSync(output, 'utf8').split('\n').slice(2).filter((l) => l.endsWith('.rs:'))
       .map((l) => path.posix.normalize(l.slice(0, -1).replaceAll('\\ ', ' ')));
     if (!listed.includes(source)) return null;
     for (const file of listed) files.add(file);
+  }
+  return files;
+}
+
+const PLATFORMS = { win32: 'x86_64-pc-windows-msvc', darwin: 'aarch64-apple-darwin', linux: 'x86_64-unknown-linux-gnu' };
+
+// A file used in production on any supported platform wins over a test-only use on this host.
+function inputs(dir, build, test, candidates) {
+  const files = targetInputs(dir, build, test);
+  if (!files) return null;
+  for (const [platform, target] of Object.entries(PLATFORMS)) {
+    if (candidates.every((file) => files.has(file))) break;
+    if (platform === process.platform) continue;
+    const other = targetInputs(dir, build, test, target);
+    if (!other) return null;
+    for (const file of other) files.add(file);
   }
   return files;
 }
@@ -56,14 +73,14 @@ function classifyFiles(structure, dir, candidates) {
     const files = candidates.filter((f) => f.startsWith(build.dir + '/') && f.endsWith('.rs') &&
       !isRustTestFile(f) && moduleOf(structure, f));
     if (!files.length) continue;
-    const normal = inputs(dir, build, false);
+    const normal = inputs(dir, build, false, files);
     if (!normal) continue;
     let test;
     for (const file of files) {
       if (normal.has(file) && !fileGatedOnTest(fs.readFileSync(path.join(dir, file), 'utf8'))) {
         production.add(file);
       } else {
-        if (test === undefined) test = inputs(dir, build, true);
+        if (test === undefined) test = inputs(dir, build, true, files);
         if (test?.has(file)) tests.add(file);
       }
     }

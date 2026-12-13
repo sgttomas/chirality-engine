@@ -299,6 +299,42 @@ export function renameCases() {
     };
     const A_LIB = BASE['crates/a/src/lib.rs'];
 
+    test('a platform-specific product move counts only its edit on every host', () => {
+      const platforms = ['windows', 'macos', 'linux'];
+      const files = { ...BASE };
+      for (const os of platforms) {
+        files['crates/a/src/lib.rs'] += `#[cfg(target_os = "${os}")]\n#[path = "${os}.rs"]\nmod platform;\n`;
+        files[`crates/a/src/${os}.rs`] = fns(os, 6);
+      }
+      const { dir, base } = scratchRepo(files);
+      const head = moveCommit(dir, base, [
+        { write: ['crates/a/src/lib.rs', A_LIB] },
+        ...platforms.flatMap((os) => {
+          const to = `crates/b/src/${os}.rs`;
+          return [[`crates/a/src/${os}.rs`, to], { write: [to, (t) => t + 'pub fn added() {}\n'] }];
+        }),
+        declare(platforms),
+      ]);
+      const moved = rustLines(dir, base, head);
+      for (const os of platforms) {
+        const from = `crates/a/src/${os}.rs`;
+        const file = moved[`crates/b/src/${os}.rs`];
+        assert.deepEqual(file.lines, [linesOf(files[from]) + 1], os);
+        assert.equal(file.from, from);
+      }
+    });
+
+    test('production on another platform outweighs a local test declaration', () => {
+      const lib = A_LIB + '#[cfg(any(test, windows))]\nmod shared;\n#[cfg(all(test, windows))]\nmod checks;\n';
+      const { dir, base, head } = scenario(
+        { 'crates/a/src/lib.rs': lib, 'crates/a/src/shared.rs': fns('shared', 5), 'crates/a/src/checks.rs': fns('checks', 5) },
+        ['shared', 'checks'].map((name) => ({ write: [`crates/a/src/${name}.rs`, (t) => t + 'pub fn added() {}\n'] })),
+      );
+      const files = rustLines(dir, base, head);
+      assert.deepEqual(files['crates/a/src/shared.rs'].lines, [linesOf(fns('shared', 5)) + 1]);
+      assert.equal(files['crates/a/src/checks.rs'], undefined);
+    });
+
     test('a file only a #[cfg(test)] module reaches, by #[path], is test-only and counts every line moved', () => {
       const deep = fns('deep', 6);
       const { dir, base, head } = scenario(

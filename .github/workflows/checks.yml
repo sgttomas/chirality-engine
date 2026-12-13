@@ -73,7 +73,7 @@ jobs:
       - name: Warrant check
         run: node .github/scripts/warrant-check.mjs
 
-      # Warrant: DEL-01-02 AC-007; DEL-01-04 AC-002 AC-004 — check native package ownership, review routing and gate scripts.
+      # Warrant: DEL-01-01 AC-002 AC-003 AC-004; DEL-01-02 AC-007; DEL-01-04 AC-004 — test native boundaries, review routing, disarming and changed-line selection.
       - name: Gate script tests
         if: steps.route.outputs.gate_scripts == 'true'
         run: node --test .github/scripts/gate-del0102.test.mjs .github/scripts/gate-scripts.test.mjs
