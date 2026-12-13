@@ -1,8 +1,9 @@
 # Chirality Engine product requirements
 
-**Discussion draft toward v1.0.** [v0.5.0](https://github.com/sgttomas/chirality-engine/releases/tag/v0.5.0)
-is the starting point. The [proposed capabilities](#product-intentions-for-discussion)
-and [experiments](#experiments-for-the-next-direction) are open for discussion.
+[v0.5.0](https://github.com/sgttomas/chirality-engine/releases/tag/v0.5.0)
+is the starting point. The [product intentions](#product-intentions)
+describe the direction toward v1.0. The [experiments](#experiments-for-the-next-direction)
+explore ways to supply those capabilities.
 
 ## 1. Purpose and scope
 
@@ -55,6 +56,8 @@ a row, a change or a valid comparison means.
    guarantees the application needs.
 5. Keep modules small and single-purpose, boundaries typed and claims
    grounded in what the real suppliers do.
+6. Let applications expose their operations to agents and retain
+   authority over what each invocation may read or change.
 
 ## 2. What an application gets from Engine
 
@@ -84,8 +87,11 @@ Engine supports three relationships.
   App and a specialist host could offer this through the same Engine
   capability, each choosing how to present it.
 
-These interfaces can be used without adopting App's layout. A host can
-also use the Rust API without any desktop interface.
+### Standalone domain applications
+
+A domain application can host the agent and supply operations on its own
+model. It can compose selected parts in its own layout or use the Rust
+API without any desktop interface.
 
 | Interface | Engine supplies today | The host supplies |
 | --- | --- | --- |
@@ -93,7 +99,15 @@ also use the Rust API without any desktop interface.
 | Desktop integration | `chirality-engine-tauri` carries typed commands and events. `EngineClient` lets UI code use them through a transport. | The application shell, permissions and desktop services such as file dialogs. |
 | Interface parts | `@chirality/engine-ui` supplies `StandardLayout`, individual parts and independently scoped conversations. The `@chirality/engine-ui/state` entry exposes state and hooks without CSS. | Which parts to use, what to show alongside them and how to present its own results. |
 | Application tools | A harness can discover and call a host's tool catalog through Engine's bridge. A standard session can also use compatible external servers. | Tool semantics, authorization, effects and recovery. |
-| Contained sessions | Harness adapters, a bounded session and enforcement of a single catalog over a host-supplied transport. | Launch, operating-system isolation, model relay, admission and domain authority. |
+
+### Contained hosts
+
+A contained host owns process launch, OS sandboxing, model relay,
+admission and domain authority. It can use `chirality-engine-anchor` for
+verified launch and `chirality-engine-adapters` for a bounded session
+over its own transport. The [contained host contract](embedding.md)
+defines the single-catalog boundary and records the remaining choices
+about isolation, launch evidence and inspection of supplier traffic.
 
 ### Interaction and control in other applications
 
@@ -114,10 +128,21 @@ its effect. Highlighting a range, writing a value and committing a file
 are different operations. A connection may support any subset. A person's
 gesture, an agent's interpretation and authority to act remain distinct.
 
-A domain application can play both roles. It can host the agent and
-supply the operations on its own model. Engine should carry the application's
-references, conditions and decisions faithfully without having to understand
-the model.
+The host and the connected program set the limits on access. An
+Engine-supplied connector would apply those limits. The same operation
+can be reached in different ways.
+
+| Who initiates the operation | Who admits it and what Stop can do |
+| --- | --- |
+| An agent through Engine's bridge | Engine requires an active turn lease (REQ-008). Stop withdraws it for further calls. The host retains custody of work it already admitted (REQ-018). |
+| A harness calling a direct external server | The application and server enforce access and revocation. Engine does not proxy the call. Stopping the turn cannot by itself revoke the server's grant (REQ-009). |
+| A person using a host control | The host identifies the caller and checks current authority with the owning program. The control has no turn lease. Cancellation depends on the program's ability to identify and stop the operation. |
+
+Consider a proposed edit accepted after the agent's turn ends. The host
+could apply it as a newly authorized action by the person, or ask the
+agent to act in a new turn. Accepting the proposal cannot revive an
+expired lease. How to choose the route and track the outcome remains
+open (OQ-011).
 
 ## 3. Architecture and principles
 
@@ -162,18 +187,28 @@ the model.
 
 ### How a connection might work
 
-An existing host can expose a small set of operations through
-`EngineConfig::tools` and answer them in its `AppTools` handler. An
-optional Engine connector could supply the part that speaks to a running
-program, for example through LibreOffice UNO or GridCraft's MCP server
-over stdio. The connector could keep track of the open document and its
-selection while the harness uses the existing stateless tool contract.
+A spreadsheet plug-in could send a question to one running host over
+a local channel controlled by that host. The person might choose a host,
+project and thread each time or associate a view with a conversation.
+Until the destination is clear, the question and selection stay in the
+spreadsheet. The host must verify the caller, source and permission to
+send to that conversation before admitting a message. A thread identifier
+alone grants no access. How to establish and withdraw this connection
+remains open (OQ-010). Engine stays embedded in the host.
 
-That is one hypothesis. Today `EngineConfig::external` accepts stateless
-Streamable HTTP MCP servers. It cannot register a stdio executable directly.
-Transport compatibility alone says nothing about access to unsaved work,
-selection identity or safe writes. A supplier may eventually provide the
-whole interaction. No particular connector or additional layer is assumed.
+In the other direction, a host can already register operations through
+`EngineConfig::tools`. Its `AppTools` handler could use a connector that
+keeps track of the open document and selection. The harness would still
+use the existing stateless tool contract. Today `EngineConfig::external`
+accepts stateless Streamable HTTP MCP servers. It cannot register a stdio
+executable directly.
+
+An adapter declares the actions it supports at its Tested Version.
+Availability of a particular document or connection can change during a
+turn. A tool may still be listed after a disconnect. Its handler must
+refuse an unavailable operation. How to reflect that loss in a running
+session is open (OQ-007). Which connectors Engine should maintain is
+also open (OQ-012).
 
 ## 4. Requirements
 
@@ -182,23 +217,26 @@ proposed outcomes. The [inherited requirements](#established-capabilities-and-in
 describe the capabilities to preserve. The hypotheses in §5 and open
 decisions in §9 leave room to change how an outcome is achieved.
 
-### Product intentions for discussion
+### Product intentions
 
-A host should be able to rely on these capabilities where declared.
-A particular interaction may involve the host alone or a connected
-program. The same limits on authority apply in either case.
+INT-01 through INT-05 and EXP-01 through EXP-03 concern standard
+sessions. They leave `IF-14` unchanged. A contained host can offer its
+own controls outside the session. Inside it, the single catalog, memory
+bound and termination rules still apply. A new supplier feature gives
+that session no new authority.
 
 - **INT-01 · Access to harnesses.** Let a host use the same operations to
   direct different harnesses and discover what each offers. Where a
-  supplier adds a useful interaction, let the host make use of it without
-  requiring every supplier to implement it. See EXP-01 and EXP-02.
+  supplier adds a useful interaction, expose it through the typed adapter
+  after checking what the supplier actually offers. Other harnesses can
+  keep their existing capabilities. See EXP-01 and EXP-02.
 - **INT-02 · Shared attention.** Let either participant point to work and
   the other inspect it in context. Keep the exchange with the intended
-  project and thread. Preserve what was indicated at the time, to the
-  extent the source permits. Following later selections requires a separate
-  choice. If either reference expires, let the host ask for a fresh choice.
-  Never silently substitute the active thread, current focus or a saved
-  copy. See EXP-02.
+  host, project and thread. Require an authorized source and destination
+  for an incoming question. Preserve what was indicated at the time,
+  where available. Following later selections requires a separate choice.
+  If either reference expires, invite a fresh choice. Never silently
+  substitute the active thread, current focus or a saved copy. See EXP-02.
 - **INT-03 · Application control.** Let a host expose operations and
   reuse connections across applications. Carry the intended target and
   the owner's preconditions with the request. Report what was proposed,
@@ -211,17 +249,19 @@ program. The same limits on authority apply in either case.
   what it can reach. Generating a control grants no additional authority.
   See EXP-03.
 - **INT-05 · Continuity across contexts.** Let a host refer back to the
-  work and inputs a result actually used, where available. Distinguish
-  that basis from today's state. When a different harness takes up the
-  work, resolve live references, capabilities and access again. An artifact
-  reference conveys no account, permission or live session. See EXP-01.
+  work and inputs a result actually used, where available. The owning
+  application keeps any durable evidence. Engine should distinguish that
+  basis from today's state and report what cannot be established. When
+  a different harness takes up the work, resolve live references,
+  capabilities and access again. An artifact reference conveys no account,
+  permission or live session. See EXP-01.
 
 ### Established capabilities and inherited requirements
 
 v0.5.0 shipped with the required pull request checks. Extended release
 qualification, including the owner's live desktop sign-in walkthrough
-and the revised live Antigravity registration check, remained incomplete
-at publication. The [product structure](../execution/PRODUCT_STRUCTURE.md)
+and the [revised live Antigravity registration check](https://github.com/sgttomas/chirality-engine/pull/97),
+remained incomplete at publication. The [product structure](../execution/PRODUCT_STRUCTURE.md)
 identifies the technical contracts and where each is defined.
 
 #### Hosting and lifecycle
@@ -231,7 +271,8 @@ identifies the technical contracts and where each is defined.
   interface exchange typed data throughout.
 - **REQ-002.** The person chooses a harness for a new thread, then the
   model and settings it offers. A thread keeps its harness and saved
-  settings across changes of default and restart. A missing executable,
+  settings across changes of default and restart. Claude Code's Full
+  access selection is never saved or restored. A missing executable,
   sign-in need or startup failure affects only that harness.
 - **REQ-003.** The person can install, cancel, update and roll back official
   runtimes from the desktop. Downloads require their request. Engine bundles
@@ -266,14 +307,22 @@ identifies the technical contracts and where each is defined.
   Payloads, concurrency, time and encoding memory are bounded. A caller
   cannot reuse an admitted request ID on the same server. The host may
   inspect raw arguments.
-- **REQ-009.** Standard sessions can carry zero or more application tool
-  namespaces, direct external servers and Engine's reserved `chirality`
-  namespace. Applications cannot claim reserved names. A restricted
-  application-catalog launch excludes orchestration. The application and
-  its direct server enforce admission, attribution and revocation. Only
-  a supporting harness receives a per-session external authentication header.
-  Contained sessions carry one host catalog and exclude external servers
-  and Engine orchestration.
+- **REQ-009.** By default, standard sessions can carry zero or more
+  application tool namespaces, direct external servers and Engine's
+  reserved `chirality` namespace. Applications cannot claim reserved names.
+  - **Direct servers.** The application and server enforce admission,
+    attribution and revocation. Servers configured without authentication
+    receive no authentication header. If a server requires one and the
+    harness lacks `external_mcp_auth`, Engine refuses the session before
+    requesting a header or launching the supplier. This applies to
+    Antigravity 1.5.22. See [per-session headers and their lifetime](harnesses.md#the-applications-own-mcp-servers).
+  - **Restricted standard launch.** Only Claude Code supports
+    `ToolPolicy::ApplicationCatalog`. It requires a host catalog and
+    excludes Engine orchestration. Engine rejects a configuration combining
+    this policy with any external server. Selecting a named Antigravity
+    agent is a separate setting.
+  - **Contained sessions.** One host catalog is available. External servers
+    and Engine orchestration are excluded.
 
 #### Conversation and work
 
@@ -293,8 +342,9 @@ identifies the technical contracts and where each is defined.
 - **REQ-013.** Engine discovers workflows afresh in configured roots and
   the project. The person can inspect name, summary, source and instructions
   and select a workflow for a message. The instructions read for that
-  message enter the conversation. A workflow path alone cannot establish
-  which text produced a past result.
+  message enter the conversation. Engine's history view identifies the
+  workflow by path. It does not recover the earlier instructions from a
+  file that has since changed.
 - **REQ-014.** Each event is numbered. Snapshots and thread reads carry
   sequence positions so gaps can be detected and repaired by reading
   again. Apply every event after the read's position, including where a
@@ -317,9 +367,10 @@ identifies the technical contracts and where each is defined.
 
 - **REQ-017.** A contained host can use each harness with verified launch
   and its own transport. Engine enforces a catalog-only policy on activity
-  it observes. A violation ends the session. Engine reserves bounded
-  session memory at startup without subsequent capacity growth. Engine supplies
-  typed refusals, item classes and one terminal cause with fixed precedence,
+  it observes. A violation or unrecognized tool activity ends the session.
+  Fixed structures reserve their capacity at startup. Dynamic buffers
+  count against a bound computable before session startup. Engine supplies typed
+  refusals, item classes and one terminal cause with fixed precedence,
   readable after close. The [contained host contract](embedding.md)
   describes what each runtime can still offer and what the host must enforce.
   The host supplies the launch. The session cannot independently certify
@@ -338,10 +389,11 @@ identifies the technical contracts and where each is defined.
   data. Distinguish replay, real runtime exercises and steps requiring the
   owner's sign-in. A control replay cannot establish browser handoff or
   successful authenticated use.
-- **REQ-021.** Each supplier starts in its own process group. When the
-  supplier exits or Engine stops it, Engine ends the processes it started
-  where the OS permits. On Unix, processes that leave the group escape
-  that guarantee.
+- **REQ-021.** Each supplier starts in its own process group. On exit or
+  process shutdown the supervisor ends the group before reaping the
+  supplier, where the OS permits. On Unix, processes that leave the group
+  escape that guarantee. Stopping one Codex turn leaves the shared
+  app-server running.
 
 ## 5. What would show that Engine works?
 
@@ -403,13 +455,15 @@ a target, inspecting it, proposing an operation and returning its outcome.
 The connection to each program supplies the meaning and limits of those
 operations.
 
-Try the workbook example from §1 with two views and two conversations.
-Make an unsaved change. Ask from the sheet, then switch both the active
-view and the active thread. Does the question reach only the intended
-thread? Can the agent point back to exactly the rows the person meant?
-Repeat with the original view closed, then with the intended thread
-unavailable. Check what the host can still resolve and whether any data
-reaches an unintended recipient.
+Connect App and a specialist host to the same workbook. With two views
+and several threads open, ask from the sheet before choosing a destination.
+Does either host receive the question or selection prematurely? Choose
+one thread, send the question and switch focus to the other host. Check
+that only the intended conversation receives it and that the agent can
+point back to the indicated rows, including unsaved changes. Repeat with
+the view, thread or host closed. Try an unapproved workbook macro or
+another local process as the caller. Verify that neither can submit a
+message or start a turn.
 
 Change which rows match a filter. Reading the original three rows and
 applying the filter again now give different answers. A connection may
@@ -421,12 +475,15 @@ part of the connection. Can the agent still point back through the
 spreadsheet's own controls? Check that the two routes agree on the rows,
 the unsaved values and the scope of access. Disconnect the connector.
 Can the host keep the supported read available while withdrawing the
-option to highlight cells?
+option to highlight cells? Try a call through a stale catalog too. Check
+which access paths the host can actually revoke.
 
-Now change a contributing cell while an edit is under consideration.
+Let the turn that proposed an edit end. Change a contributing cell or
+withdraw access before the person accepts the proposal. Verify that the
+expired lease admits no calls and the host checks the current conditions.
 A fresh read alone cannot protect a subsequent write from another edit.
 Where that protection matters, offer a proposal or separate copy unless
-the owner can enforce the necessary conditions at the time of the write.
+the program can enforce the conditions at the time of the write.
 Declining a proposal must preserve manual changes. After an interruption,
 inspect the actual document before retrying an uncertain operation.
 
@@ -439,15 +496,16 @@ Two cases test whether the same interaction works outside a spreadsheet.
   the calculation. The finish date alone would hide the wrong target.
 - **Several documents.** An edit depends on a model and a rule pack.
   Change the rules alone. Can the host refuse the entire edit even though
-  the model revision still matches? Stop must still reach the named request
-  and withdraw its access. The identity needed to stop a request differs
-  from the evidence required to accept an edit.
+  the model revision still matches? Stop the agent's turn after the
+  model changes. Check that late bridge calls are refused. Separately,
+  try cancelling an operation the host already admitted. Can the host
+  identify that operation and establish what took effect?
 
 #### EXP-03 · Can a host change the interface without changing authority?
 
-**Hypothesis.** An application can expose a small catalog of operations
-once and reuse it from a conversation, a purpose-built control or a
-supplier-native interface.
+**Hypothesis.** A host can reuse the same underlying operation through
+a bridge tool, a host control and a supplier-native interaction. Each
+route must enforce the authority appropriate to its caller.
 
 Have the agent assemble a control that moves an interval in a working
 copy and shows the effect on several jobs. Try an existing operation
@@ -494,9 +552,9 @@ losing a guarantee? If the existing route works as well, keep it.
   authorization and operating-system containment remain with the host.
 - A universal document model, editing vocabulary, renderer or window
   manager. The application owns its experience, domain rules and release.
-- Applications hosted inside another application, or a standalone Engine
-  daemon, CLI or network service. The prospect of generating a control
-  leaves its execution environment open.
+- Hosting one application inside another, an Engine runtime for executing
+  generated controls, or a standalone Engine daemon, CLI or network
+  service. A custom control in EXP-03 runs under its host's authority.
 - Unrequested explanations, warnings and disclosures, state words and
   counters the person has to interpret, or requirements, tests and reviews
   about interface wording.
@@ -533,6 +591,9 @@ losing a guarantee? If the existing route works as well, keep it.
 | Ref | Decision and evidence needed | Who decides and when |
 | --- | --- | --- |
 | OQ-006 | What can a host reliably refer to after a conversation ends? Try saved revisions, a changed workflow and an unavailable source in EXP-01. | Engine and App owners before promising that an exchange can be resumed elsewhere. |
-| OQ-007 | What can a live connection identify, follow and change? Try loss of focus, concurrent edits, revoked access and interrupted writes in EXP-02. | Engine and the connected application's owner before offering live control or claiming a protected edit. |
+| OQ-007 | What can a live connection identify, follow and safely change? In EXP-02, vary inputs and access. If a capability disappears, compare refusing that operation with reopening the session. | Engine and the host owner before offering live control or promising a protected edit. |
 | OQ-008 | Which parts can the host safely offer for composition? Examine the operations, actual access paths and effects of a new control in EXP-03. | The host decides what may execute before live use. Engine's owner decides what reusable support to supply. |
 | OQ-009 | When can a supplier capability replace an Engine component? Try the same operation under both, including an unavailable target and a refusal. Identify any guarantees that differ. | Engine's owner with the consuming application before declaring equivalence or retiring a connector. |
+| OQ-010 | How can a person choose the destination across hosts, and how can the host verify the caller and source? In EXP-02 compare a fresh choice with a prior association after access is revoked or a host closes. | Engine and the participating application owners before allowing questions from another program. |
+| OQ-011 | Who executes an accepted proposal after the turn ends, and how can the person cancel it or establish its outcome? Compare a host operation with a request to a new turn in EXP-02. | Engine and the host owner before offering delayed execution or promising cancellation. |
+| OQ-012 | Which connections should Engine supply directly? Try reusing one connector from two hosts and identify what each must still implement and maintain. | Engine's owner with the consuming applications before committing to support a specific program. |
