@@ -232,7 +232,7 @@ pub fn launch(launch: Launchable, cwd: &Path, id: &str, begin: Begin<'_>, app_to
 }
 
 /// Claude Code's arguments for the session `id`, begun as `begin`.
-fn arguments<'a>(id: &'a str, begin: Begin<'a>, app_tools: bool, approved: &'a str, mode: Launch) -> Result<Vec<&'a str>> {
+pub(super) fn arguments<'a>(id: &'a str, begin: Begin<'a>, app_tools: bool, approved: &'a str, mode: Launch) -> Result<Vec<&'a str>> {
     let mut args = Vec::new();
     if mode == Launch::AllowBypass {
         args.push("--allow-dangerously-skip-permissions");

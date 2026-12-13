@@ -1,5 +1,6 @@
 //! Google's unmodified ACP server. Each open native session has one stdio
 //! connection. Only the agent reads its credentials and persists history.
+pub mod contained;
 mod options;
 mod permission;
 mod projection;

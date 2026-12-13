@@ -74,11 +74,27 @@
 //!   allows it included, never runs: Codex answers the model `unsupported
 //!   call` and puts nothing on the wire, so the session cannot see it and it
 //!   does not end the session.
+//! - **Claude Code** (`2.1.337`, [`claude::ContainedClaude`]). With its
+//!   restricted arguments and `ENABLE_TOOL_SEARCH=false`, the model receives
+//!   exactly the bridge catalog. Its only registration is on stdin. The
+//!   optional `server/discover` and event-stream GET negotiate fallback
+//!   before `tools/list`. Neither grants authority. An unoffered tool still
+//!   appears in an assistant `tool_use` block and ends the session. A
+//!   permission request also ends it. Control replies stay private.
+//! - **Antigravity** (`1.5.22`, [`antigravity::ContainedAntigravity`]).
+//!   With the restricted named agent the model sees `call_mcp_tool`,
+//!   `list_resources`, `read_resource` and `manage_task`. Only a call through
+//!   `call_mcp_tool` naming the catalog's server and one of its tools is in
+//!   scope. The turn lease starts on completion of the prompt write and
+//!   ends on the matching reply, interrupt or close. A request for permission
+//!   ends the session unanswered. The host owns the supplier profile. Its
+//!   private session files may retain registration data after close.
 
 pub(crate) mod budget;
 mod cause;
 mod classes;
 mod events;
+pub(crate) mod native;
 pub(crate) mod limits;
 pub(crate) mod wire;
 
@@ -87,6 +103,10 @@ use std::sync::Arc;
 use crate::api::{ToolFuture, ToolNamespace};
 use crate::mcp::RawToolCall;
 
+pub use crate::codex::contained::ContainedConfig;
+pub use crate::harness::antigravity::contained as antigravity;
+pub use crate::harness::claude::contained as claude;
+pub use native::ContainedEvents as NativeEvents;
 pub use budget::Finished;
 pub use cause::{BoundaryCause, Fault, PolicyViolation, TerminationCause, TransportEnd};
 pub use classes::{BuiltInToolKind, ItemActivity};

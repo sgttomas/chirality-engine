@@ -144,7 +144,11 @@ impl Server {
             result
                 .headers_mut()
                 .insert(hyper::header::ALLOW, hyper::header::HeaderValue::from_static("POST"));
-            return (result, Some(Refusal::InvalidRequest));
+            let negotiation = request.method() == Method::GET
+                && request.body().size_hint().exact() == Some(0)
+                && one(headers, "accept").is_some_and(|v| v.eq_ignore_ascii_case(b"text/event-stream"))
+                && one(headers, "mcp-protocol-version").is_some_and(|v| protocol::PROTOCOLS.iter().any(|p| v == p.as_bytes()));
+            return (result, (!negotiation).then_some(Refusal::InvalidRequest));
         }
         if !one(headers, CONTENT_TYPE.as_str())
             .and_then(|v| std::str::from_utf8(v).ok())
@@ -160,19 +164,22 @@ impl Server {
         }
         // Read before the body: a lease begun after this does not admit the request.
         let issued_then = self.session.issued();
+        let discovery = one(headers, "mcp-protocol-version") == Some(super::discovery::VERSION.as_bytes())
+            && one(headers, "accept").is_some_and(|v| v.eq_ignore_ascii_case(b"application/json, text/event-stream"));
         let body = match timeout(RECEIVE_TIMEOUT, read(request.into_body(), declared, max)).await {
             Err(_) => return refused(StatusCode::REQUEST_TIMEOUT, Refusal::InvalidRequest),
             Ok(Err(StatusCode::PAYLOAD_TOO_LARGE)) => return refused(StatusCode::PAYLOAD_TOO_LARGE, Refusal::TooLarge),
             Ok(Err(status)) => return refused(status, Refusal::InvalidRequest),
             Ok(Ok(body)) => body,
         };
-        let parsed = protocol::parse(&body);
+        let parsed = protocol::parse(&body, discovery);
         drop(body);
         let reply = match parsed {
             Err(reply) => reply,
             Ok(request) => protocol::run(&self.session, index, issued_then, request).await,
         };
         match reply {
+            Reply::InvalidNotification => refused(StatusCode::ACCEPTED, Refusal::InvalidRequest),
             Reply::Accepted => (empty(StatusCode::ACCEPTED), None),
             Reply::Json(bytes) => (response(StatusCode::OK, Bytes::from(bytes)), None),
             Reply::Refused(bytes, refusal) => (response(StatusCode::OK, Bytes::from(bytes)), Some(refusal)),

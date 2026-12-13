@@ -279,7 +279,7 @@ async fn cancellation_and_lease_generation_stop_pending_handlers() {
     b.deactivate();
     let second = activate(&b, "2");
     drop(first); // must not withdraw the second lease
-    let Ok(request) = protocol::parse(br#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"check"}}"#) else { panic!() };
+    let Ok(request) = protocol::parse(br#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"check"}}"#, false) else { panic!() };
     let protocol::Reply::Refused(reply, Refusal::NoActiveTurn) = protocol::run(&b.session, 0, issued_then, request).await else { panic!() };
     assert!(serde_json::from_slice::<Value>(&reply).unwrap()["error"].is_object(), "late body from prior turn");
     let ep = ep.clone();

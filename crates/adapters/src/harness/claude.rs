@@ -1,5 +1,6 @@
 //! A user-installed Claude Code binary. Its programmatic CLI owns authentication,
 //! tool execution and the session store. Each thread resumes its exact native UUID.
+pub mod contained;
 mod history;
 mod mcp;
 mod options;

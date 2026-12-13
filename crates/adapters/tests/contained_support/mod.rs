@@ -4,6 +4,7 @@
 
 #![allow(dead_code, reason = "each test binary that includes this module uses part of it")]
 
+pub mod claude_live;
 pub mod live;
 pub mod recorded;
 
@@ -214,15 +215,34 @@ impl Plane {
     /// Posts `body` as Codex does, and reads the status and JSON answer;
     /// status 0 when the connection fails or ends first.
     pub async fn post(&self, body: &str) -> (u16, Value) {
-        bounded("the tool plane's answer", self.exchange(body)).await.unwrap_or((0, Value::Null))
+        bounded("the tool plane's answer", self.exchange("POST", "", body)).await.unwrap_or((0, Value::Null))
     }
 
-    async fn exchange(&self, body: &str) -> std::io::Result<(u16, Value)> {
+    pub fn claude(init: &Value) -> Plane {
+        let servers = init["request"]["mcpServers"].as_object().unwrap();
+        assert_eq!(servers.len(), 1);
+        let server = &servers[NAMESPACE];
+        Plane { url: server["url"].as_str().unwrap().into(), authorization: server["headers"]["Authorization"].as_str().unwrap().into() }
+    }
+
+    pub async fn recorded(&self, entry: &Value) -> (u16, Value) {
+        let headers: String = entry["headers"].as_array().into_iter().flatten().map(|h| format!("{}\r\n", h.as_str().unwrap())).collect();
+        let method = entry["method"].as_str().unwrap();
+        let body = if method == "GET" {
+            assert_eq!(entry["body_bytes"], 0);
+            String::new()
+        } else {
+            entry["request"].to_string()
+        };
+        bounded("recorded request", self.exchange(method, &headers, &body)).await.unwrap_or((0, Value::Null))
+    }
+
+    async fn exchange(&self, method: &str, headers: &str, body: &str) -> std::io::Result<(u16, Value)> {
         let rest = self.url.strip_prefix("http://").unwrap();
         let (host, path) = rest.split_at(rest.find('/').unwrap());
         let mut stream = TcpStream::connect(host).await?;
         let request = format!(
-            "POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: {}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             self.authorization,
             body.len()
         );
