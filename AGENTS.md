@@ -127,6 +127,7 @@ hold or required check, and does not replace independent review.
 - Get owner approval before changing repository settings, branch protection,
   rulesets or required checks.
 - GitHub issues are read-only for agents.
+- License changes and legal sign-off stay with the owner.
 
 ## Git and pull requests
 

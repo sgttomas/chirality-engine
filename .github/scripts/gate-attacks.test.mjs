@@ -85,7 +85,7 @@ describe('workflow setup (REQ-004)', () => {
 
 describe('workflow wiring (AC-002)', () => {
   it('finds every attacked step wired in harness at the head', () => {
-    assert.deepEqual([...new Set(CONTROLS.map((k) => k.step))].sort(), ['Boundary check', 'Clippy', 'Diff-scoped mutation', 'Router report', 'Rust changed-line coverage', 'Safety scan', 'Thin path', 'UI tests']);
+    assert.deepEqual([...new Set(CONTROLS.map((k) => k.step))].sort(), ['Boundary check', 'Clippy', 'Diff-scoped mutation', 'Router report', 'Rust changed-line coverage', 'Safety scan', 'Thin path', 'UI changed-line coverage', 'UI tests']);
     for (const k of CONTROLS) {
       const w = wired(WORKFLOW, k.step, k.wiring);
       assert.equal(w.ok, true, `${k.step}: ${w.reason}`);
@@ -338,10 +338,11 @@ describe('cases (REQ-001, REQ-002)', () => {
 
   it('dates every edited file anew in a copy', () => {
     assert.deepEqual(editedFiles(), [
-      '.github/scripts/comment-exclusions.mjs', '.github/scripts/thin-path.mjs', 'crates/core/src/queue.rs',
+      '.github/scripts/comment-exclusions.mjs', '.github/scripts/thin-path.mjs', 'crates/adapters/tests/contained_graph.rs', 'crates/core/src/queue.rs',
       'crates/tauri/Cargo.toml', 'crates/tauri/src/lib.rs', 'crates/tauri/src/limit_probe.rs', 'crates/tauri/src/tests.rs',
       'execution/PKG-01/DEL-01-01/ScopeOfWork.md', 'init-prompt.md', 'packages/ui/src/tauri/index.ts',
-      'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/theme.ts', 'packages/ui/src/ui/unifiedDiff.ts', 'packages/ui/tsconfig.json',
+      'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/coverageProbe.test.ts', 'packages/ui/src/ui/coverageProbe.ts',
+      'packages/ui/src/ui/theme.ts', 'packages/ui/src/ui/unifiedDiff.ts', 'packages/ui/tsconfig.json',
     ]);
   });
 

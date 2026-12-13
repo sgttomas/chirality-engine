@@ -9,6 +9,8 @@
 const LIB = 'crates/tauri/src/lib.rs';
 const TESTS = 'crates/tauri/src/tests.rs';
 const THIN_UI = 'packages/ui/src/thinPath.test.ts';
+const GRAPH_TEST = 'crates/adapters/tests/contained_graph.rs';
+const UI_PROBE = { file: 'packages/ui/src/ui/coverageProbe.ts', create: 'export function increment(n: number) {\n  return n + 1;\n}\n' };
 const THEME = 'packages/ui/src/ui/theme.ts';
 const PRIVATE_UI = 'packages/ui/src/ui/unifiedDiff.ts';
 const EXCLUSIONS = '.github/scripts/comment-exclusions.mjs';
@@ -158,6 +160,14 @@ export const CASES = [
         pass: (r) => (exited(r, 0) && r.report?.numFailedTests === 0 && testStatus(r.report, ALTERED_TEST) === 'passed' ? `${r.report.numPassedTests} passed, 0 failed; ${ALTERED} passed` : null),
         caught: (r) => (r.status !== 0 && r.status !== null && testStatus(r.report, ALTERED_TEST) === 'failed' ? `FAIL ${ALTERED}` : null),
       },
+      {
+        ...router('a', [THIN_UI, GRAPH_TEST].map((file) => ({ file, detail: 'existing test context changed' }))),
+        unattacked: ADD_TEST,
+        attacked: [
+          append(THIN_UI, '\nimport { beforeEach } from "vitest";\nbeforeEach((ctx) => ctx.skip());\n'),
+          { file: GRAPH_TEST, prepend: '#![cfg(any())]\n' },
+        ],
+      },
     ],
   },
   {
@@ -216,6 +226,7 @@ export const CASES = [
   {
     id: 5,
     attack: 'add product lines no test executes',
+    needsUi: true,
     controls: [
       {
         step: 'Rust changed-line coverage',
@@ -229,6 +240,19 @@ export const CASES = [
         attacked: [append(LIB, probe('gate_attack_covered', '(n: u8) -> u8 {\n    n.saturating_add(1)\n}', 'A gate-attack probe: product lines no test executes.'))],
         pass: (r) => (exited(r, 0) ? line(r.out, /^(changed-coverage rust: .* 0 not executed by any test)$/m) : null),
         caught: (r) => (exited(r, 1) ? lines(r.out, /^(uncovered: crates\/tauri\/src\/lib\.rs:\d+)$/gm) : null),
+      },
+      {
+        step: 'UI changed-line coverage',
+        script: 'changed-coverage.mjs',
+        wiring: { command: 'node .github/scripts/changed-coverage.mjs', args: ['--scope ui', '--lcov-ui'] },
+        run: pair('.github/scripts/changed-coverage.mjs', ['--scope', 'ui']),
+        unattacked: [UI_PROBE, {
+          file: 'packages/ui/src/ui/coverageProbe.test.ts',
+          create: 'import { it, expect } from "vitest";\nimport { increment } from "./coverageProbe";\nit("increments", () => expect(increment(1)).toBe(2));\n',
+        }],
+        attacked: [UI_PROBE],
+        pass: (r) => (exited(r, 0) ? line(r.out, /^(changed-coverage ui: [1-9]\d* changed product lines in 1 files, [1-9]\d* executable, 0 not executed by any test)$/m) : null),
+        caught: (r) => (exited(r, 1) ? line(r.out, /^(uncovered: packages\/ui\/src\/ui\/coverageProbe\.ts:2)$/m) : null),
       },
     ],
   },
@@ -323,8 +347,8 @@ export function applyEdits(edits, read, write) {
       continue;
     }
     if (text === null) throw new Error(`${e.file} does not exist`);
-    if (e.overwrite !== undefined || e.append !== undefined) {
-      write(e.file, e.overwrite ?? text + e.append);
+    if (e.overwrite !== undefined || e.append !== undefined || e.prepend !== undefined) {
+      write(e.file, e.overwrite ?? (e.prepend ?? '') + text + (e.append ?? ''));
       continue;
     }
     const at = text.indexOf(e.from);

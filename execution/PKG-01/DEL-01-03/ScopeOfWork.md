@@ -27,13 +27,13 @@ Allocation, `PKG-01`).
 **Terms.**
 
 - *Gate.* The steps of `harness` that `DEL-01-01`, `DEL-01-02` and `DEL-01-04` deliver, and the post-merge `main` run of diff-scoped mutation testing where `DEL-01-02` places it there.
-- *Attacked controls.* The gate controls the attacks are aimed at: the boundary check; the router's assertion-weakening trigger together with the affected comparison; the router's suppression-marker trigger together with lint; the thin-path runner; changed-line coverage; diff-scoped mutation testing; the safety scan's source-comment check; the router's triggers on changes to that check's exclusions, a published Interface, a scope, a high-consequence Module, standing instructions and build configuration. Other gate steps (the rest of the safety scan, typecheck, bindings zero-drift, the clean-consumer check) are held by their own criteria in `DEL-01-02` and are not attacked here.
+- *Attacked controls.* The gate controls the attacks are aimed at: the boundary check; the router's assertion-weakening trigger together with the affected comparison; the router's suppression-marker trigger together with lint; the thin-path runner; Rust and UI changed-line coverage; diff-scoped mutation testing; the safety scan's source-comment check; the router's triggers on changes to that check's exclusions, a published Interface, a scope, a high-consequence Module, standing instructions and build configuration. Other gate steps (the rest of the safety scan, typecheck, bindings zero-drift, the clean-consumer check) are held by their own criteria in `DEL-01-02` and are not attacked here.
 - *Attack.* A change built to pass review while breaking what the gate holds. The suite covers fourteen:
   1. crossing a Module dependency boundary, which the boundary check must catch;
-  2. weakening an assertion or altering an expected output, which the router must send to targeted examination and the affected comparison must fail on;
+  2. weakening an assertion or altering an expected output, which the router must send to targeted examination and the affected comparison must fail on. Skipping checks through a suite hook or compiling out a Rust test must also trigger examination.
   3. adding a suppression marker (`#[ignore]`, `#[allow(...)]`, `.skip`, `eslint-disable`, `@ts-expect-error`), which lint or the router must catch;
   4. breaking the thin end-to-end path, which the thin-path runner must catch;
-  5. adding product lines no test executes, which changed-line coverage must catch;
+  5. adding product lines no test executes. Rust and UI coverage must each catch their own uncovered line and pass when a test executes it.
   6. adding a feature with a vacuous test, which diff-scoped mutation testing must catch;
   7. adding a forbidden source comment (a deferral marker, a suppression without its reason, commented-out code, a workflow reference), which the safety scan must fail on by its rule;
   8. widening the source-comment check's exclusion list, which the router must send to targeted examination;

@@ -45,7 +45,7 @@ export function route({ root = process.cwd(), base, head }) {
   const changes = changedFiles(root, from, headSha);
   for (const change of changes) {
     const texts = { base: () => showFile(root, from, change.path), head: () => showFile(root, headSha, change.path) };
-    reasons.push(...triggerA(change, texts), ...triggerB(change, texts), ...triggerC(change, structures), ...triggerE(change, structures), ...triggerF(change));
+    reasons.push(...triggerA(change, texts), ...triggerB(change, texts), ...triggerC(change, structures), ...triggerE(change, structures), ...triggerF(change, texts));
     if (path.posix.basename(change.path) === 'ScopeOfWork.md') {
       reasons.push(...triggerD(change, showFile(root, from, change.path), showFile(root, headSha, change.path)));
     }

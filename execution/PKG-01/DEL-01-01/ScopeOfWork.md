@@ -32,12 +32,12 @@ It serves SOW-001 and SOW-002 under OBJ-001 and OBJ-002
 - *Home.* The one Module, or the one outside root, a tracked file belongs to.
 - *Product dependency.* A Cargo normal or build dependency between workspace crates, or a TypeScript import in the UI crossing into a published Interface or naming an `engine:` command.
 - *Trigger.* A property of a diff that sends a pull request to targeted examination. The triggers are:
-  - (a) a test or fixture changed or deleted, including an edit inside an existing test or assertion, a changed expected value, or an edit to CI, gate scripts, build or check configuration, manifests or lockfiles;
-  - (b) an added suppression marker: `#[ignore]`, `#[allow(...)]`, `#![allow(...)]`, `.skip`, `.skipIf`, `.runIf`, `.only`, `.todo`, `.fails`, the equivalent test options or context skip, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
+  - (a) a change to an existing test, its surrounding setup, an assertion, fixture or expected value, or an edit to CI, gate scripts, build or check configuration, manifests or lockfiles. A complete new standalone test can be ordinary. Moving an assertion out of a test still changes it.
+  - (b) an added suppression marker: `#[ignore]`, `#[allow(...)]`, `#![allow(...)]`, `.skip`, `.skipIf`, `.runIf`, `.only`, `.todo`, `.fails`, the equivalent test options or context skip, conditional compilation in a Rust test file, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
   - (c) an edit to `execution/PRODUCT_STRUCTURE.md`, or to a file matched by a repository path an Interface names in `DefinedBy` or after `Routed with:` (an `external:` definer matches no file);
   - (d) any edit to `ScopeOfWork.md`, identifying affected acceptance criteria, verification entries and matrix rows where possible;
   - (e) an edit to a file whose home is a Module marked `HighConsequence: yes`;
-  - (f) a change to governing prose, including the entry instructions, roles, workflows, documentation and decomposition. Structure and scopes have their own triggers. Reconciling needs and paths in a locality’s `deliverable.yaml` alone sets no trigger.
+  - (f) a change to governing prose, including the entry instructions, roles, workflows, documentation, decomposition, licenses and Deliverable declarations. Structure and scopes have their own triggers. An edit confined to `needs` and `code_paths` in an existing locality’s `deliverable.yaml` sets no trigger.
 - *Verdict.* `targeted-examination` when any trigger applies, otherwise `ordinary`. The verdict routes review; it is not a merge decision.
 
 **Boundary.**

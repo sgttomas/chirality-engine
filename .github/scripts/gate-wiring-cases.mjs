@@ -43,6 +43,15 @@ export const OFF_CONDITIONS = [
 ];
 
 export function wiringCases({ WORKFLOW, CONTROLS, editStep, scratch }) {
+  it('case 5 requires active UI coverage, executed code and the uncovered probe line', () => {
+    const control = CONTROLS.find((c) => c.id === 5 && c.step === 'UI changed-line coverage');
+    assert.ok(control);
+    const off = editStep(WORKFLOW, control.step, (block) => block.map((l) => l.replace(/if: .*/, 'if: false')));
+    assert.equal(wired(off, control.step, control.wiring).ok, false);
+    assert.equal(control.pass({ status: 0, out: 'changed-coverage ui: 3 changed product lines in 1 files, 0 executable, 0 not executed by any test' }), null);
+    assert.equal(control.caught({ status: 1, out: 'uncovered: packages/ui/src/ui/another.ts:2' }), null);
+  });
+
   describe('the router must name each trigger on its own case', () => {
     for (const [id, source, check] of [
       [10, 'export const tauriHost : Host = host;\n', (s) => !s.includes('tauriHost')],
@@ -68,11 +77,13 @@ export function wiringCases({ WORKFLOW, CONTROLS, editStep, scratch }) {
           const [one] = selectCases(String(id));
           const cases = [{ id, attack: one.attack, controls: one.controls.filter((c) => c.step === 'Router report') }];
           const result = runSuite({ root: repo, work, cases });
-          const [control] = result.cases[0].controls;
           assert.equal(result.ok, false, renderText(result));
-          assert.equal(control.unattacked.ok, true, renderText(result));
-          assert.equal(control.attacked.exit, 0, renderText(result));
-          assert.equal(control.attacked.ok, false, renderText(result));
+          assert.ok(result.cases[0].controls.length, renderText(result));
+          for (const control of result.cases[0].controls) {
+            assert.equal(control.unattacked.ok, true, renderText(result));
+            assert.equal(control.attacked.exit, 0, renderText(result));
+            assert.equal(control.attacked.ok, false, renderText(result));
+          }
         } finally {
           fs.rmSync(work, { recursive: true, force: true });
         }

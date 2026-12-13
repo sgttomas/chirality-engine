@@ -157,6 +157,33 @@ function inside(file, text, changed, opener) {
   return changed.filter((l) => (at[l.line] ?? []).some((open, k, all) => !touched.has(open.line) && opener(lines[open.line - 1] ?? '', k, all, touched, lines)));
 }
 
+// Only complete new test calls can be inserted without changing the surrounding suite.
+function standaloneTests(added) {
+  const blocks = [];
+  let previous = -1;
+  for (const { line, text } of added) {
+    if (line !== previous + 1) blocks.push([]);
+    blocks.at(-1).push(text);
+    previous = line;
+  }
+  return blocks.every((block) => {
+    let code = lexJs(block.join('\n')).code.trim();
+    if (!code || /\b(?:vi|vitest)\s*\.\s*(?:mock|unmock|hoisted)\b/.test(code)) return false;
+    while (code) {
+      if (!/^(?:it|test)\s*\(\s*"#\d+"\s*,\s*(?:async\s*)?\(\s*\)\s*=>/.test(code)) return false;
+      let depth = 1;
+      let i = code.indexOf('(') + 1;
+      for (; i < code.length && depth; i += 1) {
+        if (code[i] === '(') depth += 1;
+        if (code[i] === ')') depth -= 1;
+      }
+      if (depth || !/^\s*;/.test(code.slice(i))) return false;
+      code = code.slice(i).replace(/^\s*;\s*/, '');
+    }
+    return true;
+  });
+}
+
 // (a) a test, fixture or gate weakened or deleted. `texts.base`/`texts.head`
 // give the file at each side for edits inside an existing test or assertion.
 export function triggerA(change, texts = {}) {
@@ -171,8 +198,8 @@ export function triggerA(change, texts = {}) {
   }
   if (status !== 'A' && isExpectedData(file)) out.push(reason('a', file, 'fixture or expected data changed'));
   if (!RUST.test(file) && !JS.test(file)) return out;
-  const removed = unpaired(change.removed, change.added).filter((l) => !isComment(l.text));
-  const added = status === 'A' ? [] : unpaired(change.added, change.removed).filter((l) => !isComment(l.text));
+  const removed = change.removed.filter((l) => !isComment(l.text));
+  const added = status === 'A' ? [] : change.added.filter((l) => !isComment(l.text));
   const head = lazy(texts.head);
   const base = lazy(texts.base);
   if (isTestPath(file)) {
@@ -195,6 +222,10 @@ export function triggerA(change, texts = {}) {
     const into = inside(file, added.length > 0 ? head() : null, added, innermost);
     if (into.length > 0) {
       out.push(reason('a', file, `test code inserted into an existing test at head lines ${ranges(into.map((l) => l.line))}`, into[0].line));
+    }
+    if (status !== 'A' && !removed.length && !into.length &&
+        (change.removed.length || !change.added.length || !JS.test(file) || !standaloneTests(change.added))) {
+      out.push(reason('a', file, 'existing test context changed'));
     }
     return out;
   }
@@ -264,8 +295,11 @@ export function triggerB(change, texts = {}) {
   }
   const code = RUST.test(file) || JS.test(file) ? codeOf(file, lazy(texts.head)()) : null;
   const addedLines = new Set(added.map((l) => l.line));
-  if (code !== null && RUST.test(file)) hits.push(...spanHits(code, [...RUST_MARKERS, ...RUST_ONLY_MARKERS], addedLines));
-  else if (code !== null) {
+  if (code !== null && RUST.test(file)) {
+    const markers = [...RUST_MARKERS, ...RUST_ONLY_MARKERS];
+    if (isTestPath(file)) markers.push({ name: 'conditional test compilation', re: /#\s*!?\s*\[\s*cfg(?:_attr)?\s*\(/g });
+    hits.push(...spanHits(code, markers, addedLines));
+  } else if (code !== null) {
     const markers = [{ re: JS_MARKER }];
     if (isTestPath(file)) markers.push({ re: JS_TEST_MARKER });
     hits.push(...spanHits(code, markers, addedLines));
@@ -367,12 +401,34 @@ export function triggerE(change, structures) {
   return [...out.values()];
 }
 
+// Only the two list fields in an existing declaration are routine reconciliation.
+function reconciliationOnly(change, texts) {
+  if (change.status !== 'M' || !texts.base || !texts.head) return false;
+  const outsideLists = (text) => {
+    const keys = new Set();
+    const kept = [];
+    let list = false;
+    for (const line of (text ?? '').split('\n')) {
+      if (/^[^\s-]/.test(line)) {
+        const key = /^([a-z_]+):(?:\s|$)/.exec(line)?.[1];
+        if (!key || keys.has(key)) return null;
+        keys.add(key);
+        list = key === 'needs' || key === 'code_paths';
+      }
+      if (!list) kept.push(line);
+    }
+    return ['id', 'name', 'needs', 'code_paths'].every((key) => keys.has(key)) ? kept.join('\n') : null;
+  };
+  const before = outsideLists(texts.base());
+  return before !== null && before === outsideLists(texts.head());
+}
+
 // (f) standing rules and the product's meaning.
-export function triggerF(change) {
+export function triggerF(change, texts = {}) {
   const file = change.path;
   if (file === STRUCTURE_PATH || path.posix.basename(file) === 'ScopeOfWork.md') return [];
-  if (/^execution\/PKG-\d+\/DEL-\d+-\d+\/deliverable\.yaml$/.test(file)) return [];
-  if (GOVERNING.test(file) || file.endsWith('.md')) {
+  if (/^execution\/PKG-\d+\/DEL-\d+-\d+\/deliverable\.yaml$/.test(file) && reconciliationOnly(change, texts)) return [];
+  if (GOVERNING.test(file) || file.endsWith('.md') || /^(?:licen[cs]e|copying|notice)(?:[-_.]|$)/i.test(path.posix.basename(file))) {
     return [reason('f', file, 'edits standing rules or the product meaning')];
   }
   return [];

@@ -165,6 +165,43 @@ export function routerCases(baseRepo) {
     assertReason(result, 'a', /^\.github\/workflows\/checks\.yml: edit under \.github\/$/);
   });
 
+  test('moving an assertion to an uncalled function still changes its test', () => {
+    const ui = 'packages/ui/src/thinPath.test.ts';
+    const rust = 'crates/tauri/tests/thin_path.rs';
+    const { result } = pair(b(), (d) => {
+      for (const [file, fragment, open] of [
+        [ui, 'expect(turns).toHaveLength(1);', 'void ((turns: unknown[]) => {'],
+        [rust, 'assert_eq!(ended, Some(TurnState::Completed)', '#[cfg(any())]\nfn unused() {'],
+      ]) {
+        const line = read(d, file).split('\n').find((l) => l.includes(fragment));
+        assert.ok(line);
+        replaceOnce(d, file, line + '\n', '');
+        append(d, file, `\n${open}\n${line}\n${file === ui ? '});' : '}'}\n`);
+      }
+    });
+    for (const file of [ui, rust]) assert.ok(result.reasons.some((r) => r.file === file && r.trigger === 'a'), file);
+  });
+
+  test('test attributes, hooks, mocks and changes to the surrounding suite require review', () => {
+    const rust = 'crates/adapters/tests/contained_graph.rs';
+    const base = 'describe("group", () => {\n  it("held", () => expect(1).toBe(1));\n});\n';
+    const edits = [
+      (s) => s.replace('  it(', '  beforeEach((ctx) => ctx.skip());\n  it('),
+      (s) => s.replace('  it(', '  const expect = () => ({ toBe() {} });\n  it('),
+      (s) => s.replace('  it(', '  if (false) {\n  it(').replace('\n});', '\n  }\n});'),
+      (s) => 'vi.mock("./store");\n' + s,
+      (s) => '/*\n' + s + '*/\n',
+    ];
+    const paths = edits.map((_, n) => `packages/ui/src/state/suite-${n}.test.ts`);
+    const { result } = pair(b(), (d) => {
+      edits.forEach((edit, n) => write(d, paths[n], edit(base)));
+      write(d, rust, read(d, rust).replace('#[test]', '#[cfg(any())]\n#[test]'));
+    }, (d) => paths.forEach((p) => write(d, p, base)));
+    for (const file of [...paths, rust]) assert.ok(result.reasons.some((r) => r.file === file && r.trigger === 'a'), file);
+    assertReason(result, 'b', /contained_graph\.rs: adds conditional test compilation/);
+    assertReason(result, 'b', /suite-0\.test\.ts: adds \.skip/);
+  });
+
   test('AC-003 (b) every named suppression marker', () => {
     const { result } = pair(b(), (d) => {
       write(d, 'crates/adapters/tests/router_case.rs', [
@@ -267,6 +304,28 @@ export function routerCases(baseRepo) {
     for (const file of files) {
       assert.ok(result.reasons.some((r) => r.trigger === 'c' && r.file === file && r.detail.startsWith('IF-08 ')), file);
     }
+  });
+
+  test('approval shortcut guards and both licences require independent examination', () => {
+    const shortcuts = 'packages/ui/src/ui/composer/shortcuts.ts';
+    const { result } = pair(b(), (d) => {
+      replaceOnce(d, shortcuts, '  "input",\n  "textarea",\n', '');
+      for (const file of ['LICENSE', 'packages/ui/LICENSE']) write(d, file, 'Replacement terms.\n');
+    });
+    assertReason(result, 'c', /shortcuts\.ts: IF-08 /);
+    assertReason(result, 'c', /^packages\/ui\/LICENSE: IF-08 /);
+    assertReason(result, 'f', /^LICENSE: /);
+    assertReason(result, 'f', /^packages\/ui\/LICENSE: /);
+  });
+
+  test('deleting a declaration or editing its identity is not a needs or path reconciliation', () => {
+    const paths = ['01', '02', '03'].map((id) => `execution/PKG-01/DEL-01-${id}/deliverable.yaml`);
+    const { result } = pair(b(), (d) => {
+      sh(d, ['rm', '-q', paths[0]]);
+      replaceOnce(d, paths[1], 'id: DEL-01-02', 'id: DEL-09-01');
+      replaceOnce(d, paths[2], 'name: ', 'name: New ');
+    });
+    for (const file of paths) assert.ok(result.reasons.some((r) => r.file === file && r.trigger === 'f'), file);
   });
 
   test('lockfiles, build, consumer, test and lint configuration route to review', () => {
