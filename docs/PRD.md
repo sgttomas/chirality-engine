@@ -22,12 +22,13 @@ works can itself become a place to interact with the agent.
 
 ### An example of the intended experience
 
-A person selects three rows in a workbook and asks an agent in Chirality
-App, “Which of these changed since yesterday?” They continue working in
-another view. The agent should be able to examine the indicated rows,
-explain which versions it compared and point the person back to a
-difference. Neither participant should have to describe a cell by its
-position on the screen.
+A person working in a spreadsheet selects three rows and asks, “Which of
+these changed since yesterday?” They can ask through Chirality App or,
+where the spreadsheet supports it, from the sheet itself. They turn to
+another view while the agent works. The question should still reach the
+intended conversation. The agent should be able to examine the indicated
+rows, explain which versions it compared and point the person back to a
+difference in the sheet.
 
 The person then asks to change a value. The workbook has unsaved edits.
 Can the connection see them? Can it show the proposed change, apply it
@@ -103,8 +104,10 @@ use. Each host selects and authorizes the connections it needs. The
 spreadsheet program remains responsible for the workbook.
 
 **Interaction** lets a person and an agent direct each other's attention,
-ask about the work and examine an answer in context. Pointing at a range
-can identify the subject of a question without altering the workbook.
+ask about the work and examine an answer in context. The host identifies
+the conversation. The connected program identifies the work. Engine
+should keep those two references together through the exchange. The host
+chooses how the person directs a question and where the answer appears.
 
 **Control** lets an authorized participant invoke an operation and learn
 its effect. Highlighting a range, writing a value and committing a file
@@ -190,11 +193,12 @@ program. The same limits on authority apply in either case.
   supplier adds a useful interaction, let the host make use of it without
   requiring every supplier to implement it. See EXP-01 and EXP-02.
 - **INT-02 · Shared attention.** Let either participant point to work and
-  the other inspect it in context. Preserve what the person indicated at
-  the time, to the extent the source permits. Following later selections
-  requires a separate choice. If a reference expires, invite a fresh
-  choice. Never silently substitute current focus, a saved copy or another
-  view. See EXP-02.
+  the other inspect it in context. Keep the exchange with the intended
+  project and thread. Preserve what was indicated at the time, to the
+  extent the source permits. Following later selections requires a separate
+  choice. If either reference expires, let the host ask for a fresh choice.
+  Never silently substitute the active thread, current focus or a saved
+  copy. See EXP-02.
 - **INT-03 · Application control.** Let a host expose operations and
   reuse connections across applications. Carry the intended target and
   the owner's preconditions with the request. Report what was proposed,
@@ -399,19 +403,25 @@ a target, inspecting it, proposing an operation and returning its outcome.
 The connection to each program supplies the meaning and limits of those
 operations.
 
-Try the workbook example from §1 through one live connection. Open two
-views, make an unsaved change and switch focus after sending a selection.
-Can the agent point back to exactly the rows the person meant? Change
-which jobs match the filter. Reading the original three jobs and applying
-the filter again now give different answers. An implementation may
+Try the workbook example from §1 with two views and two conversations.
+Make an unsaved change. Ask from the sheet, then switch both the active
+view and the active thread. Does the question reach only the intended
+thread? Can the agent point back to exactly the rows the person meant?
+Repeat with the original view closed, then with the intended thread
+unavailable. Check what the host can still resolve and whether any data
+reaches an unintended recipient.
+
+Change which rows match a filter. Reading the original three rows and
+applying the filter again now give different answers. A connection may
 support one, both or neither. Try a workbook outside the grant and verify
 that the connection refuses it.
 
 Where a harness can read the selection directly, try replacing just that
 part of the connection. Can the agent still point back through the
 spreadsheet's own controls? Check that the two routes agree on the rows,
-the unsaved values and the scope of access. If they disagree, the host
-needs to know which part of the interaction it can still offer.
+the unsaved values and the scope of access. Disconnect the connector.
+Can the host keep the supported read available while withdrawing the
+option to highlight cells?
 
 Now change a contributing cell while an edit is under consideration.
 A fresh read alone cannot protect a subsequent write from another edit.
