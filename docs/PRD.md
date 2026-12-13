@@ -1,109 +1,114 @@
 # Chirality Engine product requirements
 
-**Discussion draft toward v1.0.** The [product intentions](#product-intentions-for-discussion)
-and [experiments](#experiments-for-the-next-direction) propose a direction
-beyond [v0.5.0](https://github.com/sgttomas/chirality-engine/releases/tag/v0.5.0).
-The choice of implementation and release remains open.
+**Discussion draft toward v1.0.** [v0.5.0](https://github.com/sgttomas/chirality-engine/releases/tag/v0.5.0)
+is the starting point. The [proposed capabilities](#product-intentions-for-discussion)
+and [experiments](#experiments-for-the-next-direction) are open for discussion.
 
 ## 1. Purpose and scope
 
-Chirality Engine is an embeddable Rust library. Today an application can
-let a person choose the agent runtime (the *harness*), use a workflow
-in conversation and work with the application's own tools. Our aim is to
-give applications reusable ways for the person and agent to develop
-**the work, the method and the instruments together**.
+Chirality Engine makes **agent harnesses available to applications** and
+**application capabilities available to agents**. It provides the interfaces
+through which a person can direct an agent, work with it on the same
+document or model and see the effects of its actions.
 
-A person can begin with a question, point out a mistake, demonstrate a
-better way or try something the agent makes. In doing so they may discover
-what is worth doing and acquire a capability they would not have known
-to ask for. Sometimes the answer alone is worth keeping.
+A host application embeds Engine as a Rust library. A harness is a
+supplier's runtime for an agent. Today a host can offer Codex, Claude Code
+and Antigravity through one API, compose a conversation interface and
+expose tools to the agents. Each application decides what it offers and
+what changes it will accept.
 
-### A decision that changes the method
+The proposed next step is to make interaction with other running
+applications just as accessible to a host.
 
-A project lead wants to finish a job earlier. A workflow asks who is available.
-The agent proposes moving production into an empty afternoon. The lead
-points to three rows in a filtered workbook. The person with the empty
-calendar is the only one qualified to review those jobs.
+### An example of the intended experience
 
-The agent makes a comparison that shows which reviews would go uncovered
-if the lead moved the work. The lead corrects one interval. Together they
-try a different allocation and add a question to the workflow. *Who could
-take over the reviews?* The comparison may itself be worth using again.
+A person selects three rows in a workbook and asks an agent in Chirality
+App, “Which of these changed since yesterday?” They continue working in
+another view. The agent should be able to examine the indicated rows,
+explain which versions it compared and point the person back to a
+difference. Neither participant should have to describe a cell by its
+position on the screen.
 
-Then the lead says, “Check these every Friday.” Do they mean those three
-jobs, whatever matches the filter on Friday, or jobs like these examples?
-Today the answers coincide. Next week a fourth job qualifies and one drops
-out. The agent can show the lead that case now, while the choice is still
-open. The lead can choose, revise the idea or leave it there.
+The person then asks to change a value. The workbook has unsaved edits.
+Can the connection see them? Can it show the proposed change, apply it
+only if the relevant inputs still match, and report the result? If it
+can only read a saved copy, App needs to know that before offering the
+operation. If the connection breaks during the write, App needs a way to
+distinguish a confirmed failure from an unknown outcome.
 
-Engine must make room for this exchange in many applications. Staffing,
-the meaning of qualification and the value of an earlier finish belong
-with the people and programs doing that work.
+A specialist host with its own table or model view should be able to
+offer the same exchange. The program that owns the work determines what
+a row, a change or a valid comparison means.
 
 ### Goals
 
-1. Let a person work with an agent on a project, even when what they
-   want becomes clear only through trying something.
-2. Make Workflow a first-class instrument. A person can pick and use a
-   method in conversation, discover a way to improve it and try the revision.
-3. Let independent applications compose the capabilities they need through
-   one typed API, with no application or UI framework dependency in the core.
-4. Give each supported harness equal standing. Expose differences that
-   matter to the undertaking and let a better implementation take over
-   wherever it can preserve what the person relies on.
-5. Keep the implementation exemplary, with small, single-purpose modules,
-   typed boundaries and evidence from what the real suppliers do.
+1. Let a person direct an agent on a real project and inspect its work
+   through the application they are using.
+2. Make Workflow a first-class instrument. A person can choose a method,
+   inspect its source and give it to the agent with a message.
+3. Let independent applications embed a framework-free engine through one
+   typed API and compose only the interface parts they need.
+4. Give each harness equal standing. Expose differences in capability
+   and allow a different implementation wherever it preserves the
+   guarantees the application needs.
+5. Keep modules small and single-purpose, boundaries typed and claims
+   grounded in what the real suppliers do.
 
-### Provisional vocabulary
+## 2. What an application gets from Engine
 
-These terms describe roles something can play in use. A workbook can be
-an artifact someone hands over, an instrument they calculate with and a
-representation of a plan, all at once.
+### Chirality App and Engine
 
-| Term | Meaning here |
-| --- | --- |
-| Undertaking | What someone is trying to accomplish or understand. Its identity can change as the work develops. |
-| Artifact | An expression or result of work that someone can examine, change, retain or exchange. |
-| Instrument | A means of examining, expressing or doing work. |
-| Workflow | An instrument expressing a method that someone can read, use with an agent and revise. |
-| Representation | A way the work is expressed, such as a drawing of a model. The view can change while the model stays the same. |
-| Shared attention | The person and agent can establish what each is referring to and direct one another back to it. |
-| Reciprocal development | Using an instrument changes what the participants understand or can do. They can change the instrument in turn and try it again. |
+Chirality App uses Engine to provide a general-purpose scratchpad.
+App owns the workspace and chooses how a person interacts with the
+instruments it offers. Workflow is the first of those instruments.
 
-### Four perspectives on the same decision
+Engine supports two directions of control. App uses the first today.
+The second is available to any host that provides tools.
 
-| Perspective | In the example | Question for Engine development |
+- **App directs a harness through Engine.** App can use Engine's workflow
+  picker or build its own. It selects a harness for a new thread and
+  sends the chosen workflow with a message. Engine supplies the
+  instructions to that harness and returns events, questions and
+  approval requests.
+  The person can respond or stop the turn through App.
+- **An agent invokes a host operation through Engine.** The host registers
+  tools, for example a way to read an estimate. When the harness calls
+  a tool through Engine's bridge, Engine identifies the project, thread
+  and active turn. The host's handler decides whether to perform the
+  operation and returns the outcome. Engine carries it back to the harness.
+
+These interfaces can be used without adopting App's layout. A host can
+also use the Rust API without any desktop interface.
+
+| Interface | Engine supplies today | The host supplies |
 | --- | --- | --- |
-| Ontology | Production capacity and review capacity make different claims on the same hours. | Which distinctions must survive a change of representation? |
-| Epistemology | An empty calendar omits a review commitment. | Can someone inspect the basis of an answer and show where it fails? |
-| Praxeology | Move an interval, examine the consequences, then try a substitute reviewer. | Can a person change the way the work is done while doing it? |
-| Axiology | An earlier finish may leave essential work unchecked. | Can the person compare what matters to them and decide what to keep? |
+| Rust API | `chirality-engine` runs harnesses and exposes projects, threads, turns, workflows, requests, state and events. | Configuration, project choices and application tools. |
+| Desktop integration | `chirality-engine-tauri` carries typed commands and events. `EngineClient` lets UI code use them through a transport. | The application shell, permissions and desktop services such as file dialogs. |
+| Interface parts | `@chirality/engine-ui` supplies `StandardLayout`, individual parts and independently scoped conversations. The `@chirality/engine-ui/state` entry exposes state and hooks without CSS. | Which parts to use, what to show alongside them and how to present its own results. |
+| Application tools | A harness can discover and call a host's tool catalog through Engine's bridge. A standard session can also use compatible external servers. | Tool semantics, authorization, effects and recovery. |
+| Contained sessions | Harness adapters, a bounded session and enforcement of a single catalog over a host-supplied transport. | Launch, operating-system isolation, model relay, admission and domain authority. |
 
-A correction can communicate a distinction the person has never put into
-words. The four perspectives guide design and judgment. The practitioner
-can leave that knowledge implicit.
+### Interaction and control in other applications
 
-## 2. Consumers and responsibilities
+Consider a spreadsheet program that already knows its open workbooks and
+can recalculate them. The proposal is for Engine to supply reusable
+connections and interaction parts that App and a specialist host can both
+use. Each host selects and authorizes the connections it needs. The
+spreadsheet program remains responsible for the workbook.
 
-A host is the application embedding Engine. The program that controls the
-work may be the host itself or a separate program it connects to.
+**Interaction** lets a person and an agent direct each other's attention,
+ask about the work and examine an answer in context. Pointing at a range
+can identify the subject of a question without altering the workbook.
 
-| Participant | Responsibility |
-| --- | --- |
-| Practitioner and collaborators | Decide what they mean, what matters, what to share and which results or methods to rely on. |
-| Engine | Supply reusable interactions, harness integration, typed operations and optional interface parts. The proposed scope includes reusable connections to other programs and ways to try and retain new instruments. |
-| Chirality App | Compose the general-purpose scratchpad. Choose the workspace, available instruments and how someone points, tries, compares and keeps work. Workflow is its first instrument. |
-| Domain applications | Define objects, calculations, permitted changes and invariants. A standalone host can use selected parts without adopting App or its layout. |
-| Program responsible for the work | Resolve references, report live state and enforce the changes, preconditions and recovery it supports. |
-| Contained hosts | Choose the launch, sandbox, session admission, model relay and domain authorization. Use the contained contract independently of the desktop. |
-| Chirality Library | Supply reusable methods in identifiable editions. A variation belongs to the project that made it. The project can propose it to the Library without changing the original edition. |
-| Chirality Root | Maintain coherence and continuously improve the relationships between projects in the Chirality program. Help the owner and agents examine how experience in one project changes what another considers worth doing, how it works and what happens in use. |
+**Control** lets an authorized participant invoke an operation and learn
+its effect. Highlighting a range, writing a value and committing a file
+are different operations. A connection may support any subset. A person's
+gesture, an agent's interpretation and authority to act remain distinct.
 
-A person can keep a comparison, discard the proposed allocation and
-share only the question that changed their method. The recipient decides
-what to adopt within their authority. The exchange requires neither central
-registration nor automatic propagation. Engine can be used independently
-of Root.
+A domain application can play both roles. It can host the agent and
+supply the operations on its own model. Engine should carry the application's
+references, conditions and decisions faithfully without having to understand
+the model.
 
 ## 3. Architecture and principles
 
@@ -116,8 +121,8 @@ of Root.
    HTTP MCP with JSON responses to POST. The loopback bridge serves in-process
    tools. Standard sessions can also connect directly to external servers.
    The two paths have different authority boundaries (§4).
-3. **Harness adapters.** An adapter for each supplier implements the
-   core's ports. Standard and contained sessions share adapter code. Contained
+3. **Harness adapters.** Each supplier has an adapter beneath the core's
+   ports. Standard and contained sessions share adapter code. Contained
    hosts supply their own transport and a single catalog.
 4. **Core and optional desktop kit.** A framework-free Rust library exposes
    projects, threads, turns, events, workflows and the person's actions.
@@ -126,88 +131,76 @@ of Root.
 
 ### Principles for extending Engine
 
-- **Keep the person's indication, the agent's interpretation and permission
-  to act distinct.** A selection may be an example. Focus alone grants
-  nothing. A proposal may help even when no change is authorized.
-- **Preserve the distinctions the work depends on.** A useful reference
-  might identify a saved object, a draft, a computed result or a transient
-  selection. Some have no durable identity. Carry the owner's meaning and
-  limits through the exchange.
-- **Make the means replaceable.** Engine may supply an interaction directly,
-  through an optional connector, through the host or through a harness.
-  Equivalence depends on the use. Reopening three jobs can satisfy a request
-  for those jobs. It cannot reproduce a changing filter. A weaker alternative
-  needs a fresh choice, even if it gives the same answer today.
-- **Let existing instruments do what they already do well.** Prefer the
-  smallest useful intervention. Leave people free to use ordinary files,
-  a familiar program or a richer supplier capability independently.
+- **Keep capabilities explicit.** Distinguish what the harness offers,
+  what a connection can do and what the host permits here. An available
+  operation can still be refused for a particular object or state.
+- **Keep the target intact.** A file, an unsaved draft, a view and a
+  result computed from an earlier revision may all have the same name.
+  Preserve the distinctions the owning application makes. Expose any
+  limit on resolving them again.
+- **Make the means replaceable.** An existing program, an Engine connector,
+  a host tool or a harness-native facility can supply an operation. Judge
+  equivalence for the particular use, including what was examined, what
+  could change and what can be recovered after failure.
+- **Respect the limits of control.** State which operations Engine actually
+  mediates. A supplier with an independent route to a file can act outside
+  a connector. A host that requires exclusive control must constrain every
+  other write path.
 
-### Two possibilities to investigate
+### How a connection might work
 
-A reusable connector supplied by Engine could let a host select and
-authorize access to a running program. For instance, a connector could
-maintain a LibreOffice UNO connection or speak MCP over stdio with GridCraft
-and expose selected operations through `AppTools`. Today
-`EngineConfig::external` accepts stateless HTTP servers. A stdio service
-cannot be registered there directly. Translating the transport alone
-would establish neither the target of an edit nor its safety.
+An existing host can expose a small set of operations through
+`EngineConfig::tools` and answer them in its `AppTools` handler. An
+optional Engine connector could supply the part that speaks to a running
+program, for example through LibreOffice UNO or GridCraft's MCP server
+over stdio. The connector could keep track of the open document and its
+selection while the harness uses the existing stateless tool contract.
 
-A host could offer a catalog of parts with defined operations, such as
-reading a particular result or making a working copy. Engine could let the
-agent compose those parts into an instrument and write missing software
-where composition falls short. The host protects what must remain true,
-such as keeping an issued estimate unchanged when repricing a copy.
-A future harness might supply much of this interaction. The trials in §5
-should tell us what to build, reuse or stop maintaining.
+That is one hypothesis. Today `EngineConfig::external` accepts stateless
+Streamable HTTP MCP servers. It cannot register a stdio executable directly.
+Transport compatibility alone says nothing about access to unsaved work,
+selection identity or safe writes. A supplier may eventually provide the
+whole interaction. No particular connector or additional layer is assumed.
 
 ## 4. Requirements
 
-### How to read the commitments
-
-**Principles** guide choices across implementations. **Established
-capabilities** describe what the released product supplies, with the limits
-below. **Product intentions** describe outcomes proposed for development.
-A **hypothesis** suggests a way to achieve or investigate an outcome.
-An **open question** identifies a decision that the evidence cannot yet
-settle. An experiment can disprove a hypothesis while leaving the intention
-worth pursuing.
+The principles in §3 guide design choices. The intentions below describe
+proposed outcomes. The [inherited requirements](#established-capabilities-and-inherited-requirements)
+describe the capabilities to preserve. The hypotheses in §5 and open
+decisions in §9 leave room to change how an outcome is achieved.
 
 ### Product intentions for discussion
 
-A host should be able to compose the following capabilities as needed.
-The experiments in §5 examine what each would require.
+A host should be able to rely on these capabilities where declared.
+A particular interaction may involve the host alone or a connected
+program. The same limits on authority apply in either case.
 
-- **INT-01 · Conversation and agency.** Let a practitioner show an example,
-  try an interpretation and correct it through the work itself. An agent can
-  show where plausible interpretations diverge before applying one more
-  widely. Keep a one-off correction local unless the person chooses to
-  generalize it. See EXP-01.
-- **INT-02 · Shared attention.** Let either participant direct the other
-  to the intended work without changing it. Preserve what was indicated
-  when the person pointed, including unsaved state where available. Following
-  subsequent selections is a separate choice. If the reference expires or
-  cannot be resolved, invite a fresh choice. Never silently substitute the
-  current focus, a saved copy or another view. See EXP-02.
-- **INT-03 · Instruments.** Let hosts reuse Engine-supplied connections and
-  interaction parts. A host must be able to tell what can be identified,
-  revisited, examined or changed, on what evidence and with what authority.
-  Preserve the owning program's conditions and its decision. Distinguish
-  a proposed change, an applied one, a refusal and an uncertain outcome.
-  See EXP-02.
-- **INT-04 · Development through use.** Let the person and agent compose,
-  try, inspect and revise a calculation, control or other software in the
-  undertaking where the need arises. The host controls where it can run
-  and what it can reach. Generating or keeping an instrument confers no
-  extra authority. See EXP-03.
-- **INT-05 · Continuity.** Let people keep, share and improve the selected
-  result, method and instrument independently. When a result is offered
-  for reliance, make its actual basis distinguishable from a later
-  alternative, including what can no longer be established. Revising a
-  method must leave earlier decisions intelligible. A recipient can try a
-  variation with another supported harness without the original chat.
-  Re-establish live references, capabilities and authority in the receiving
-  context. No handoff conveys a session, account or permission. See EXP-01
-  and EXP-03.
+- **INT-01 · Access to harnesses.** Let a host use the same operations to
+  direct different harnesses and discover what each offers. Where a
+  supplier adds a useful interaction, let the host make use of it without
+  requiring every supplier to implement it. See EXP-01 and EXP-02.
+- **INT-02 · Shared attention.** Let either participant point to work and
+  the other inspect it in context. Preserve what the person indicated at
+  the time, to the extent the source permits. Following later selections
+  requires a separate choice. If a reference expires, invite a fresh
+  choice. Never silently substitute current focus, a saved copy or another
+  view. See EXP-02.
+- **INT-03 · Application control.** Let a host expose operations and
+  reuse connections across applications. Carry the intended target and
+  the owner's preconditions with the request. Report what was proposed,
+  attempted, applied, refused or left uncertain. Provide a way to stop
+  the intended operation where supported and inspect its effects before
+  retrying. See EXP-02.
+- **INT-04 · Composable interactions.** Let a host use the same operations
+  from conversation, a familiar instrument or a custom control, including
+  one written by an agent. The host decides where software can run and
+  what it can reach. Generating a control grants no additional authority.
+  See EXP-03.
+- **INT-05 · Continuity across contexts.** Let a host refer back to the
+  work and inputs a result actually used, where available. Distinguish
+  that basis from today's state. When a different harness takes up the
+  work, resolve live references, capabilities and access again. An artifact
+  reference conveys no account, permission or live session. See EXP-01.
 
 ### Established capabilities and inherited requirements
 
@@ -280,9 +273,9 @@ identifies the technical contracts and where each is defined.
   Without mid-turn steering, messages sent during a turn wait in memory
   for delivery in order as separate turns. The waiting list comes from Engine.
 - **REQ-012.** In standard sessions the supplier's approvals and questions
-  reach the person through the API. Their answer goes back unaltered.
+  reach the person unaltered. The API carries their answer back unchanged.
   Engine never answers on the person's behalf or adds a permission model
-  over the supplier's. A contained session ends on a supplier request.
+  over the supplier's. A contained session ends on a request to the client.
 - **REQ-013.** Engine discovers workflows afresh in configured roots and
   the project. The person can inspect name, summary, source and instructions
   and select a workflow for a message. The instructions read for that
@@ -369,101 +362,90 @@ identifies the technical contracts and where each is defined.
 
 ### Experiments for the next direction
 
-The following are hypotheses to try with practitioners. Start with the
-least machinery the question needs. A useful answer can end an experiment
-or change which one comes next.
+Each trial asks what Engine needs to make available to its callers.
+Use the simplest available means first. The same behavior may be worth
+supporting through several different interfaces.
 
-#### EXP-01 · Can a discovery travel without the conversation?
+#### EXP-01 · What can a host already do with files and workflows?
 
-**Hypothesis.** Ordinary files and a project workflow may be enough for
-another practitioner to use and improve the distinction the lead discovered.
+**Hypothesis.** For work on a saved version, the existing project,
+workflow and conversation interfaces may suffice.
 
-Keep last week's comparison and the method actually used. Let the lead
-adapt a Library workflow in the project and revise the calculation
-separately. Give a colleague the chosen artifacts through their usual means
-of exchange, without the original chat. Can they tell which result used
-the supplied edition, which used the adaptation and what a newer edition
-would change?
+Give the agent two saved workbook revisions and a workflow for comparing
+them. Ask for a separate comparison. Inspect the originals and reopen
+the result in the owning program. Which inputs and instructions were
+actually used? Can a different supported harness use the same artifacts
+without access to the first conversation?
 
-Let the colleague adopt just the revised question. Can they see that the
-old calculation cannot answer it? With another harness and a different
-job, can they discover the substitute reviewer exception and return a
-variation the lead can try without losing last week's result?
+Replace the workflow at the same path. A fresh selection should read the
+new text. Reopening last week's result should never imply that the new
+text produced it. Identify what the host can already establish, what is
+unknown and what would require a more precise reference.
 
-Watch where either person needs the original author to reconstruct an
-assumption. If the ordinary exchange suffices, keep it. If an earlier
-decision silently acquires the newest method as its apparent basis,
-identify what was lost before designing a remedy.
+#### EXP-02 · What changes when the work is live?
 
-#### EXP-02 · Can the participants act on the same work?
+**Hypothesis.** Engine can supply reusable interactions for identifying
+a target, inspecting it, proposing an operation and returning its outcome.
+The connection to each program supplies the meaning and limits of those
+operations.
 
-**Hypothesis.** The same interaction for pointing, proposing and inspecting
-an outcome may serve a familiar program and a specialist host. What counts
-as the same work comes from each owner.
+Try the workbook example from §1 through one live connection. Open two
+views, make an unsaved change and switch focus after sending a selection.
+Can the agent point back to exactly the rows the person meant? Change
+which jobs match the filter. Reading the original three jobs and applying
+the filter again now give different answers. An implementation may
+support one, both or neither. Try a workbook outside the grant and verify
+that the connection refuses it.
 
-- **A workbook.** Point at a filtered range with unsaved changes, then
-  change focus. Add the fourth job from §1. Try naming the original rows
-  and reapplying the filter. Ask the agent to point back to the affected
-  cells. Repeat with a different connection. Before acting, establish
-  whether the view is still available, what access was granted and whether
-  the connection sees unsaved work. Try a second workbook outside the
-  grant and check that the connection refuses it. A window is one way to
-  stage the trial. A host may have no window at all.
-- **An estimate.** Give a base, a saved alternative and an unsaved preview
-  the same finish date but different staffing requirements. Ask for a new
-  alternative incorporating the previewed change. For a host that requires
-  a separate Run, confirm that creating the alternative preserves the draft,
-  copies the intended inputs and starts no calculation. The finish date alone
-  would conceal a copy of the wrong proposal.
-- **A model and its rules.** Change a rule pack while a proposed edit
-  spans that pack and a pipe model. The selected pipe and model revision
-  can still match. Can the host check both preconditions together and
-  refuse the whole edit without changing history? After the model changes,
-  Stop must still reach the named request and prevent further tool calls
-  under that request.
+Now change a contributing cell while an edit is under consideration.
+A fresh read alone cannot protect a subsequent write from another edit.
+Where that protection matters, offer a proposal or separate copy unless
+the owner can enforce the necessary conditions at the time of the write.
+Declining a proposal must preserve manual changes. After an interruption,
+inspect the actual document before retrying an uncertain operation.
 
-If another input can change between a check and a write, a fresh read
-alone cannot guarantee a protected edit. Where that guarantee matters,
-offer a proposal or separate copy until the owner can enforce it. Interrupt
-an operation and establish what happened from the owning program before
-retrying. Discarding an unapplied proposal must preserve intervening human
-edits. If the supplier can act outside the connection, limit claims about
-control to the actions actually mediated.
+Two cases test whether the same interaction works outside a spreadsheet.
 
-#### EXP-03 · Can a useful instrument emerge during the work?
+- **Saved and unsaved alternatives.** A base estimate, a saved alternative
+  and an unsaved preview finish on the same date with different staffing.
+  Ask to create a new alternative from the preview. Check the inputs
+  copied, the source draft left intact and the separate decision to run
+  the calculation. The finish date alone would hide the wrong target.
+- **Several documents.** An edit depends on a model and a rule pack.
+  Change the rules alone. Can the host refuse the entire edit even though
+  the model revision still matches? Stop must still reach the named request
+  and withdraw its access. The identity needed to stop a request differs
+  from the evidence required to accept an edit.
 
-**Hypothesis.** A practitioner can develop a missing instrument with an
-agent and judge its usefulness before deciding whether to keep it.
+#### EXP-03 · Can a host change the interface without changing authority?
 
-Have the agent rearrange the existing comparison so the lead can move a
-review interval and see which other reviews lose cover. Then have the
-lead change how overlapping reviews count. Where does a different view
-suffice, and where must the calculation or its inputs change? Try the
-working instrument immediately on a copy, including an earlier case, an
-exception and a case with missing qualifications.
+**Hypothesis.** An application can expose a small catalog of operations
+once and reuse it from a conversation, a purpose-built control or a
+supplier-native interface.
 
-Examine the whole instrument even if each part was trusted. Can a
-rearrangement hide the missing qualification? Can the lead see why an
-answer changed or why no conclusion is justified? Keep the control while
-declining its recommendation. Reopen it with narrower access. Discard
-it and check the original work.
+Have the agent assemble a control that moves an interval in a working
+copy and shows the effect on several jobs. Try an existing operation
+first. Then try a calculation the program does not supply. Establish
+where a new arrangement of parts suffices and where new code or a new
+domain operation is needed.
 
-If an ordinary worksheet formula serves as well, that finding should change
-the proposed investment in software generation. A control that works only
-with its author's hidden session state has yet to demonstrate continuity.
+Exercise the same case through each available interface. Can the host
+identify the same affected objects and results, preserve qualifications
+and refuse the same forbidden edit? Narrow the grant and try again.
+A generated control that bypasses the program's rules fails the trial
+even if every displayed answer looks correct. A host that chooses to
+keep the control must be able to distinguish keeping it from authorizing
+a future run.
 
-### How to judge the experiments
+### What counts as useful evidence?
 
-For verification, compare what Engine identifies and reports with the
-owning program's actual state, decisions and effects. Compare what each
-alternative examined. “No uncovered reviews” may also be the answer
-when a replacement read zero jobs.
-
-For validation, have the practitioner compare the outcome with their
-usual tools and agent conversation. Which consequential assumption did they catch, what new
-question could they investigate, or what better alternative could they
-act on? Include the effort of correction, recovery and explanation to
-another person. A technically correct exchange can still be of little use.
+Compare each operation with the target and effect the owning program
+reports. A comparison that finds no differences after reading zero rows
+cannot stand in for one that examined all three. For the person, could
+they direct the agent to the right work, inspect the answer where it
+matters and recover from a mistake? For the host, could it replace a
+harness or connection without reimplementing that interaction or silently
+losing a guarantee? If the existing route works as well, keep it.
 
 ## 6. Platform and compatibility
 
@@ -485,8 +467,7 @@ another person. A technically correct exchange can still be of little use.
 - A permission or trust model layered over the supplier's own. Domain
   authorization and operating-system containment remain with the host.
 - A universal document model, editing vocabulary, renderer or window
-  manager. Engine does not prescribe an application's interface or decide
-  its domain rules, adoption policy or release.
+  manager. The application owns its experience, domain rules and release.
 - Applications hosted inside another application, or a standalone Engine
   daemon, CLI or network service. The prospect of generating a control
   leaves its execution environment open.
@@ -499,8 +480,8 @@ another person. A technically correct exchange can still be of little use.
 
 ## 8. Design references
 
-- [Product structure](../execution/PRODUCT_STRUCTURE.md) identifies the
-  Modules, Interfaces and their technical contracts. [Harnesses](harnesses.md),
+- [Using the parts](../README.md#using-the-parts-in-an-application)
+  shows what the desktop host supplies. [Harnesses](harnesses.md),
   [assignment](assignment.md) and [contained sessions](embedding.md)
   describe supplier behavior, guarantees and limits.
 - [T3 Code](https://github.com/pingdotgg/t3code) and the
@@ -508,14 +489,8 @@ another person. A technically correct exchange can still be of little use.
   and conversation design. Chirality 3.0.1 at `cf4653526d2aa24976069275878f4fd4bedd0b9c`
   is a reference for visual language. Chirality App v4 at
   `app-v4/reference-main` and `app-v4/reference-interface` informs §7.
-- The App's scratchpad proposal and examples from EPC and SWBPIPE
-  inform the trials. These are illustrations, including proposed behavior.
-  The Library's [scratchpad discussion](https://github.com/sgttomas/chirality-library/blob/library-v3.10.0/docs/thesis/04_architecture.md#485-a-scratchpad-within-the-application)
-  and [example of a check that examined nothing](https://github.com/sgttomas/chirality-library/blob/library-v3.10.0/docs/thesis/08_implementation.md#857-an-experiment-with-the-means-of-examination)
-  inform the questions of composition and evidence. These references
-  imply no dependency on a particular edition, editor or supplier roadmap.
 
-## 9. Decisions and learning
+## 9. Decisions and open questions
 
 ### What v0.5.0 settled
 
@@ -524,35 +499,14 @@ another person. A technically correct exchange can still be of little use.
 | OQ-001 | Codex uses MCP for application tools in standard and contained sessions. An action the supplier never exposes cannot be observed by Engine. |
 | OQ-002 | Subagent visibility and Stop depend on what the supplier exposes (REQ-016). |
 | OQ-003 | The routing index retains thread identity and assignment relationships. The supplier retains conversation history (REQ-014, REQ-015). |
-| OQ-004 | Direct external servers own access enforcement with the application. Antigravity 1.5.22 is refused an authenticated external server because standard sessions can retain headers. A live Codex connection retains its header until unload or restart. |
+| OQ-004 | The application and its direct external servers enforce access. Antigravity 1.5.22 is refused an authenticated external server because standard sessions can retain headers. A live Codex connection retains its header until unload or restart. |
 | OQ-005 | Adapters declare capabilities. Engine supplies queued delivery where mid-turn steering is absent (REQ-011). |
 
 ### What remains open
 
 | Ref | Decision and evidence needed | Who decides and when |
 | --- | --- | --- |
-| OQ-006 | What must travel with a result and a method, and what is better left implicit? Try the handoff in EXP-01 with ordinary files before introducing a new representation. | Engine and App owners with the receiving practitioner, before promising a reusable handoff. |
-| OQ-007 | Which operations can be supplied interchangeably? Compare a real connection and an alternative against the same indication, changing inputs, loss of access and interruption in EXP-02. | Engine and the participating host owner, before declaring equivalence or promising protected edits. |
-| OQ-008 | Where can newly made software run, what may it reach, and what must travel with it? Examine every access path and reopen the instrument in a fresh workspace in EXP-03. | The host owner decides execution and admission before live use. Engine's owner decides what is reusable before offering a common facility. |
-| OQ-009 | Which parts earn a shared implementation? Try a second host or supplier and identify what it can take unchanged, what it must supply and what it would lose. | Engine's owner with the affected projects before committing to a common connector, component or API. |
-
-### How use changes this document
-
-There is a precedent. Experience during the Engine’s
-[decomposition](https://github.com/sgttomas/chirality-engine/pull/47)
-and [setup](https://github.com/sgttomas/chirality-engine/pull/49) informed
-two different improvements to the Library. One changed
-[what an examiner looks for](https://github.com/sgttomas/chirality-library/pull/71).
-Another changed [what a validator checks](https://github.com/sgttomas/chirality-library/pull/72).
-A project can take up either lesson independently.
-
-After a consequential trial, revisit the relevant passage. Identify the
-example, what someone discovered and the limits of that evidence. State
-which hypothesis held or failed, what is worth keeping and the next
-useful question. A proposal becomes an established capability only to
-the extent demonstrated.
-
-Engine Agent 0 maintains the account with the owner. Findings can correct
-a factual claim or a hypothesis. Changes to purpose, commitments and values
-are the owner's decisions. Git preserves the earlier account. Other projects
-can examine a finding and take up just the part that helps them.
+| OQ-006 | What can a host reliably refer to after a conversation ends? Try saved revisions, a changed workflow and an unavailable source in EXP-01. | Engine and App owners before promising that an exchange can be resumed elsewhere. |
+| OQ-007 | What can a live connection identify, follow and change? Try loss of focus, concurrent edits, revoked access and interrupted writes in EXP-02. | Engine and the connected application's owner before offering live control or claiming a protected edit. |
+| OQ-008 | Which parts can the host safely offer for composition? Examine the operations, actual access paths and effects of a new control in EXP-03. | The host decides what may execute before live use. Engine's owner decides what reusable support to supply. |
+| OQ-009 | When can a supplier capability replace an Engine component? Try the same operation under both, including an unavailable target and a refusal. Identify any guarantees that differ. | Engine's owner with the consuming application before declaring equivalence or retiring a connector. |
