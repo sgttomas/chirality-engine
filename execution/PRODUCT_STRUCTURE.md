@@ -1,6 +1,11 @@
 # chirality-engine — Product Structure, Interface Register and Allocation
 
-**Standing: Ratified** under the accepted `v0.5.0` decomposition
+**Current allocation.** See [§5](#5-current-allocation-for-the-eight-comparisons)
+for the test-only work accepted in [#107](https://github.com/sgttomas/chirality-engine/pull/107).
+The live product contracts remain in §§1–2. Sections 3–4 describe the
+earlier allocation and target.
+
+**Original structure.** Ratified under the accepted `v0.5.0` decomposition
 (`execution/_Decomposition/DECOMPOSITION.md`, commit `71cca8f`, PR #47).
 Method: `workflows/software-decomp` and `workflows/project-setup` of
 `sgttomas/chirality-library` at commit
@@ -332,3 +337,60 @@ its interface) and the last `dynamicTools`.
 | IF-10 (target) | MOD-07 | process | `mcp::Bridge`: loopback stateless MCP per Codex app-server or native session, `0..N` namespaces, per-caller `begin` (`TurnLease`), `deactivate`, `close`, `start_raw` | Loopback only; bearer private, compared in constant time, kept out of formatting, logs and engine persistence; a persisted supplier bearer grants nothing after close. Discovery allowed before first prompt; endpoint lives as long as its supplier process or session. Shared-process endpoints resolve caller from `_meta.threadId` and refuse missing/unknown callers (never falling back); session-bound endpoints use session lease and attribute unidentified subagents to parent. Calls refused after Stop (including late bodies crossing into the next turn). Typed thread, turn and project on every call; raw arguments kept as sent. Request-ID reuse refused per `(caller, server, id)`. Encoding buffers bounded with stated reservation; contained refusals reach `TerminationCause`. Revocation drops pending bridge handler futures so `close` returns promptly once every bridge-held future is dropped, while separately admitted application domain work retains custody and finishes independently | `DEL-05-01`, `DEL-05-02`, `DEL-06-01` | versioned | exists (provider moves from `MOD-02`) |
 | IF-07 (target) | MOD-04 | cross-repository | One `engine:<method>` command per IPC-callable operation, event channel with marks, `allow-engine` permission set | Registered Tauri commands, `COMMANDS`, `engine.toml` permission set and interface client command list are generated from the single operation declaration in `IF-03`, with nothing kept by hand | `DEL-07-01` | versioned | exists (evolving) |
 
+## 5. Current allocation for the eight comparisons
+
+The [accepted decomposition](https://github.com/sgttomas/chirality-engine/tree/e56638bd99a174546931b784157836cbda6dc78c/execution/_Decomposition)
+integrated at `e56638bd99a174546931b784157836cbda6dc78c` carries forward
+the product structure and Interface Register in §§1–2 by reference from
+`d55b5d3b51d7e2e381c4edc24d0d4b0011f95837`. [PR #107](https://github.com/sgttomas/chirality-engine/pull/107)
+records Group 3 acceptance at `f7669afe6ad5fb8502bfd17d4c1195cbe8e15d6a`.
+The working document's pending language belongs to that examined version.
+
+All eight Deliverables land outside product Modules, in
+`crates/engine/src/testkit`. PKG-04 compares supplier capabilities.
+PKG-08 covers shared attention and continuity. PKG-09 covers application
+operations and controls. No Module, dependency, Interface, stewardship or
+consequence classification changes. No product Module is contended.
+
+| Deliverable | Phase | Product landing | Test responsibility |
+|---|---|---|---|
+| DEL-08-02 | 7 | none | Indication and return, including the first end-to-end exchange |
+| DEL-04-06 | 7 | none | Declared and observed fork behavior |
+| DEL-08-01 | 7 | none | Saved inputs, changed sources and fresh handoff |
+| DEL-08-03 | 8 | none | Incoming question admission and withheld delivery |
+| DEL-09-01 | 8 | none | Reusable connection, read substitution and independent controls |
+| DEL-09-02 | 9 | none | Conditional action and observed effects |
+| DEL-09-03 | 10 | none | Admitted work, cancellation and recovery |
+| DEL-09-04 | 10 | none | Three controls under the host's authority |
+
+Only `crates/engine/src/testkit/mod.rs` is shared for authorship.
+Preparation may overlap when functional inputs permit. The integration
+owner serializes the registration edit and integration in this order.
+
+- Registration order: DEL-08-02 > DEL-04-06 > DEL-08-01 > DEL-08-03 > DEL-09-01 > DEL-09-02 > DEL-09-03 > DEL-09-04
+
+Each author preserves earlier registrations, checks discovery and writes
+the case in its own files. A change to an earlier helper requires coordination
+with its author and rerunning the affected cases and dependents. Exercise
+the whole set together after the last addition. Captured frames remain
+read-only. Synthetic work samples belong to the cases. No generated or
+shipped output, manifest or gate change is allocated.
+
+The [examinations and objective carriers](_Decomposition/DECOMPOSITION.md#examination-and-integrated-path)
+distinguish what a host can observe from what the test driver knows.
+The first exchange uses a host-bound indication, public send, a leased
+bridge call and a return to the same work. It needs no incoming channel.
+Keep IF-14, the four contained-host choices and OQ-006 through OQ-012
+intact. A comparison can expose a limitation without resolving it.
+
+### Preserved work
+
+The 26 earlier Deliverables retain their scopes, phases and handoffs.
+The [ledger](_Decomposition/ScopeLedger.csv) and local scope references
+identify evidence for the current PRD. These links do not extend the
+original acceptance criteria. For example, SOW-045 draws on DEL-04-01
+for Codex recordings and DEL-04-02 for shared conformance and native
+recordings. The latter also distinguishes replay from steps requiring
+owner sign-in. The [original registers](https://github.com/sgttomas/chirality-engine/tree/696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca/execution/_Decomposition)
+and the numbered v0.5.0 reference in the decomposition retain the basis
+of the earlier local scopes.

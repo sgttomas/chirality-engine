@@ -17,8 +17,9 @@ code_paths:
   - AGENTS.md
   - Cargo.toml
   - Cargo.lock
-  - crates/embedded/Cargo.toml
-  - crates/embedded/tests/**
+  - crates/adapters/Cargo.toml
+  - crates/adapters/tests/contained_graph.rs
+  - crates/adapters/tests/contained_memory.rs
   - crates/tauri/Cargo.toml
   - crates/tauri/tests/**
   - packages/ui/package.json

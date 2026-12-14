@@ -3,8 +3,8 @@ schema: chirality-deliverable-sow/v1
 deliverable_id: DEL-07-03
 package_id: PKG-07
 decomposition_basis: execution/_Decomposition/DECOMPOSITION.md
-project_scope_refs: [SOW-041, SOW-043]
-package_objective_refs: [OBJ-006, OBJ-008]
+project_scope_refs: [SOW-041, SOW-043, SOW-071, SOW-072, SOW-077, SOW-078, SOW-101, SOW-102, SOW-103]
+package_objective_refs: [OBJ-004, OBJ-006, OBJ-008, OBJ-009, OBJ-010]
 ---
 
 # Scope of Work — DEL-07-03 Conversation Parts by Capability

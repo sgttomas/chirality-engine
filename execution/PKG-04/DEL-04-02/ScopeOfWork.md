@@ -3,8 +3,8 @@ schema: chirality-deliverable-sow/v1
 deliverable_id: DEL-04-02
 package_id: PKG-04
 decomposition_basis: execution/_Decomposition/DECOMPOSITION.md
-project_scope_refs: [SOW-024, SOW-044]
-package_objective_refs: [OBJ-005, OBJ-009]
+project_scope_refs: [SOW-024, SOW-044, SOW-045, SOW-073, SOW-083, SOW-103, SOW-104]
+package_objective_refs: [OBJ-005, OBJ-008, OBJ-009]
 ---
 
 # Scope of Work — DEL-04-02 Shared Adapter Conformance Suite and Replay

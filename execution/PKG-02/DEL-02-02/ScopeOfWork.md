@@ -3,8 +3,8 @@ schema: chirality-deliverable-sow/v1
 deliverable_id: DEL-02-02
 package_id: PKG-02
 decomposition_basis: execution/_Decomposition/DECOMPOSITION.md
-project_scope_refs: [SOW-011, SOW-013, SOW-035]
-package_objective_refs: [OBJ-004, OBJ-008]
+project_scope_refs: [SOW-011, SOW-013, SOW-035, SOW-069, SOW-074, SOW-141, SOW-143]
+package_objective_refs: [OBJ-004, OBJ-005, OBJ-008]
 ---
 
 # Scope of Work — DEL-02-02 Unified Routing Index

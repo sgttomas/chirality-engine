@@ -33,6 +33,5 @@ needs:
   when: When exporting replay data and extending interface_data.
 code_paths:
 - crates/engine/fixtures/**
-- crates/engine/tests/**
 - crates/engine/src/testkit/**
 - packages/ui/src/testing/engine-data/**

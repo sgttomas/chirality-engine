@@ -1,0 +1,53 @@
+id: DEL-09-01
+name: Connection capability and substitution
+needs:
+  - from: DEL-08-02
+    condition: >-
+      The local owner distinguishes the fixed objects, draft values,
+      saved alternative and actual point-back through focus changes
+      (DEL-08-02/AC-002). Use these independent observations to detect
+      incomplete or wrong-target reads even when both routes agree.
+  - from: DEL-08-02
+    condition: >-
+      The reusable indication and leased round trip retain the host,
+      project, thread and work reference through overlapping sends and
+      reject mismatches and expiry (DEL-08-02/AC-001, DEL-08-02/AC-003
+      and DEL-08-02/AC-004). Preserve the binding and separate driver
+      when changing just the read in each host.
+  - from: DEL-04-06
+    condition: >-
+      The fork comparison pairs actual offers with Tested Version
+      evidence of supported behavior, qualifications and refusal without
+      dispatch (DEL-04-06/AC-001 through DEL-04-06/AC-003). Use that
+      distinction to delimit supplier claims. The alternative selection
+      read is local and has no verified supplier equivalent here.
+  - from: DEL-05-01
+    condition: >-
+      IF-10 provides live caller attribution and independent discovery
+      (DEL-05-01/AC-002, DEL-05-01/AC-003 and DEL-05-01/AC-007).
+      Use valid leased calls with fresh IDs to separate the host's
+      current refusal from a bridge refusal.
+  - from: DEL-05-02
+    condition: >-
+      The application tool remains callable through MCP on start and
+      resume under the active caller's lease (DEL-05-02/AC-001).
+      Use the scripted resume pattern in crates/engine/src/testkit/delivery_paths.rs
+      and repeat discovery and invocation under unchanged configuration.
+  - from: doc:crates/mcp/src/catalog.rs
+    condition: >-
+      The offer encoded at endpoint startup gives the baseline for
+      comparing tools/list with handler decisions after disconnection
+      and reopening. Account for the shared process endpoint in
+      crates/adapters/src/codex/plane.rs or the session-bound endpoint
+      in crates/adapters/src/harness/start.rs. A revised configuration
+      is a separate comparison under OQ-007.
+  - from: DEL-08-03
+    condition: >-
+      The integrated crates/engine/src/testkit/mod.rs includes the
+      incoming question cases and all prior registrations (DEL-08-03/AC-004,
+      decomposition Allocation, registration order). Preserve their
+      discovery and hand on the combined registration.
+    when: Integrating the shared registration only.
+code_paths:
+  - crates/engine/src/testkit/connection_substitution.rs
+  - crates/engine/src/testkit/mod.rs

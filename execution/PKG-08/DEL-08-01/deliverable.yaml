@@ -1,0 +1,36 @@
+id: DEL-08-01
+name: Saved inputs and handoff
+needs:
+- from: doc:crates/core/src/engine.rs
+  condition: >-
+    Public workflows, read_workflow, start_thread and read_thread expose the
+    inspection, selected message and history path (IF-03, PRD/REQ-013).
+    The same ID can identify different contents. Actual input evidence
+    must come independently from the work owner.
+  when: Replacing instructions between inspection, message and reopening.
+- from: DEL-02-05
+  condition: >-
+    The same typed start and send operations work with independently chosen
+    harnesses (DEL-02-05/AC-003). Use a distinct receiving thread without
+    relying on first-conversation history.
+  when: Reopening the saved result under another harness.
+- from: DEL-02-03
+  condition: >-
+    Current declarations and refusal of unsupported actions (DEL-02-03/AC-001
+    and DEL-02-03/AC-002) distinguish capability loss from a change of owner grant.
+  when: Revalidating the recipient's available operations under INT-05.
+- from: doc:crates/engine/src/testkit/frames.rs
+  condition: >-
+    A controlled supplier boundary can observe the outbound workflow contents
+    independently of the host's path and stored evidence. Driver observations
+    cannot be treated as public history or proof of actual agent use.
+  when: Comparing the sent instructions with the owner's saved basis.
+- from: DEL-04-06
+  condition: >-
+    Preserve the preceding capability case in crates/engine/src/testkit/mod.rs
+    and verify discovery alongside this addition (decomposition Allocation,
+    registration order).
+  when: Integrating the shared registration only. Preparation is independent.
+code_paths:
+- crates/engine/src/testkit/saved_handoff.rs
+- crates/engine/src/testkit/mod.rs

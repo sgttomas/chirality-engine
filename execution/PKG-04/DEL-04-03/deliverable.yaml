@@ -31,7 +31,5 @@ needs:
 code_paths:
 - crates/core/src/**
 - crates/adapters/src/codex/**
-- crates/adapters/src/assignment/**
-- crates/adapters/src/hooks.rs
 - crates/engine/src/**
 - execution/PRODUCT_STRUCTURE.md

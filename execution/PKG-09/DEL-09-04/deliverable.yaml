@@ -1,0 +1,54 @@
+id: DEL-09-04
+name: Composition under host authority
+needs:
+  - from: DEL-09-02
+    condition: >-
+      Use the same synthetic operation, program rule and independent state from
+      crates/engine/src/testkit/conditional_action.rs (DEL-09-02/AC-001,
+      DEL-09-02/AC-002 and DEL-09-02/AC-004). Vary draft, rule and grant
+      separately and compare actual objects and effects for all entries. Use
+      synthetic controls only. Live execution and reusable support remain
+      separate OQ-008 decisions. Coordinate helper changes with the author and
+      rerun earlier cases and dependents before reliance.
+    when: Preparing the three caller contexts and their permitted and denied runs.
+  - from: DEL-08-02
+    condition: >-
+      Reuse the fixed indication and driver in
+      crates/engine/src/testkit/indication.rs (DEL-08-02/AC-001,
+      DEL-08-02/AC-003 and DEL-08-02/AC-004). Distinct host, project, thread and
+      owner bindings survive overlapping sends and reject mismatches and expiry.
+      No reference confers authority or requires new public fields.
+    when: Linking each conversation request to the intended work.
+  - from: DEL-02-05
+    condition: >-
+      The public Engine::send operation (DEL-02-05/AC-003,
+      crates/core/src/engine.rs) carries the local reference in Message.text.
+      Observe actual delivery even if a send steers or queues.
+    when: Sending through the selected standard thread.
+  - from: DEL-05-02
+    condition: >-
+      The configured application tool is reachable through the assembled Codex
+      MCP endpoint (DEL-05-02/AC-001 and DEL-05-02/AC-009,
+      crates/adapters/src/codex/plane.rs). Use the scripted transport in
+      crates/engine/src/testkit/fake.rs and endpoint exercise in
+      crates/engine/src/testkit/tool_plane.rs only in the enclosing test.
+    when: Driving the supplier side of the exchange without live calls.
+  - from: DEL-05-01
+    condition: >-
+      IF-10 admits the calling thread under its own active lease and delivers
+      project, thread, turn and arguments to AppTools (DEL-05-01/AC-003 and
+      DEL-05-01/AC-007, crates/mcp/src/leases.rs and
+      crates/core/src/api/app_tools.rs). Check the actual context before
+      applying host and program limits.
+    when: Exercising the agent route.
+  - from: DEL-09-03
+    condition: >-
+      Take the integrated crates/engine/src/testkit/mod.rs with custody_recovery
+      and all earlier tests discoverable under DEL-09-03/AC-006 and the
+      decomposition’s registration order. Add only host_controls and compare
+      discovery with that baseline. Only registration depends on DEL-09-03. The
+      integration owner checks all cases together after the final addition.
+    when: Integrating the shared registration after DEL-09-03. Independent preparation can overlap.
+code_paths:
+  - crates/engine/src/testkit/host_controls.rs
+  - crates/engine/src/testkit/mod.rs

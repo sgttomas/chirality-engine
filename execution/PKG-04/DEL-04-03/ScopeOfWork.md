@@ -3,8 +3,8 @@ schema: chirality-deliverable-sow/v1
 deliverable_id: DEL-04-03
 package_id: PKG-04
 decomposition_basis: execution/_Decomposition/DECOMPOSITION.md
-project_scope_refs: [SOW-009]
-package_objective_refs: [OBJ-004]
+project_scope_refs: [SOW-009, SOW-070, SOW-071, SOW-084, SOW-140]
+package_objective_refs: [OBJ-004, OBJ-005]
 ---
 
 # Scope of Work — DEL-04-03 Codex Adapter on the Harness Ports

@@ -1,0 +1,41 @@
+id: DEL-04-06
+name: Supplier capability comparison
+needs:
+- from: DEL-02-03
+  condition: >-
+    IF-03 reports fork support before a request and rejects undeclared
+    actions without dispatch (DEL-02-03/AC-001 and DEL-02-03/AC-002).
+  when: Comparing the public declaration with each attempted fork.
+- from: DEL-02-03
+  condition: >-
+    The queued_send conformance scenario checks that a message sent during
+    a turn waits for a separate turn when steering is unavailable
+    (DEL-02-03/AC-003). Compare this independent capability difference
+    alongside the fork results without treating one as proof of the other.
+  when: Assessing OBJ-004 across the existing replay and both comparisons.
+- from: DEL-04-02
+  condition: >-
+    Tested Version replay through the frame transport with the unchanged
+    fork scenario and three recordings under crates/engine/fixtures/conformance
+    provides the positive and negative exchanges (DEL-04-02/AC-002).
+  when: Comparing each request and resulting history without live suppliers.
+- from: DEL-04-05
+  condition: >-
+    The native fork cut and declaration limits distinguish the Claude Code
+    path from unsupported Antigravity (DEL-04-05/AC-002 and DEL-04-05/AC-007).
+  when: Interpreting native outcomes, including the continuation after a fork.
+- from: doc:docs/harnesses.md
+  condition: >-
+    Reference versions and Fork and subagents identify the expected population
+    and when Claude Code materializes the fork. A new version or an unrecorded
+    capability requires separate evidence before claiming equivalence.
+  when: Selecting and qualifying the supplier comparison under OQ-009.
+- from: DEL-08-02
+  condition: >-
+    Take the registered indication case in crates/engine/src/testkit/mod.rs
+    and preserve its discovery while adding the capability comparison
+    (decomposition Allocation, registration order).
+  when: Integrating the shared registration only. Preparation is independent.
+code_paths:
+- crates/engine/src/testkit/supplier_capability.rs
+- crates/engine/src/testkit/mod.rs

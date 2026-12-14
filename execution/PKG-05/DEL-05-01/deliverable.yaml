@@ -29,7 +29,8 @@ code_paths:
 - crates/engine/Cargo.toml
 - crates/engine/src/lib.rs
 - crates/engine/src/testkit/tool_plane.rs
-- crates/engine/src/testkit/tool_calls.rs
+- crates/engine/src/testkit/mcp_replay.rs
+- crates/engine/src/testkit/native_plane.rs
 - packages/ui/src/engine/bindings/**
 - packages/ui/src/engine/types.ts
 - execution/PRODUCT_STRUCTURE.md
