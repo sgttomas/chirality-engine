@@ -5,8 +5,10 @@ needs:
     condition: >-
       The local owner and fixed indication distinguish original unsaved
       objects and the owning view from changed focus and saved values
-      (DEL-08-02/AC-002 and DEL-08-02/AC-003). Compare the incoming
-      selection and returned target independently, including view expiry.
+      (DEL-08-02/AC-002 and DEL-08-02/AC-003). Both hosts need access
+      to the same open workbook. Capture the incoming revision without
+      changing focus and compare the returned target independently,
+      including view expiry.
   - from: DEL-08-02
     condition: >-
       The public send and leased application-tool exchange can run in

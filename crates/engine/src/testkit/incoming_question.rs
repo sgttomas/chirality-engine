@@ -1,12 +1,12 @@
 //! A local source with two possible recipients. Caller verification, access
 //! and opening or closing a host window are inputs to this simulation.
 
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
 
 use super::indication::{
     driver::{Driver, Prompt},
-    host::{Destination, Host, Reading, Reference, Reply, Sheet, View, Workbook},
+    host::{Destination, Host, Reading, Reference, Refusal as BindingError, Reply, SharedWorkbook, Sheet, View, Workbook},
 };
 use crate::{Engine, Event, Harness, ItemBody, Numbered, ProjectId, ThreadId};
 
@@ -156,19 +156,12 @@ struct Site {
 }
 
 impl Site {
-    async fn open(instance: u32, book: Book) -> Self {
-        let sheet = |row: u16, value: i32| Sheet {
-            saved: [(row, 10)].into(),
-            drafts: vec![Some([(row, value + instance as i32)].into())],
-            highlights: vec![],
-        };
-        let views = [(View::Estimate, sheet(8, 80)), (View::Schedule, sheet(3, 30))].into();
-        let work = Workbook { views, reads: vec![] };
+    async fn open(instance: u32, work: SharedWorkbook) -> Self {
         let host = Host::new(instance, work, (ThreadId("other".into()), View::Schedule));
         let driver = Driver::open(host, Harness::Codex).await;
         let events = driver.engine.subscribe();
         let policy = Policy {
-            book,
+            book: Book::Pier,
             source: Access::Allowed,
             destination: Access::Allowed,
             host_open: true,
@@ -192,7 +185,7 @@ impl Site {
                 route: Route { to: Destination { instance, project: t.project, thread: t.id }, generation: self.policy.generation },
                 known: self.policy,
                 available: host
-                    .workbook
+                    .book()
                     .views
                     .iter()
                     .filter_map(|(&view, sheet)| {
@@ -214,14 +207,10 @@ impl Site {
             return Err(Refusal::Expired);
         }
         let Selection { view, revision, .. } = request.selection;
-        let sheet = host.workbook.views.get(&view).ok_or(Refusal::Expired)?;
-        if sheet.drafts.len().checked_sub(1) != Some(revision) || sheet.drafts[revision].is_none() {
-            return Err(Refusal::Expired);
-        }
-        let saved = std::mem::replace(&mut host.focus, (to.thread, view));
-        let binding = host.choose(&self.driver.engine, &request.question);
-        host.focus = saved;
-        binding.map_err(|_| Refusal::Destination)
+        host.capture(to, view, &request.question, Some(revision)).map_err(|e| match e {
+            BindingError::Reselect => Refusal::Expired,
+            _ => Refusal::Destination,
+        })
     }
 
     async fn receive(&mut self, incoming: Transfer) -> Result<(Reference, Prompt), Refusal> {
@@ -259,7 +248,7 @@ impl Site {
 
     fn counts(&self) -> (usize, usize, usize) {
         let host = self.driver.host.lock().unwrap();
-        let book = &host.workbook;
+        let book = host.book();
         (self.submitted.len(), book.reads.len(), book.views.values().map(|v| v.highlights.len()).sum())
     }
 }
@@ -275,7 +264,10 @@ struct Pair {
 
 impl Pair {
     async fn open() -> Self {
-        let (a, b) = tokio::join!(Site::open(1, Book::Pier), Site::open(2, Book::Deck));
+        let sheet = |row, value| Sheet { saved: [(row, 10)].into(), drafts: vec![Some([(row, value)].into())], highlights: vec![] };
+        let views = [(View::Estimate, sheet(8, 80)), (View::Schedule, sheet(3, 30))].into();
+        let book = Arc::new(Mutex::new(Workbook { views, reads: vec![] }));
+        let (a, b) = tokio::join!(Site::open(1, book.clone()), Site::open(2, book));
         let pair = Self { sites: [a, b], focused: 1 };
         let entries = pair.directory();
         assert_eq!(entries.len(), 4);
@@ -348,11 +340,11 @@ impl Pair {
             View::Estimate => (8, 80, View::Schedule),
             View::Schedule => (3, 30, View::Estimate),
         };
-        let expected_read = Reading { view, revision, rows: [(row, value + original.to.instance as i32)].into() };
+        let expected_read = Reading { view, revision, rows: [(row, value + 100 * revision as i32)].into() };
         {
             let mut host = driver.host.lock().unwrap();
             host.focus = (driver.other.clone(), other);
-            host.workbook.views.get_mut(&view).unwrap().drafts.push(Some([(row, 999)].into()));
+            host.book().views.get_mut(&view).unwrap().drafts.push(Some([(row, value + 100 * (revision as i32 + 1))].into()));
         }
         let answer = driver.inspect(Some(&prompt.reference), &prompt.turn).await;
         assert!(!answer.failed);
@@ -362,8 +354,8 @@ impl Pair {
         driver.finish(&prompt.turn).await;
         {
             let host = driver.host.lock().unwrap();
-            assert_eq!(host.workbook.reads.last(), Some(&expected_read));
-            assert_eq!(host.workbook.views[&view].highlights.last(), Some(&(revision, vec![row])));
+            assert_eq!(host.book().reads.last(), Some(&expected_read));
+            assert_eq!(host.book().views[&view].highlights.last(), Some(&(revision, vec![row])));
         }
         let log = receiver.drain();
         let mut starts = 0;
@@ -394,7 +386,7 @@ impl Pair {
         assert_eq!(receiver.counts(), (sent + 1, reads + 1, points + 1));
         let other = &mut self.sites[self.focused];
         assert_eq!(other.ingress.len(), arrivals[self.focused]);
-        other.unchanged(expected[self.focused]);
+        other.unchanged((expected[self.focused].0, reads + 1, points + 1));
         original.to
     }
 
@@ -410,11 +402,11 @@ impl Pair {
     }
 }
 
-fn request(book: Book, view: View) -> Request {
+fn request(view: View, revision: usize) -> Request {
     Request {
         caller: Caller::Person,
         question: format!("Which quantities did I indicate? ({})", uuid::Uuid::new_v4()),
-        selection: Selection { book, view, revision: 0 },
+        selection: Selection { book: Book::Pier, view, revision },
     }
 }
 
@@ -425,7 +417,7 @@ async fn labels_thread_ids_and_focus_release_nothing_until_a_destination_is_chos
     let first = pair.route(0);
     let entry = directory.iter().find(|e| e.route == first).unwrap();
     for hint in [Choice::None, Choice::Names(entry.project.clone(), entry.title.clone()), Choice::Bare(first.to.thread.clone()), Choice::Focus] {
-        let (result, out) = observe_source(&directory, hint, &request(Book::Pier, View::Estimate));
+        let (result, out) = observe_source(&directory, hint, &request(View::Estimate, 0));
         assert_eq!(result, Err(Refusal::Choose));
         assert!(out.is_empty());
         for site in &mut pair.sites {
@@ -433,11 +425,11 @@ async fn labels_thread_ids_and_focus_release_nothing_until_a_destination_is_chos
             site.unchanged((0, 0, 0));
         }
     }
-    for (index, book) in [Book::Pier, Book::Deck].into_iter().enumerate() {
+    for index in 0..2 {
         let route = pair.route(index);
-        let accepted = pair.exchange(index, Choice::Explicit(route.clone()), request(book, View::Estimate)).await;
+        let accepted = pair.exchange(index, Choice::Explicit(route.clone()), request(View::Estimate, index)).await;
         assert_eq!(accepted, route.to);
-        pair.exchange(index, Choice::Prior(route), request(book, View::Schedule)).await;
+        pair.exchange(index, Choice::Prior(route), request(View::Schedule, index)).await;
     }
     pair.finish().await;
 }
@@ -446,9 +438,9 @@ async fn labels_thread_ids_and_focus_release_nothing_until_a_destination_is_chos
 async fn a_prior_destination_does_not_grant_access_to_a_new_question() {
     let mut pair = Pair::open().await;
     let prior = pair.route(0);
-    pair.exchange(0, Choice::Explicit(prior.clone()), request(Book::Pier, View::Estimate)).await;
+    pair.exchange(0, Choice::Explicit(prior.clone()), request(View::Estimate, 0)).await;
     let permitted = pair.sites[0].policy;
-    let question = request(Book::Pier, View::Schedule);
+    let question = request(View::Schedule, 0);
     let other = pair.route(1);
     for wrong in [
         Destination { instance: other.to.instance, ..prior.to.clone() },
@@ -474,9 +466,9 @@ async fn a_prior_destination_does_not_grant_access_to_a_new_question() {
     }
     pair.sites[0].policy = permitted;
     let host = pair.sites[0].driver.host.clone();
-    let cells = host.lock().unwrap().workbook.views.get_mut(&View::Schedule).unwrap().drafts[0].take();
+    let cells = host.lock().unwrap().book().views.get_mut(&View::Schedule).unwrap().drafts[0].take();
     pair.denied(0, &prior, &question, Refusal::Expired).await;
-    host.lock().unwrap().workbook.views.get_mut(&View::Schedule).unwrap().drafts[0] = cells;
+    host.lock().unwrap().book().views.get_mut(&View::Schedule).unwrap().drafts[0] = cells;
     pair.sites[0].policy.generation += 1;
     pair.denied(0, &prior, &question, Refusal::Expired).await;
     let fresh = pair.route(0);
@@ -489,9 +481,9 @@ async fn closing_and_reopening_a_destination_does_not_revive_or_forward_a_waitin
     for closed in ["host", "thread", "view"] {
         let mut pair = Pair::open().await;
         let prior = pair.route(1);
-        pair.exchange(1, Choice::Explicit(prior.clone()), request(Book::Deck, View::Estimate)).await;
+        pair.exchange(1, Choice::Explicit(prior.clone()), request(View::Estimate, 0)).await;
         let live = pair.sites[1].policy;
-        let question = request(Book::Deck, View::Schedule);
+        let question = request(View::Schedule, 0);
         pair.sites[1].policy = Policy { host_open: closed != "host", thread_open: closed != "thread", view_open: closed != "view", ..live };
         pair.denied(1, &prior, &question, Refusal::Closed).await;
         pair.sites[1].policy = Policy { generation: live.generation + 1, ..live };
@@ -508,13 +500,13 @@ async fn closing_and_reopening_a_destination_does_not_revive_or_forward_a_waitin
 async fn removal_from_engine_invalidates_a_prior_route_even_if_the_host_stays_open() {
     let mut pair = Pair::open().await;
     let prior = pair.route(0);
-    pair.exchange(0, Choice::Explicit(prior.clone()), request(Book::Pier, View::Estimate)).await;
+    pair.exchange(0, Choice::Explicit(prior.clone()), request(View::Estimate, 0)).await;
     let site = &mut pair.sites[0];
     site.driver.archive(&site.submitted[0]).await;
     assert!(!present(&site.driver.engine, &prior.to.project, &prior.to.thread));
-    pair.denied(0, &prior, &request(Book::Pier, View::Schedule), Refusal::Expired).await;
+    pair.denied(0, &prior, &request(View::Schedule, 0), Refusal::Expired).await;
     let other = pair.route(1);
-    pair.exchange(1, Choice::Explicit(other), request(Book::Deck, View::Estimate)).await;
+    pair.exchange(1, Choice::Explicit(other), request(View::Estimate, 1)).await;
     pair.finish().await;
 }
 
@@ -522,7 +514,7 @@ async fn removal_from_engine_invalidates_a_prior_route_even_if_the_host_stays_op
 async fn a_host_can_recheck_permission_but_cannot_recover_the_persons_choice_from_another_valid_destination() {
     let mut pair = Pair::open().await;
     let selected = pair.route(0);
-    let (status, mut offered) = observe_source(&pair.directory(), Choice::Explicit(selected.clone()), &request(Book::Pier, View::Estimate));
+    let (status, mut offered) = observe_source(&pair.directory(), Choice::Explicit(selected.clone()), &request(View::Estimate, 0));
     status.unwrap();
     assert_eq!(offered.len(), 1);
     let mut substituted = offered.pop().unwrap();
@@ -542,10 +534,10 @@ async fn a_host_can_recheck_permission_but_cannot_recover_the_persons_choice_fro
 async fn consent_can_change_between_release_and_receipt() {
     let mut pair = Pair::open().await;
     let prior = pair.route(0);
-    pair.exchange(0, Choice::Explicit(prior.clone()), request(Book::Pier, View::Estimate)).await;
+    pair.exchange(0, Choice::Explicit(prior.clone()), request(View::Estimate, 0)).await;
     let confirmed = pair.directory();
     let allowed = pair.sites[0].policy;
-    let ask = request(Book::Pier, View::Schedule);
+    let ask = request(View::Schedule, 0);
     for (current, reason) in [
         (Policy { source: Access::Withdrawn, ..allowed }, Refusal::Source),
         (Policy { destination: Access::Withdrawn, ..allowed }, Refusal::Destination),
@@ -560,7 +552,7 @@ async fn consent_can_change_between_release_and_receipt() {
         assert_eq!(site.receive(in_flight.clone()).await.err(), Some(reason));
         assert_eq!(site.ingress.last(), Some(&in_flight));
         site.unchanged(counts);
-        pair.sites[1].unchanged((0, 0, 0));
+        pair.sites[1].unchanged((0, 1, 1));
     }
     let again = pair.route(0);
     pair.exchange(0, Choice::Explicit(again), Request { question: "New selection".into(), ..ask }).await;
