@@ -1,0 +1,70 @@
+[
+  {
+    "id": "declined",
+    "body": {
+      "kind": "fileChange",
+      "files": [
+        {
+          "path": "/work/run/project/quote.txt",
+          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+        }
+      ],
+      "status": "declined"
+    },
+    "done": true
+  },
+  {
+    "id": "allowed",
+    "body": {
+      "kind": "fileChange",
+      "files": [
+        {
+          "path": "/work/run/project/quote.txt",
+          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+        }
+      ],
+      "status": "completed"
+    },
+    "done": true
+  },
+  {
+    "id": "failed",
+    "body": {
+      "kind": "fileChange",
+      "files": [
+        {
+          "path": "/work/run/project/quote.txt",
+          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+        }
+      ],
+      "status": "failed"
+    },
+    "done": true
+  },
+  {
+    "id": "missing",
+    "body": {
+      "kind": "fileChange",
+      "files": [
+        {
+          "path": "/work/run/project/quote.txt",
+          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+        }
+      ]
+    },
+    "done": true
+  },
+  {
+    "id": "unrecognized",
+    "body": {
+      "kind": "fileChange",
+      "files": [
+        {
+          "path": "/work/run/project/quote.txt",
+          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+        }
+      ]
+    },
+    "done": true
+  }
+]

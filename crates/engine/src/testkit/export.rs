@@ -8,6 +8,8 @@
 //! `claude_subagents`). `interface_data` checks
 //! the committed files still match, for every harness; `CHIRALITY_EXPORT=1` writes them again.
 
+mod patches;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;

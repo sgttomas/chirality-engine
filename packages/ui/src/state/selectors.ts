@@ -1,5 +1,5 @@
 // What the interface derives from the engine's state.
-import type { FileDiff, PendingRequest, Snapshot, ThreadId, ThreadSummary, ThreadView, TurnId, Workflow } from "../engine/types";
+import type { FileDiff, Item, PendingRequest, Snapshot, ThreadId, ThreadSummary, ThreadView, TurnId, Workflow } from "../engine/types";
 import { workflowChoice } from "./workflowChoice";
 
 /** The one mark a thread shows: what the person most needs to know. */
@@ -68,12 +68,15 @@ export interface Change extends FileDiff {
   turn: TurnId;
 }
 
-/** Every file change the thread made, in order. */
+/** Diffs the supplier reports completed. Read the file separately to establish its current contents. */
+export function completedFileDiffs(item: Item): FileDiff[] {
+  return item.done && item.body.kind === "fileChange" && item.body.status === "completed" ? item.body.files : [];
+}
+
+/** The thread's reported completions in order. All proposed patches remain in the thread's items. */
 export function changesOf(view: ThreadView | undefined): Change[] {
   if (!view) return [];
-  return view.turns.flatMap((turn) =>
-    turn.items.flatMap((item) => (item.body.kind === "fileChange" && item.done ? item.body.files.map((f) => ({ ...f, turn: turn.id })) : [])),
-  );
+  return view.turns.flatMap((turn) => turn.items.flatMap((item) => completedFileDiffs(item).map((f) => ({ ...f, turn: turn.id }))));
 }
 
 /** Threads of a project, each fork placed under the thread it came from; subagents are under

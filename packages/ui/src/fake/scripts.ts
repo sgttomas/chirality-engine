@@ -56,14 +56,15 @@ export const scopeTurn: Script = async (run) => {
   if (run.asks) {
     const answer = await run.ask({ kind: "fileChange", files: [sow], reason: "Write the scope of work for the foundations" });
     if (!allowed(answer)) {
+      if (answer.kind === "decline") run.item({ kind: "fileChange", status: "declined", files: [sow] }, true);
       await run.stream("agentMessage", "I've left the scope unwritten. Tell me what to change and I'll draft it again.");
       return;
     }
   }
-  run.item({ kind: "fileChange", files: [sow] }, true);
+  run.item({ kind: "fileChange", status: "completed", files: [sow] }, true);
   run.update(planId, { kind: "plan", steps: plan(2, scopePlan) });
   await run.wait(400);
-  run.item({ kind: "fileChange", files: [{ path: "estimate/basis.md", diff: basisDiff }] }, true);
+  run.item({ kind: "fileChange", status: "completed", files: [{ path: "estimate/basis.md", diff: basisDiff }] }, true);
   run.update(planId, { kind: "plan", steps: plan(3, scopePlan) }, true);
   await run.stream(
     "agentMessage",
@@ -104,12 +105,12 @@ export const classTurn: Script = async (run) => {
   if (run.asks) {
     const answer = await run.ask({ kind: "command", command, cwd, reason: "Recalculate the estimate with the new quantities" });
     if (!allowed(answer)) {
-      run.item({ kind: "fileChange", files: [{ path: "estimate/quantities.csv", diff: quantitiesDiff }] }, true);
+      run.item({ kind: "fileChange", status: "completed", files: [{ path: "estimate/quantities.csv", diff: quantitiesDiff }] }, true);
       await run.stream("agentMessage", "I've updated the quantities but not rerun the estimate.");
       return;
     }
   }
-  run.item({ kind: "fileChange", files: [{ path: "estimate/quantities.csv", diff: quantitiesDiff }] }, true);
+  run.item({ kind: "fileChange", status: "completed", files: [{ path: "estimate/quantities.csv", diff: quantitiesDiff }] }, true);
   await run.command(command, `Reading estimate/quantities.csv\nApplying ${estimateClass} contingency\nFoundations   4,104,000\nSubstructure  6,880,000\nDeck         11,215,000\nTotal        22,199,000\n`);
   await run.stream(
     "agentMessage",
@@ -122,7 +123,7 @@ export const alternativeTurn: Script = async (run) => {
   await run.stream("reasoning", "An alternative pile length: change the basis and the quantities, and show the difference.");
   const sure = !run.asks || allowed(await run.ask({ kind: "fileChange", files: [{ path: "estimate/basis.md", diff: alternativeDiff }], reason: null }));
   if (!sure) return void (await run.stream("agentMessage", "Left the basis as it was."));
-  run.item({ kind: "fileChange", files: [{ path: "estimate/basis.md", diff: alternativeDiff }] }, true);
+  run.item({ kind: "fileChange", status: "completed", files: [{ path: "estimate/basis.md", diff: alternativeDiff }] }, true);
   await run.stream(
     "agentMessage",
     "Priced at **22 m** per pile: 704 m in all, which adds about **0.6 M** to the foundations. The basis records it as an alternative, so the 19 m case stays in the parent thread.",

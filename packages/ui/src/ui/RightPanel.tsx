@@ -32,13 +32,13 @@ export interface PanelTabSpec {
 }
 
 const pathsOf = (changes: Change[]) => [...new Set(changes.map((c) => c.path))];
+const selectedChange = ({ changes, file }: PanelView) => changes.some((c) => c.path === file) ? file : null;
 
-/** The diff of the thread's changes, a workflow's instructions (the one opened to read, or the
- * thread's in use), and a preview of a file it changed. */
+/** Reported changes, workflow instructions and a preview of a file in the current thread's changes. */
 export const standardTabs: PanelTabSpec[] = [
-  { tab: "changes", label: "Changes", count: (p) => pathsOf(p.changes).length, render: (p) => <Changes changes={p.changes} file={p.file} /> },
+  { tab: "changes", label: "Changes", count: (p) => pathsOf(p.changes).length, render: (p) => <Changes changes={p.changes} file={selectedChange(p)} /> },
   { tab: "workflow", label: "Workflow", render: (p) => <WorkflowTab workflow={shownWorkflow(p.view, p.workflows, p.workflow ?? null)} readSeq={p.workflowRead} /> },
-  { tab: "preview", label: "Preview", render: (p) => <Preview changes={p.changes} file={p.file} /> },
+  { tab: "preview", label: "Preview", render: (p) => <Preview key={p.view?.summary.id} changes={p.changes} file={selectedChange(p)} /> },
 ];
 
 /** The side panel, inside a `PanelContext`: the standard tabs, or the ones given. */
@@ -108,7 +108,7 @@ function Changes({ changes, file }: { changes: Change[]; file: string | null }) 
   );
 }
 
-/** A file the agent changed, as it is now in the project. */
+/** A fresh read of the file in the project. */
 function Preview({ changes, file }: { changes: Change[]; file: string | null }) {
   const store = useStoreHandle();
   const show = usePanel()!.show;

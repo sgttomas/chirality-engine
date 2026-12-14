@@ -29,7 +29,7 @@ import type {
   WorkflowId,
 } from "../engine/types";
 import { harnessNames } from "../state/harness";
-import { subtreeOf } from "../state/selectors";
+import { completedFileDiffs, subtreeOf } from "../state/selectors";
 import { FakeHarnessOps, harnessStates } from "./harnesses";
 import { files, libraryWorkflows, models, projectWorkflow, workflowText } from "./fixtures";
 import { scriptFor, type Run, type Script } from "./scripts";
@@ -383,7 +383,7 @@ export class FakeEngine implements EngineClient {
       item: (body, done = false) => {
         check();
         const item: Item = { id: this.id("item"), body: this.absolute(thread, body), done };
-        if (body.kind === "fileChange" && done) for (const f of (item.body as typeof body).files) this.write(f.path, f.diff);
+        for (const f of completedFileDiffs(item)) this.write(f.path, f.diff);
         this.addItem(thread, turn, item);
         return item.id;
       },

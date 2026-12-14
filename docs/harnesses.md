@@ -349,6 +349,20 @@ conservatively. Codex runs an unknown level read only. Claude Code and
 Antigravity take the access with a thread's start and send, run at the level
 their own selections set, and report it as unknown.
 
+#### File changes in a conversation
+
+A `fileChange` item preserves the proposed diff. In Codex events and
+history, `status` carries the supplier's report (`running`, `completed`,
+`failed` or `declined`). An absent or unrecognized status leaves the
+outcome unknown. `done` alone cannot establish application. A declined
+patch can be a finished item in a completed turn.
+
+The UI's `completedFileDiffs(item)` and `changesOf(view)` count only
+finished patches reported completed. Inspect the file in the owning
+workspace to establish its current contents. An approval response
+establishes what the person chose, and a supplier report establishes
+what the supplier said happened.
+
 #### Fork and subagents
 
 `HarnessAction::Fork` is declared where the supplier forks a conversation
