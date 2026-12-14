@@ -118,9 +118,9 @@ impl Session {
 
     /// A turn Claude Code began by itself, on the thread the engine last sent
     /// through, with that thread's tools admitted while it runs. Begun as the
-    /// engine's own turn begins, what it says is told in that turn.
-    async fn own_turn(&self, rx: mpsc::Receiver<Result<TurnFrame>>) {
-        let Some(thread) = self.thread.lock().unwrap().clone() else { return };
+    /// engine's own turn begins, it runs before that command.
+    async fn own_turn(&self, rx: mpsc::Receiver<Result<TurnFrame>>, source: mpsc::WeakSender<Result<TurnFrame>>) {
+        let Some(thread) = self.conn.thread() else { return };
         self.interrupted.store(false, Ordering::Release);
         let mut changes = thread.host.changes();
         let out = loop {
@@ -132,11 +132,14 @@ impl Session {
             // Else the turn before is still being told; with its thread's view gone, nothing is.
             let Ok(()) = changes.changed().await else { return };
         };
-        self.conn.own_is(out.turn_id().clone());
+        if let Err(error) = self.conn.own_is(&source, out.turn_id().clone()) {
+            drop(rx);
+            out.finish(TurnState::Failed { message: error.to_string() }, current_settings(&self.options.lock().unwrap().view()));
+            self.conn.fail(error).await;
+            return;
+        }
         out.started();
-        let lease = thread.tools.as_ref().and_then(|tools| tools.begin(thread.host.thread().clone(), out.turn_id().clone(), thread.project.clone()).ok());
         let state = self.run(rx, &out).await.unwrap_or_else(|error| TurnState::Failed { message: error.to_string() });
-        drop(lease);
         out.finish(state, current_settings(&self.options.lock().unwrap().view()));
     }
 
@@ -144,7 +147,7 @@ impl Session {
     fn between(&self, frame: Frame) {
         match frame.kind.as_str() {
             "control_request" => {
-                let host = self.thread.lock().unwrap().as_ref().map(|t| t.host.clone());
+                let host = self.conn.thread().map(|t| t.host);
                 match host {
                     Some(host) => {
                         let _ = self.request(frame, Asker::Between(host));
@@ -186,10 +189,10 @@ pub(super) async fn between(session: Weak<Session>, mut rx: mpsc::UnboundedRecei
         let Some(session) = session.upgrade() else { break };
         match next {
             // It waits for the turn before itself, or is told in the engine's turn waiting behind it.
-            Between::Turn(turn) => session.own_turn(turn).await,
+            Between::Turn(turn, source) => session.own_turn(turn, source).await,
             Between::Frame(frame, after) => {
                 // The turn it came after told whole first: a frame Claude Code sends after a result is told after it.
-                let host: Option<Host> = session.thread.lock().unwrap().as_ref().map(|t| t.host.clone());
+                let host: Option<Host> = session.conn.thread().map(|t| t.host);
                 if let Some(host) = host {
                     host.told(after.as_ref()).await;
                 }

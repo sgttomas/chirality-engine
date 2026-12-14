@@ -13,6 +13,8 @@ use tokio::sync::{mpsc, oneshot};
 use super::{access::{BYPASS, Launch}, invalid};
 use crate::frames::{self, FrameError, FrameSink, FrameSource, Frames, Supplier};
 use crate::installed::Launchable;
+use crate::harness::NativeThread;
+use crate::mcp::TurnLease;
 use crate::{EngineError, Result, TurnId};
 use chirality_engine_anchor::{Pipe, SpawnSpec};
 
@@ -70,6 +72,11 @@ pub struct Frame {
 }
 
 impl Frame {
+    fn starts(&self, prompt: &str) -> bool {
+        self.kind == "command_lifecycle" && self.state == "started" && self.command_uuid.as_deref() == Some(prompt)
+            && self.parent_tool_use_id.is_none() && self.session_id.is_some()
+    }
+
     /// The frame tells that the message `prompt` has begun its turn.
     fn begins(&self, prompt: &str) -> bool {
         let started = self.kind == "command_lifecycle" && self.command_uuid.as_deref() == Some(prompt) && self.state == "started";
@@ -83,7 +90,7 @@ impl Frame {
 pub enum Between {
     /// A frame, with the turn whose end it came after, as the engine names it, where known.
     Frame(Frame, Option<TurnId>),
-    Turn(mpsc::Receiver<Result<TurnFrame>>),
+    Turn(mpsc::Receiver<Result<TurnFrame>>, mpsc::WeakSender<Result<TurnFrame>>),
 }
 
 #[derive(Deserialize)]
@@ -147,7 +154,7 @@ impl Grant {
             return;
         }
         let command = frame.kind == "command_lifecycle" && frame.command_uuid.as_deref() == Some(prompt);
-        if command && frame.state == "started" && frame.session_id.is_some() && *self == Self::Waiting {
+        if frame.starts(prompt) && *self == Self::Waiting {
             *self = Self::Started;
         } else if command && frame.state == "completed" {
             *self = Self::Denied;
@@ -171,10 +178,16 @@ pub struct ActiveTurn {
     grant: Grant,
     /// The engine's name for it, once it has one.
     live: Option<TurnId>,
+    /// Dropped as soon as the result arrives, even if publication is behind.
+    lease: Option<TurnLease>,
+    stopped: bool,
 }
 
 #[derive(Default)]
 pub struct Dispatch {
+    thread: Option<NativeThread>,
+    /// The command allowed to begin a lease when Claude Code confirms its start.
+    expected: Option<TurnId>,
     controls: HashMap<String, Control>,
     pub turn: Option<ActiveTurn>,
     /// The engine's turn sent while one Claude Code began by itself runs: Claude Code begins it after that one.
@@ -290,11 +303,37 @@ impl Connection {
         rx
     }
 
-    /// The turn Claude Code began by itself that runs now is the engine's `live`.
-    pub fn own_is(&self, live: TurnId) {
-        if let Some(own) = self.state.lock().unwrap().turn.as_mut().filter(|t| t.prompt.is_empty()) {
+    pub(super) fn hosted(&self, thread: NativeThread, turn: &TurnId) {
+        let mut state = self.state.lock().unwrap();
+        state.thread = Some(thread);
+        state.expected = Some(turn.clone());
+    }
+
+    pub(super) fn thread(&self) -> Option<NativeThread> {
+        self.state.lock().unwrap().thread.clone()
+    }
+
+    pub(super) fn withdraw_tools(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.expected = None;
+        if let Some(turn) = &mut state.turn {
+            turn.stopped = true;
+            turn.lease = None;
+        }
+    }
+
+    /// A supplier turn may have ended before the thread publishes it.
+    /// Only the channel that started this turn can identify it.
+    pub fn own_is(&self, source: &mpsc::WeakSender<Result<TurnFrame>>, live: TurnId) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        let Dispatch { turn, thread, .. } = &mut *state;
+        if let Some(own) = turn.as_mut().filter(|t| source.upgrade().is_some_and(|tx| tx.same_channel(&t.channel))) {
+            if !own.stopped && let Some(thread) = thread {
+                own.lease = thread.lease(&live)?;
+            }
             own.live = Some(live);
         }
+        Ok(())
     }
 
     pub fn full_access(&self, turn: &TurnId) -> bool {
@@ -337,7 +376,7 @@ impl Connection {
             return Err(error.clone());
         }
         let (tx, rx) = mpsc::channel(32);
-        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, grant: Grant::Waiting, live };
+        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, grant: Grant::Waiting, live, lease: None, stopped: false };
         match &state.turn {
             None => state.turn = Some(turn),
             Some(own) if own.prompt.is_empty() && state.next.is_none() => state.next = Some(turn),
@@ -395,27 +434,36 @@ impl Drop for Pending<'_> {
 /// Where `frame` goes: to the engine's turn, which a result of its own ends;
 /// else between turns, where an `init` begins a turn of Claude Code's own,
 /// whose frames from this one on go to it, its receiver sent between turns first.
-fn routed(state: &mut Dispatch, frame: &Frame) -> Route {
+fn routed(state: &mut Dispatch, frame: &Frame) -> Result<Route> {
+    // An init before our command starts belongs to Claude Code's own turn.
+    let init = frame.kind == "system" && frame.subtype.as_deref() == Some("init") && frame.parent_tool_use_id.is_none();
+    if init && state.between.is_some() && state.turn.as_ref().is_some_and(|t| !t.begun) {
+        state.next = state.turn.take();
+    }
     if let Some(turn) = &mut state.turn {
         turn.begun |= frame.begins(&turn.prompt);
         turn.grant.observe(frame, &turn.prompt);
+        if frame.starts(&turn.prompt) && let Some(id) = &state.expected && turn.live.as_ref() == Some(id) {
+            turn.lease = state.thread.as_ref().expect("a hosted command has a thread").lease(id)?;
+            state.expected = None;
+        }
         if frame.kind != "result" {
-            return Route::Turn(turn.channel.clone());
+            return Ok(Route::Turn(turn.channel.clone()));
         }
         if turn.begun {
             let ended = std::mem::replace(&mut state.turn, state.next.take()).unwrap();
             state.last_ended = ended.live;
-            return Route::Turn(ended.channel);
+            return Ok(Route::Turn(ended.channel));
         }
     }
-    let Some(between) = state.between.clone() else { return Route::Nowhere };
-    if state.turn.is_some() || frame.kind != "system" || frame.subtype.as_deref() != Some("init") {
-        return Route::Between(between, state.last_ended.clone());
+    let Some(between) = state.between.clone() else { return Ok(Route::Nowhere) };
+    if state.turn.is_some() || !init {
+        return Ok(Route::Between(between, state.last_ended.clone()));
     }
     let (tx, rx) = mpsc::channel(32);
-    state.turn = Some(ActiveTurn { prompt: String::new(), channel: tx.clone(), begun: true, grant: Grant::Denied, live: None });
-    let _ = between.send(Between::Turn(rx));
-    Route::Turn(tx)
+    state.turn = Some(ActiveTurn { prompt: String::new(), channel: tx.clone(), begun: true, grant: Grant::Denied, live: None, lease: None, stopped: false });
+    let _ = between.send(Between::Turn(rx, tx.downgrade()));
+    Ok(Route::Turn(tx))
 }
 
 async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mutex<Dispatch>>, writer: Writer) {
@@ -464,7 +512,10 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
             }
             continue;
         }
-        let route = routed(&mut state.lock().unwrap(), &frame);
+        let route = match routed(&mut state.lock().unwrap(), &frame) {
+            Ok(route) => route,
+            Err(error) => break error,
+        };
         let orphan = match route {
             Route::Turn(tx) => tx.send(Ok(TurnFrame::Message(frame))).await.err().and_then(|e| match e.0 {
                 Ok(TurnFrame::Message(frame)) => Some(frame),
@@ -499,6 +550,8 @@ async fn ended(state: &Mutex<Dispatch>, error: EngineError) {
     }
 }
 
+#[cfg(test)]
+mod attribution_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

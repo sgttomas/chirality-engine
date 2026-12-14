@@ -293,7 +293,7 @@ async fn a_message_sent_while_claude_code_runs_its_own_turn_is_the_turn_after_it
     let (conn, mut supplier) = connection();
     let mut between = conn.between();
     supplier.say(&json!({"type": "system", "subtype": "init"}));
-    let Some(Between::Turn(mut own)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("no turn of its own") };
+    let Some(Between::Turn(mut own, _)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("no turn of its own") };
     let mut mine = conn.turn("mine").expect("sent behind Claude Code's own turn");
     assert_eq!(conn.turn("third").err(), Some(EngineError::Invalid { message: "Claude Code is already running a turn.".into() }));
     supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
@@ -312,7 +312,7 @@ async fn a_message_sent_while_claude_code_runs_its_own_turn_is_the_turn_after_it
     assert_eq!(kinds(&mut mine), ["command_lifecycle", "result"], "then the engine's");
 
     supplier.say(&json!({"type": "system", "subtype": "init"}));
-    let Some(Between::Turn(_own)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("no turn of its own") };
+    let Some(Between::Turn(_own, _)) = tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap() else { panic!("no turn of its own") };
     let mut waiting = conn.turn("waiting").unwrap();
     let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let control = conn.control(json!({"subtype": "interrupt", "cancel_queued": true}), Some(stopped));
@@ -339,10 +339,34 @@ async fn a_frame_between_turns_names_the_turn_it_came_after() {
     let Between::Frame(_, after) = next().await else { panic!("a frame") };
     assert_eq!(after, Some(TurnId("turn-mine".into())));
     supplier.say(&json!({"type": "system", "subtype": "init"}));
-    let Between::Turn(_own) = next().await else { panic!("a turn of its own") };
-    conn.own_is(TurnId("turn-own".into()));
+    let Between::Turn(_own, source) = next().await else { panic!("a turn of its own") };
+    conn.own_is(&source, TurnId("turn-own".into())).unwrap();
     supplier.say(&json!({"type": "result", "subtype": "success", "is_error": false}));
     supplier.say(&json!({"type": "system", "subtype": "task_progress"}));
     let Between::Frame(_, after) = next().await else { panic!("a frame") };
     assert_eq!(after, Some(TurnId("turn-own".into())));
+}
+
+/// Publication of the older turn can trail its result. Keep its sender alive
+/// while identifying it, so a test that only checked liveness would fail.
+#[tokio::test]
+async fn a_late_turn_id_cannot_name_the_next_turn() {
+    let (conn, cli) = connection();
+    let mut between = conn.between();
+    let mut next = async || tokio::time::timeout(Duration::from_secs(5), between.recv()).await.unwrap().unwrap();
+    let init = json!({"type":"system","subtype":"init"});
+    let result = json!({"type":"result","subtype":"success","is_error":false});
+    cli.say(&init);
+    let Between::Turn(_first, old) = next().await else { panic!("missing first turn") };
+    let _held = old.upgrade().unwrap();
+    cli.say(&result);
+    cli.say(&init);
+    let Between::Turn(_second, active) = next().await else { panic!("missing second turn") };
+    let id = TurnId("second".into());
+    conn.own_is(&active, id.clone()).unwrap();
+    conn.own_is(&old, TurnId("first".into())).unwrap();
+    cli.say(&result);
+    cli.say(&json!({"type":"system","subtype":"task_progress"}));
+    let Between::Frame(_, after) = next().await else { panic!("missing progress") };
+    assert_eq!(after, Some(id));
 }

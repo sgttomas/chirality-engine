@@ -4,7 +4,7 @@ use std::sync::Arc;
 use super::Selections;
 use super::output::{Host, TurnOutput};
 use crate::api::*;
-use crate::mcp::Bridge;
+use crate::mcp::{Bridge, TurnLease};
 
 /// The thread a session runs for, as a turn its supplier begins by itself
 /// and a request it makes between turns need it.
@@ -14,6 +14,12 @@ pub struct NativeThread {
     /// Its session's tool endpoint, and the project its calls are made in.
     pub tools: Option<Arc<Bridge>>,
     pub project: ProjectId,
+}
+
+impl NativeThread {
+    pub(super) fn lease(&self, turn: &TurnId) -> Result<Option<TurnLease>> {
+        self.tools.as_ref().map(|tools| tools.begin(self.host.thread().clone(), turn.clone(), self.project.clone())).transpose()
+    }
 }
 
 #[async_trait::async_trait]
@@ -48,8 +54,13 @@ pub trait NativeSession: Send + Sync {
     async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>>;
     async fn prompt(&self, input: String, settings: Selections, events: TurnOutput) -> Result<TurnState>;
     async fn interrupt(&self) -> Result<()>;
-    /// The thread the session's next turn runs for.
-    fn hosted(&self, _thread: NativeThread) {}
+    /// The thread and turn this prompt runs for. A supplier that starts its
+    /// own turns takes the lease when it identifies the running command.
+    fn hosted(&self, thread: NativeThread, turn: &TurnId) -> Result<Option<TurnLease>> {
+        thread.lease(turn)
+    }
+    /// Withdraw any authority still waiting for the supplier to start a command.
+    fn withdraw_tools(&self) {}
     /// Stops the supplier's own subagent `task`; its turn goes on.
     async fn stop_subagent(&self, _task: &str) -> Result<()> {
         Err(crate::ports::unavailable())

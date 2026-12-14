@@ -10,8 +10,8 @@ mod subagents;
 mod turns;
 reached! {
     mod access;
-    mod wire;
 }
+pub mod wire;
 
 use serde_json::json;
 
@@ -49,8 +49,6 @@ struct Session {
     interrupted: Arc<AtomicBool>,
     /// Its turns' subagents, which go on after the turn that started them.
     subagents: Arc<Mutex<Subagents>>,
-    /// The thread it last ran a turn for, which a turn Claude Code begins by itself is told in.
-    thread: Mutex<Option<NativeThread>>,
     /// The task answering each of Claude Code's requests, in a turn or between
     /// turns, by its request id, with the number it was begun as.
     handlers: Mutex<HashMap<String, (u64, AbortHandle)>>,
@@ -230,7 +228,6 @@ async fn session(
         kept,
         interrupted: Arc::new(AtomicBool::new(false)),
         subagents: Arc::default(),
-        thread: Mutex::default(),
     });
     tokio::spawn(turns::between(Arc::downgrade(&session), between));
     Ok(session)
@@ -271,7 +268,7 @@ impl NativeSession for Session {
     fn full_access(&self, thread: &ThreadId, turn: &TurnId, project: &ProjectId) -> bool {
         self.allows_full_access() && self.alive() && self.conn.full_access(turn)
             && self.options.lock().unwrap().full_access()
-            && self.thread.lock().unwrap().as_ref().and_then(|t| t.tools.as_ref()).is_some_and(|tools| tools.active(thread, turn, project))
+            && self.conn.thread().and_then(|t| t.tools).is_some_and(|tools| tools.active(thread, turn, project))
     }
     async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>> {
         if super::selections::bypass(&settings) && !self.allows_full_access() {
@@ -310,8 +307,12 @@ impl NativeSession for Session {
         }
         self.run(rx, &out).await
     }
-    fn hosted(&self, thread: NativeThread) {
-        *self.thread.lock().unwrap() = Some(thread);
+    fn hosted(&self, thread: NativeThread, turn: &TurnId) -> Result<Option<crate::mcp::TurnLease>> {
+        self.conn.hosted(thread, turn);
+        Ok(None)
+    }
+    fn withdraw_tools(&self) {
+        self.conn.withdraw_tools();
     }
     async fn stop_subagent(&self, task: &str) -> Result<()> {
         if !self.subagents.lock().unwrap().running(task) {
