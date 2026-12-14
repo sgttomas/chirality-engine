@@ -77,10 +77,12 @@ impl Frame {
             && self.parent_tool_use_id.is_none() && self.session_id.is_some()
     }
 
-    /// The frame tells that the message `prompt` has begun its turn.
+    /// An echo or a reference to the prompt can identify its result without
+    /// authorizing any calls. Only a matching start authorizes tools.
     fn begins(&self, prompt: &str) -> bool {
-        let started = self.kind == "command_lifecycle" && self.command_uuid.as_deref() == Some(prompt) && self.state == "started";
-        started || self.user_message_uuids.iter().any(|u| u == prompt) || (self.kind == "user" && self.uuid.as_deref() == Some(prompt))
+        let echo = self.kind == "user" && self.uuid.as_deref() == Some(prompt);
+        let named = self.user_message_uuids.iter().any(|u| u == prompt);
+        self.starts(prompt) || (self.parent_tool_use_id.is_none() && (named || echo))
     }
 }
 
@@ -193,6 +195,8 @@ pub struct ActiveTurn {
 #[derive(Default)]
 pub struct Dispatch {
     thread: Option<NativeThread>,
+    /// After Stop, supplier turns get no tools until the host offers another command.
+    supplier_tools: bool,
     /// The command allowed to begin a lease when Claude Code confirms its start.
     expected: Option<TurnId>,
     controls: HashMap<String, Control>,
@@ -313,6 +317,7 @@ impl Connection {
     pub(super) fn hosted(&self, thread: NativeThread, turn: &TurnId) {
         let mut state = self.state.lock().unwrap();
         state.thread = Some(thread);
+        state.supplier_tools = true;
         state.expected = Some(turn.clone());
     }
 
@@ -322,6 +327,9 @@ impl Connection {
 
     pub(super) fn withdraw_tools(&self, retiring: Option<&TurnId>) {
         let mut state = self.state.lock().unwrap();
+        if retiring.is_none() {
+            state.supplier_tools = false;
+        }
         let withdraw = |id: &Option<TurnId>| retiring.is_none() || id.as_ref() == retiring;
         if withdraw(&state.expected) {
             state.expected = None;
@@ -361,6 +369,7 @@ impl Connection {
     }
 
     pub async fn close(&self) {
+        self.withdraw_tools(None);
         self.supplier.end(self.writer.0.close()).await;
     }
 
@@ -440,8 +449,10 @@ impl Drop for Pending<'_> {
 /// else between turns, where an `init` begins a turn of Claude Code's own,
 /// whose frames from this one on go to it, its receiver sent between turns first.
 fn routed(state: &mut Dispatch, frame: &Frame) -> Result<Route> {
-    // An init before our command starts belongs to Claude Code's own turn.
-    let init = frame.kind == "system" && frame.subtype.as_deref() == Some("init") && frame.parent_tool_use_id.is_none();
+    // The recorded supplier init names no user message. A command's own
+    // init can precede its start confirmation or arrive without one.
+    let init = frame.kind == "system" && frame.subtype.as_deref() == Some("init")
+        && frame.parent_tool_use_id.is_none() && frame.user_message_uuids.is_empty();
     if init && state.between.is_some() && state.turn.as_ref().is_some_and(|t| !t.begun) {
         state.next = state.turn.take();
     }
@@ -469,7 +480,7 @@ fn routed(state: &mut Dispatch, frame: &Frame) -> Result<Route> {
     let (published, done) = oneshot::channel();
     state.turn = Some(ActiveTurn {
         prompt: String::new(), channel: tx.clone(), begun: true, grant: Grant::Denied,
-        live: None, lease: None, stopped: false, published: Some(done),
+        live: None, lease: None, stopped: !state.supplier_tools || frame.session_id.is_none(), published: Some(done),
     });
     let _ = between.send(Between::Turn { frames: rx, source: tx.downgrade(), after: state.last_ended.clone(), published });
     Ok(Route::Turn(tx, None))
@@ -503,7 +514,8 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
                             mark.store(true, Ordering::Release);
                             let listed = |turn: &Option<ActiveTurn>| {
                                 let cancelled = reply.response["cancelled"].as_array();
-                                turn.as_ref().is_some_and(|turn| cancelled.is_some_and(|list| list.iter().any(|id| id.as_str() == Some(&turn.prompt))))
+                                turn.as_ref().is_some_and(|turn| !turn.prompt.is_empty()
+                                    && cancelled.is_some_and(|list| list.iter().any(|id| id.as_str() == Some(&turn.prompt))))
                             };
                             // A turn sent behind one Claude Code began is cancelled where it waits.
                             cancelled = if listed(&state.next) { state.next.take() } else if listed(&state.turn) { state.turn.take() } else { None };
@@ -558,10 +570,10 @@ async fn ended(state: &Mutex<Dispatch>, error: EngineError) {
         for (_, request) in state.controls.drain() {
             let _ = request.answer.send(Err(error.clone()));
         }
-        [state.turn.take(), state.next.take()]
+        [state.turn.take(), state.next.take()].map(|turn| turn.map(|t| t.channel))
     };
     for tx in tx.into_iter().flatten() {
-        let _ = tx.channel.send(Err(error.clone())).await;
+        let _ = tx.send(Err(error.clone())).await;
     }
 }
 

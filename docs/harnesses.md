@@ -61,11 +61,14 @@ project; a call from a thread in none of the engine's projects is refused.
 
 On a Claude Code session, sending a user message leaves its tool calls
 disabled until the supplier reports `command_lifecycle` with `started`
-for that command and session. A turn Claude Code starts by itself before
-then gets its own lease. Its result ends that lease even when the thread
-view is still catching up. Stop also withdraws a pending command's ability
-to acquire a lease. A session-bound call identifies the thread and its
-active turn. It cannot identify which instruction led to a call or
+for that command and session. An `init` naming the message can identify
+its result but grants no tools. When Claude Code starts a turn of its own,
+its `init` names the session and no user message. That turn has its own
+lease until its result arrives, even if the thread view is catching up.
+Stop withdraws active and pending access. Any supplier turn that begins
+between Stop and Engine's next command runs without tools.
+A session-bound call identifies the thread and its active turn.
+It cannot identify which instruction led to a call or
 distinguish an unnamed background subagent from its parent.
 
 The harness asks for approval, and the person answers. An `AppTool` whose

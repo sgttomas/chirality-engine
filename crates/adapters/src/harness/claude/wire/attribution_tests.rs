@@ -38,7 +38,9 @@ fn a_confirmation_identifies_a_top_level_start_in_the_selected_session() {
     ] {
         let mut changed = start.clone();
         changed[key] = value;
-        assert!(!frame(changed).starts("offered"), "{key}");
+        let changed = frame(changed);
+        assert!(!changed.starts("offered"), "{key}");
+        assert!(!changed.begins("offered"), "{key}");
     }
     let mut grant = Grant::Waiting;
     grant.observe(&frame(start), "offered");
@@ -50,6 +52,50 @@ fn a_confirmation_identifies_a_top_level_start_in_the_selected_session() {
     ] {
         grant.observe(&frame(other), "offered");
         assert!(grant == Grant::Full);
+    }
+}
+
+#[test]
+fn only_a_parent_frame_naming_the_prompt_can_identify_its_result_without_a_start() {
+    for mut marker in [
+        json!({"type":"user","uuid":"offered"}),
+        json!({"type":"system","subtype":"init","user_message_uuids":["another","offered"]}),
+    ] {
+        let (mut state, between) = pending();
+        let message = frame(marker.clone());
+        assert!(!message.starts("offered"));
+        assert!(message.begins("offered"));
+        assert!(!message.begins("absent"));
+        assert!(matches!(routed(&mut state, &message), Ok(Route::Turn(_, None))));
+        assert!(state.next.is_none() && between.is_empty());
+        assert!(state.turn.as_ref().unwrap().lease.is_none());
+        assert!(matches!(routed(&mut state, &frame(json!({"type":"result"}))), Ok(Route::Turn(_, None))));
+        assert!(state.turn.is_none());
+        marker["parent_tool_use_id"] = json!("child");
+        assert!(!frame(marker).begins("offered"));
+    }
+    for other in [
+        json!({"type":"assistant","uuid":"offered"}),
+        json!({"type":"user","uuid":"other"}),
+        json!({"type":"system","subtype":"init","user_message_uuids":["other"]}),
+    ] {
+        let (mut state, between) = pending();
+        let _ = routed(&mut state, &frame(other)).unwrap();
+        assert!(!state.turn.unwrap().begun);
+        assert!(state.next.is_none() && between.is_empty());
+    }
+}
+
+#[test]
+fn supplier_authority_is_fixed_at_init_even_when_publication_is_late() {
+    for (enabled, session, stopped) in [(true, Some("session"), false), (false, Some("session"), true), (true, None, true)] {
+        let (mut state, mut between) = pending();
+        state.supplier_tools = enabled;
+        let init = frame(json!({"type":"system","subtype":"init","session_id":session}));
+        let _ = routed(&mut state, &init).unwrap();
+        let Between::Turn { .. } = between.try_recv().unwrap() else { panic!("missing supplier turn") };
+        state.supplier_tools = true;
+        assert_eq!(state.turn.unwrap().stopped, stopped);
     }
 }
 

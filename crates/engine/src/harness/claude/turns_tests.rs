@@ -11,6 +11,7 @@ use chirality_engine_adapters::harness::claude;
 use chirality_engine_adapters::harness::output::{Live, Replies, TurnOutput};
 use chirality_engine_adapters::harness::{NativeStore, Selections};
 use crate::api::*;
+use crate::mcp::{Attribution, Bridge};
 use crate::testkit::frames::{StandIn, stand_in};
 
 const SESSION: &str = "00000000-0000-0000-0000-00000000aaaa";
@@ -511,25 +512,41 @@ async fn a_request_withdrawn_before_it_is_taken_in_is_never_asked() {
     assert_eq!(core.snapshot().pending.iter().map(|p| p.id.clone()).collect::<Vec<_>>(), [after], "only the request still asked");
 }
 
-/// Hold the user command between local admission and the first write. The
-/// reader has already taken a supplier init, but its turn cannot be published
-/// beside the user's until that command is registered with the connection.
+async fn offered(session: &dyn NativeSession, store: Arc<NativeStore>, replies: Arc<Replies>) -> (TurnOutput, Arc<Bridge>, ProjectId) {
+    let tools = Arc::new(Bridge::serve(&crate::assignment::Binding::new().served(None), Attribution::SessionBound).await.unwrap());
+    let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+    let out = TurnOutput::begin(store, live, replies, thread(), crate::testkit::harness::text("go")).unwrap();
+    let project = ProjectId("p".into());
+    let caller = NativeThread { host: out.host(), project: project.clone(), tools: Some(tools.clone()) };
+    assert!(session.hosted(caller, out.turn_id()).unwrap().is_none());
+    (out, tools, project)
+}
+
+async fn supplier_turn(events: &mut tokio::sync::broadcast::Receiver<Numbered>, command: &TurnId) -> TurnId {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Event::TurnStarted { turn, .. } = events.recv().await.unwrap().event && &turn != command {
+                return turn;
+            }
+        }
+    }).await.expect("the supplier turn is visible")
+}
+
+/// Hold the user command between local admission and the first write.
+/// Withdraw session access on either side of the supplier's init.
 #[tokio::test]
 async fn an_init_received_before_the_prompt_is_written_cannot_borrow_its_lease() {
-    use crate::mcp::{Attribution, Bridge};
-    for stop in [false, true] {
+    for (before, after) in [(false, false), (false, true), (true, false)] {
         let (session, mut cli, store, core) = observed().await;
-        let tools = Arc::new(Bridge::serve(&crate::assignment::Binding::new().served(None), Attribution::SessionBound).await.unwrap());
-        let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
-        let out = TurnOutput::begin(store, live, Arc::default(), thread(), crate::testkit::harness::text("go")).unwrap();
-        let project = ProjectId("p".into());
-        let caller = NativeThread { host: out.host(), project: project.clone(), tools: Some(tools.clone()) };
-        let _lease = session.hosted(caller, out.turn_id()).unwrap();
+        let (out, tools, project) = offered(session.as_ref(), store, Arc::default()).await;
         let mut events = core.subscribe();
+        if before {
+            session.withdraw_tools(None);
+        }
         cli.say(&json!({"type":"system","subtype":"init","session_id":SESSION}));
         cli.taken().await;
         assert!(!tools.active(&thread(), out.turn_id(), &project));
-        if stop {
+        if after {
             session.withdraw_tools(None);
         }
         let running = tokio::spawn({
@@ -537,25 +554,15 @@ async fn an_init_received_before_the_prompt_is_written_cannot_borrow_its_lease()
             async move { session.prompt("go".into(), Selections::new(), out).await }
         });
         let prompt = cli.next().await.unwrap();
-        let own = tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                if let Event::TurnStarted { turn, .. } = events.recv().await.unwrap().event
-                    && turn != *out.turn_id()
-                {
-                    break turn;
-                }
-            }
-        })
-        .await
-        .expect("the supplier turn is visible");
+        let own = supplier_turn(&mut events, out.turn_id()).await;
         cli.taken().await;
-        assert_eq!(tools.active(&thread(), &own, &project), !stop);
+        assert_eq!(tools.active(&thread(), &own, &project), !before && !after);
         assert!(!tools.active(&thread(), out.turn_id(), &project));
         cli.say(&ended("success"));
         cli.say(&json!({"type":"command_lifecycle","state":"started","session_id":SESSION,"command_uuid":prompt["uuid"]}));
         cli.taken().await;
         assert!(!tools.active(&thread(), &own, &project));
-        assert_eq!(tools.active(&thread(), out.turn_id(), &project), !stop);
+        assert_eq!(tools.active(&thread(), out.turn_id(), &project), !before && !after);
         cli.say(&ended("success"));
         let result = tokio::time::timeout(Duration::from_secs(3), running).await.unwrap().unwrap().unwrap();
         assert_eq!(result, TurnState::Completed);
@@ -563,4 +570,30 @@ async fn an_init_received_before_the_prompt_is_written_cannot_borrow_its_lease()
         out.finish(result, settled());
         tools.close().await;
     }
+}
+
+#[tokio::test]
+async fn a_supplier_turn_that_fails_without_a_result_withdraws_tools_before_its_end() {
+    let (session, cli, store, core) = observed().await;
+    let replies = Arc::new(Replies::default());
+    let (out, tools, project) = offered(session.as_ref(), store, replies.clone()).await;
+    session.withdraw_tools(Some(out.turn_id()));
+    out.finish(TurnState::Completed, settled());
+    let mut events = core.subscribe();
+    cli.say(&json!({"type":"system","subtype":"init","session_id":SESSION}));
+    let own = supplier_turn(&mut events, out.turn_id()).await;
+    cli.say(&subagent_asked("repeated"));
+    waiting(&replies, true).await;
+    assert!(tools.active(&thread(), &own, &project));
+    cli.say(&subagent_asked("repeated"));
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(3), events.recv()).await.unwrap().unwrap().event;
+        if let Event::TurnEnded { turn, state, .. } = event {
+            assert_eq!(turn, own);
+            assert_eq!(state, TurnState::Failed { message: "Claude Code reused a pending request ID.".into() });
+            break;
+        }
+    }
+    assert!(!tools.active(&thread(), &own, &project));
+    tools.close().await;
 }

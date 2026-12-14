@@ -263,13 +263,33 @@ mod claude {
 
         async fn finish(&mut self, expected: &TurnId) {
             self.cli.say(&json!({"type":"result","subtype":"success","is_error":false}));
+            self.ended(expected, TurnState::Completed).await;
+            self.check(None).await;
+        }
+
+        async fn ended(&mut self, expected: &TurnId, outcome: TurnState) {
             loop {
-                if let Event::TurnEnded { thread, turn, state } = self.event().await {
-                    assert_eq!((&thread, &turn, state), (&self.thread, expected, TurnState::Completed));
-                    break;
+                match self.event().await {
+                    Event::TurnStarted { turn, .. } => panic!("unexpected extra turn {turn:?}"),
+                    Event::TurnEnded { thread, turn, state } => {
+                        assert_eq!((&thread, &turn, state), (&self.thread, expected, outcome));
+                        break;
+                    }
+                    _ => {}
                 }
             }
-            self.check(None).await;
+        }
+
+        async fn stopping(&mut self) -> (tokio::task::JoinHandle<Result<()>>, Value) {
+            let (engine, id) = (self.engine.clone(), self.thread.clone());
+            let stopping = tokio::spawn(async move { engine.interrupt(&id).await });
+            let request = self.cli.next().await.unwrap();
+            assert_eq!(request["request"]["subtype"], "interrupt");
+            (stopping, request["request_id"].clone())
+        }
+
+        fn confirm_stop(&self, id: Value, cancelled: &[Value]) {
+            self.cli.say(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"cancelled":cancelled}}}));
         }
 
         async fn check(&self, turn: Option<&TurnId>) {
@@ -313,21 +333,93 @@ mod claude {
     async fn stop_withdraws_a_command_before_its_start_is_confirmed() {
         let mut x = Exchange::open().await;
         let (turn, prompt) = x.send().await;
-        let stopping = tokio::spawn({
-            let (engine, id) = (x.engine.clone(), x.thread.clone());
-            async move { engine.interrupt(&id).await }
-        });
-        let stop = x.cli.next().await.unwrap();
-        assert_eq!(stop["request"]["subtype"], "interrupt");
+        let (stopping, id) = x.stopping().await;
         x.start_command(&prompt);
         x.check(None).await;
-        x.cli.say(&json!({"type":"control_response","response":{"subtype":"success","request_id":stop["request_id"],"response":{}}}));
+        x.confirm_stop(id, &[]);
         stopping.await.unwrap().unwrap();
         x.finish(&turn).await;
         let (next, prompt) = x.send().await;
         x.start_command(&prompt);
         x.check(Some(&next)).await;
         x.finish(&next).await;
+        x.close().await;
+    }
+
+    async fn supplier_during_stop(running: bool) {
+        let mut x = Exchange::open().await;
+        let (command, prompt) = x.send().await;
+        if running {
+            x.start_command(&prompt);
+            x.check(Some(&command)).await;
+        }
+        let (stopping, id) = x.stopping().await;
+        if running {
+            x.finish(&command).await;
+        }
+        let init = json!({"type":"system","subtype":"init","session_id":prompt["session_id"]});
+        x.cli.say(&init);
+        let supplier = x.started().await;
+        assert_ne!(supplier, command);
+        x.check(None).await;
+        // A supplier turn has no command UUID. An empty cancellation entry cannot end it.
+        let cancelled = if running { vec![json!("")] } else { vec![prompt["uuid"].clone()] };
+        x.confirm_stop(id, &cancelled);
+        stopping.await.unwrap().unwrap();
+        if !running {
+            x.ended(&command, TurnState::Interrupted).await;
+        }
+        x.check(None).await;
+        x.finish(&supplier).await;
+        x.cli.say(&init);
+        let later = x.started().await;
+        x.check(None).await;
+        x.finish(&later).await;
+        let (fresh, prompt) = x.send().await;
+        x.start_command(&prompt);
+        x.check(Some(&fresh)).await;
+        x.finish(&fresh).await;
+        x.cli.say(&init);
+        let own = x.started().await;
+        x.check(Some(&own)).await;
+        x.finish(&own).await;
+        x.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_supplier_turn_during_stop_of_a_pending_command_cannot_restore_tools() {
+        supplier_during_stop(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_supplier_turn_during_stop_of_a_running_command_cannot_restore_tools() {
+        supplier_during_stop(true).await;
+    }
+
+    #[tokio::test]
+    async fn an_init_naming_the_command_cannot_substitute_for_its_start() {
+        for stopped in [false, true] {
+            let mut x = Exchange::open().await;
+            let (command, prompt) = x.send().await;
+            if stopped {
+                let (stopping, id) = x.stopping().await;
+                x.confirm_stop(id, &[]);
+                stopping.await.unwrap().unwrap();
+            }
+            x.cli.say(&json!({"type":"system","subtype":"init","session_id":prompt["session_id"],"user_message_uuids":[prompt["uuid"]]}));
+            x.check(None).await;
+            x.finish(&command).await;
+            x.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_init_without_a_session_can_report_activity_but_cannot_admit_a_call() {
+        let mut x = Exchange::open().await;
+        x.cli.say(&json!({"type":"system","subtype":"init"}));
+        let own = x.started().await;
+        x.check(None).await;
+        x.finish(&own).await;
         x.close().await;
     }
 
@@ -341,7 +433,7 @@ mod claude {
             let tools = slot.open().lock().await.as_ref().unwrap().tools.clone().unwrap();
             tools.close().await;
             let started = if own {
-                x.cli.say(&json!({"type":"system","subtype":"init"}));
+                x.cli.say(&json!({"type":"system","subtype":"init","session_id":x.thread.0.strip_prefix("claudeCode:").unwrap()}));
                 x.started().await
             } else {
                 let (turn, prompt) = x.send().await;
