@@ -1,20 +1,27 @@
 # Chirality Engine toward v1.0
 
-**Working surface · Group 2 proposal · owner decision open**
+**Working surface · Group 3 candidate · final owner acceptance pending**
 
-[Group 1](https://github.com/sgttomas/chirality-engine/blob/696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca/execution/_Decomposition/DECOMPOSITION.md)
-was accepted at `696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca` on
-[PR #107](https://github.com/sgttomas/chirality-engine/pull/107).
-Ryan authorized this structural proposal. The PR holds his exact decision.
-No setup, trial, implementation or release is authorized here.
+Eight bounded comparisons would test where hosts can reuse existing
+Engine contracts and where a guarantee is missing. These examples are
+unbuilt and confined to tests. The product structure stays unchanged. Any extension
+would need its own decision based on the gap observed.
 
-**Recommendation.** First find out how far a host can go with the Engine
-it already embeds. Propose eight runnable examples and comparisons, using
-the same work and operations across independent host contexts. Measure
-exactly where the existing contracts suffice and where the host loses a
-guarantee. Keep this work outside the shipped product. A demonstrated gap
-would give the owner a concrete choice of what to add, with its own scope
-and structural consequences.
+## Decision log
+
+[PR #107](https://github.com/sgttomas/chirality-engine/pull/107) holds
+Ryan's decisions at the exact commits below.
+
+| Group | Accepted commit | Decision and effect |
+|---|---|---|
+| 1 | [`696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca`](https://github.com/sgttomas/chirality-engine/tree/696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca/execution/_Decomposition) | “Accept Group 1 at 696115f and proceed to Group 2” — Basis, normalized scope, vocabulary, objectives and structure signals accepted for structural proposals. |
+| 2 | [`3458a52784dd2eacb5c8925936a61f4821116d21`](https://github.com/sgttomas/chirality-engine/tree/3458a52784dd2eacb5c8925936a61f4821116d21/execution/_Decomposition) | “Accept Group 2 at 3458a52 and proceed to the Group 3 audit” — Nine Packages, eight comparisons, structure by reference, order, examinations and setup transition accepted for independent audit. |
+
+**Group 3 remains open.** The owner may accept the audited package as
+the basis for downstream use or return affected parts for repair. The
+audit record belongs on the PR. Final acceptance and integration must
+precede handoff. Neither earlier decision authorizes setup, trials,
+implementation, release, a particular connector or additional authority.
 
 - [Packages and Deliverables](#packages) · [Structure](#product-structure) · [Allocation and order](#allocation)
 - [Examinations and first working exchange](#examination-and-integrated-path) · [Coverage](#coverage--telemetry) · [Open choices](#open-issues)
@@ -49,13 +56,13 @@ rows identifies where to look for preservation evidence. It does not
 backdate a requirement into a local contract, certify a criterion or
 commission a rebuild. The four L contexts belonged to that earlier work.
 
-The eight proposed `TEST_SUITE` Deliverables below produce executable Rust
+The eight new `TEST_SUITE` Deliverables below describe executable Rust
 reference uses. A host example must use public Engine surfaces for the
 exchange. The enclosing test may drive a scripted supplier, inspect a
 recording or observe calls independently. Keep the two roles distinguishable
 so a test-only facility never masquerades as a reusable public feature.
 
-| DeliverableID | Proposed result | Required input and use | Size |
+| DeliverableID | Intended result | Required input and use | Size |
 |---|---|---|---|
 | DEL-04-06 | Compare a real interaction difference across harnesses, checking what a host can discover before attempting it. | Snapshot declarations and Tested Version recordings of a supported and an unsupported action. Use fork as the existing contrast, without claiming new supplier support. | S |
 | DEL-08-01 | Reopen a separate result with another harness and distinguish observed inputs from current files. | Public workflow choice and message path (REQ-013), two saved inputs and independently kept owner evidence. Vary the file at the same path and withhold a source. | M |
@@ -92,7 +99,7 @@ The numbered reference below describes an earlier transition.
 ## Interface Register
 
 Inherit each provider, `DefinedBy`, `MustHold` and change rule in live §2.
-The proposed cases use these Interfaces unchanged.
+The eight cases use these Interfaces unchanged.
 
 - The typed Message selects a workflow by ID. Neither the ID nor a
   prior inspection proves the text used. The public thread reference
@@ -268,27 +275,25 @@ a usable predecessor and its own observation.
 
 ## Coverage & Telemetry
 
-Group 2 draft, 2026-12-13, based on the accepted Group 1 commit above.
-The PR identifies each revision. Figures below keep the two populations
-separate.
+Group 3 candidate, 2026-12-13. The registers are unchanged from the
+accepted Group 2 commit. The PR identifies the exact audit revision.
 
 | Population | IN | OUT | TBD | Scope items | Objectives | Deliverables |
 |---|---:|---:|---:|---:|---:|---:|
-| Group 1 basis | 107 | 16 | 12 | 135 | 11 | 23 existing and 8 proposed |
+| Group 1 basis | 107 | 16 | 12 | 135 | 11 | 23 existing and 8 new |
 | Prior identities only | 12 | 2 | 0 | 14 | 3 | Existing rows only |
 | Combined registers | 119 | 18 | 12 | 149 | 14 | 34 distinct |
 
-Nine flat Packages. Every item has one home. All IN items have at least
-one Deliverable and every objective has a carrier. No production mapping
-on OUT or TBD. Of the current IN items, 85 preserve requirements and 22
-guide proposed comparisons. No claim of product fulfillment follows from
-a link. New contexts are 1 S, 7 M, 0 L, 0 XL. Combined totals are 3 S,
-27 M, 4 L, 0 XL.
+Of the 107 current IN items, 85 preserve requirements and 22 guide the
+comparisons. A mapping identifies accountability without claiming delivery.
 
-Nine live Modules and 15 live Interfaces by reference. No missing steward,
-definer or builder. No new contended Module or untreated shared edit.
-Open issues comprise twelve TBD items, two evidence limits, one
-description discrepancy and one setup transition below. No context or coupled-core exception sought.
+| Check | Current result |
+|---|---|
+| Flat Packages and coverage | 9 Packages. 0 unassigned or multiply assigned items, 0 IN items without work mappings, 0 OUT or TBD production links and 0 unmapped objectives. |
+| Context Budget QA | New work has 1 S, 7 M, 0 L, 0 XL. Combined totals are 3 S, 27 M, 4 L, 0 XL. No size exception. |
+| Product Structure and Interface Register | 9 live Modules and 15 Interfaces by reference. Every Module has one steward. Every Interface has one definer. No unbuilt Module needs a builder. |
+| Contention | 0 contended Modules for the new work, 0 untreated. One shared test registration across 8 Deliverables in 3 Packages, serialized in [Allocation](#allocation). No new coupled core. |
+| Open issues | 4 contained choices and 8 direction items, 2 evidence limits, 1 description discrepancy and 1 setup transition, identified below. |
 
 ## Open Issues
 
@@ -300,10 +305,10 @@ description discrepancy and one setup transition below. No context or coupled-co
   [The ledger](ScopeLedger.csv) carries the owner and trigger for each.
   The [comparisons below](#what-would-resolve-the-open-product-choices)
   supply evidence, never those decisions.
-- **Qualification.** Preserve the v0.5.0 limits below. Local replay
+- **Qualification (OBJ-005, OBJ-007, OBJ-009).** Preserve the v0.5.0 limits below. Local replay
   cannot establish authenticated use, live registration or downstream
   adoption. The continuing scenarios still require their own evidence.
-- **External validity.** An actual program's selection identity,
+- **External validity (OQ-006 through OQ-012).** An actual program's selection identity,
   caller verification, conditional write, cancellation, inspection and
   withdrawal behavior are unknown. No actual program, supplier-native
   selection, channel or protected operation is assumed. Before offering
@@ -315,8 +320,8 @@ description discrepancy and one setup transition below. No context or coupled-co
 
 ### Setup transition for the owner
 
-**Propose preserving the added traceability while leaving all existing
-commitments intact.** The Library setup comparison reads the 26 existing
+**Group 2 retains the added traceability and all existing commitments.**
+The Library setup comparison reads the 26 existing
 scopes and needs files. It reports zero errors and 86 XSU-003 warnings
 across 20 scopes. Their frontmatter omits 78 scope links and eight
 objective links now present on the preservation rows. These are exactly
@@ -326,7 +331,7 @@ It cannot add a criterion to completed work or establish that it passed.
 
 All 94 comparable existing Deliverable needs retain their phase checks.
 The one registration chain is readable. None of its seven adjacent pairs
-can be checked against needs until the eight proposed localities exist.
+can be checked against needs until the eight new localities exist.
 The existing DEL-02-01 and DEL-04-03 cycle and 19 unknown inputs are
 unchanged. No new work relies on resolving these through a phase number.
 
@@ -337,9 +342,9 @@ owner. Author new needs from the functional inputs above and the distinct
 registration handoffs, then check the chain and phase comparisons again.
 Do not treat this transition as completed setup.
 
-### Outside assumptions and decision log
+### Outside assumptions
 
-The proposed order relies on existing local replay and a controllable
+The work order relies on existing local replay and a controllable
 supplier substitute. No new OS support is assumed. During preparation the offline
 conformance and pair replays, restricted-offer test, queue recovery,
 workflow discovery, direct-server restriction, bridge cancellation and
@@ -350,15 +355,11 @@ leased endpoint. `testkit/conformance/scenario.rs` describes calls of
 Engine's own tools. It cannot by itself prove application effects.
 Recorded replies constrain replay, so vary owner effects in the scripted
 driver without rewriting recordings. No unobserved external behavior is
-needed for the proposed landings.
+needed for these test-only cases.
 
-**Decision requested.** Accept or revise the nine domains, the eight
-bounded reference uses on unchanged product contracts, their order and
-examinations, the setup transition and the stated limits. Use the
-comparisons to inform the outstanding decisions before selecting a
-product extension. A comparison that fails to demonstrate
-reuse must identify the shortfall. A reusable result available through
-today's route should not trigger a new layer.
+If a comparison exposes a shortfall, identify the missing guarantee
+before selecting a product extension. Keep the existing route where
+it serves equally well.
 
 ## Basis and provenance
 
@@ -386,10 +387,10 @@ today's route should not trigger a new layer.
   and gives each home, source and mapping. [Deliverables.csv](Deliverables.csv)
   holds the work, artifacts, responsibilities, context and order hints.
   [ContextBudgetQA.csv](ContextBudgetQA.csv) records size, risk and treatment.
-  All three are authoritative companion registers for the proposal.
+  All three are authoritative companion registers for this candidate.
   The [Group 1 registers](https://github.com/sgttomas/chirality-engine/tree/696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca/execution/_Decomposition)
   remain the exact lookup for existing local scopes and the numbered
-  sections below. No proposed link changes those contracts.
+  sections below. The additional links leave those contracts intact.
 - Current code, [product structure](../PRODUCT_STRUCTURE.md), local contracts,
   gate and §8 references inform feasibility and interpretation only. This
   includes the [embedding example](../../README.md#using-the-parts-in-an-application),
@@ -398,7 +399,7 @@ today's route should not trigger a new layer.
   [T3 patterns](../../docs/t3code-patterns.md). External design precedents
   in §8 supply no requirements or evidence of adoption.
 
-## Vocabulary Map for this proposal
+## Vocabulary Map
 
 | CanonicalTerm | Synonyms | Notes |
 |---|---|---|
@@ -423,7 +424,8 @@ today's route should not trigger a new layer.
 
 ## Scope Ledger
 
-The ledger reproduces the accepted 135 statements, classifications,
+[ScopeLedger.csv](ScopeLedger.csv) contains the structured scope of work
+(SSOW). It reproduces the accepted 135 statements, classifications,
 PRD references and objective mappings. Goals are in §1, scenarios in
 §5 and OQs in §9. Additional rows flagged as prior accountability only
 retain their original basis. Only IN rows map to work. SOW-105 through
@@ -431,7 +433,7 @@ SOW-126 express standard-session direction. The three experiments remain
 exploratory. A Package home records accountability even for an exclusion
 or unresolved choice.
 
-## Objectives for this proposal
+## Objectives
 
 | ObjectiveID | Observable outcome | Notes |
 |---|---|---|
@@ -483,16 +485,16 @@ identify evidence only.
 | Former duplication | The separate assignment queue, Codex-only contained engine, temporary hooks and hand-maintained command lists are historical. PS records no remaining staged second implementation. Retired MOD-03, IF-02 and IF-05 stay reserved. | PS §§2–4, IF-07, `docs/embedding.md`, existing §8 |
 | Unspecified structure | No accepted inbound transport, destination association, connector inventory, protected-write mechanism, generated-control platform or new storage contract. No dependency or consumer adoption follows from the examples. | §§2–3, §§7–9 |
 
-## Gaps and proposed treatment
+## Continuity and unresolved choices
 
 ### Identity and continuity
 
 The previous ledger has 67 distinct IDs, with SOW-066 and SOW-067 between
 SOW-032 and SOW-033. Preserve all of them and OBJ-001 through OBJ-010.
 The following dispositions distinguish existing accountability from the
-product basis for this proposal.
+product basis for this candidate.
 
-| Prior references | Proposed treatment |
+| Prior references | Treatment |
 |---|---|
 | SOW-001–SOW-008, OBJ-001–OBJ-003 | Preserve completed pilot identities and exclusions under PS §3. Recent gate changes are supporting conditions only. |
 | SOW-009–SOW-031, SOW-033–SOW-035, SOW-037–SOW-046, SOW-049, SOW-051–SOW-066, OBJ-004–OBJ-010 | Retain the corresponding subjects above at current PRD limits. The Group 1 registers preserve original source mappings. One-time migrations such as removal of Codex dynamic tools and the separate embedded engine have already occurred. |
@@ -500,9 +502,9 @@ product basis for this proposal.
 | SOW-047, SOW-048 | Single IPC declaration and native build boundaries remain established means under DEL-07-01 and DEL-01-04. Preserve the contracts without deriving fresh gate work from Goals 3 and 5. |
 | SOW-050 | Historical exclusion of Windows and Linux qualification for v0.5.0. §6 retains platform seams under SOW-049 and sets no new qualification date. |
 
-**Proposed reading of changed statements.** Earlier summaries of saved settings,
+**Current basis.** Earlier summaries of saved settings,
 all-pair assignment and fixed memory (SOW-011, SOW-033, SOW-038) yield to
-REQ-002, REQ-015 and REQ-017 for this proposal. The [assignment scope](../PKG-02/DEL-02-04/ScopeOfWork.md)
+REQ-002, REQ-015 and REQ-017 for this candidate. The [assignment scope](../PKG-02/DEL-02-04/ScopeOfWork.md)
 AC-001 already distinguishes eight successes from refusals. Keep the fixed
 reservations and total bound of IF-14. SOW-097 describes the PRD floor.
 DEL-06-01 AC-001 and VER-001 retain their startup reservation and growth
