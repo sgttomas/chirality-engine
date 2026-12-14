@@ -28,7 +28,7 @@ impl Channel {
         }
     }
 
-    async fn request(&self, method: &str, params: Value) -> Value {
+    async fn rpc(&self, method: &str, params: Value) -> Value {
         let id = uuid::Uuid::new_v4().to_string();
         let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
         let response = tokio::time::timeout(Duration::from_secs(10), mcp_replay::post(&self.url, &self.authorization, &body.to_string()))
@@ -36,6 +36,11 @@ impl Channel {
             .expect("the bridge answers")
             .unwrap();
         assert_eq!(response["id"], id);
+        response
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Value {
+        let response = self.rpc(method, params).await;
         assert!(response["result"].is_object(), "bridge refusal: {}", response["error"]);
         response["result"].clone()
     }
@@ -201,12 +206,12 @@ impl Driver {
         Prompt { question: question.into(), reference: Reference(reference.into()), turn: turn.clone() }
     }
 
-    pub async fn expired(&mut self, key: &Reference) {
+    pub async fn no_dispatch(&mut self, key: &Reference, reason: Refusal) {
         let before = self.engine.snapshot();
         let result = tokio::time::timeout(Duration::from_secs(5), Host::ask(&self.host, &self.engine, key, settings(self.native.is_some())))
             .await
             .unwrap();
-        assert_eq!(result, Err(Refusal::Reselect));
+        assert_eq!(result, Err(reason));
         assert_eq!(self.engine.snapshot().queued, before.queued);
         self.codex.quiet().await;
     }
@@ -289,6 +294,44 @@ impl Driver {
         self.observe(|e| matches!(e, Event::TurnEnded { thread: t, turn: id, state: TurnState::Completed } if *t == thread && id == turn)).await;
     }
 
+    pub async fn archive(&mut self, key: &Reference) {
+        let thread = self.target.clone();
+        let (archived, ()) = tokio::join!(self.engine.archive(&thread), async {
+            let frame = self.codex.next().await;
+            assert_eq!(frame["method"], "thread/archive");
+            assert_eq!(frame["params"]["threadId"], thread.0);
+            self.codex.send(json!({"id":frame["id"],"result":{}}));
+        });
+        archived.unwrap();
+        self.observe(|e| matches!(e, Event::ThreadRemoved { thread: id } if id == &thread)).await;
+        let remaining = self.engine.snapshot().threads;
+        let [other] = remaining.as_slice() else { panic!("only the unselected thread should remain") };
+        assert_eq!((&other.id, &other.status), (&self.other, &ThreadStatus::Idle));
+
+        let params = json!({"name":"inspect","arguments":{"reference":key},"_meta":{"threadId":thread.0}});
+        let refused = self.server.as_ref().unwrap().rpc("tools/call", params).await;
+        assert_eq!(refused["error"]["code"], -32000);
+        assert!(refused.get("result").is_none());
+        assert!(self.calls.is_empty(), "the archived lease reached the handler");
+    }
+
+    fn check_destination(&self) {
+        assert!(self.events.iter().all(|e| match e {
+            Event::TurnStarted { thread, .. }
+            | Event::TurnEnded { thread, .. }
+            | Event::Item { thread, .. }
+            | Event::ItemDelta { thread, .. } => thread == &self.target,
+            Event::Queued { queued } => queued.thread == self.target,
+            _ => true,
+        }));
+    }
+
+    pub fn select_other(&mut self) -> Vec<Event> {
+        self.check_destination();
+        std::mem::swap(&mut self.target, &mut self.other);
+        std::mem::take(&mut self.events)
+    }
+
     pub async fn close(mut self) -> Vec<Event> {
         assert!(self.engine.snapshot().queued.is_none());
         assert!(self.calls.is_empty());
@@ -304,14 +347,7 @@ impl Driver {
                 Err(_) => break,
             }
         }
-        assert!(self.events.iter().all(|e| match e {
-            Event::TurnStarted { thread, .. }
-            | Event::TurnEnded { thread, .. }
-            | Event::Item { thread, .. }
-            | Event::ItemDelta { thread, .. } => thread == &self.target,
-            Event::Queued { queued } => queued.thread == self.target,
-            _ => true,
-        }));
+        self.check_destination();
         if let Some(native) = &self.native {
             assert!(native.sent.is_empty());
         }

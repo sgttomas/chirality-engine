@@ -9,8 +9,8 @@ use serde_json::json;
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
 
 use crate::{
-    AppTool, AppTools, Engine, Event, ItemBody, Message, Numbered, ProjectId, ThreadId, ToolApproval, ToolCall, ToolNamespace, ToolOutput,
-    TurnId, TurnSettings,
+    AppTool, AppTools, Engine, EngineError, Event, ItemBody, Message, Numbered, ProjectId, ThreadId, ToolApproval, ToolCall, ToolNamespace,
+    ToolOutput, TurnId, TurnSettings,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -96,6 +96,7 @@ pub enum Refusal {
     Reselect,
     Denied,
     WrongTurn,
+    Unavailable,
 }
 
 #[derive(Deserialize)]
@@ -178,8 +179,10 @@ impl Host {
             return Err(Refusal::Reselect);
         }
         let message = Message { text: choice.question, attachments: vec![], workflow: None, threads: vec![] };
-        engine.send(&to.thread, message, settings).await.expect("a dispatched question");
-        Ok(())
+        engine.send(&to.thread, message, settings).await.map_err(|error| match error {
+            EngineError::NotFound { .. } => Refusal::Reselect,
+            _ => Refusal::Unavailable,
+        })
     }
 
     fn update(&mut self) {

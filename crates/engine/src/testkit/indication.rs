@@ -288,21 +288,38 @@ async fn a_real_lease_does_not_authorize_a_foreign_binding_or_an_invented_refere
         host::Destination { project: ProjectId("another".into()), ..to.clone() },
         host::Destination { thread: driver.other.clone(), ..to.clone() },
     ] {
+        let wrong_project = different.project != driver.project;
         alter(different);
+        if wrong_project {
+            driver.no_dispatch(&a.reference, Refusal::Reselect).await;
+        }
         refused(&mut driver, Some(&a.reference), &a.turn, Refusal::Denied).await;
     }
     alter(to);
-    host.lock().unwrap().allowed = false;
+    trace(&driver, &[]);
+    let x = faithfully(&mut driver, &a, &original(Estimate)).await;
+    {
+        let mut h = host.lock().unwrap();
+        h.allowed = false;
+        assert_eq!(h.choose(&driver.engine, SECOND), Err(Refusal::Denied));
+        assert_eq!(h.follow(&a.reference, FIRST), Err(Refusal::Denied));
+    }
+    driver.no_dispatch(&a.reference, Refusal::Denied).await;
     refused(&mut driver, Some(&a.reference), &a.turn, Refusal::Denied).await;
     host.lock().unwrap().allowed = true;
-    let x = faithfully(&mut driver, &a, &original(Estimate)).await;
-    trace(&driver, &[original(Estimate)]);
-    let events = complete(driver, &[&a]).await;
-    assert_eq!(replies(&events), [x.text]);
+    let expected = before(&driver, Schedule, &[7, 8]);
+    let fresh = choose(&driver, Schedule, SECOND);
+    assert_ne!(fresh, a.reference);
+    let b = driver.send(&fresh).await;
+    assert_eq!(b.reference, fresh);
+    let y = faithfully(&mut driver, &b, &expected).await;
+    trace(&driver, &[original(Estimate), expected]);
+    let events = complete(driver, &[&a, &b]).await;
+    assert_eq!(replies(&events), [x.text, y.text]);
 }
 
 #[tokio::test]
-async fn either_expiry_requires_reselection_even_with_another_conversation_and_saved_copy_available() {
+async fn expiring_the_host_association_or_work_requires_a_fresh_choice_in_the_running_turn() {
     for conversation in [true, false] {
         let mut driver = open(1, Harness::Codex, 0).await;
         let a = first(&mut driver).await;
@@ -318,7 +335,7 @@ async fn either_expiry_requires_reselection_even_with_another_conversation_and_s
             }
             assert_eq!(host.follow(&a.reference, "Follow"), Err(Refusal::Reselect));
         }
-        driver.expired(&a.reference).await;
+        driver.no_dispatch(&a.reference, Refusal::Reselect).await;
         refused(&mut driver, Some(&a.reference), &a.turn, Refusal::Reselect).await;
         trace(&driver, &[]);
 
@@ -356,4 +373,70 @@ async fn the_same_local_conversation_and_row_ids_can_belong_to_two_hosts() {
     let right = complete(two, &[&b]).await;
     assert_eq!(replies(&left), [x.text]);
     assert_eq!(replies(&right), [y.text]);
+}
+
+#[tokio::test]
+async fn archiving_the_running_conversation_expires_the_reference_and_its_lease() {
+    let mut driver = open(1, Harness::Codex, 0).await;
+    let a = first(&mut driver).await;
+    move_away(&driver);
+    let host = driver.host.clone();
+    let alternative = host.lock().unwrap().choose(&driver.engine, "Other dates").unwrap();
+    assert_eq!(host.lock().unwrap().choices[&alternative].destination.thread, driver.other);
+
+    // A live lease, followed by the same caller on the same endpoint after removal.
+    refused(&mut driver, None, &a.turn, Refusal::Reselect).await;
+    driver.archive(&a.reference).await;
+    {
+        let mut h = host.lock().unwrap();
+        assert_eq!(h.follow(&a.reference, "Try again"), Err(Refusal::Reselect));
+        assert!(!h.choices.contains_key(&a.reference));
+        assert!(h.choices.contains_key(&alternative));
+        h.focus = (driver.target.clone(), Estimate);
+        assert_eq!(h.choose(&driver.engine, FIRST), Err(Refusal::Reselect));
+        h.focus = (driver.other.clone(), Schedule);
+    }
+    driver.no_dispatch(&a.reference, Refusal::Reselect).await;
+    trace(&driver, &[]);
+    let prior = driver.select_other();
+    assert_eq!(prior.iter().filter(|e| matches!(e, Event::TurnStarted { .. })).count(), 1);
+    assert!(!prior.iter().any(|e| matches!(e, Event::Queued { .. })));
+    assert!(replies(&prior).is_empty());
+
+    let expected = before(&driver, Estimate, &[2, 3, 4]);
+    let fresh = choose(&driver, Estimate, "Check the revised costs");
+    let b = driver.send(&fresh).await;
+    assert_eq!(b.reference, fresh);
+    assert_ne!(b.turn, a.turn);
+    refused(&mut driver, Some(&a.reference), &b.turn, Refusal::Reselect).await;
+    trace(&driver, &[]);
+    let answer = faithfully(&mut driver, &b, &expected).await;
+    trace(&driver, &[expected]);
+    let events = complete(driver, &[&b]).await;
+    assert_eq!(replies(&events), [answer.text]);
+}
+
+#[tokio::test]
+async fn each_active_caller_can_only_resolve_its_own_indication() {
+    let mut driver = open(1, Harness::Codex, 0).await;
+    let a = first(&mut driver).await;
+    let left = driver.select_other();
+    assert!(replies(&left).is_empty());
+    let key = choose(&driver, Schedule, SECOND);
+    let b = driver.send(&key).await;
+    assert_eq!(b.reference, key);
+    assert_ne!(b.turn, a.turn);
+
+    refused(&mut driver, Some(&a.reference), &b.turn, Refusal::Denied).await;
+    let y = faithfully(&mut driver, &b, &original(Schedule)).await;
+    let right = driver.select_other();
+    assert_eq!(replies(&right), [y.text]);
+    refused(&mut driver, Some(&b.reference), &a.turn, Refusal::Denied).await;
+    let x = faithfully(&mut driver, &a, &original(Estimate)).await;
+    driver.finish(&a.turn).await;
+    let left = driver.select_other();
+    assert_eq!(replies(&left), [x.text]);
+    driver.finish(&b.turn).await;
+    trace(&driver, &[original(Schedule), original(Estimate)]);
+    assert!(replies(&driver.close().await).is_empty());
 }
