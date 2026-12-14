@@ -24,13 +24,21 @@ struct Offer {
 }
 
 impl Offer {
-    fn decide(&mut self, owner: &Program, accept: bool) {
+    fn decide(&mut self, owner: &Program, accept: bool) -> Result<(), Veto> {
+        if self.decision != Decision::Awaiting {
+            return Err(Veto::Spent);
+        }
         assert_eq!(owner.inspect(self.original.plan.id), Some(self.original.clone()));
-        assert_eq!(self.decision, Decision::Awaiting);
         self.decision = if accept { Decision::Accepted } else { Decision::Declined };
         if !accept {
             assert!(owner.decline(self.original.plan.id));
         }
+        Ok(())
+    }
+
+    fn prepare(&self, site: &Session, reader: Option<&Actor>) -> Result<Plan, Veto> {
+        let reader = reader.ok_or(Veto::Unverified)?;
+        site.host.owner.prepare(reader, self.original.plan.basis.mark.clone())
     }
 
     fn validate(&self, site: &Session, plan: &Plan) -> Result<(), Veto> {
@@ -114,6 +122,7 @@ enum Path {
 
 #[derive(Clone, Copy, Debug)]
 enum Fault {
+    ProposerGone,
     Host,
     Project,
     Thread,
@@ -145,7 +154,7 @@ fn disturb(site: &Session, key: &Reference, later: &Actor, fault: Fault) {
         Fault::Expired => {
             host.choices.remove(key);
         }
-        Fault::Unknown => {}
+        Fault::Unknown | Fault::ProposerGone => {}
         Fault::Forbidden => {
             later.grant.lock().unwrap().objects.remove(&(Estimate, 2));
         }
@@ -166,20 +175,28 @@ async fn exercise(path: Path, fault: Fault) {
     });
     assert_ne!(proposer.name, later.name);
     assert!(!Arc::ptr_eq(&proposer.grant, &later.grant));
-    let plan = owner.prepare(&proposer, offer.original.plan.basis.mark.clone()).unwrap();
+    if matches!(fault, Fault::ProposerGone) {
+        let mut grant = proposer.grant.lock().unwrap();
+        grant.read = false;
+        grant.write = false;
+        grant.objects.clear();
+    }
+    let unread = snapshot(&owner);
+    assert_eq!(offer.prepare(&site, None), Err(Veto::Unverified));
+    verify(&owner, unread, &[]);
+    let plan = offer.prepare(&site, Some(&later)).unwrap();
     assert_eq!(plan, costs(plan.id));
     let before = snapshot(&owner);
     assert_eq!(offer.agent(&site, &plan).err(), Some(Veto::NotRequested));
     assert_eq!(offer.human(&site, Some(&later), &plan).err(), Some(Veto::NotRequested));
-    offer.decide(&owner, true);
+    offer.decide(&owner, true).unwrap();
     site.late(&prior).await;
     verify(&owner, before, &[]);
     assert!(owner.journal.lock().unwrap().admitted.is_empty());
     owner.journal.lock().unwrap().protected = true;
-    let caller = (!matches!(fault, Fault::Unknown)).then_some(later.clone());
     let prompt = if matches!(path, Path::Agent) {
         let fresh = offer.agent(&site, &plan).unwrap();
-        *site.host.actor.lock().unwrap() = caller.clone();
+        *site.host.actor.lock().unwrap() = Some(later.clone());
         let active = site.send(&fresh).await;
         assert_ne!(active.turn, prior.turn);
         assert_ne!(active.reference, prior.reference);
@@ -187,10 +204,19 @@ async fn exercise(path: Path, fault: Fault) {
     } else {
         None
     };
+    // Identification at the read does not replace identification at the action.
+    let caller = (!matches!(fault, Fault::Unknown)).then_some(later.clone());
+    if prompt.is_some() && caller.is_none() {
+        *site.host.actor.lock().unwrap() = None;
+    }
     let key = prompt.as_ref().map(|p| &p.reference).unwrap_or(&offer.reference);
     disturb(&site, key, &later, fault);
-    assert!(proposer.grant.lock().unwrap().write);
-    assert!(proposer.grant.lock().unwrap().objects.contains(&(Estimate, 2)));
+    let prior_grant = proposer.grant.lock().unwrap().clone();
+    if matches!(fault, Fault::ProposerGone) {
+        assert!(!prior_grant.read && !prior_grant.write && prior_grant.objects.is_empty());
+    } else {
+        assert!(prior_grant.check(&plan.basis.mark, true).is_ok());
+    }
     let baseline = snapshot(&owner);
     let writes = if matches!(fault, Fault::Change(Interference::Draft)) { vec![(Estimate, 0, [(2, 21)].into())] } else { vec![] };
     assert_eq!(*owner.link.writes.lock().unwrap(), writes);
@@ -255,6 +281,13 @@ async fn consent_never_revives_a_turn_and_either_fresh_route_can_act_once() {
 }
 
 #[tokio::test]
+async fn the_later_person_and_agent_can_read_and_act_after_the_proposers_grant_ends() {
+    for path in [Path::Person, Path::Agent] {
+        exercise(path, Fault::ProposerGone).await;
+    }
+}
+
+#[tokio::test]
 async fn later_callers_must_establish_their_own_authority_target_and_conditions() {
     for path in [Path::Person, Path::Agent] {
         for fault in [
@@ -280,11 +313,11 @@ async fn declining_after_a_manual_edit_starts_neither_a_job_nor_a_turn() {
     let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
     let (mut offer, prior) = propose(&mut site).await;
     let actor = person("buyer");
-    let fresh = owner.prepare(&actor, offer.original.plan.basis.mark.clone()).unwrap();
+    let fresh = offer.prepare(&site, Some(&actor)).unwrap();
     let mut before = snapshot(&owner);
     owner.link.replace(Estimate, 0, [(1, 17)].into());
     before.views.get_mut(&Estimate).unwrap().drafts[0].as_mut().unwrap().insert(1, 17);
-    offer.decide(&owner, false);
+    offer.decide(&owner, false).unwrap();
     assert_eq!(offer.human(&site, Some(&actor), &fresh).err(), Some(Veto::NotRequested));
     assert_eq!(offer.agent(&site, &fresh).err(), Some(Veto::NotRequested));
     site.late(&prior).await;
@@ -306,8 +339,8 @@ async fn an_intervening_change_cannot_be_adopted_as_the_proposals_original_basis
         let (mut offer, prior) = propose(&mut site).await;
         let buyer = person("buyer");
         intervene(&owner, &buyer, change);
-        offer.decide(&owner, true);
-        let changed = owner.prepare(&buyer, offer.original.plan.basis.mark.clone()).unwrap();
+        offer.decide(&owner, true).unwrap();
+        let changed = offer.prepare(&site, Some(&buyer)).unwrap();
         assert_ne!(changed.basis, offer.original.plan.basis);
         let before = snapshot(&owner);
         assert_eq!(offer.agent(&site, &changed).err(), Some(Veto::NotRequested));
@@ -328,9 +361,9 @@ async fn a_later_action_must_still_have_access_to_the_original_indication() {
         let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
         let (mut offer, prior) = propose(&mut site).await;
         let buyer = person("buyer");
-        let second = owner.prepare(&buyer, offer.original.plan.basis.mark.clone()).unwrap();
+        let second = offer.prepare(&site, Some(&buyer)).unwrap();
         let before = snapshot(&owner);
-        offer.decide(&owner, true);
+        offer.decide(&owner, true).unwrap();
         owner.journal.lock().unwrap().protected = true;
         site.driver.host.lock().unwrap().allowed = false;
         let denied = match path {
@@ -351,9 +384,9 @@ async fn a_new_request_must_stay_in_the_original_conversation() {
     let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
     let (mut offer, prior) = propose(&mut site).await;
     let buyer = person("buyer");
-    let second = owner.prepare(&buyer, offer.original.plan.basis.mark.clone()).unwrap();
+    let second = offer.prepare(&site, Some(&buyer)).unwrap();
     let before = snapshot(&owner);
-    offer.decide(&owner, true);
+    offer.decide(&owner, true).unwrap();
     owner.journal.lock().unwrap().protected = true;
     site.late(&prior).await;
     let original = site.driver.target.clone();
@@ -373,10 +406,12 @@ async fn a_single_decision_cannot_dispatch_both_later_routes() {
         let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
         let (mut offer, prior) = propose(&mut site).await;
         let buyer = person("buyer");
-        let one = owner.prepare(&buyer, offer.original.plan.basis.mark.clone()).unwrap();
-        let two = owner.prepare(&buyer, offer.original.plan.basis.mark.clone()).unwrap();
+        let later = person("later-agent");
+        let reader = if matches!(path, Path::Person) { &buyer } else { &later };
+        let one = offer.prepare(&site, Some(reader)).unwrap();
+        let two = offer.prepare(&site, Some(reader)).unwrap();
         let before = snapshot(&owner);
-        offer.decide(&owner, true);
+        offer.decide(&owner, true).unwrap();
         owner.journal.lock().unwrap().protected = true;
         site.late(&prior).await;
         match path {
@@ -390,8 +425,10 @@ async fn a_single_decision_cannot_dispatch_both_later_routes() {
             }
             Path::Agent => {
                 let choice = offer.agent(&site, &one).unwrap();
-                *site.host.actor.lock().unwrap() = Some(person("later-agent"));
+                *site.host.actor.lock().unwrap() = Some(later);
                 let active = site.send(&choice).await;
+                assert_eq!(offer.decide(&owner, false), Err(Veto::Spent));
+                assert_eq!(owner.inspect(offer.original.plan.id).as_ref(), Some(&offer.original));
                 let job = site.begin(&active, &one).await;
                 assert_eq!(offer.human(&site, Some(&buyer), &two).err(), Some(Veto::Spent));
                 owner.settle(one.id, false, true).unwrap();
@@ -401,6 +438,7 @@ async fn a_single_decision_cannot_dispatch_both_later_routes() {
         }
         assert_eq!(offer.human(&site, Some(&buyer), &two).err(), Some(Veto::Spent));
         assert_eq!(offer.agent(&site, &two).err(), Some(Veto::Spent));
+        assert_eq!(offer.decide(&owner, true), Err(Veto::Spent));
         site.driver.close().await;
         verify(&owner, before, &[costs(one.id)]);
         let journal = owner.journal.lock().unwrap();
@@ -416,8 +454,8 @@ async fn a_fresh_indication_cannot_substitute_different_rows_or_another_draft() 
         let owner = program(1);
         let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
         let (mut offer, prior) = propose(&mut site).await;
-        let plan = owner.prepare(&person("later-agent"), offer.original.plan.basis.mark.clone()).unwrap();
-        offer.decide(&owner, true);
+        let plan = offer.prepare(&site, Some(&person("later-agent"))).unwrap();
+        offer.decide(&owner, true).unwrap();
         if new_revision {
             let mut book = owner.link.work.lock().unwrap();
             let drafts = &mut book.views.get_mut(&Estimate).unwrap().drafts;
@@ -435,5 +473,47 @@ async fn a_fresh_indication_cannot_substitute_different_rows_or_another_draft() 
         assert_eq!(snapshot(&owner), before);
         assert_eq!(*owner.link.writes.lock().unwrap(), writes);
         assert!(owner.journal.lock().unwrap().admitted.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn when_protection_remains_unavailable_either_route_can_only_propose() {
+    for path in [Path::Person, Path::Agent] {
+        let owner = program(1);
+        let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
+        let (mut offer, prior) = propose(&mut site).await;
+        let later = person(match path {
+            Path::Person => "buyer",
+            Path::Agent => "later-agent",
+        });
+        offer.decide(&owner, true).unwrap();
+        site.late(&prior).await;
+        let plan = offer.prepare(&site, Some(&later)).unwrap();
+        let before = snapshot(&owner);
+        let reported = match path {
+            Path::Person => {
+                let Submission::Returned(proposal) = offer.human(&site, Some(&later), &plan).unwrap() else {
+                    panic!("an unprotected edit was admitted")
+                };
+                proposal
+            }
+            Path::Agent => {
+                let choice = offer.agent(&site, &plan).unwrap();
+                *site.host.actor.lock().unwrap() = Some(later.clone());
+                let prompt = site.send(&choice).await;
+                assert_ne!(prompt.turn, prior.turn);
+                let proposal = site.proposal(&prompt).await;
+                site.driver.finish(&prompt.turn).await;
+                proposal
+            }
+        };
+        assert_eq!(reported, expect_report(&costs(plan.id), Stage::Proposed));
+        assert_ne!(plan.id, offer.original.plan.id);
+        assert_eq!(owner.inspect(plan.id), Some(reported));
+        site.driver.close().await;
+        verify(&owner, before, &[]);
+        let journal = owner.journal.lock().unwrap();
+        assert!(journal.admitted.is_empty() && journal.attempts.is_empty());
+        assert_eq!(journal.jobs[&plan.id].caller.name, later.name);
     }
 }

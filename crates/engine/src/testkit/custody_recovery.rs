@@ -2,17 +2,21 @@
 //! the work. A later request needs its own basis and authority.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::json;
 
 use super::conditional_action::{
     Interference, costs, dates, expect_report, intervene,
     owner::{Actor, Cancellation, Id, Plan, Program, Report, Stage, Submission, Veto},
     program,
-    session::{Outcome, Session},
+    session::{Attempt, Outcome, Session},
     snapshot, verify,
 };
 use super::connection_substitution::connection::{Denied, Grant};
+use super::indication::driver::Prompt;
 use super::indication::host::{Cells, View};
-use crate::{Event, Harness};
+use crate::{Event, Harness, ThreadStatus, TurnState};
 
 mod consent;
 use View::{Estimate, Schedule};
@@ -29,6 +33,48 @@ fn dropped(owner: &Program, mut ids: Vec<Id>) {
     assert_eq!(lost, ids);
 }
 
+/// Hold the supplier's reply and end event until Stop alone has withdrawn the lease.
+async fn interrupt<const N: usize>(site: &mut Session, prompt: &Prompt, jobs: [Attempt; N]) -> [Outcome; N] {
+    let engine = site.driver.engine.clone();
+    let thread = site.driver.target.clone();
+    let mut events = engine.subscribe();
+    let ids = jobs.iter().map(|job| job.id).collect();
+    dropped(&site.host.owner, vec![]);
+    let (stopped, outcomes) = tokio::join!(engine.interrupt(&thread), async {
+        let frame = site.driver.codex.next().await;
+        assert_eq!(frame["method"], "turn/interrupt");
+        assert_eq!(frame["params"]["threadId"], thread.0);
+        assert_eq!(frame["params"]["turnId"], prompt.turn.0);
+        let mut outcomes = Vec::new();
+        for job in jobs {
+            outcomes.push(tokio::time::timeout(Duration::from_secs(5), job.outcome()).await.expect("handler still waiting for the supplier"));
+        }
+        dropped(&site.host.owner, ids);
+        site.late(prompt).await;
+        let read = json!({"name":"inspect","arguments":{"reference":prompt.reference},"_meta":{"threadId":thread.0}});
+        let refusal = site.driver.channel().rpc("tools/call", read).await;
+        assert_eq!(refusal["error"]["code"], -32000);
+        assert!(refusal.get("result").is_none() && site.driver.calls.is_empty());
+        assert!(engine.snapshot().threads.iter().any(|t| t.id == thread && t.status == ThreadStatus::Working));
+        site.driver.codex.send(json!({"id":frame["id"],"result":{}}));
+        let end = crate::testkit::fake::turn(&prompt.turn.0, "interrupted", json!([]));
+        site.driver.codex.send(json!({"method":"turn/completed","params":{"threadId":thread.0,"turn":end}}));
+        outcomes
+    });
+    stopped.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Event::TurnEnded { thread: actual, turn, state } = events.recv().await.unwrap().event {
+                assert_eq!((actual, &turn, state), (thread, &prompt.turn, TurnState::Interrupted));
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    outcomes.try_into().unwrap()
+}
+
 #[tokio::test]
 async fn stop_withdraws_the_lease_and_neither_revokes_nor_repeats_an_admitted_change() {
     for before_stop in [false, true] {
@@ -36,6 +82,7 @@ async fn stop_withdraws_the_lease_and_neither_revokes_nor_repeats_an_admitted_ch
         let mut session = Session::open(1, owner.clone(), Harness::Codex).await;
         let choice = session.select(Estimate);
         let prompt = session.send(&choice).await;
+        assert!(!session.driver.inspect(Some(&prompt.reference), &prompt.turn).await.failed);
         let original = snapshot(&owner);
         let job = session.begin(&prompt, &choice.plan).await;
         let plan = costs(job.id);
@@ -45,9 +92,7 @@ async fn stop_withdraws_the_lease_and_neither_revokes_nor_repeats_an_admitted_ch
             assert_eq!(owner.settle(job.id, false, false), Ok(receipt.clone()));
             verify(&owner, original.clone(), std::slice::from_ref(&plan));
         }
-        session.stop(&prompt.turn).await;
-        assert_eq!(job.outcome().await, Outcome::Unknown(plan.id));
-        dropped(&owner, vec![plan.id]);
+        assert_eq!(interrupt(&mut session, &prompt, [job]).await, [Outcome::Unknown(plan.id)]);
         session.late(&prompt).await;
         if before_stop {
             assert_eq!(owner.inspect(plan.id), Some(receipt.clone()));
@@ -99,10 +144,7 @@ async fn cancellation_uses_the_workbooks_own_id_and_leaves_the_other_operation_a
         let second = dates(two.id, 1);
         assert_ne!(first.id, second.id);
         let baseline = snapshot(&owner);
-        site.stop(&x.turn).await;
-        assert_eq!(one.outcome().await, Outcome::Unknown(first.id));
-        assert_eq!(two.outcome().await, Outcome::Unknown(second.id));
-        dropped(&owner, vec![first.id, second.id]);
+        assert_eq!(interrupt(&mut site, &x, [one, two]).await, [Outcome::Unknown(first.id), Outcome::Unknown(second.id)]);
         site.late(&y).await;
         for plan in [&first, &second] {
             assert_eq!(owner.inspect(plan.id), Some(expect_report(plan, Stage::Pending)));
@@ -138,6 +180,7 @@ async fn cancellation_uses_the_workbooks_own_id_and_leaves_the_other_operation_a
         let log = owner.journal.lock().unwrap();
         assert_eq!(log.attempts, log.applied);
         assert_eq!(log.admitted, [first.id, second.id]);
+        assert_eq!(log.cancellations, cancelled.into_iter().collect::<Vec<_>>());
     }
 }
 
@@ -248,9 +291,8 @@ async fn only_inspected_nonapplication_can_be_retried_once_and_under_new_authori
         let id = job.id;
         let plan = costs(id);
         let baseline = snapshot(&owner);
-        site.stop(&prompt.turn).await;
-        let mut recovery = Recovery::lost(&owner, choice.plan.clone(), job.outcome().await);
-        dropped(&owner, vec![id]);
+        let [outcome] = interrupt(&mut site, &prompt, [job]).await;
+        let mut recovery = Recovery::lost(&owner, choice.plan.clone(), outcome);
         site.late(&prompt).await;
         assert_eq!(recovery.retry(&owner, &actor), Err(Veto::Spent));
         assert!(recovery.trace.is_empty());
@@ -340,8 +382,8 @@ async fn a_settled_record_without_matching_owner_state_does_not_license_retry() 
     let job = site.begin(&prompt, &choice.plan).await;
     let id = job.id;
     owner.settle(id, true, false).unwrap();
-    site.stop(&prompt.turn).await;
-    let mut recovery = Recovery::lost(&owner, choice.plan.clone(), job.outcome().await);
+    let [outcome] = interrupt(&mut site, &prompt, [job]).await;
+    let mut recovery = Recovery::lost(&owner, choice.plan.clone(), outcome);
     owner.link.replace(Estimate, 0, [(1, 14)].into());
     let after = snapshot(&owner);
     assert_eq!(recovery.inspect(Some(&owner)), Outcome::Unknown(id));
@@ -367,8 +409,8 @@ async fn a_matching_operation_number_in_another_workbook_cannot_resolve_or_repea
     let Submission::Waiting(receipt) = other.submit(actor.clone(), alternative).unwrap() else { panic!("control admission") };
     other.settle(id, true, true).unwrap();
     assert_eq!(receipt.await.unwrap(), expect_report(&costs(id), Stage::Failed));
-    site.stop(&prompt.turn).await;
-    let mut recovery = Recovery::lost(&owner, choice.plan, job.outcome().await);
+    let [outcome] = interrupt(&mut site, &prompt, [job]).await;
+    let mut recovery = Recovery::lost(&owner, choice.plan, outcome);
     assert_eq!(recovery.inspect(Some(&other)), Outcome::Unknown(id));
     assert_eq!(recovery.retry(&owner, &actor), Err(Veto::Spent));
     let original = owner.settle(id, true, false).unwrap();
@@ -390,8 +432,8 @@ async fn another_pending_write_to_the_same_rows_prevents_a_retry_even_with_a_fai
     let prompt = site.send(&choice).await;
     let job = site.begin(&prompt, &choice.plan).await;
     let id = job.id;
-    site.stop(&prompt.turn).await;
-    let mut recovery = Recovery::lost(&owner, choice.plan, job.outcome().await);
+    let [outcome] = interrupt(&mut site, &prompt, [job]).await;
+    let mut recovery = Recovery::lost(&owner, choice.plan, outcome);
     let failure = owner.settle(id, true, false).unwrap();
     assert_eq!(recovery.inspect(Some(&owner)), Outcome::Confirmed(failure.clone()));
     let competing = owner.prepare(&actor, costs(0).basis.mark).unwrap();
@@ -420,8 +462,8 @@ async fn losing_protection_does_not_dispatch_a_replacement_proposal_on_retry() {
     let prompt = site.send(&choice).await;
     let job = site.begin(&prompt, &choice.plan).await;
     let id = job.id;
-    site.stop(&prompt.turn).await;
-    let mut recovery = Recovery::lost(&owner, choice.plan, job.outcome().await);
+    let [outcome] = interrupt(&mut site, &prompt, [job]).await;
+    let mut recovery = Recovery::lost(&owner, choice.plan, outcome);
     let failure = owner.settle(id, true, false).unwrap();
     assert_eq!(recovery.inspect(Some(&owner)), Outcome::Confirmed(failure));
     owner.journal.lock().unwrap().protected = false;
@@ -431,4 +473,45 @@ async fn losing_protection_does_not_dispatch_a_replacement_proposal_on_retry() {
     assert_eq!(owner.journal.lock().unwrap().jobs.len(), 1);
     verify(&owner, before, &[]);
     site.driver.close().await;
+}
+
+#[tokio::test]
+async fn cancellation_and_refusal_require_inspection_before_a_new_caller_can_retry() {
+    for cancelled in [true, false] {
+        let owner = program(1);
+        let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
+        let choice = site.select(Estimate);
+        let prompt = site.send(&choice).await;
+        let job = site.begin(&prompt, &choice.plan).await;
+        let id = job.id;
+        let before = snapshot(&owner);
+        let [outcome] = interrupt(&mut site, &prompt, [job]).await;
+        let mut recovery = Recovery::lost(&owner, choice.plan, outcome);
+        let stage = if cancelled {
+            assert_eq!(owner.cancel(id), Cancellation::Cancelled);
+            Stage::Cancelled
+        } else {
+            site.host.actor.lock().unwrap().as_ref().unwrap().grant.lock().unwrap().write = false;
+            let refused = owner.settle(id, false, false).unwrap();
+            assert_eq!(refused.stage, Stage::Refused(Veto::Access(Denied::Host)));
+            refused.stage
+        };
+        let specialist = person("specialist");
+        assert_eq!(recovery.retry(&owner, &specialist), Err(Veto::Spent));
+        assert_eq!(recovery.inspect(Some(&owner)), Outcome::Confirmed(expect_report(&costs(id), stage)));
+        verify(&owner, before.clone(), &[]);
+        let again = recovery.retry(&owner, &specialist).unwrap();
+        assert_ne!(again, id);
+        assert_eq!(recovery.trace, [Check::Inspected(id, Some(stage)), Check::Dispatched(again)]);
+        assert_eq!(owner.settle(again, false, true), Ok(expect_report(&costs(again), Stage::Applied)));
+        assert_eq!(recovery.retry(&owner, &specialist), Err(Veto::Spent));
+        site.driver.close().await;
+        let mut expected = before;
+        expected.reads.push(super::indication::host::Reading { view: Estimate, revision: 0, rows: costs(id).basis.inputs });
+        verify(&owner, expected, &[costs(again)]);
+        let journal = owner.journal.lock().unwrap();
+        assert_eq!(journal.admitted, [id, again]);
+        assert_eq!(journal.attempts, [again]);
+        assert_eq!(journal.jobs[&again].caller.name, specialist.name);
+    }
 }
