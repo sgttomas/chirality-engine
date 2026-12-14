@@ -26,7 +26,7 @@ const B: &str = "Subtract the base prices from the revised prices for every part
 const C: &str = "Total the changes in the attached comparison.";
 const SESSION: &str = "estimate-origin-session";
 const QUESTION: &str = "Compare base.json with revised.json. Save the differences separately.";
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct Caller {
     account: &'static str,
     grant: &'static str,
@@ -65,6 +65,7 @@ struct Owner {
     inputs: [PathBuf; 2],
     comparison: PathBuf,
     evidence: Option<[Vec<u8>; 2]>,
+    compared_by: Option<Caller>,
     recipient_allowed: bool,
     resolutions: Vec<Option<String>>,
 }
@@ -74,7 +75,14 @@ impl Owner {
         let inputs = [folder.join("base.json"), folder.join("revised.json")];
         write(&inputs[0], first);
         write(&inputs[1], second);
-        Self { inputs, comparison: folder.join("changes.json"), evidence: None, recipient_allowed: false, resolutions: vec![] }
+        Self {
+            inputs,
+            comparison: folder.join("changes.json"),
+            evidence: None,
+            compared_by: None,
+            recipient_allowed: false,
+            resolutions: vec![],
+        }
     }
 
     fn compare(&mut self, caller: Caller) -> Result<String, Refusal> {
@@ -86,6 +94,7 @@ impl Owner {
         let changes = std::array::from_fn(|i| revision[i] - base[i]);
         write(&self.comparison, changes);
         self.evidence = Some(read);
+        self.compared_by = Some(caller);
         Ok(digest(&fs::read(&self.comparison).unwrap()))
     }
 
@@ -209,17 +218,20 @@ async fn handoff(
     engine: &Engine,
     project: &ProjectId,
     harness: Harness,
+    caller: Caller,
     owner: &mut Owner,
     reference: &str,
     selected: &WorkflowId,
 ) -> Result<ThreadId, Refusal> {
-    let path = owner.resolve(READER, reference)?;
+    let path = owner.resolve(caller, reference)?;
     let state = engine.snapshot().harnesses.into_iter().find(|s| s.harness == harness).unwrap();
     if !state.capabilities.offers(HarnessAction::Attach) {
         return Err(Refusal::Unsupported);
     }
     let settings = TurnSettings { access: Access::Ask, values: [("model".into(), "m".into())].into() };
-    Ok(engine.start_thread(project, harness, attachment(reference, path, selected), settings).await.unwrap())
+    let request = attachment(reference, path, selected);
+    assert!(independent(&serde_json::to_string(&request).unwrap()));
+    Ok(engine.start_thread(project, harness, request, settings).await.unwrap())
 }
 
 async fn native(engine: &Engine, h: Harness) -> (Arc<Given>, frames::StandIn) {
@@ -270,6 +282,10 @@ async fn origin(wire: &mut frames::StandIn, owner: &mut Owner, path: &Path) {
 
 async fn recorded(engine: &Engine, source: &ThreadId, id: &WorkflowId) {
     let history = engine.read_thread(source).await.unwrap();
+    let public = serde_json::to_string(&history).unwrap();
+    for instructions in [A, B, C] {
+        assert!(!public.contains(instructions), "a history path cannot establish earlier instructions");
+    }
     let choices: Vec<_> = history
         .turns
         .iter()
@@ -282,22 +298,20 @@ async fn recorded(engine: &Engine, source: &ThreadId, id: &WorkflowId) {
     assert_eq!(choices, [(QUESTION, Some(id))]);
 }
 
-fn independent(text: &str) {
-    for origin_only in [QUESTION, SESSION, AUTHOR.account, AUTHOR.grant, A, B] {
-        assert!(!text.contains(origin_only), "origin context reached the recipient");
-    }
+fn independent(text: &str) -> bool {
+    [QUESTION, SESSION, AUTHOR.account, AUTHOR.grant, A, B].iter().all(|mark| !text.contains(mark))
 }
 
 async fn recipient(wire: &mut fake::Wire, folder: &Path, reference: &str) -> Prices {
     let start = wire.next().await;
     assert_eq!(start["method"], "thread/start");
-    independent(&start.to_string());
+    assert!(independent(&start.to_string()));
     let id = "recipient";
     wire.send(json!({"id":start["id"],"result":{"thread":fake::thread(id, folder.to_str().unwrap(), "New estimate")}}));
     let ask = wire.next().await;
     assert_eq!(ask["method"], "turn/start");
     assert_eq!(ask["params"]["threadId"], id);
-    independent(&ask.to_string());
+    assert!(independent(&ask.to_string()));
     let inputs = ask["params"]["input"].as_array().unwrap();
     assert_eq!(inputs.len(), 3);
     assert_eq!(inputs[0]["text"], format!("Total comparison {reference}"));
@@ -319,6 +333,15 @@ async fn recipient(wire: &mut fake::Wire, folder: &Path, reference: &str) -> Pri
 
 #[tokio::test]
 async fn the_path_survives_while_use_requires_the_right_artifact_a_fresh_grant_and_a_capable_recipient() {
+    exchange(false).await;
+}
+
+#[tokio::test]
+async fn a_different_harness_can_reopen_the_result_after_one_input_changes_and_another_disappears() {
+    exchange(true).await;
+}
+
+async fn exchange(change_sources: bool) {
     let (engine, _, mut codex, _, folder) = fake::start_engine("workflow-source", None).await;
     let project = fake::add_listing(&engine, &mut codex, &folder, vec![]).await.id;
     let folder_workflow = folder.join(".chirality/workflows/comparison");
@@ -327,9 +350,14 @@ async fn the_path_survives_while_use_requires_the_right_artifact_a_fresh_grant_a
     fs::write(&path, workflow(A)).unwrap();
     let id = select(&engine, &project, A).await;
     assert_eq!(Path::new(&id.0), path);
-    let mut owner = Owner::saved(&folder, BASE, EDIT);
-    assert_eq!(owner.compare(READER), Err(Refusal::NoGrant));
-    assert!(!owner.comparison.exists());
+    let (edited, delta, replacement, total) =
+        if change_sources { ([15, 20, 43], [3, -5, 12], [1, 9, 0], "10") } else { (EDIT, CHANGE, [3, 0, -6], "-3") };
+    let mut owner = Owner::saved(&folder, BASE, edited);
+    for denied in [READER, Caller { account: READER.account, ..AUTHOR }, Caller { grant: READER.grant, ..AUTHOR }] {
+        assert_eq!(owner.compare(denied), Err(Refusal::NoGrant));
+        assert_eq!(owner.compared_by, None);
+        assert!(owner.evidence.is_none() && !owner.comparison.exists());
+    }
     let (_, mut supplier) = native(&engine, Harness::Antigravity).await;
     let mut events = engine.subscribe();
     fs::write(&path, workflow(B)).unwrap();
@@ -340,15 +368,39 @@ async fn the_path_survives_while_use_requires_the_right_artifact_a_fresh_grant_a
     assert_eq!(thread.0, format!("antigravity:{SESSION}"));
     let [reference]: [String; 1] = ended(&mut events, &thread).await.try_into().expect("one public answer");
     assert_eq!(reference, digest(&fs::read(&owner.comparison).unwrap()));
-    originals(&owner, BASE, EDIT);
-    independent(&reference);
+    originals(&owner, BASE, edited);
+    let author = owner.compared_by.expect("the owner observed the comparison caller");
+    assert_eq!(author.account, "origin-account-marker");
+    assert_eq!(author.grant, "origin-grant-marker");
+    assert!(independent(&reference));
+    assert!(independent(&fs::read_to_string(&owner.comparison).unwrap()));
+    for marker in [QUESTION, &thread.0, author.account, author.grant] {
+        let mut contaminated = attachment(&reference, owner.comparison.clone(), &id);
+        contaminated.text.push_str(marker);
+        assert!(!independent(&serde_json::to_string(&contaminated).unwrap()));
+    }
     fs::remove_file(&path).unwrap();
     assert!(matches!(engine.read_workflow(&project, &id).await, Err(EngineError::NotFound { .. })));
     recorded(&engine, &thread, &id).await;
     fs::write(&path, workflow(C)).unwrap();
+    assert_eq!(engine.read_workflow(&project, &id).await.unwrap().body, workflow(C));
     recorded(&engine, &thread, &id).await;
     engine.shutdown().await;
     drop(engine);
+
+    let revised = [99, 1, 3];
+    if change_sources {
+        write(&owner.inputs[0], revised);
+        fs::remove_file(&owner.inputs[1]).unwrap();
+    }
+    let expected = [
+        Source {
+            used: Some(serde_json::to_vec(&BASE).unwrap()),
+            now: Some(serde_json::to_vec(if change_sources { &revised } else { &BASE }).unwrap()),
+        },
+        Source { used: Some(serde_json::to_vec(&edited).unwrap()), now: (!change_sources).then(|| serde_json::to_vec(&edited).unwrap()) },
+    ];
+    assert_eq!(owner.inspect(), expected);
 
     let (fresh, _, mut wire, _, scratch) = fake::start_engine("workflow-receiver", None).await;
     let dest = fake::add_listing(&fresh, &mut wire, &folder, vec![]).await.id;
@@ -356,25 +408,29 @@ async fn the_path_survives_while_use_requires_the_right_artifact_a_fresh_grant_a
     let selected = select(&fresh, &dest, C).await;
     assert_eq!(selected, id);
     let mut next = fresh.subscribe();
-    let mut denied = async |owner: &mut Owner, harness: Harness, reason| {
+    let mut denied = async |owner: &mut Owner, harness: Harness, caller: Caller, reason| {
         assert!(fresh.snapshot().threads.is_empty());
         let result = tokio::select! {
-            result = handoff(&fresh, &dest, harness, owner, &reference, &selected) => result,
+            result = handoff(&fresh, &dest, harness, caller, owner, &reference, &selected) => result,
             frame = wire.next() => panic!("denied handoff dispatched {}", frame["method"]),
         };
         assert_eq!(result, Err(reason));
         assert!(fresh.snapshot().threads.is_empty());
     };
-    denied(&mut owner, Harness::Codex, Refusal::NoGrant).await;
+    denied(&mut owner, Harness::Codex, READER, Refusal::NoGrant).await;
     owner.recipient_allowed = true;
+    for old in [author, Caller { account: author.account, ..READER }, Caller { grant: author.grant, ..READER }] {
+        denied(&mut owner, Harness::Codex, old, Refusal::NoGrant).await;
+    }
     let result = fs::read(&owner.comparison).unwrap();
     fs::remove_file(&owner.comparison).unwrap();
-    denied(&mut owner, Harness::Codex, Refusal::Missing).await;
-    write(&owner.comparison, [3, 0, -6]);
-    denied(&mut owner, Harness::Codex, Refusal::Replacement).await;
+    denied(&mut owner, Harness::Codex, READER, Refusal::Missing).await;
+    assert_ne!(replacement, delta);
+    assert_eq!(replacement.iter().sum::<i32>(), delta.iter().sum::<i32>());
+    write(&owner.comparison, replacement);
+    denied(&mut owner, Harness::Codex, READER, Refusal::Replacement).await;
     fs::write(&owner.comparison, &result).unwrap();
-    assert_eq!(owner.resolve(AUTHOR, &reference), Err(Refusal::NoGrant));
-    denied(&mut owner, Harness::ClaudeCode, Refusal::Unsupported).await;
+    denied(&mut owner, Harness::ClaudeCode, READER, Refusal::Unsupported).await;
     let unsupported = attachment(&reference, owner.comparison.clone(), &selected);
     assert!(matches!(
         fresh.start_thread(&dest, Harness::ClaudeCode, unsupported, TurnSettings { access: Access::Ask, values: Default::default() }).await,
@@ -385,25 +441,26 @@ async fn the_path_survives_while_use_requires_the_right_artifact_a_fresh_grant_a
     wire.quiet().await;
     no_delivery(&mut next);
     assert!(fresh.snapshot().threads.is_empty());
-    assert_eq!(owner.resolutions, [None, Some(digest(&serde_json::to_vec(&[3, 0, -6]).unwrap())), Some(reference.clone())]);
+    assert_eq!(owner.resolutions, [None, Some(digest(&serde_json::to_vec(&replacement).unwrap())), Some(reference.clone())]);
 
-    let sending = handoff(&fresh, &dest, Harness::Codex, &mut owner, &reference, &selected);
+    let sending = handoff(&fresh, &dest, Harness::Codex, READER, &mut owner, &reference, &selected);
     let (opened, used) = tokio::join!(sending, recipient(&mut wire, &folder, &reference));
     let opened = opened.unwrap();
     assert_ne!(opened, thread);
-    assert_eq!(used, CHANGE);
+    assert_eq!(used, delta);
     let recipients = fresh.snapshot().threads;
     assert_eq!(recipients.len(), 1);
     assert_eq!((&recipients[0].id, recipients[0].harness), (&opened, Harness::Codex));
-    assert_eq!(ended(&mut next, &opened).await, ["-3"]);
+    assert_eq!(ended(&mut next, &opened).await, [total]);
+    assert!(independent(&serde_json::to_string(&fresh.snapshot()).unwrap()));
     assert_eq!(owner.resolutions.len(), 4);
     assert_eq!(owner.resolutions.last(), Some(&Some(reference.clone())));
-    assert_eq!(reopen(&mut owner, &reference), CHANGE);
-    originals(&owner, BASE, EDIT);
+    assert_eq!(reopen(&mut owner, &reference), delta);
+    assert_eq!(owner.inspect(), expected);
     let counts = (owner.resolutions.len(), fresh.snapshot().threads.len());
     owner.recipient_allowed = false;
     let refused = tokio::select! {
-        result = handoff(&fresh, &dest, Harness::Codex, &mut owner, &reference, &selected) => result,
+        result = handoff(&fresh, &dest, Harness::Codex, READER, &mut owner, &reference, &selected) => result,
         frame = wire.next() => panic!("revoked handoff dispatched {}", frame["method"]),
     };
     assert_eq!(refused, Err(Refusal::NoGrant));
