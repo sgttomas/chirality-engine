@@ -358,9 +358,10 @@ outcome unknown. `done` alone cannot establish application. A declined
 patch can be a finished item in a completed turn.
 
 Each `FileDiff` keeps the supplier's original `diff` text. `operation`
-distinguishes added and deleted file contents from an update in unified
-diff form. An update can also specify a move destination (`move_to` in
-Rust, `moveTo` in TypeScript). The same text can describe an edit or be
+distinguishes added and deleted file contents from an update. Update
+text can include unified diff hunks and a note about a move. The move
+destination also has its own field (`move_to` in Rust, `moveTo` in
+TypeScript). The same text can describe an edit or be
 the contents of a new file. Keep unclassified supplier text literal when
 the operation is absent.
 

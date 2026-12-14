@@ -38,13 +38,23 @@ function destination(change: Change) {
 }
 
 function previewFiles(changes: Change[]) {
-  const files = new Map<string, Change>();
+  const files = new Set<string>();
   for (const change of changes) {
     const target = destination(change);
     if (target !== change.path) files.delete(change.path);
-    if (target) files.set(target, change);
+    if (target) files.add(target);
   }
   return files;
+}
+
+function previewPath(changes: Change[], paths: string[], file: string | null) {
+  if (!file) return paths.at(-1);
+  if (paths.includes(file)) return file;
+  let current: string | null = file;
+  for (const change of changes) {
+    if (change.path === current) current = destination(change);
+  }
+  return current === file ? paths.at(-1) : current;
 }
 
 const selectedChange = ({ changes, file }: PanelView) => changes.some((c) => c.path === file) ? file : null;
@@ -135,9 +145,8 @@ function Preview({ changes, file }: { changes: Change[]; file: string | null }) 
   const show = usePanel()!.show;
   const root = useProjectRoot();
   const project = useStore((s) => s.project);
-  const files = previewFiles(changes);
-  const paths = [...files.keys()];
-  const path = file ? (files.has(file) ? file : paths.find((p) => files.get(p)?.path === file)) : paths.at(-1);
+  const paths = [...previewFiles(changes)];
+  const path = previewPath(changes, paths, file);
   const versions = changes.filter((change) => destination(change) === path);
   const latest = versions.at(-1);
   const [content, setContent] = useState<{ path: string; text: string } | { path: string; error: string } | null>(null);
@@ -155,11 +164,11 @@ function Preview({ changes, file }: { changes: Change[]; file: string | null }) 
     };
   }, [store, project, path, versions.length, latest?.turn, latest?.diff]);
 
-  if (!path) return <p className="panel-empty">No file to preview</p>;
+  if (!paths.length) return <p className="panel-empty">No file to preview</p>;
   const shown = content?.path === path ? content : null;
   return (
     <div className="panel-preview">
-      {paths.length > 1 && (
+      {(paths.length > 1 || !path) && (
         <div className="panel-preview-pick">
           {paths.map((p) => (
             <button key={p} className={`quiet ${p === path ? "is-on" : ""}`} onClick={() => show("preview", p)}>
@@ -168,9 +177,9 @@ function Preview({ changes, file }: { changes: Change[]; file: string | null }) 
           ))}
         </div>
       )}
-      <div className="mono faint panel-preview-path">{shortPath(path, root)}</div>
+      {path && <div className="mono faint panel-preview-path">{shortPath(path, root)}</div>}
       {shown && "error" in shown && <p className="panel-empty">{shown.error}</p>}
-      {shown && "text" in shown && (/\.(md|markdown)$/i.test(path) ? <Markdown text={shown.text} /> : <pre className="panel-preview-text">{shown.text}</pre>)}
+      {shown && "text" in shown && (/\.(md|markdown)$/i.test(shown.path) ? <Markdown text={shown.text} /> : <pre className="panel-preview-text">{shown.text}</pre>)}
     </div>
   );
 }

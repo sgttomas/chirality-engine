@@ -2,7 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 
-import { Diff, DiffStat, StandardLayout } from "../index";
+import { Diff, DiffStat, PanelContext, RightPanel, StandardLayout } from "../index";
 import { mount, settle } from "../testing/render";
 import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 
@@ -31,9 +31,12 @@ function checkFiles(files: NodeListOf<HTMLElement>) {
   expect.soft(edited.querySelector(".diff-add .diff-text")).toHaveTextContent("++ new");
   expect.soft(lines(deleted)).toEqual(["@@ not a hunk", "-- plain", "++ plain"]);
   expect.soft(deleted.querySelectorAll(".diff-del")).toHaveLength(3);
-  expect.soft(moved).toHaveTextContent("move.txt");
-  expect.soft(moved).toHaveTextContent("moved.txt");
-  expect.soft(moved.querySelector(".diff-add .diff-text")).toHaveTextContent("after");
+  const title = moved.querySelector(".ask-file-head, .panel-diff-head, .change-head");
+  expect.soft(title).toHaveTextContent("move.txt");
+  expect.soft(title).toHaveTextContent("moved.txt");
+  const fileRows = moved.querySelectorAll(".diff-add, .diff-del, .diff-context");
+  expect.soft(Array.from(fileRows, (row) => row.querySelector(".diff-text")?.textContent)).toEqual(["before", "after"]);
+  expect.soft(Array.from(moved.querySelectorAll(".diff-no"), (n) => n.textContent).filter(Boolean)).toEqual(["1", "1"]);
 }
 
 it("separates identical text by operation and shows the complete proposal before a decision", async () => {
@@ -59,7 +62,7 @@ it("keeps the decision keys inactive while reading, then accepts an explicit dec
   expect(engine.answers.map((a) => a.answer.kind)).toEqual(["decline"]);
 });
 
-it("keeps the operations in history, previews a move at its destination and skips a deleted file", async () => {
+async function secondTurn() {
   const { engine, dialog } = await open();
   await userEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
   await act(async () => void engine.play((e) => e.type === "pending"));
@@ -67,12 +70,30 @@ it("keeps the operations in history, previews a move at its destination and skip
   const panel = screen.getByRole("complementary");
   expect(panel.querySelectorAll(".panel-diff")).toHaveLength(0);
   await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Allow" }));
-  await act(async () => void engine.play());
+  await act(async () => void engine.play((e) => e.type === "turnEnded"));
   await settle();
   expect(engine.answers.map((a) => a.answer.kind)).toEqual(["decline", "allow"]);
+  return { engine, panel };
+}
+
+async function later(engine: ReplayTransport) {
+  await act(async () => void engine.play((e) => e.type === "pending"));
+  await settle();
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Allow" }));
+  await act(async () => void engine.play());
+  await settle();
+}
+
+it("keeps the operations in history, previews a move at its destination and skips a deleted file", async () => {
+  const { engine, panel } = await secondTurn();
   const changes = screen.getByRole("main").querySelectorAll(".change");
   expect(changes).toHaveLength(2);
-  for (const change of changes) checkFiles(change.querySelectorAll<HTMLElement>(".change-file"));
+  for (const change of changes) {
+    const rows = change.querySelectorAll<HTMLElement>(".change-file");
+    checkFiles(rows);
+    expect(rows[3].querySelector(".diff-stat-add")).toHaveTextContent("+3");
+    expect(rows[4].querySelector(".diff-stat-del")).toHaveTextContent("3");
+  }
   expect(changes[0].querySelectorAll('[data-status="declined"]')).toHaveLength(5);
   const files = panel.querySelectorAll<HTMLElement>(".panel-diff");
   expect(files).toHaveLength(5);
@@ -113,6 +134,61 @@ it("leaves patch-shaped text literal when the operation is unknown", () => {
 it("keeps a header-only fragment intact and counts no lines in an empty addition", () => {
   const { container, rerender } = render(<Diff diff={"--- title\n+++ subtitle\n"} />);
   expect(lines(container)).toEqual(["--- title", "+++ subtitle"]);
+  rerender(<Diff diff={"@@ -1 +1 @@\n"} />);
+  expect(lines(container)).toEqual(["@@ -1 +1 @@"]);
   rerender(<Diff diff="" operation={{ kind: "add" }} />);
   expect(lines(container)).toEqual([]);
+});
+
+it.each(["panel", "conversation"])("keeps surviving files available after selecting a deletion in the %s", async (where) => {
+  const { engine, panel } = await secondTurn();
+  const source = where === "panel" ? panel : screen.getByRole("main");
+  await userEvent.click(within(source).getByRole("button", { name: /remove\.txt/ }));
+  await userEvent.click(within(panel).getByRole("tab", { name: "Preview" }));
+  await settle();
+  expect(panel.querySelector(".panel-preview-pick")).toBeVisible();
+  expect(engine.reads).toEqual([]);
+  await userEvent.click(within(panel).getByRole("button", { name: "moved.txt" }));
+  await settle();
+  expect(engine.reads).toEqual(["/work/run/project/moved.txt"]);
+});
+
+it("keeps the move destination after an update and offers other files when the open file is deleted", async () => {
+  const { engine, panel } = await secondTurn();
+  await userEvent.click(within(panel).getByRole("button", { name: /edit.txt/ }));
+  await userEvent.click(within(panel).getByRole("tab", { name: "Preview" }));
+  await settle();
+  expect(engine.reads).toEqual(["/work/run/project/edit.txt"]);
+  await later(engine);
+  expect(panel.querySelector(".panel-preview-pick")).toBeVisible();
+  expect(panel.querySelector(".panel-preview-pick")).not.toHaveTextContent("edit.txt");
+  expect(engine.reads).toEqual(["/work/run/project/edit.txt"]);
+  await userEvent.click(within(panel).getByRole("tab", { name: /Changes/ }));
+  await userEvent.click(within(panel).getByRole("button", { name: /^move\.txt/ }));
+  await userEvent.click(within(panel).getByRole("tab", { name: "Preview" }));
+  await settle();
+  expect(engine.reads).toEqual(["/work/run/project/edit.txt", "/work/run/project/moved.txt"]);
+});
+
+it("uses the current conversation when a host passes a file outside the listing", async () => {
+  const data = engineData("file_change");
+  const engine = new ReplayTransport(data);
+  const control = { panel: { open: true, tab: "preview", file: "/other.txt" }, show() {}, toggle() {} };
+  const { store } = await mount(engine.client, <PanelContext.Provider value={control}><RightPanel /></PanelContext.Provider>);
+  await act(async () => void engine.play());
+  await act(() => store.selectThread(data.reads.at(-1)!.view.summary.id));
+  await settle();
+  expect(engine.reads).toEqual(["/work/run/project/hello.txt"]);
+});
+
+it("keeps an unclassified FileDiff literal when a host spreads it or passes undefined", () => {
+  const evt = engineData("patch_operations").events.find((e) => e.type === "pending");
+  if (evt?.type !== "pending" || evt.request.request.kind !== "fileChange") throw new Error("missing approval");
+  const { path, diff } = evt.request.request.files[0];
+  const file = { path, diff };
+  const { container, rerender } = render(<><Diff {...file} /><DiffStat {...file} /></>);
+  expect(lines(container)).toEqual(["@@ -1 +1 @@", "--- old", "+++ new"]);
+  expect(container.querySelector(".diff-stat")).toBeEmptyDOMElement();
+  rerender(<Diff diff={diff} operation={undefined} />);
+  expect(lines(container)).toEqual(["@@ -1 +1 @@", "--- old", "+++ new"]);
 });

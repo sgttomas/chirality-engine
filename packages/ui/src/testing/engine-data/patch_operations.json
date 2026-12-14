@@ -283,7 +283,7 @@
         "path": "/work/run/project"
       }
     ],
-    "seq": 32,
+    "seq": 47,
     "threads": [
       {
         "assignedBy": null,
@@ -1293,6 +1293,275 @@
       "thread": "00000000-0000-0000-0000-000000000002",
       "turn": "00000000-0000-0000-0000-000000000006",
       "type": "turnEnded"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "readOnly",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[reject] propose the file changes",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000009",
+      "type": "turnStarted"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[later] revise the moved file and remove the edit",
+          "threads": [],
+          "workflow": null
+        },
+        "done": false,
+        "id": "00000000-0000-0000-0000-000000000010"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000009",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "attachments": [],
+          "from": null,
+          "kind": "userMessage",
+          "text": "STUB[later] revise the moved file and remove the edit",
+          "threads": [],
+          "workflow": null
+        },
+        "done": true,
+        "id": "00000000-0000-0000-0000-000000000010"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000009",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "files": [
+            {
+              "diff": "++ new\n",
+              "operation": {
+                "kind": "delete"
+              },
+              "path": "/work/run/project/edit.txt"
+            },
+            {
+              "diff": "@@ -1 +1 @@\n-after\n+later\n",
+              "operation": {
+                "kind": "update",
+                "moveTo": null
+              },
+              "path": "/work/run/project/moved.txt"
+            }
+          ],
+          "kind": "fileChange",
+          "status": "running"
+        },
+        "done": false,
+        "id": "call_later"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000009",
+      "type": "item"
+    },
+    {
+      "request": {
+        "id": "1:2",
+        "request": {
+          "files": [
+            {
+              "diff": "++ new\n",
+              "operation": {
+                "kind": "delete"
+              },
+              "path": "/work/run/project/edit.txt"
+            },
+            {
+              "diff": "@@ -1 +1 @@\n-after\n+later\n",
+              "operation": {
+                "kind": "update",
+                "moveTo": null
+              },
+              "path": "/work/run/project/moved.txt"
+            }
+          ],
+          "kind": "fileChange",
+          "reason": null
+        },
+        "thread": "00000000-0000-0000-0000-000000000002"
+      },
+      "type": "pending"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "readOnly",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "needsApproval"
+        },
+        "subagent": null,
+        "title": "STUB[reject] propose the file changes",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "request": "1:2",
+      "type": "resolved"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "readOnly",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "working"
+        },
+        "subagent": null,
+        "title": "STUB[reject] propose the file changes",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "item": {
+        "body": {
+          "files": [
+            {
+              "diff": "++ new\n",
+              "operation": {
+                "kind": "delete"
+              },
+              "path": "/work/run/project/edit.txt"
+            },
+            {
+              "diff": "@@ -1 +1 @@\n-after\n+later\n",
+              "operation": {
+                "kind": "update",
+                "moveTo": null
+              },
+              "path": "/work/run/project/moved.txt"
+            }
+          ],
+          "kind": "fileChange",
+          "status": "completed"
+        },
+        "done": true,
+        "id": "call_later"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000009",
+      "type": "item"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": ""
+        },
+        "done": false,
+        "id": "msg_later_done"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000009",
+      "type": "item"
+    },
+    {
+      "item": "msg_later_done",
+      "kind": "agentMessage",
+      "text": "Done.",
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000009",
+      "type": "itemDelta"
+    },
+    {
+      "item": {
+        "body": {
+          "kind": "agentMessage",
+          "text": "Done."
+        },
+        "done": true,
+        "id": "msg_later_done"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000009",
+      "type": "item"
+    },
+    {
+      "thread": {
+        "assignedBy": null,
+        "forkedFrom": null,
+        "harness": "codex",
+        "id": "00000000-0000-0000-0000-000000000002",
+        "project": "project-1",
+        "settings": {
+          "access": "readOnly",
+          "values": {
+            "effort": "low",
+            "model": "gpt-6.2-sol"
+          }
+        },
+        "status": {
+          "state": "idle"
+        },
+        "subagent": null,
+        "title": "STUB[reject] propose the file changes",
+        "unread": true,
+        "updatedAt": 1795000000
+      },
+      "type": "thread"
+    },
+    {
+      "state": {
+        "state": "completed"
+      },
+      "thread": "00000000-0000-0000-0000-000000000002",
+      "turn": "00000000-0000-0000-0000-000000000009",
+      "type": "turnEnded"
     }
   ],
   "instructions": {},
@@ -1571,6 +1840,238 @@
                 },
                 "done": true,
                 "id": "msg_allow_done"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "afterEvents": 47,
+      "view": {
+        "seq": 47,
+        "summary": {
+          "assignedBy": null,
+          "forkedFrom": null,
+          "harness": "codex",
+          "id": "00000000-0000-0000-0000-000000000002",
+          "project": "project-1",
+          "settings": {
+            "access": "readOnly",
+            "values": {
+              "effort": "low",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          "status": {
+            "state": "idle"
+          },
+          "subagent": null,
+          "title": "STUB[reject] propose the file changes",
+          "unread": true,
+          "updatedAt": 1795000000
+        },
+        "turns": [
+          {
+            "id": "00000000-0000-0000-0000-000000000003",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[reject] propose the file changes",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-000000000004"
+              },
+              {
+                "body": {
+                  "files": [
+                    {
+                      "diff": "@@ -1 +1 @@\n--- old\n+++ new\n",
+                      "operation": {
+                        "kind": "update",
+                        "moveTo": null
+                      },
+                      "path": "/work/run/project/edit.txt"
+                    },
+                    {
+                      "diff": "@@ -1 +1 @@\n-before\n+after\n\n\nMoved to: /work/run/project/moved.txt",
+                      "operation": {
+                        "kind": "update",
+                        "moveTo": "/work/run/project/moved.txt"
+                      },
+                      "path": "/work/run/project/move.txt"
+                    },
+                    {
+                      "diff": "@@ title\nfirst\nsecond\n3\n4\n5\n6\n7\n8\n9\n10\nlast line\n",
+                      "operation": {
+                        "kind": "add"
+                      },
+                      "path": "/work/run/project/notes.txt"
+                    },
+                    {
+                      "diff": "@@ -1 +1 @@\n--- old\n+++ new\n",
+                      "operation": {
+                        "kind": "add"
+                      },
+                      "path": "/work/run/project/patch.txt"
+                    },
+                    {
+                      "diff": "@@ not a hunk\n-- plain\n++ plain\n",
+                      "operation": {
+                        "kind": "delete"
+                      },
+                      "path": "/work/run/project/remove.txt"
+                    }
+                  ],
+                  "kind": "fileChange",
+                  "status": "declined"
+                },
+                "done": true,
+                "id": "call_reject"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Done."
+                },
+                "done": true,
+                "id": "msg_reject_done"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000006",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[allow] propose the file changes",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-000000000007"
+              },
+              {
+                "body": {
+                  "files": [
+                    {
+                      "diff": "@@ -1 +1 @@\n--- old\n+++ new\n",
+                      "operation": {
+                        "kind": "update",
+                        "moveTo": null
+                      },
+                      "path": "/work/run/project/edit.txt"
+                    },
+                    {
+                      "diff": "@@ -1 +1 @@\n-before\n+after\n\n\nMoved to: /work/run/project/moved.txt",
+                      "operation": {
+                        "kind": "update",
+                        "moveTo": "/work/run/project/moved.txt"
+                      },
+                      "path": "/work/run/project/move.txt"
+                    },
+                    {
+                      "diff": "@@ title\nfirst\nsecond\n3\n4\n5\n6\n7\n8\n9\n10\nlast line\n",
+                      "operation": {
+                        "kind": "add"
+                      },
+                      "path": "/work/run/project/notes.txt"
+                    },
+                    {
+                      "diff": "@@ -1 +1 @@\n--- old\n+++ new\n",
+                      "operation": {
+                        "kind": "add"
+                      },
+                      "path": "/work/run/project/patch.txt"
+                    },
+                    {
+                      "diff": "@@ not a hunk\n-- plain\n++ plain\n",
+                      "operation": {
+                        "kind": "delete"
+                      },
+                      "path": "/work/run/project/remove.txt"
+                    }
+                  ],
+                  "kind": "fileChange",
+                  "status": "completed"
+                },
+                "done": true,
+                "id": "call_allow"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Done."
+                },
+                "done": true,
+                "id": "msg_allow_done"
+              }
+            ],
+            "state": {
+              "state": "completed"
+            }
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000009",
+            "items": [
+              {
+                "body": {
+                  "attachments": [],
+                  "from": null,
+                  "kind": "userMessage",
+                  "text": "STUB[later] revise the moved file and remove the edit",
+                  "threads": [],
+                  "workflow": null
+                },
+                "done": true,
+                "id": "00000000-0000-0000-0000-000000000010"
+              },
+              {
+                "body": {
+                  "files": [
+                    {
+                      "diff": "++ new\n",
+                      "operation": {
+                        "kind": "delete"
+                      },
+                      "path": "/work/run/project/edit.txt"
+                    },
+                    {
+                      "diff": "@@ -1 +1 @@\n-after\n+later\n",
+                      "operation": {
+                        "kind": "update",
+                        "moveTo": null
+                      },
+                      "path": "/work/run/project/moved.txt"
+                    }
+                  ],
+                  "kind": "fileChange",
+                  "status": "completed"
+                },
+                "done": true,
+                "id": "call_later"
+              },
+              {
+                "body": {
+                  "kind": "agentMessage",
+                  "text": "Done."
+                },
+                "done": true,
+                "id": "msg_later_done"
               }
             ],
             "state": {

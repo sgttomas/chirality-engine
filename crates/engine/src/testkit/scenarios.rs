@@ -285,6 +285,26 @@ pub async fn patch_operations(ctx: &mut Ctx) {
         }
         thread = Some(id);
     }
+
+    let id = thread.unwrap();
+    let follow = "*** Begin Patch\n*** Update File: moved.txt\n@@\n-after\n+later\n*** Delete File: edit.txt\n*** End Patch\n";
+    ctx.script("later", calls("later", patch_call("call_later", follow), false));
+    ctx.engine.send(&id, text("STUB[later] revise the moved file and remove the edit"), settings(Access::ReadOnly)).await.unwrap();
+    let pending = ctx.pending(&id).await;
+    let Request::FileChange { files, .. } = &pending.request else { panic!("missing follow-up") };
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().any(|f| f.path == root.join("edit.txt") && f.operation == Some(FileOperation::Delete)));
+    assert!(files.iter().any(|f| f.path == root.join("moved.txt") && f.operation == Some(FileOperation::Update { move_to: None })));
+    ctx.engine.answer(&pending.id, Answer::Allow).await.unwrap();
+    assert_eq!(ctx.turn_ended(&id).await.1, TurnState::Completed);
+    let history = turns(ctx, &id).await;
+    assert!(history.last().unwrap().items.iter().any(|i| {
+        matches!(&i.body, ItemBody::FileChange { files: updated, status: Some(WorkStatus::Completed) } if i.done && updated == files)
+    }));
+    if ctx.is_live() {
+        assert_eq!(std::fs::read_to_string(root.join("moved.txt")).unwrap(), "later\n");
+        assert!(!root.join("edit.txt").try_exists().unwrap());
+    }
 }
 
 pub async fn question(ctx: &mut Ctx) {

@@ -15,7 +15,7 @@ export interface ParsedDiff {
 
 /** A standalone diff can supply its own headers. Pass null for a supplier item with no known operation. */
 export function parseDiff(diff: string, operation?: FileOperation | null): ParsedDiff {
-  const text = diff === "" ? [] : diff.replace(/\n$/, "").split("\n");
+  const text = diff === "" ? [] : diff.replace(/\r?\n$/, "").split(/\r?\n/);
   if (operation?.kind === "add") {
     return { lines: text.map((t, i) => ({ kind: "add", text: t, new: i + 1 })), added: text.length, removed: 0 };
   }
@@ -31,26 +31,34 @@ export function parseDiff(diff: string, operation?: FileOperation | null): Parse
   let oldNo = 0;
   let newNo = 0;
   let inHunk = false;
+  let oldLeft = 0;
+  let newLeft = 0;
   for (const raw of text) {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)\r?$/.exec(raw);
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/.exec(raw);
     if (hunk) {
       inHunk = true;
       oldNo = Number(hunk[1]);
-      newNo = Number(hunk[2]);
-      lines.push({ kind: "hunk", text: hunk[3].trim() });
+      oldLeft = Number(hunk[2] ?? 1);
+      newNo = Number(hunk[3]);
+      newLeft = Number(hunk[4] ?? 1);
+      lines.push({ kind: "hunk", text: hunk[5].trim() });
     } else if (!inHunk) {
       if (!/^(?:--- |\+\+\+ |diff --git |index )/.test(raw)) return literal();
-    } else if (raw.startsWith("+")) {
+    } else if (raw.startsWith("+") && newLeft > 0) {
+      newLeft--;
       lines.push({ kind: "add", text: raw.slice(1), new: newNo++ });
       added++;
-    } else if (raw.startsWith("-")) {
+    } else if (raw.startsWith("-") && oldLeft > 0) {
+      oldLeft--;
       lines.push({ kind: "del", text: raw.slice(1), old: oldNo++ });
       removed++;
-    } else if (raw.startsWith(" ") || raw === "") {
+    } else if ((raw.startsWith(" ") || raw === "") && oldLeft > 0 && newLeft > 0) {
+      oldLeft--;
+      newLeft--;
       lines.push({ kind: "context", text: raw.slice(1), old: oldNo++, new: newNo++ });
     } else {
       lines.push({ kind: "raw", text: raw });
     }
   }
-  return inHunk ? { lines, added, removed } : literal();
+  return lines.some((line) => line.old !== undefined || line.new !== undefined) ? { lines, added, removed } : literal();
 }

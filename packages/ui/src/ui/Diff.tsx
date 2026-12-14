@@ -5,7 +5,12 @@ import { shortPath } from "../state/selectors";
 import { parseDiff } from "./unifiedDiff";
 import "./styles/diff.css";
 
-type Patch = { diff: string; operation?: FileOperation | null };
+type Patch = { diff: string; path?: string; operation?: FileOperation | null };
+
+// Only a standalone diff string implies unified diff syntax.
+function operationOf(props: Patch) {
+  return "path" in props || "operation" in props ? props.operation ?? null : undefined;
+}
 
 export function PatchPath({ file, root }: { file: FileDiff; root?: string }) {
   const { operation } = file;
@@ -19,7 +24,9 @@ export function PatchPath({ file, root }: { file: FileDiff; root?: string }) {
   );
 }
 
-export function DiffStat({ diff, operation }: Patch) {
+export function DiffStat(props: Patch) {
+  const { diff } = props;
+  const operation = operationOf(props);
   const { added, removed } = useMemo(() => parseDiff(diff, operation), [diff, operation]);
   return <Counts added={added} removed={removed} />;
 }
@@ -46,7 +53,9 @@ function Counts({ added, removed }: { added: number; removed: number }) {
 }
 
 /** A unified diff or a reported file operation. Pass null to keep unclassified text literal. */
-export function Diff({ diff, operation, limit }: Patch & { limit?: number }) {
+export function Diff(props: Patch & { limit?: number }) {
+  const { diff, limit } = props;
+  const operation = operationOf(props);
   const { lines } = useMemo(() => parseDiff(diff, operation), [diff, operation]);
   const shown = limit ? lines.slice(0, limit) : lines;
   return (
