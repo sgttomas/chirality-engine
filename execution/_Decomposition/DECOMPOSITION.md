@@ -79,8 +79,8 @@ application, connector, supplier upgrade or authenticated account.
 **Existing structure carried by reference.** Inherit [the ratified live
 tables](https://github.com/sgttomas/chirality-engine/blob/d55b5d3b51d7e2e381c4edc24d0d4b0011f95837/execution/PRODUCT_STRUCTURE.md)
 §§1–2, including locations, stewards, high-consequence classifications,
-all contract fields and existing checks. No proposed product delta. The
-subjects under test already exist. Reference cases are neither a second
+all contract fields and existing checks. The cases use the existing product
+without changing it. Reference cases are neither a second
 product implementation nor a new dependency of the core.
 
 The one-way dependency order remains MOD-06, MOD-01, MOD-02, MOD-07,
@@ -91,14 +91,14 @@ The numbered reference below describes an earlier transition.
 
 ## Interface Register
 
-Use the same live §2 by provider, including each `DefinedBy`, `MustHold`
-and change rule. No new or amended Interface. The following limits matter to the proposed cases.
+Inherit each provider, `DefinedBy`, `MustHold` and change rule in live §2.
+The proposed cases use these Interfaces unchanged.
 
 - The typed Message selects a workflow by ID. Neither the ID nor a
   prior inspection proves the text used. The public thread reference
   does not identify live work. Keep the owning program's evidence and
   conversation association in the reference host (IF-03, IF-17).
-- A declared action is supplier evidence (IF-13). A connection can
+- An adapter declares supported actions through IF-13. A connection can
   disappear while a catalog is still visible. A handler must test its
   present availability and authority at use. The bridge supplies caller
   context, without validating domain semantics (IF-03, IF-10).
@@ -108,7 +108,7 @@ and change rule. No new or amended Interface. The following limits matter to the
   owner. A binary tool success value alone cannot establish the effect.
 - Apply the REQ-009 restricted-launch exception to IF-06 as defined in
   [the assignment contract](../../docs/assignment.md#the-tools).
-  The live summary discrepancy remains visible below. IF-04 and IF-14
+  The live description discrepancy remains visible below. IF-04 and IF-14
   stay intact. No test host defines a wire format or shared stored form.
 
 ## Allocation
@@ -140,24 +140,29 @@ and numbered §13 below. Each existing row has **no new landing**.
 
 Use the established test-only area `crates/engine/src/testkit` (live §1,
 outside the product partition). The existing scripted transport can drive
-an assembled Engine. It is not a supplier observation. Use recordings
-unchanged to check real differences separately. A new recording requires
-its own authorized capture. No generated file, manifest, release data,
+an assembled Engine. Use unchanged recordings to check real differences
+separately. A new recording requires its own authorized capture.
+No generated file, manifest, release data,
 activation check or shared product source is an output.
 
-1. DEL-04-06, DEL-08-01 and DEL-08-02 can start independently on the
-   current product. The first inspectable exchange is DEL-08-02 on its
-   own. No dependency on saved-result handoff or an inbound sender.
-2. DEL-08-03 follows DEL-08-02. DEL-09-01 follows DEL-08-02 and DEL-04-06.
-3. DEL-09-02 follows DEL-09-01.
-4. DEL-09-03 and DEL-09-04 each follow DEL-09-02 and can proceed separately.
+7. DEL-04-06, DEL-08-01 and DEL-08-02 can start independently on the
+   current product. DEL-08-02 alone shows the first exchange. No dependency on saved-result handoff or an inbound sender.
+8. DEL-08-03 follows DEL-08-02. DEL-09-01 follows DEL-08-02 and DEL-04-06.
+9. DEL-09-02 follows DEL-09-01.
+10. DEL-09-03 and DEL-09-04 each follow DEL-09-02 and can proceed separately.
 
-Phase hints give earliest positions, without a barrier between unrelated
-cases. In each case keep additions in its own test files. The shared
-authored registration in `testkit/mod.rs` is the one shared edit.
-Registration order: DEL-08-02 > DEL-04-06 > DEL-08-01 > DEL-08-03 > DEL-09-01 > DEL-09-02 > DEL-09-03 > DEL-09-04.
-This serializes landing, even when preparation can overlap. Each addition
-registers its own case only. Reuse earlier helpers by reading them.
+Phases 0–6 retain the historical hints for the 26 existing rows and
+their needs. Phases 7–10 describe when an examination can be prepared
+on the inputs above. They impose no preparation barrier between unrelated cases.
+Keep each addition in its own test files. Only registration in
+`testkit/mod.rs` requires a shared edit.
+
+- Registration order: DEL-08-02 > DEL-04-06 > DEL-08-01 > DEL-08-03 > DEL-09-01 > DEL-09-02 > DEL-09-03 > DEL-09-04
+
+This serializes the shared edit and integration. Each author takes the
+previous registration, adds their own and checks that earlier cases are
+still discovered. Independent preparation can overlap. The integration
+owner coordinates each handoff. Reuse earlier helpers by reading them.
 When another case needs a changed helper, its author coordinates with
 the earlier author and reruns the earlier cases plus their dependents.
 The integration owner checks all cases together after the last addition.
@@ -202,25 +207,46 @@ out at Group 1.
 | DEL-07-03 | Compose independent views and CSS-free state in a consumer. Observe available actions, diffs and event recovery. | Yes |
 | DEL-04-06 | Compare fork outcomes at a specified message against declarations and supplier frames. Record retained context and qualifications, refusal without dispatch and unrelated actions still available. | Yes |
 | DEL-08-01 | Inspect both saved inputs, originals unchanged and separate result. Replace instructions between inspection and send and again before reopening. Attribute only what independent observations support. Reopen with a different harness, no prior conversation, one unavailable source and fresh access checks. | Yes |
-| DEL-08-02 | Compare fixed rows and a reapplied filter with equal counts but different identities. Change focus and draft values. Observe destination, actual rows read and return indication. Close each reference in turn and require reselection. Reject a zero-row false match. | Yes |
-| DEL-08-03 | With two hosts and colliding local names, observe no source disclosure before choice, one permitted destination after choice, and no delivery or turn for a stale association, closed host or unauthorized caller. | Yes |
-| DEL-09-01 | Compare exact objects, coverage, draft values, grants and recovery on both reads. Disconnect highlighting, call a stale listing, deny an out-of-grant object and show what remains reachable. Compare refusing in place with fresh session discovery. | Yes |
+| DEL-08-02 | Indicate different work twice in one conversation before the first response. Change focus and draft values. Check each return against its original objects. Compare fixed rows with an explicitly reapplied filter of equal count but different identities. Expire each reference in turn and require reselection. Reject a zero-row false match. | Yes |
+| DEL-08-03 | With two hosts and colliding local names, verify no source disclosure before choice. Follow the selected host and work through both delivery and return. Deny a stale association, a closed host, an unauthorized caller and a revoked source without a delivery or turn. | Yes |
+| DEL-09-01 | Compare objects, coverage, draft values and recovery on both reads. In each host try a forbidden write against the same target before and after substitution. Observe refusal and unchanged owner state. Disconnect highlighting, invoke the stale entry, deny an out-of-grant object and compare listing with admission on reopening. | Yes |
 | DEL-09-02 | Admit only a matching operation. Change just the rules between read and write, then revoke access. Check all-or-nothing refusal, a separate proposal or copy where write-time protection is absent, and unchanged source after decline. Distinguish attempted, applied, refused and lost confirmation. | Yes |
-| DEL-09-03 | Stop the turn after admission. Show late calls refused, host work still identifiable, cancellation directed only to its target where supported and independent inspection before retry. Exercise lost confirmation both with and without effect. Recheck authority and inputs on later consent by either route. | Yes |
-| DEL-09-04 | Compare affected objects, qualifications and actual outcomes on three entries. Distinguish who admits each, deny the same forbidden edit under a narrowed grant and separate saving a control from running it again. Identify a missing calculation rather than synthesizing authority. | Yes |
+| DEL-09-03 | Stop the turn after admission. Observe late calls refused, admitted work still identifiable, targeted cancellation leaving a concurrent operation alone and independent inspection before retry. Exercise lost confirmation both with and without effect. Recheck authority and inputs on later consent by either route. | Yes |
+| DEL-09-04 | Compare affected objects, qualifications and actual outcomes on three entries. Observe the human caller and current host grant without a turn lease, versus the leased agent call. Deny the same forbidden edit after narrowing access, including rerunning a saved control. Identify a missing calculation rather than synthesizing authority. | Yes |
 
 **Thin end-to-end path.** DEL-08-02 carries the first exchange. In one
 standard host choose an existing idle thread and a fixed indication.
-Send a question through `Engine::send`. A scripted supplier calls the
-registered read on Engine's bridge during that turn. The handler checks
-project, thread, turn and the host's current work association. Return the
-observed selection through the tool response and point back to it in the
-owning view. Change focus before the response and compare both the
-destination's events and the actual objects with the work owner. This
-exercise shows the exchange on a local example, without an incoming
-channel or an assumption about a real supplier reading a live view.
-The prior desktop path via EngineClient and Tauri remains a separate
-regression check. No new coupled core is needed. Each later case has
+The example host gives each indication a distinct local reference bound
+to host instance, project, thread and the owner's work reference. Send the
+question with that reference through `Engine::send`. A scripted supplier
+returns it in a tool call through Engine's leased bridge. Check the host
+binding and actual caller context before resolving the work under current
+authority. Return what was read and point back to those same objects in
+the owning view. Compare destination events and owner state independently.
+
+Keep that association in subsequent cases. A successful send can mean
+steering or queueing and returns no turn ID. Never use a mutable current
+selection per thread. Exercise a second indication before the first reply
+and reject a mismatched host or expired reference. The reference grants
+nothing. The test host supplies the association. An opaque reference in the
+existing message text requires no new message field. Do not send a
+grant, persist a new record or assume a live supplier can use it.
+
+**Substitution before writes.** DEL-09-01 supplies its own synthetic
+forbidden-write attempt and checks that the owner was untouched. It needs
+no conditional writer from DEL-09-02. Observe the listing separately from
+the handler’s refusal, both before and after reopening. The
+[catalog](../../crates/mcp/src/catalog.rs) is encoded at endpoint startup.
+[Codex](../../crates/adapters/src/codex/plane.rs) shares an endpoint across
+threads. [Native sessions](../../crates/adapters/src/harness/start.rs)
+can start new endpoints with the same configuration. Reopening need not
+remove a stale entry. If a revised catalog is compared, record the new
+Engine configuration and its cost as host work. OQ-007 stays open.
+Document any still reachable independent write path before judging
+equivalence.
+
+**Integration.** The desktop path via EngineClient and Tauri remains a
+separate regression check. No new coupled core is needed. Each later case has
 a usable predecessor and its own observation.
 
 ### Objective checks and carriers
@@ -261,8 +287,8 @@ a link. New contexts are 1 S, 7 M, 0 L, 0 XL. Combined totals are 3 S,
 
 Nine live Modules and 15 live Interfaces by reference. No missing steward,
 definer or builder. No new contended Module or untreated shared edit.
-Current open issues comprise twelve TBD items, two evidence limits and one
-description discrepancy below. No context or coupled-core exception sought.
+Open issues comprise twelve TBD items, two evidence limits, one
+description discrepancy and one setup transition below. No context or coupled-core exception sought.
 
 ## Open Issues
 
@@ -284,13 +310,37 @@ description discrepancy below. No context or coupled-core exception sought.
   one, compare it with the controlled cases under the relevant OQ. If
   support requires a new public contract, present the actual consumer
   gap, candidate provider and effects for a separate structural decision.
-- **IF-06.** Carry the [restricted catalog discrepancy](#identity-and-continuity)
+- **IF-06 and MOD-10.** Carry the [restricted catalog discrepancy](#identity-and-continuity)
   for a separate factual correction. No relaxation of REQ-009.
+
+### Setup transition for the owner
+
+**Propose preserving the added traceability while leaving all existing
+commitments intact.** The Library setup comparison reads the 26 existing
+scopes and needs files. It reports zero errors and 86 XSU-003 warnings
+across 20 scopes. Their frontmatter omits 78 scope links and eight
+objective links now present on the preservation rows. These are exactly
+the additional links relative to the Group 1 registers. Every earlier
+local reference still resolves. A link identifies evidence to inspect.
+It cannot add a criterion to completed work or establish that it passed.
+
+All 94 comparable existing Deliverable needs retain their phase checks.
+The one registration chain is readable. None of its seven adjacent pairs
+can be checked against needs until the eight proposed localities exist.
+The existing DEL-02-01 and DEL-04-03 cycle and 19 unknown inputs are
+unchanged. No new work relies on resolving these through a phase number.
+
+If setup is later authorized, compare the additional links with each
+local scope and its current evidence. Reconcile factual traceability
+where warranted. Surface any change of obligation or criterion to the
+owner. Author new needs from the functional inputs above and the distinct
+registration handoffs, then check the chain and phase comparisons again.
+Do not treat this transition as completed setup.
 
 ### Outside assumptions and decision log
 
 The proposed order relies on existing local replay and a controllable
-supplier substitute, not on new OS support. During preparation the offline
+supplier substitute. No new OS support is assumed. During preparation the offline
 conformance and pair replays, restricted-offer test, queue recovery,
 workflow discovery, direct-server restriction, bridge cancellation and
 handler-drop tests, and a recorded request to a contained client passed.
@@ -304,9 +354,9 @@ needed for the proposed landings.
 
 **Decision requested.** Accept or revise the nine domains, the eight
 bounded reference uses on unchanged product contracts, their order and
-examinations, and the stated limits. The key choice is whether this is
-enough to inform the outstanding product decisions. Recommend it before
-selecting a product extension. A comparison that fails to demonstrate
+examinations, the setup transition and the stated limits. Use the
+comparisons to inform the outstanding decisions before selecting a
+product extension. A comparison that fails to demonstrate
 reuse must identify the shortfall. A reusable result available through
 today's route should not trigger a new layer.
 
@@ -462,11 +512,12 @@ separated in SOW-090–SOW-091. The release-era deferral in §7 describes timing
 [DEL-01-04](../PKG-01/DEL-01-04/ScopeOfWork.md) and #104 now enforce 600 lines
 for covered sources. None of these readings retires an existing criterion.
 
-**Description needing correction.** PS §2 describes IF-06 as served to
-“every standard session”. REQ-009 excludes orchestration under Claude Code's
+**Description needing correction.** PS §1 MOD-10, §2 IF-06 and the
+[assembly comment](../../crates/engine/src/lib.rs#L115) describe Engine
+orchestration as reaching every standard session. REQ-009 excludes orchestration under Claude Code's
 restricted application catalog. [Session startup](../../crates/adapters/src/harness/start.rs)
 selects application tools alone and the [offer test](../../crates/engine/src/testkit/restricted_offer.rs)
-distinguishes both policies. Propose qualifying the IF-06 description to
+distinguishes both policies. Propose qualifying all three descriptions to
 default standard sessions in a separately authorized correction. Keep
 SOW-092 and the existing restriction. No Interface changes here.
 

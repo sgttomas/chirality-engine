@@ -27,9 +27,9 @@ DEL-07-01,PKG-07,M,Medium,Retain original examination and local criteria,Histori
 DEL-07-02,PKG-07,M,Low,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
 DEL-07-03,PKG-07,M,Low,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
 DEL-08-01,PKG-08,M,Medium,Compare sent instructions with current contents independently. Keep history and access separate.,One result lineage across two contexts with a replaceable workflow.
-DEL-08-02,PKG-08,M,High,Observe actual selected objects and both conversations under focus changes.,One two-way interaction with two views and a local work owner.
+DEL-08-02,PKG-08,M,High,Keep both indications distinct through overlapping sends. Check the owner and each actual destination.,One two-way interaction with two views and a local work owner.
 DEL-08-03,PKG-08,M,High,Check source egress as well as arrivals. Invalidate grants and prior associations.,One inbound boundary around the established exchange. Synthetic callers only.
-DEL-09-01,PKG-09,M,High,"Contrast exact targets, missing targets, lost access and residual routes. Keep unequal routes distinct.",One operation and a separately withdrawable indication with two route implementations.
+DEL-09-01,PKG-09,M,High,"Check denied writes before and after read substitution. Separate listing from refusal and reopening from rebuilding.",One operation and a separately withdrawable indication with two route implementations.
 DEL-09-02,PKG-09,M,High,Force a change after the last read and before application. Compare with independent owner state.,One conditional operation over independently changing inputs.
 DEL-09-03,PKG-09,M,High,Hold a second operation concurrently and check the correct one. Observe work outside the reply future.,"One operation with controlled admission, loss of reply and reconciliation."
 DEL-09-04,PKG-09,M,High,Use one owner rule and compare actual effects after a grant narrows. Run no generated code.,Three entries into one existing test operation with different caller contexts.
