@@ -5,6 +5,7 @@ pub(super) mod driver;
 pub(super) mod host;
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use crate::{Event, Harness, ItemBody, ProjectId, ThreadId, TurnId};
 use View::{Estimate, Schedule};
@@ -21,14 +22,16 @@ fn workbook(offset: i32) -> Workbook {
 }
 
 async fn open(instance: u32, harness: Harness, offset: i32) -> Driver {
-    let host = Host::new(instance, workbook(offset), (ThreadId("other".into()), Schedule));
+    let host = Host::new(instance, Arc::new(Mutex::new(workbook(offset))), (ThreadId("other".into()), Schedule));
     Driver::open(host, harness).await
 }
 
 fn choose(driver: &Driver, view: View, question: &str) -> Reference {
     let mut host = driver.host.lock().unwrap();
-    let sheet = &host.workbook.views[&view];
-    assert_ne!(sheet.drafts.last().unwrap().as_ref().unwrap(), &sheet.saved);
+    {
+        let sheet = &host.book().views[&view];
+        assert_ne!(sheet.drafts.last().unwrap().as_ref().unwrap(), &sheet.saved);
+    }
     host.focus = (driver.target.clone(), view);
     host.choose(&driver.engine, question).unwrap()
 }
@@ -48,7 +51,7 @@ fn original(view: View) -> Reading {
 // the workbook's filter and the host's marks.
 fn before(driver: &Driver, view: View, ids: &[u16]) -> Reading {
     let host = driver.host.lock().unwrap();
-    let sheet = &host.workbook.views[&view];
+    let sheet = &host.book().views[&view];
     let draft = sheet.drafts.last().unwrap().as_ref().unwrap();
     let rows = ids
         .iter()
@@ -63,7 +66,7 @@ fn before(driver: &Driver, view: View, ids: &[u16]) -> Reading {
 fn move_away(driver: &Driver) {
     let mut host = driver.host.lock().unwrap();
     host.focus = (driver.other.clone(), Schedule);
-    let views = &mut host.workbook.views;
+    let views = &mut host.book().views;
     views.get_mut(&Estimate).unwrap().drafts.push(Some([(1, -91), (2, 92), (3, 93), (4, 94)].into()));
     views.get_mut(&Schedule).unwrap().drafts.push(Some([(7, 77), (8, 78)].into()));
 }
@@ -77,8 +80,8 @@ fn check(driver: &Driver, answer: &Answer, key: &Reference, expected: &Reading) 
     let reply = serde_json::from_str::<Reply>(&answer.text).unwrap();
     assert!(matches_choice(&reply, key, expected), "{reply:?} vs {expected:?}");
     let host = driver.host.lock().unwrap();
-    assert_eq!(host.workbook.reads.last(), Some(expected));
-    assert_eq!(host.workbook.views[&expected.view].highlights.last(), Some(&(expected.revision, expected.rows.keys().copied().collect())));
+    assert_eq!(host.book().reads.last(), Some(expected));
+    assert_eq!(host.book().views[&expected.view].highlights.last(), Some(&(expected.revision, expected.rows.keys().copied().collect())));
 }
 
 async fn faithfully(driver: &mut Driver, prompt: &Prompt, expected: &Reading) -> Answer {
@@ -165,8 +168,8 @@ async fn queued_questions_each_reach_the_supplier_in_their_own_turn() {
 
 fn trace(driver: &Driver, reads: &[Reading]) {
     let host = driver.host.lock().unwrap();
-    assert_eq!(host.workbook.reads, reads);
-    for (&view, sheet) in &host.workbook.views {
+    assert_eq!(host.book().reads, reads);
+    for (&view, sheet) in &host.book().views {
         let points: Vec<_> = reads.iter().filter(|r| r.view == view).map(|r| (r.revision, r.rows.keys().copied().collect())).collect();
         assert_eq!(sheet.highlights, points);
     }
@@ -204,11 +207,11 @@ async fn complete(mut driver: Driver, prompts: &[&Prompt]) -> Vec<Event> {
 }
 
 async fn refused(driver: &mut Driver, key: Option<&Reference>, turn: &TurnId, reason: Refusal) {
-    let before = driver.host.lock().unwrap().workbook.clone();
+    let before = driver.host.lock().unwrap().book().clone();
     let reply = driver.inspect(key, turn).await;
     assert!(reply.failed);
     assert_eq!(serde_json::from_str::<Refusal>(&reply.text).unwrap(), reason);
-    assert_eq!(driver.host.lock().unwrap().workbook, before);
+    assert_eq!(*driver.host.lock().unwrap().book(), before);
 }
 
 #[tokio::test]
@@ -261,7 +264,7 @@ async fn a_queued_turn_can_be_checked_against_its_own_delivered_message() {
     assert_eq!(b.reference, second);
 
     refused(&mut driver, Some(&a.reference), &b.turn, Refusal::WrongTurn).await;
-    driver.host.lock().unwrap().workbook.views.get_mut(&Estimate).unwrap().drafts[0] = None;
+    driver.host.lock().unwrap().book().views.get_mut(&Estimate).unwrap().drafts[0] = None;
     refused(&mut driver, Some(&a.reference), &b.turn, Refusal::Reselect).await;
     let y = faithfully(&mut driver, &b, &original(Schedule)).await;
     trace(&driver, &[original(Estimate), original(Schedule)]);
@@ -331,7 +334,7 @@ async fn expiring_the_host_association_or_work_requires_a_fresh_choice_in_the_ru
             if conversation {
                 host.expire(&driver.target);
             } else {
-                host.workbook.views.get_mut(&Estimate).unwrap().drafts[0] = None;
+                host.book().views.get_mut(&Estimate).unwrap().drafts[0] = None;
             }
             assert_eq!(host.follow(&a.reference, "Follow"), Err(Refusal::Reselect));
         }
@@ -358,13 +361,13 @@ async fn the_same_local_conversation_and_row_ids_can_belong_to_two_hosts() {
     assert_eq!(one.target, two.target);
     assert_eq!(a.turn, b.turn);
     assert_ne!(a.reference, b.reference);
-    let other_before = two.host.lock().unwrap().workbook.clone();
+    let other_before = two.host.lock().unwrap().book().clone();
     move_away(&one);
     refused(&mut one, Some(&b.reference), &a.turn, Refusal::Reselect).await;
     refused(&mut two, Some(&a.reference), &b.turn, Refusal::Reselect).await;
 
     let x = faithfully(&mut one, &a, &original(Estimate)).await;
-    assert_eq!(two.host.lock().unwrap().workbook, other_before);
+    assert_eq!(*two.host.lock().unwrap().book(), other_before);
     let other = Reading { view: Estimate, revision: 0, rows: [(1, 111), (2, 112), (3, 113)].into() };
     let y = faithfully(&mut two, &b, &other).await;
     trace(&one, &[original(Estimate)]);

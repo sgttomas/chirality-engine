@@ -2,7 +2,7 @@
 //! Everything the host learns about delivery comes from the public event stream.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -111,9 +111,11 @@ pub struct Reply {
     pub read: Reading,
 }
 
+pub type SharedWorkbook = Arc<Mutex<Workbook>>;
+
 pub struct Host {
     pub instance: u32,
-    pub workbook: Workbook,
+    workbook: SharedWorkbook,
     pub focus: (ThreadId, View),
     pub allowed: bool,
     pub choices: BTreeMap<Reference, Indication>,
@@ -124,8 +126,12 @@ pub struct Host {
 pub type Shared = Arc<Mutex<Host>>;
 
 impl Host {
-    pub fn new(instance: u32, workbook: Workbook, focus: (ThreadId, View)) -> Shared {
+    pub fn new(instance: u32, workbook: SharedWorkbook, focus: (ThreadId, View)) -> Shared {
         Arc::new(Mutex::new(Self { instance, workbook, focus, allowed: true, choices: BTreeMap::new(), events: None, active: BTreeMap::new() }))
+    }
+
+    pub fn book(&self) -> MutexGuard<'_, Workbook> {
+        self.workbook.lock().unwrap()
     }
 
     pub fn listen(&mut self, engine: &Engine) {
@@ -137,14 +143,17 @@ impl Host {
         let (thread, view) = &self.focus;
         let entry = engine.snapshot().threads.into_iter().find(|t| t.id == *thread).ok_or(Refusal::Reselect)?;
         let destination = Destination { instance: self.instance, project: entry.project, thread: entry.id };
-        self.capture(destination, *view, question)
+        self.capture(destination, *view, question, None)
     }
 
-    fn capture(&mut self, destination: Destination, view: View, question: &str) -> Result<Reference, Refusal> {
+    pub fn capture(&mut self, destination: Destination, view: View, question: &str, revision: Option<usize>) -> Result<Reference, Refusal> {
         if !self.allowed {
             return Err(Refusal::Denied);
         }
-        let mark = self.workbook.views.get(&view).ok_or(Refusal::Reselect)?.selection(view)?;
+        let mark = self.book().views.get(&view).ok_or(Refusal::Reselect)?.selection(view)?;
+        if revision.is_some_and(|wanted| mark.revision != wanted) {
+            return Err(Refusal::Reselect);
+        }
         let key = Reference(uuid::Uuid::new_v4().to_string());
         let question = format!("{question}\nReference {}", key.0);
         self.choices.insert(key.clone(), Indication { destination, mark, question, observed: None });
@@ -153,7 +162,7 @@ impl Host {
 
     pub fn follow(&mut self, previous: &Reference, question: &str) -> Result<Reference, Refusal> {
         let old = self.lookup(previous)?;
-        self.capture(old.destination, old.mark.view, question)
+        self.capture(old.destination, old.mark.view, question, None)
     }
 
     pub fn expire(&mut self, thread: &ThreadId) {
@@ -166,7 +175,7 @@ impl Host {
         if !self.allowed || choice.destination.instance != self.instance {
             return Err(Refusal::Denied);
         }
-        if !self.workbook.available(&choice.mark) {
+        if !self.book().available(&choice.mark) {
             return Err(Refusal::Reselect);
         }
         Ok(choice.clone())
@@ -228,7 +237,7 @@ impl Host {
         if self.active.get(&call.thread) != Some(&call.turn) || choice.observed.as_ref() != Some(&call.turn) {
             return Err(Refusal::WrongTurn);
         }
-        let read = self.workbook.read_and_point(&choice.mark)?;
+        let read = self.book().read_and_point(&choice.mark)?;
         Ok(Reply { reference, read })
     }
 
