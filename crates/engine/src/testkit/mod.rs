@@ -18,6 +18,7 @@ mod indication;
 mod supplier_capability;
 mod saved_handoff;
 mod incoming_question;
+mod connection_substitution;
 mod antigravity;
 mod claude;
 mod claude_model;

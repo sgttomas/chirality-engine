@@ -50,4 +50,5 @@ needs:
     when: Integrating the shared registration only.
 code_paths:
   - crates/engine/src/testkit/connection_substitution.rs
+  - crates/engine/src/testkit/connection_substitution/**
   - crates/engine/src/testkit/mod.rs
