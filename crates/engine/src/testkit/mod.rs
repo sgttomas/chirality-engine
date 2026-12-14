@@ -13,6 +13,7 @@
 pub(crate) use chirality_engine_adapters::codex::codex_settings::CodexSettings;
 
 mod admission;
+mod indication;
 mod antigravity;
 mod claude;
 mod claude_model;
