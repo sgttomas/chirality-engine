@@ -1,15 +1,15 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
-import { changesOf, StandardLayout, type Item } from "../index";
+import reopenedPatches from "../../../../crates/engine/src/testkit/export/patches.json";
+import { changesOf, StandardLayout, standardTabs, type Item, type PanelView } from "../index";
 import { bridge } from "../fake/fixtures";
 import { fakeEngine, mount, settle } from "../testing/render";
 import { codexAccount, engineData, ReplayTransport } from "../testing/replay";
 
 // Public items read after restarting Engine over a scripted Codex.
-const data = import.meta.glob<Item[]>("../testing/overlap-data/patches/*.json", { eager: true, import: "default" });
-const items = data["../testing/overlap-data/patches/items.json"];
+const items = reopenedPatches as Item[];
 
 beforeEach(() => localStorage.clear());
 
@@ -100,7 +100,15 @@ it("leaves the completed patch's preview behind when opening a thread that decli
   const accepted = await scope();
   allow = false;
   const declined = await scope();
-  const { store } = await mount(engine, <StandardLayout panel="changes" />);
+  let selected: string | null | undefined;
+  const tabs = standardTabs.map((tab) => ({
+    ...tab,
+    render: (view: PanelView) => {
+      selected = view.file;
+      return tab.render(view);
+    },
+  }));
+  const { store } = await mount(engine, <StandardLayout panel="changes" panelTabs={tabs} />);
   await act(() => store.selectThread(accepted));
   await settle();
   const panel = screen.getByRole("complementary");
@@ -108,7 +116,34 @@ it("leaves the completed patch's preview behind when opening a thread that decli
   await userEvent.click(within(panel).getByRole("tab", { name: "Preview" }));
   await settle();
   expect(panel.querySelector(".panel-preview")).toHaveTextContent("SOW-01");
+  expect(selected).toContain("SOW-01");
   await act(() => store.selectThread(declined));
   await settle();
   expect(panel.querySelector(".panel-preview")).toBeNull();
+  expect(selected).toBeNull();
+});
+
+it("reads a file again when a later edit completes while Preview stays open", async () => {
+  const engine = fakeEngine({ autoAnswer: () => ({ kind: "allow" }) });
+  const message = (text: string) => ({ text, attachments: [], threads: [], workflow: null });
+  const settings = { access: "ask" as const, values: {} };
+  const id = await engine.startThread(bridge.id, "codex", message("Write the scope."), settings);
+  await engine.settled(id);
+  const { store } = await mount(engine, <StandardLayout panel="changes" />);
+  await act(() => store.selectThread(id));
+  await settle();
+  const reads = vi.spyOn(engine, "readFile");
+  const panel = screen.getByRole("complementary");
+  await userEvent.click(within(screen.getByRole("main")).getByRole("button", { name: /basis.md/ }));
+  await userEvent.click(within(panel).getByRole("tab", { name: "Preview" }));
+  await settle();
+  expect(panel.querySelector(".panel-preview")).not.toHaveTextContent("22 m");
+  await act(async () => {
+    await engine.send(id, message("Try 22 m instead."), settings);
+    await engine.settled(id);
+  });
+  await settle();
+  expect.soft(reads).toHaveBeenCalledTimes(2);
+  expect(await engine.readFile(bridge.id, "estimate/basis.md")).toContain("22 m");
+  expect(panel.querySelector(".panel-preview")).toHaveTextContent("22 m");
 });

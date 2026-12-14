@@ -116,11 +116,14 @@ function Preview({ changes, file }: { changes: Change[]; file: string | null }) 
   const project = useStore((s) => s.project);
   const paths = pathsOf(changes);
   const path = file ?? paths.at(-1) ?? null;
+  const versions = changes.filter((change) => change.path === path);
+  const latest = versions.at(-1);
   const [content, setContent] = useState<{ path: string; text: string } | { path: string; error: string } | null>(null);
 
   useEffect(() => {
     if (!path || !project) return;
     let current = true;
+    setContent(null);
     store.engine.readFile(project, path).then(
       (text) => current && setContent({ path, text }),
       (e) => current && setContent({ path, error: describe(e) }),
@@ -128,7 +131,7 @@ function Preview({ changes, file }: { changes: Change[]; file: string | null }) 
     return () => {
       current = false;
     };
-  }, [store, project, path]);
+  }, [store, project, path, versions.length, latest?.turn, latest?.diff]);
 
   if (!path) return <p className="panel-empty">No file to preview</p>;
   const shown = content?.path === path ? content : null;

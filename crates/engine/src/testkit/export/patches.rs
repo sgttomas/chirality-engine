@@ -149,14 +149,13 @@ async fn interface_data_file_change_outcomes() {
     assert!(!path.try_exists().unwrap());
     reopened.shutdown().await;
 
-    let file = super::out_dir().parent().unwrap().join("overlap-data/patches/items.json");
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testkit/export/patches.json");
     for item in &mut items {
         let ItemBody::FileChange { files, .. } = &mut item.body else { panic!("missing patch") };
         files[0].path = "/work/run/project/quote.txt".into();
     }
     let data = serde_json::to_string_pretty(&items).unwrap() + "\n";
     if std::env::var_os("CHIRALITY_EXPORT").is_some() {
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, data).unwrap();
     } else {
         super::same_as_committed(&file, &data);

@@ -59,7 +59,8 @@ export function usePanelState(initial?: PanelTab, { workflowTab = true }: PanelO
   const store = useContext(StoreContext);
   // Inside an `EngineProvider` the panel knows what is in view; above one, the scope it is given.
   const inView = useInView();
-  const [panel, setPanel] = useState<Omit<Panel, "workflow" | "workflowScope" | "workflowRead">>({ open: !!initial, tab: initial ?? "changes", file: null });
+  const [panel, setPanel] = useState({ open: !!initial, tab: initial ?? "changes", file: null as string | null, inView });
+  if (panel.inView !== inView) setPanel({ ...panel, file: null, inView });
   const [opened, setOpened] = useState<{ in: string | null | undefined; workflow: WorkflowId; read: number } | null>(null);
   const reads = useRef(0);
   const kept = opened && (!store || opened.in === inView) ? opened : null;
@@ -67,7 +68,9 @@ export function usePanelState(initial?: PanelTab, { workflowTab = true }: PanelO
   return useMemo(() => {
     const control: PanelControl = {
       panel: {
-        ...panel,
+        open: panel.open,
+        tab: panel.tab,
+        file: panel.file,
         workflow: kept?.workflow ?? null,
         ...(kept && kept.in !== undefined ? { workflowScope: kept.in } : {}),
         workflowRead: kept?.read,
