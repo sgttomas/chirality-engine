@@ -1,5 +1,6 @@
 // What the interface derives from the engine's state.
 import type { FileDiff, PendingRequest, Snapshot, ThreadId, ThreadSummary, ThreadView, TurnId, Workflow } from "../engine/types";
+import { workflowChoice } from "./workflowChoice";
 
 /** The one mark a thread shows: what the person most needs to know. */
 export type Mark = "waiting" | "running" | "failed" | "finished" | null;
@@ -49,13 +50,9 @@ export function nameOf(thread: ThreadSummary): string {
   return thread.title ?? thread.subagent?.path.split("/").filter(Boolean).at(-1) ?? "New thread";
 }
 
-/** The workflow most recently picked into the thread. */
+/** The current listing for the workflow most recently picked into the thread. */
 export function workflowInUse(view: ThreadView | undefined, workflows: Workflow[] | undefined): Workflow | undefined {
-  if (!view || !workflows) return undefined;
-  for (const turn of [...view.turns].reverse())
-    for (const item of [...turn.items].reverse())
-      if (item.body.kind === "userMessage" && item.body.workflow) return workflows.find((w) => w.id === (item.body as { workflow: string }).workflow);
-  return undefined;
+  return workflowChoice(view, workflows)?.listed;
 }
 
 /** A `WORKFLOW.md` without its leading `---` front matter block, which its name and summary come from. */

@@ -1,47 +1,60 @@
 import { useEffect, useState } from "react";
 
 import type { ThreadView, Workflow, WorkflowDocument, WorkflowId } from "../engine/types";
-import { sourceName, withoutFrontMatter, workflowInUse } from "../state/selectors";
+import { sourceName, withoutFrontMatter } from "../state/selectors";
 import { describe, useStore, useStoreHandle } from "../state/store";
+import { workflowChoice } from "../state/workflowChoice";
 import { Markdown } from "./conversation/Markdown";
 
-/** The workflow to show: the one opened to read, if it is one of the project's, or else the thread's in use. */
-export function shownWorkflow(view: ThreadView | undefined, workflows: Workflow[] | undefined, opened: WorkflowId | null): Workflow | undefined {
-  return (opened ? workflows?.find((w) => w.id === opened) : undefined) ?? workflowInUse(view, workflows);
+type Selection = Workflow | WorkflowId | undefined;
+
+export function shownWorkflow(view: ThreadView | undefined, workflows: Workflow[] | undefined, opened: WorkflowId | null): Selection {
+  const explicit = opened && workflows?.find((w) => w.id === opened);
+  if (explicit) return explicit;
+  const choice = workflowChoice(view, workflows);
+  return choice?.listed ?? choice?.id;
 }
 
-/** A workflow's name, summary and source, and its instructions, all from one read: read again each
- * time `readSeq` changes, the ones read before shown until then. */
-export function WorkflowTab({ workflow, readSeq }: { workflow: Workflow | undefined; readSeq?: number }) {
+export function WorkflowTab({ workflow, readSeq }: { workflow: Selection; readSeq?: number }) {
+  if (!workflow) return <p className="panel-empty">No workflow in this thread</p>;
+  if (typeof workflow === "string") {
+    return (
+      <div className="panel-workflow">
+        <div className="mono panel-workflow-path">{workflow}</div>
+      </div>
+    );
+  }
+  return <Instructions key={workflow.id} workflow={workflow} readSeq={readSeq} />;
+}
+
+function Instructions({ workflow, readSeq }: { workflow: Workflow; readSeq?: number }) {
   const store = useStoreHandle();
   const project = useStore((s) => s.project);
-  const id = workflow?.id;
-  const [read, setRead] = useState<{ id: WorkflowId; doc: WorkflowDocument } | { id: WorkflowId; error: string } | null>(null);
+  const id = workflow.id;
+  const [read, setRead] = useState<{ doc: WorkflowDocument } | { error: string } | null>(null);
 
   useEffect(() => {
-    if (!id || !project) return;
+    if (!project) return;
     let current = true;
     store.engine.readWorkflow(project, id).then(
-      (doc) => current && setRead({ id, doc }),
-      (e) => current && setRead({ id, error: describe(e) }),
+      (doc) => current && setRead({ doc }),
+      (e) => current && setRead({ error: describe(e) }),
     );
     return () => {
       current = false;
     };
   }, [store, project, id, readSeq]);
 
-  if (!workflow) return <p className="panel-empty">No workflow in this thread</p>;
-  const shown = read?.id === workflow.id ? read : null;
   // As read with its text; as listed until then, or when it could not be read.
-  const about = shown && "doc" in shown ? shown.doc.workflow : workflow;
+  const about = read && "doc" in read ? read.doc.workflow : workflow;
   return (
     <div className="panel-workflow">
       <div className={`panel-workflow-source ${about.source === "project" ? "is-project" : ""}`}>{sourceName(about.source)}</div>
       <h2>{about.name}</h2>
       <p>{about.summary}</p>
       <div className="mono faint panel-workflow-path">{about.path}</div>
-      {shown && "error" in shown && <p className="panel-workflow-error">{shown.error}</p>}
-      {shown && "doc" in shown && <Markdown text={withoutFrontMatter(shown.doc.body)} />}
+      {read && "error" in read && <p className="panel-workflow-error">{read.error}</p>}
+      {read && "doc" in read && <Markdown text={withoutFrontMatter(read.doc.body)} />}
     </div>
   );
 }
