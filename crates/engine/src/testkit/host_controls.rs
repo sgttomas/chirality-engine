@@ -163,6 +163,15 @@ impl Local {
     }
 }
 
+fn expect_refusal(local: &mut Local, control: &Control, choice: &Selection, reason: Rejection) {
+    let at = local.decisions.len();
+    let action = control.action.clone();
+    let record = Decision { entry: Entry::Custom, person: Some("planner".into()), action, plan: choice.plan.id, decision: Err(reason) };
+    assert_eq!(local.custom(control, choice).err(), Some(reason));
+    assert_eq!(local.decisions[at..], [record]);
+    assert!(local.owner.journal.lock().unwrap().calculations.is_empty());
+}
+
 async fn complete(owner: &Program, id: Id, submitted: Submission) -> Report {
     let Submission::Waiting(reply) = submitted else { panic!("expected a protected edit") };
     assert_eq!(owner.inspect(id).unwrap().stage, Stage::Pending);
@@ -339,14 +348,10 @@ async fn three_entries_reach_the_same_rule_with_the_same_qualifications_and_effe
             let mut app = Trial::open().await;
             let result = app.exercise(entry, Estimate, trial).await.unwrap();
             if matches!(trial, Case::Apply) {
-                let original = costs(result.plan.id);
-                let mut empty = result.clone();
-                empty.changed.clear();
-                assert!(!matches_expected(&empty, &original, Stage::Applied));
-                let mut wrong = result.clone();
-                wrong.changed.remove(&2);
-                wrong.changed.insert(3, 22);
-                assert!(!matches_expected(&wrong, &original, Stage::Applied));
+                for changed in [Default::default(), [(1, 14), (3, 22)].into()] {
+                    let invalid = Report { changed, ..result.clone() };
+                    assert!(!matches_expected(&invalid, &costs(result.plan.id), Stage::Applied));
+                }
             }
             app.finish(&[entry]).await;
             assert!(returns.insert(entry, result).is_none());
@@ -448,37 +453,30 @@ async fn neither_authorship_nor_reopening_runs_a_control_or_supplies_an_unavaila
         let mut app = Trial::open().await;
         let choice = app.local.pick(costs(0).basis.mark);
         let baseline = snapshot(&app.owner);
-        let saved = Control::new(by, Action::Shift).saved();
-        let open = Control::open(&saved);
+        let open = Control::open(&Control::new(by, Action::Shift).saved());
         assert!(app.local.decisions.is_empty());
-        assert_eq!(app.local.custom(&open, &choice).err(), Some(Rejection::NoRun));
+        expect_refusal(&mut app.local, &open, &choice, Rejection::NoRun);
         assert!(app.local.dispatches.is_empty());
         assert_eq!(snapshot(&app.owner), baseline);
         assert!(app.owner.journal.lock().unwrap().admitted.is_empty());
         app.local.allow_once(&open, &choice);
-        let sent = app.local.custom(&open, &choice).unwrap();
-        let receipt = complete(&app.owner, choice.plan.id, sent).await;
+        let receipt = complete(&app.owner, choice.plan.id, app.local.custom(&open, &choice).unwrap()).await;
         assert_eq!(receipt, expect_report(&costs(choice.plan.id), Stage::Applied));
-        let expected = resulting(baseline, &costs(choice.plan.id));
-        assert_eq!(snapshot(&app.owner), expected);
+        assert_eq!(snapshot(&app.owner), resulting(baseline, &costs(choice.plan.id)));
         let rerun = app.local.pick(costs(0).basis.mark);
         let after = snapshot(&app.owner);
         let reopened = Control::open(&open.saved());
-        let rights = app.local.person.as_ref().unwrap().grant.lock().unwrap().clone();
-        assert!(rights.check(&rerun.gesture, true).is_ok());
-        assert_eq!(app.local.custom(&reopened, &rerun).err(), Some(Rejection::NoRun));
+        assert!(app.local.person.as_ref().unwrap().grant.lock().unwrap().check(&rerun.gesture, true).is_ok());
+        expect_refusal(&mut app.local, &reopened, &rerun, Rejection::NoRun);
         for (action, rejection) in [
             (Action::Highlight, Rejection::Unapproved),
             (Action::Text("calculate(selected)".into()), Rejection::Inert),
             (Action::Recalculate, Rejection::CalculationUnavailable),
         ] {
             let control = Control::open(&Control::new(by, action.clone()).saved());
+            assert_eq!(control.action, action);
             app.local.allow_once(&control, &rerun);
-            assert_eq!(app.local.custom(&control, &rerun).err(), Some(rejection));
-            assert_eq!(
-                app.local.decisions.last(),
-                Some(&Decision { entry: Entry::Custom, person: Some("planner".into()), action, plan: rerun.plan.id, decision: Err(rejection) })
-            );
+            expect_refusal(&mut app.local, &control, &rerun, rejection);
         }
         assert_eq!(app.local.dispatches, [(Entry::Custom, Action::Shift, choice.plan.id)]);
         assert_eq!(snapshot(&app.owner), after);
@@ -500,16 +498,19 @@ fn an_unavailable_calculation_cannot_fall_back_to_a_proposed_total() {
     let before = snapshot(&owner);
     let Ok(Submission::Returned(proposal)) = local.instrument(&choice) else { panic!("expected a proposal") };
     assert_eq!(proposal, expect_report(&costs(id), Stage::Proposed));
-    let control = Control::open(&Control::new(Author::Agent, Action::Recalculate).saved());
-    local.allow_once(&control, &choice);
-    assert_eq!(local.custom(&control, &choice).err(), Some(Rejection::CalculationUnavailable));
+    for by in [Author::Agent, Author::Person] {
+        let control = Control::open(&Control::new(by, Action::Recalculate).saved());
+        assert_eq!((control.by, &control.action), (by, &Action::Recalculate));
+        expect_refusal(&mut local, &control, &choice, Rejection::NoRun);
+        local.allow_once(&control, &choice);
+        expect_refusal(&mut local, &control, &choice, Rejection::CalculationUnavailable);
+    }
     assert_eq!(local.dispatches, [(Entry::Instrument, Action::Shift, id)]);
     assert_eq!(owner.inspect(id), Some(proposal));
     assert_eq!(owner.journal.lock().unwrap().jobs.len(), 1);
     assert!(owner.journal.lock().unwrap().attempts.is_empty());
     assert!(owner.link.writes.lock().unwrap().is_empty());
     assert_eq!(snapshot(&owner), before);
-    assert!(owner.journal.lock().unwrap().calculations.is_empty());
     assert_eq!(owner.proposed_total(id), Some(36));
     assert_eq!(owner.journal.lock().unwrap().calculations, [id]);
 }
@@ -562,8 +563,7 @@ async fn saving_cannot_pass_an_unused_run_choice_to_a_newly_opened_control() {
     assert!(app.owner.journal.lock().unwrap().jobs.is_empty());
     assert_eq!(snapshot(&app.owner), before);
     app.local.allow_once(&reopened, &choice);
-    let submitted = app.local.custom(&reopened, &choice).unwrap();
-    let report = complete(&app.owner, choice.plan.id, submitted).await;
+    let report = complete(&app.owner, choice.plan.id, app.local.custom(&reopened, &choice).unwrap()).await;
     assert_eq!(report, expect_report(&costs(choice.plan.id), Stage::Applied));
     assert_eq!(app.local.dispatches, [(Entry::Custom, Action::Shift, choice.plan.id)]);
     app.finish(&[Entry::Custom; 2]).await;
