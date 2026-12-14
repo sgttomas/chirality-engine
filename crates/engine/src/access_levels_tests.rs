@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::api::Access::*;
 use crate::testkit::transcript::{self, Entry};
-use chirality_engine_adapters::codex::{access as codex, mapping};
+use chirality_engine_adapters::codex::{access as codex, access_policy};
 use chirality_engine_adapters::harness::{antigravity::access as antigravity, claude::access as claude};
 
 fn strings(value: &Value) -> Vec<String> {
@@ -78,7 +78,7 @@ fn every_codex_level_maps_to_the_neutral_access_and_back() {
     let asked: BTreeSet<String> = codex::OFFERED.iter().map(|l| codex::sandbox_mode(l.access).to_string()).collect();
     assert_eq!(asked, modes, "every sandbox mode Codex 0.174.0 names is one a thread starts in");
     for level in codex::OFFERED {
-        let (approval, sandbox) = mapping::access_policy(level.access);
+        let (approval, sandbox) = access_policy(level.access);
         assert!(approvals.contains(&approval), "{approval}");
         assert_eq!(codex::reported(&sandbox, &approval, &json!("user")), Some(level.access), "{:?}", level.access);
         let bound = serde_json::to_value(codex::Bound::at(level.access)).unwrap();
@@ -90,7 +90,7 @@ fn every_codex_level_maps_to_the_neutral_access_and_back() {
     assert_eq!((ask["type"].as_str(), ask["excludeSlashTmp"].as_bool(), ask["excludeTmpdirEnvVar"].as_bool()), (Some("workspaceWrite"), Some(true), Some(true)));
     assert_eq!(codex::reported(&ask, &json!("on-request"), &json!("user")), Some(Ask));
     for level in [ReadOnly, FullAccess] {
-        assert_eq!(codex::bounded_policy(level), mapping::access_policy(level), "{level:?}");
+        assert_eq!(codex::bounded_policy(level), access_policy(level), "{level:?}");
     }
 }
 

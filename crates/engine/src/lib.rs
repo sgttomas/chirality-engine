@@ -47,7 +47,7 @@ use managed::Managed;
 #[cfg(test)]
 use assembly::{Assembly, Reach};
 #[cfg(test)]
-use chirality_engine_adapters::codex::{protocol, rpc, session, transport};
+use chirality_engine_adapters::codex::{rpc, session, transport};
 #[cfg(test)]
 use chirality_engine_adapters::frames;
 

@@ -1,5 +1,5 @@
 // Scripted turns the fake engine plays: what a real Codex turn would emit.
-import type { Answer, ItemBody, ItemId, Message, PlanStep, Request, ThreadId } from "../engine/types";
+import type { Answer, FileDiff, ItemBody, ItemId, Message, PlanStep, Request, ThreadId } from "../engine/types";
 import { alternativeDiff, basisDiff, quantitiesDiff, sowDiff } from "./fixtures";
 
 /** What a script can do inside its turn. */
@@ -26,6 +26,7 @@ export interface Run {
 export type Script = (run: Run) => Promise<void>;
 
 const cwd = "/Users/person/work/harbour-bridge";
+const edit = (path: string, diff: string): FileDiff => ({ path, diff, operation: { kind: "update", moveTo: null } });
 
 const plan = (done: number, texts: string[]): PlanStep[] =>
   texts.map((text, i) => ({ text, status: i < done ? "completed" : i === done ? "inProgress" : "pending" }));
@@ -52,7 +53,7 @@ export const scopeTurn: Script = async (run) => {
     "The geotechnical summary puts rock head at **17 m on average**, but the basis of estimate allows **40 m per pile**. I'll draft the scope from the survey and then correct the allowance.",
   );
   await run.mark("streamed");
-  const sow = { path: "scope/SOW-01-foundations.md", diff: sowDiff };
+  const sow: FileDiff = { path: "scope/SOW-01-foundations.md", diff: sowDiff, operation: { kind: "add" } };
   if (run.asks) {
     const answer = await run.ask({ kind: "fileChange", files: [sow], reason: "Write the scope of work for the foundations" });
     if (!allowed(answer)) {
@@ -64,7 +65,7 @@ export const scopeTurn: Script = async (run) => {
   run.item({ kind: "fileChange", status: "completed", files: [sow] }, true);
   run.update(planId, { kind: "plan", steps: plan(2, scopePlan) });
   await run.wait(400);
-  run.item({ kind: "fileChange", status: "completed", files: [{ path: "estimate/basis.md", diff: basisDiff }] }, true);
+  run.item({ kind: "fileChange", status: "completed", files: [edit("estimate/basis.md", basisDiff)] }, true);
   run.update(planId, { kind: "plan", steps: plan(3, scopePlan) }, true);
   await run.stream(
     "agentMessage",
@@ -105,12 +106,12 @@ export const classTurn: Script = async (run) => {
   if (run.asks) {
     const answer = await run.ask({ kind: "command", command, cwd, reason: "Recalculate the estimate with the new quantities" });
     if (!allowed(answer)) {
-      run.item({ kind: "fileChange", status: "completed", files: [{ path: "estimate/quantities.csv", diff: quantitiesDiff }] }, true);
+      run.item({ kind: "fileChange", status: "completed", files: [edit("estimate/quantities.csv", quantitiesDiff)] }, true);
       await run.stream("agentMessage", "I've updated the quantities but not rerun the estimate.");
       return;
     }
   }
-  run.item({ kind: "fileChange", status: "completed", files: [{ path: "estimate/quantities.csv", diff: quantitiesDiff }] }, true);
+  run.item({ kind: "fileChange", status: "completed", files: [edit("estimate/quantities.csv", quantitiesDiff)] }, true);
   await run.command(command, `Reading estimate/quantities.csv\nApplying ${estimateClass} contingency\nFoundations   4,104,000\nSubstructure  6,880,000\nDeck         11,215,000\nTotal        22,199,000\n`);
   await run.stream(
     "agentMessage",
@@ -121,9 +122,9 @@ export const classTurn: Script = async (run) => {
 /** Prices the alternative the person asked for. */
 export const alternativeTurn: Script = async (run) => {
   await run.stream("reasoning", "An alternative pile length: change the basis and the quantities, and show the difference.");
-  const sure = !run.asks || allowed(await run.ask({ kind: "fileChange", files: [{ path: "estimate/basis.md", diff: alternativeDiff }], reason: null }));
+  const sure = !run.asks || allowed(await run.ask({ kind: "fileChange", files: [edit("estimate/basis.md", alternativeDiff)], reason: null }));
   if (!sure) return void (await run.stream("agentMessage", "Left the basis as it was."));
-  run.item({ kind: "fileChange", status: "completed", files: [{ path: "estimate/basis.md", diff: alternativeDiff }] }, true);
+  run.item({ kind: "fileChange", status: "completed", files: [edit("estimate/basis.md", alternativeDiff)] }, true);
   await run.stream(
     "agentMessage",
     "Priced at **22 m** per pile: 704 m in all, which adds about **0.6 M** to the foundations. The basis records it as an alternative, so the 19 m case stays in the parent thread.",

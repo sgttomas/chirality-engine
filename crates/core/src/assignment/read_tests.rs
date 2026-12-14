@@ -82,7 +82,7 @@ async fn only_a_completed_turns_last_word_is_its_final_reply() {
 #[tokio::test]
 async fn activity_says_what_each_piece_of_work_was() {
     let command = ItemBody::Command { command: "ls".into(), cwd: "/p".into(), output: "a.md".into(), exit_code: Some(0), status: Some(WorkStatus::Completed) };
-    let change = ItemBody::FileChange { files: vec![FileDiff { path: "/p/a.md".into(), diff: String::new() }], status: None };
+    let change = ItemBody::FileChange { files: vec![FileDiff { path: "/p/a.md".into(), diff: String::new(), operation: None }], status: None };
     let tool = ItemBody::ToolCall { server: Some("estimate".into()), tool: "plot".into(), arguments: "{}".into(), status: ToolCallStatus::Failed, result: Some("no".into()), images: vec![] };
     let assign = ItemBody::ToolCall { server: Some("chirality".into()), tool: "assign".into(), arguments: r#"{"brief": "Go."}"#.into(), status: ToolCallStatus::Running, result: None, images: vec![] };
     let others = vec![
@@ -108,7 +108,7 @@ async fn activity_says_what_each_piece_of_work_was() {
 #[tokio::test]
 async fn activity_says_how_each_piece_of_work_went() {
     let command = |status| ItemBody::Command { command: "ls".into(), cwd: "/p".into(), output: String::new(), exit_code: None, status: Some(status) };
-    let change = |status| ItemBody::FileChange { files: vec![FileDiff { path: "/p/a.md".into(), diff: String::new() }], status: Some(status) };
+    let change = |status| ItemBody::FileChange { files: vec![FileDiff { path: "/p/a.md".into(), diff: String::new(), operation: None }], status: Some(status) };
     let work = vec![user("Do it."), command(WorkStatus::Declined), command(WorkStatus::Running), change(WorkStatus::Failed), change(WorkStatus::Completed), said("Done.")];
     let read = read_all(header("Piles"), &args(View::Activity, None, None), &[turn("1", TurnState::Completed, work)]).await.unwrap();
     let statuses: Vec<(&str, &str)> = read["items"].as_array().unwrap().iter().filter_map(|i| Some((i["kind"].as_str()?, i["status"].as_str()?))).collect();
@@ -118,7 +118,7 @@ async fn activity_says_how_each_piece_of_work_went() {
 #[tokio::test]
 async fn every_field_is_cut_the_header_too() {
     let title = "t".repeat(30_000);
-    let files = (0..600).map(|n| FileDiff { path: format!("/p/{}{n}.md", "d".repeat(300)).into(), diff: String::new() }).collect();
+    let files = (0..600).map(|n| FileDiff { path: format!("/p/{}{n}.md", "d".repeat(300)).into(), diff: String::new(), operation: None }).collect();
     let turns = vec![turn("1", TurnState::Completed, vec![ItemBody::FileChange { files, status: None }])];
     let mut h = header(&title);
     h.error = Some("e".repeat(30_000));

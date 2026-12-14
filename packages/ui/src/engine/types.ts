@@ -7,6 +7,7 @@ export type { Effort } from "./bindings/Effort";
 export type { EngineError } from "./bindings/EngineError";
 export type { Event } from "./bindings/Event";
 export type { FileDiff } from "./bindings/FileDiff";
+export type { FileOperation } from "./bindings/FileOperation";
 export type { FormField } from "./bindings/FormField";
 export type { FormInput } from "./bindings/FormInput";
 export type { FormValue } from "./bindings/FormValue";

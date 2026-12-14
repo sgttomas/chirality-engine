@@ -6,7 +6,10 @@
       "files": [
         {
           "path": "/work/run/project/quote.txt",
-          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+          "diff": "@@ -0,0 +1 @@\n+estimate\n",
+          "operation": {
+            "kind": "add"
+          }
         }
       ],
       "status": "declined"
@@ -20,7 +23,10 @@
       "files": [
         {
           "path": "/work/run/project/quote.txt",
-          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+          "diff": "@@ -0,0 +1 @@\n+estimate\n",
+          "operation": {
+            "kind": "add"
+          }
         }
       ],
       "status": "completed"
@@ -34,7 +40,10 @@
       "files": [
         {
           "path": "/work/run/project/quote.txt",
-          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+          "diff": "@@ -0,0 +1 @@\n+estimate\n",
+          "operation": {
+            "kind": "add"
+          }
         }
       ],
       "status": "failed"
@@ -48,7 +57,10 @@
       "files": [
         {
           "path": "/work/run/project/quote.txt",
-          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+          "diff": "@@ -0,0 +1 @@\n+estimate\n",
+          "operation": {
+            "kind": "add"
+          }
         }
       ]
     },
@@ -61,7 +73,10 @@
       "files": [
         {
           "path": "/work/run/project/quote.txt",
-          "diff": "@@ -0,0 +1 @@\n+estimate\n"
+          "diff": "@@ -0,0 +1 @@\n+estimate\n",
+          "operation": {
+            "kind": "add"
+          }
         }
       ]
     },

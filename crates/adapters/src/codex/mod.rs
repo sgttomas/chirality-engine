@@ -3,6 +3,8 @@
 //! version, account and history.
 
 pub mod contained;
+pub(crate) mod mapping;
+pub(crate) mod protocol;
 
 reached! {
     mod access;
@@ -13,12 +15,10 @@ reached! {
     mod codex_work;
     mod elicit;
     mod events;
-    mod mapping;
     mod marker;
     mod once;
     mod plane;
     mod projects;
-    mod protocol;
     mod restart;
     mod rpc;
     mod session;
@@ -29,6 +29,10 @@ reached! {
 
 pub use codex_port::CodexAdapter;
 pub use codex_store::CodexStore;
+#[cfg(feature = "testkit")]
+pub use mapping::access_policy;
+#[cfg(feature = "testkit")]
+pub use protocol::ThreadResponse;
 pub use restart::PASSES;
 #[cfg(feature = "testkit")]
 pub use rpc::Tap;

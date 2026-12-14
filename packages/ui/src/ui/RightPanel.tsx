@@ -4,7 +4,7 @@ import type { ThreadView, Workflow, WorkflowId } from "../engine/types";
 import { changesOf, shortPath, type Change } from "../state/selectors";
 import { describe, useProjectRoot, useStore, useStoreHandle } from "../state/store";
 import { Markdown } from "./conversation/Markdown";
-import { Diff, DiffStat } from "./Diff";
+import { Diff, FileStats, PatchPath } from "./Diff";
 import { Icon } from "./Icon";
 import { usePanel, type PanelTab } from "./panel";
 import { shownWorkflow, WorkflowTab } from "./WorkflowTab";
@@ -32,13 +32,38 @@ export interface PanelTabSpec {
 }
 
 const pathsOf = (changes: Change[]) => [...new Set(changes.map((c) => c.path))];
+function destination(change: Change) {
+  if (change.operation?.kind === "delete") return null;
+  return change.operation?.kind === "update" ? change.operation.moveTo ?? change.path : change.path;
+}
+
+function previewFiles(changes: Change[]) {
+  const files = new Set<string>();
+  for (const change of changes) {
+    const target = destination(change);
+    if (target !== change.path) files.delete(change.path);
+    if (target) files.add(target);
+  }
+  return files;
+}
+
+function previewPath(changes: Change[], paths: string[], file: string | null) {
+  if (!file) return paths.at(-1);
+  if (paths.includes(file)) return file;
+  let current: string | null = file;
+  for (const change of changes) {
+    if (change.path === current) current = destination(change);
+  }
+  return current === file ? paths.at(-1) : current;
+}
+
 const selectedChange = ({ changes, file }: PanelView) => changes.some((c) => c.path === file) ? file : null;
 
 /** Reported changes, workflow instructions and a preview of a file in the current thread's changes. */
 export const standardTabs: PanelTabSpec[] = [
   { tab: "changes", label: "Changes", count: (p) => pathsOf(p.changes).length, render: (p) => <Changes changes={p.changes} file={selectedChange(p)} /> },
   { tab: "workflow", label: "Workflow", render: (p) => <WorkflowTab workflow={shownWorkflow(p.view, p.workflows, p.workflow ?? null)} readSeq={p.workflowRead} /> },
-  { tab: "preview", label: "Preview", render: (p) => <Preview key={p.view?.summary.id} changes={p.changes} file={selectedChange(p)} /> },
+  { tab: "preview", label: "Preview", render: (p) => <Preview key={p.view?.summary.id} changes={p.changes} file={p.file} /> },
 ];
 
 /** The side panel, inside a `PanelContext`: the standard tabs, or the ones given. */
@@ -79,6 +104,7 @@ function Changes({ changes, file }: { changes: Change[]; file: string | null }) 
   const show = usePanel()!.show;
   const root = useProjectRoot();
   if (changes.length === 0) return <p className="panel-empty">No changes yet</p>;
+  const previews = previewFiles(changes);
   const shown = file ? changes.filter((c) => c.path === file) : changes;
   return (
     <div className="panel-changes">
@@ -88,22 +114,27 @@ function Changes({ changes, file }: { changes: Change[]; file: string | null }) 
             <button aria-current={path === file ? "true" : undefined} className="panel-file" onClick={() => show("changes", path === file ? null : path)}>
               <span className="panel-file-name">{path.split("/").pop()}</span>
               <span className="panel-file-dir">{shortPath(path, root).split("/").slice(0, -1).join("/")}</span>
-              <DiffStat diff={changes.filter((c) => c.path === path).map((c) => c.diff).join("\n")} />
+              <FileStats files={changes.filter((c) => c.path === path)} />
             </button>
           </li>
         ))}
       </ul>
-      {shown.map((c, i) => (
-        <section key={`${c.turn}-${c.path}-${i}`} className="panel-diff">
-          <header className="panel-diff-head">
-            <span className="mono">{shortPath(c.path, root)}</span>
-            <button className="quiet" onClick={() => show("preview", c.path)}>
-              Preview
-            </button>
-          </header>
-          <Diff diff={c.diff} />
-        </section>
-      ))}
+      {shown.map((c, i) => {
+        const target = destination(c);
+        return (
+          <section key={`${c.turn}-${c.path}-${i}`} className="panel-diff">
+            <header className="panel-diff-head">
+              <span className="mono"><PatchPath file={c} root={root} /></span>
+              {target && previews.has(target) && (
+                <button className="quiet" onClick={() => show("preview", target)}>
+                  Preview
+                </button>
+              )}
+            </header>
+            <Diff diff={c.diff} operation={c.operation ?? null} />
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -114,9 +145,9 @@ function Preview({ changes, file }: { changes: Change[]; file: string | null }) 
   const show = usePanel()!.show;
   const root = useProjectRoot();
   const project = useStore((s) => s.project);
-  const paths = pathsOf(changes);
-  const path = file ?? paths.at(-1) ?? null;
-  const versions = changes.filter((change) => change.path === path);
+  const paths = [...previewFiles(changes)];
+  const path = previewPath(changes, paths, file);
+  const versions = changes.filter((change) => destination(change) === path);
   const latest = versions.at(-1);
   const [content, setContent] = useState<{ path: string; text: string } | { path: string; error: string } | null>(null);
 
@@ -133,11 +164,11 @@ function Preview({ changes, file }: { changes: Change[]; file: string | null }) 
     };
   }, [store, project, path, versions.length, latest?.turn, latest?.diff]);
 
-  if (!path) return <p className="panel-empty">No file to preview</p>;
+  if (!paths.length) return <p className="panel-empty">No file to preview</p>;
   const shown = content?.path === path ? content : null;
   return (
     <div className="panel-preview">
-      {paths.length > 1 && (
+      {(paths.length > 1 || !path) && (
         <div className="panel-preview-pick">
           {paths.map((p) => (
             <button key={p} className={`quiet ${p === path ? "is-on" : ""}`} onClick={() => show("preview", p)}>
@@ -146,9 +177,9 @@ function Preview({ changes, file }: { changes: Change[]; file: string | null }) 
           ))}
         </div>
       )}
-      <div className="mono faint panel-preview-path">{shortPath(path, root)}</div>
+      {path && <div className="mono faint panel-preview-path">{shortPath(path, root)}</div>}
       {shown && "error" in shown && <p className="panel-empty">{shown.error}</p>}
-      {shown && "text" in shown && (/\.(md|markdown)$/i.test(path) ? <Markdown text={shown.text} /> : <pre className="panel-preview-text">{shown.text}</pre>)}
+      {shown && "text" in shown && (/\.(md|markdown)$/i.test(shown.path) ? <Markdown text={shown.text} /> : <pre className="panel-preview-text">{shown.text}</pre>)}
     </div>
   );
 }

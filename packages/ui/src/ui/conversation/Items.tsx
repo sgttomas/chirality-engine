@@ -1,7 +1,7 @@
 import type { Item, PlanStep, ThreadId, Workflow } from "../../engine/types";
 import { completedFileDiffs, nameOf, shortPath } from "../../state/selectors";
 import { useProjectRoot, useStore } from "../../state/store";
-import { Diff, DiffStat } from "../Diff";
+import { Diff, DiffStat, PatchPath } from "../Diff";
 import { Icon } from "../Icon";
 import { usePanel } from "../panel";
 import { workLine, workSummary } from "./group";
@@ -155,9 +155,9 @@ export function FileChange({ item }: { item: Item }) {
         const head = (
           <>
             <Icon name="file" />
-            <span className="change-path">{shortPath(file.path, root)}</span>
+            <span className="change-path"><PatchPath file={file} root={root} /></span>
             {outcome !== "completed" && <span className="change-outcome" data-status={outcome}>{patchOutcomes[outcome]}</span>}
-            <DiffStat diff={file.diff} />
+            <DiffStat diff={file.diff} operation={file.operation ?? null} />
           </>
         );
         return (
@@ -169,7 +169,7 @@ export function FileChange({ item }: { item: Item }) {
             ) : (
               <div className="change-head">{head}</div>
             )}
-            <Diff diff={file.diff} limit={canOpen ? 8 : undefined} />
+            <Diff diff={file.diff} operation={file.operation ?? null} limit={canOpen ? 8 : undefined} />
           </div>
         );
       })}

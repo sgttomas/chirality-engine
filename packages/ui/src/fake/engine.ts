@@ -6,6 +6,7 @@ import type {
   Answer,
   EngineError,
   Event,
+  FileDiff,
   Harness,
   HarnessOption,
   Item,
@@ -383,7 +384,7 @@ export class FakeEngine implements EngineClient {
       item: (body, done = false) => {
         check();
         const item: Item = { id: this.id("item"), body: this.absolute(thread, body), done };
-        for (const f of completedFileDiffs(item)) this.write(f.path, f.diff);
+        for (const f of completedFileDiffs(item)) this.write(f);
         this.addItem(thread, turn, item);
         return item.id;
       },
@@ -473,8 +474,8 @@ export class FakeEngine implements EngineClient {
     return body.kind === "fileChange" ? { ...body, files: body.files.map((f) => ({ ...f, path: this.full(thread, f.path) })) } : body;
   }
   /** Keeps what a change leaves: a new file's content, or the added lines of an edit. */
-  private write(path: string, diff: string) {
-    const isEdit = diff.split("\n").some((l) => l.startsWith("@@"));
+  private write({ path, diff, operation }: FileDiff) {
+    const isEdit = operation?.kind === "update";
     this.written.set(path, isEdit ? diff.split("\n").filter((l) => !l.startsWith("-") && !l.startsWith("@@")).map((l) => l.slice(1)).join("\n") : diff);
   }
 
