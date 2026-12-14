@@ -148,3 +148,4 @@ SOW-146,IN,Keep named Antigravity agent selection independent of the restricted 
 SOW-147,IN,Distinguish actual supplier offers from bridge admission and unobservable activity.,"REQ-017, OQ-001, scenario 3",PKG-06,DEL-06-01;DEL-06-02,OBJ-007,#107 Group 1 (696115f),FALSE,Inherited.
 SOW-148,IN,Allow Rust use without a desktop interface.,"§2, Goal 3",PKG-02,DEL-02-05,OBJ-010,#107 Group 1 (696115f),FALSE,Inherited.
 SOW-149,IN,Keep modules single-purpose with typed boundaries.,"Goal 5, §7",PKG-01,DEL-01-04;DEL-02-05,OBJ-010,#107 Group 1 (696115f),FALSE,Inherited.
+SOW-150,IN,Let a host request a new turn in a chosen standard conversation only if idle. Leave a refused message with the host and identify the turn on acceptance. Preserve ordinary send.,"INT-02, REQ-010, REQ-011, REQ-019, Goals 1 and 3",PKG-02,DEL-02-06,OBJ-004;OBJ-010;OBJ-011,Conditional turn admission,FALSE,The host retains the binding to the indicated work. A turn can have several messages.
