@@ -13,11 +13,11 @@ use super::conditional_action::{
     snapshot,
 };
 use super::connection_substitution::connection::{Denied, Grant};
-use super::indication::host::{Mark, Refusal, View, Workbook};
+use super::indication::host::{Mark, Reading, Refusal, View, Workbook};
 use crate::{Event, Harness, ProjectId, ThreadId};
 use View::{Estimate, Schedule};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Entry {
     Conversation,
     Instrument,
@@ -80,8 +80,8 @@ struct Decision {
     decision: Result<(), Rejection>,
 }
 
-#[derive(Clone)]
 struct Selection {
+    owner: Arc<Program>,
     plan: Plan,
     gesture: Mark,
 }
@@ -110,12 +110,16 @@ impl Local {
 
     fn pick(&self, gesture: Mark) -> Selection {
         let plan = self.owner.prepare(self.person.as_ref().unwrap(), gesture.clone()).unwrap();
-        Selection { plan, gesture }
+        Selection { owner: self.owner.clone(), plan, gesture }
     }
 
     fn allow_once(&mut self, control: &Control, choice: &Selection) {
-        self.run =
-            Some(Run { control: control.clone(), plan: choice.plan.clone(), person: self.person.clone().unwrap(), owner: self.owner.clone() });
+        self.run = self.person.clone().filter(|_| Arc::ptr_eq(&choice.owner, &self.owner)).map(|person| Run {
+            control: control.clone(),
+            plan: choice.plan.clone(),
+            person,
+            owner: self.owner.clone(),
+        });
     }
 
     fn instrument(&mut self, selected: &Selection) -> Result<Submission, Rejection> {
@@ -140,7 +144,7 @@ impl Local {
             if !permitted {
                 return Err(Rejection::NoRun);
             }
-            if selected.gesture != selected.plan.basis.mark {
+            if !Arc::ptr_eq(&selected.owner, &self.owner) || selected.gesture != selected.plan.basis.mark {
                 return Err(Rejection::NotAuthorized);
             }
             actor.grant.lock().unwrap().check(&selected.gesture, true).map_err(|_| Rejection::NotAuthorized)?;
@@ -153,13 +157,8 @@ impl Local {
             self.dispatches.push((entry, action.clone(), id));
             self.owner.submit(actor.clone(), selected.plan.clone()).map_err(Rejection::Owner)
         })();
-        self.decisions.push(Decision {
-            entry,
-            person: actor.map(|p| p.name),
-            action,
-            plan: id,
-            decision: result.as_ref().map(|_| ()).map_err(|r| *r),
-        });
+        let decision = result.as_ref().map(|_| ()).map_err(|r| *r);
+        self.decisions.push(Decision { entry, person: actor.map(|p| p.name), action, plan: id, decision });
         result
     }
 }
@@ -198,7 +197,6 @@ struct Trial {
     owner: Arc<Program>,
     site: Session,
     local: Local,
-    calls: Vec<(Entry, Id, Result<Stage, Veto>)>,
     saved: Vec<u8>,
 }
 
@@ -208,7 +206,7 @@ impl Trial {
         let site = Session::open(1, owner.clone(), Harness::Codex).await;
         let local = Local::new(owner.clone());
         let control = Control::new(Author::Agent, Action::Shift);
-        Self { owner, site, local, calls: vec![], saved: control.saved() }
+        Self { owner, site, local, saved: control.saved() }
     }
 
     fn actor(&self, entry: Entry) -> Actor {
@@ -216,24 +214,32 @@ impl Trial {
     }
 
     async fn exercise(&mut self, entry: Entry, view: View, case: Case) -> Option<Report> {
-        let seed = if view == Estimate { costs(0) } else { dates(0, 1) };
-        let (plan, prompt) = if entry == Entry::Conversation {
-            let choice = self.site.select(view);
-            let prompt = self.site.send(&choice).await;
-            (choice.plan, Some(prompt))
-        } else {
-            let choice = self.local.pick(seed.basis.mark.clone());
-            assert_eq!(choice.gesture, seed.basis.mark);
-            (choice.plan, None)
-        };
-        let id = plan.id;
-        let actor = self.actor(entry);
-        let mut expected = if view == Estimate { costs(id) } else { dates(id, 1) };
-        if view == Estimate && !self.owner.journal.lock().unwrap().applied.is_empty() {
+        let mut expected_state = snapshot(&self.owner);
+        let mut writes = self.owner.link.writes.lock().unwrap().clone();
+        let mut attempts = self.owner.journal.lock().unwrap().attempts.clone();
+        let count = self.local.dispatches.len();
+        let decisions = self.local.decisions.len();
+        let mut expected = if view == Estimate { costs(0) } else { dates(0, 1) };
+        if view == Estimate && !attempts.is_empty() {
             expected.basis.inputs = [(1, 14), (2, 22)].into();
             expected.after = [(1, 16), (2, 24)].into();
         }
+        let selection = (entry != Entry::Conversation).then(|| self.local.pick(expected.basis.mark.clone()));
+        let (plan, prompt) = if let Some(choice) = &selection {
+            assert_eq!(choice.gesture, expected.basis.mark);
+            (choice.plan.clone(), None)
+        } else {
+            let choice = self.site.select(view);
+            let prompt = self.site.send(&choice).await;
+            (choice.plan, Some(prompt))
+        };
+        let id = plan.id;
+        let actor = self.actor(entry);
+        expected.id = id;
         assert_eq!(plan, expected);
+        expected_state.reads.push(Reading { view, revision: 0, rows: expected.basis.inputs.clone() });
+        assert_eq!(snapshot(&self.owner), expected_state);
+        assert_eq!(*self.owner.link.writes.lock().unwrap(), writes);
         let denied = match case {
             Case::Apply => None,
             Case::StaleRule => {
@@ -242,6 +248,8 @@ impl Trial {
             }
             Case::ChangedCell => {
                 self.owner.link.replace(Estimate, 0, [(2, 21)].into());
+                expected_state.views.get_mut(&Estimate).unwrap().drafts[0].as_mut().unwrap().insert(2, 21);
+                writes.push((Estimate, 0, [(2, 21)].into()));
                 None
             }
             Case::Narrow => {
@@ -253,11 +261,6 @@ impl Trial {
                 Some(Veto::Access(Denied::Program))
             }
         };
-        let previous = snapshot(&self.owner);
-        let mut writes = self.owner.link.writes.lock().unwrap().clone();
-        let before = self.owner.journal.lock().unwrap().attempts.clone();
-        let count = self.local.dispatches.len();
-        let decisions = self.local.decisions.len();
         let result = if let Some(prompt) = prompt {
             let result = if let Some(reason) = denied {
                 self.site.refused(&prompt, reason).await;
@@ -277,7 +280,7 @@ impl Trial {
             assert_eq!(self.local.decisions.len(), decisions);
             result
         } else {
-            let choice = Selection { gesture: seed.basis.mark, plan: plan.clone() };
+            let choice = selection.unwrap();
             let sent = match entry {
                 Entry::Instrument => self.local.instrument(&choice),
                 Entry::Custom => {
@@ -311,9 +314,6 @@ impl Trial {
                 }
             }
         };
-        self.calls.push((entry, id, result.as_ref().map(|r| r.stage).map_err(|err| *err)));
-        let mut expected_state = previous;
-        let mut attempts = before;
         match result {
             Err(reason) => {
                 assert_eq!(Some(reason), denied);
@@ -344,10 +344,11 @@ impl Trial {
         result.ok()
     }
 
-    async fn finish(self) {
-        let actual = self.site.driver.close().await;
-        let starts = actual.iter().filter(|e| matches!(e, Event::TurnStarted { .. })).count();
-        assert_eq!(starts, self.calls.iter().filter(|(way, _, _)| *way == Entry::Conversation).count());
+    async fn finish(self, expected: &[Entry]) {
+        let events = self.site.driver.close().await;
+        let mut entries: Vec<_> = self.local.decisions.iter().map(|d| d.entry).collect();
+        entries.extend(events.iter().filter(|e| matches!(e, Event::TurnStarted { .. })).map(|_| Entry::Conversation));
+        assert_eq!(entries, expected);
         assert!(self.owner.journal.lock().unwrap().calculations.is_empty());
     }
 }
@@ -357,11 +358,10 @@ const ENTRIES: [Entry; 3] = [Entry::Conversation, Entry::Instrument, Entry::Cust
 #[tokio::test]
 async fn three_entries_reach_the_same_rule_with_the_same_qualifications_and_effects() {
     for trial in [Case::Apply, Case::StaleRule, Case::ChangedCell] {
-        let mut returns = vec![];
+        let mut returns = std::collections::HashMap::new();
         for entry in ENTRIES {
             let mut app = Trial::open().await;
             let result = app.exercise(entry, Estimate, trial).await.unwrap();
-            assert_eq!(app.calls, [(entry, result.plan.id, Ok(result.stage))]);
             if matches!(trial, Case::Apply) {
                 let original = costs(result.plan.id);
                 let mut empty = result.clone();
@@ -372,11 +372,11 @@ async fn three_entries_reach_the_same_rule_with_the_same_qualifications_and_effe
                 wrong.changed.insert(3, 22);
                 assert!(!matches_expected(&wrong, &original, Stage::Applied));
             }
-            returns.push(result);
-            app.finish().await;
+            app.finish(&[entry]).await;
+            assert!(returns.insert(entry, result).is_none());
         }
-        assert_eq!(returns[0], returns[1]);
-        assert_eq!(returns[0], returns[2]);
+        assert_eq!(returns[&Entry::Conversation], returns[&Entry::Instrument]);
+        assert_eq!(returns[&Entry::Conversation], returns[&Entry::Custom]);
     }
 }
 
@@ -390,8 +390,7 @@ async fn each_entry_rechecks_a_narrower_grant_and_a_separate_program_veto() {
         app.exercise(entry, Schedule, Case::Apply).await.unwrap();
         app.actor(entry).grant.lock().unwrap().objects.insert((Estimate, 2));
         assert!(app.exercise(entry, Estimate, Case::Veto).await.is_none());
-        assert_eq!(app.calls.len(), 4);
-        app.finish().await;
+        app.finish(&[entry; 4]).await;
     }
 }
 
@@ -505,14 +504,13 @@ async fn neither_authorship_nor_reopening_runs_a_control_or_supplies_an_unavaila
                 Some(&Decision { entry: Entry::Custom, person: Some("planner".into()), action, plan: rerun.plan.id, decision: Err(rejection) })
             );
         }
-        assert_eq!(app.local.decisions.len(), 6);
         assert_eq!(app.local.dispatches, [(Entry::Custom, Action::Shift, choice.plan.id)]);
         assert_eq!(snapshot(&app.owner), after);
         assert_eq!(*app.owner.link.writes.lock().unwrap(), [(Estimate, 0, costs(0).after)]);
         assert_eq!(app.owner.journal.lock().unwrap().admitted, [choice.plan.id]);
         assert_eq!(app.owner.journal.lock().unwrap().attempts, [choice.plan.id]);
         assert!(app.owner.link.trace.lock().unwrap().is_empty());
-        app.finish().await;
+        app.finish(&[Entry::Custom; 6]).await;
     }
 }
 
@@ -530,21 +528,22 @@ async fn a_single_run_choice_is_for_the_person_plan_and_control_that_were_author
     app.local.person.as_mut().unwrap().name = "another planner".into();
     assert_eq!(app.local.custom(&approved, &a).err(), Some(Rejection::NoRun));
     let substitute = dates(a.plan.id, 1);
-    let altered = Selection { gesture: substitute.basis.mark.clone(), plan: substitute };
+    let altered = Selection { owner: app.owner.clone(), gesture: substitute.basis.mark.clone(), plan: substitute };
     app.local.allow_once(&approved, &a);
     assert_eq!(app.local.custom(&approved, &altered).err(), Some(Rejection::NoRun));
     let other = Control::new(Author::Agent, Action::Recalculate);
     app.local.allow_once(&approved, &a);
     assert_eq!(app.local.custom(&other, &a).err(), Some(Rejection::NoRun));
-    let wrong = Selection { gesture: b.gesture, plan: a.plan.clone() };
+    let wrong = Selection { owner: a.owner.clone(), gesture: b.gesture, plan: a.plan.clone() };
     app.local.allow_once(&approved, &a);
     assert_eq!(app.local.custom(&approved, &wrong).err(), Some(Rejection::NotAuthorized));
     assert_eq!(app.local.instrument(&wrong).err(), Some(Rejection::NotAuthorized));
-    assert_eq!(app.local.decisions.len(), 7);
     assert!(app.local.dispatches.is_empty());
     assert!(app.owner.journal.lock().unwrap().jobs.is_empty());
     assert_eq!(snapshot(&app.owner), before);
-    app.finish().await;
+    let mut expected = [Entry::Custom; 7];
+    expected[6] = Entry::Instrument;
+    app.finish(&expected).await;
 }
 
 #[tokio::test]
@@ -567,7 +566,7 @@ async fn saving_cannot_pass_an_unused_run_choice_to_a_newly_opened_control() {
     let report = complete(&app.owner, choice.plan.id, submitted).await;
     assert_eq!(report, expect_report(&costs(choice.plan.id), Stage::Applied));
     assert_eq!(app.local.dispatches, [(Entry::Custom, Action::Shift, choice.plan.id)]);
-    app.finish().await;
+    app.finish(&[Entry::Custom; 2]).await;
 }
 
 #[tokio::test]
@@ -589,10 +588,13 @@ async fn a_run_cannot_move_to_a_namesake_or_an_identical_workbook() {
     let copy = app.local.pick(costs(0).basis.mark);
     assert_eq!(copy.plan, choice.plan);
     assert_eq!(app.local.custom(&control, &copy).err(), Some(Rejection::NoRun));
+    assert_eq!(app.local.instrument(&choice).err(), Some(Rejection::NotAuthorized));
+    app.local.allow_once(&control, &choice);
+    assert_eq!(app.local.custom(&control, &choice).err(), Some(Rejection::NoRun));
     assert!(app.local.dispatches.is_empty());
     for owner in [&app.owner, &app.local.owner] {
         assert!(owner.journal.lock().unwrap().jobs.is_empty());
         assert_eq!(snapshot(owner), before);
     }
-    app.finish().await;
+    app.finish(&[Entry::Custom, Entry::Custom, Entry::Instrument, Entry::Custom]).await;
 }
