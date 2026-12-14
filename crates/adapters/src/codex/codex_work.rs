@@ -293,11 +293,15 @@ mod tests {
         assert!(work.hold(&store).is_some());
     }
 
+    async fn idle_request(work: &CodexWork) -> Request<'_> {
+        tokio::time::timeout(std::time::Duration::from_secs(2), work.request()).await.expect("idle Codex did not admit work")
+    }
+
     #[tokio::test]
     async fn work_is_followed_from_requests_threads_turns_items_and_announced_subagents() {
         let (work, store) = (CodexWork::default(), crate::codex_store::tests::detached().1);
         assert!(work.quiet(&store));
-        let request = work.request().await;
+        let request = idle_request(&work).await;
         assert!(work.hold(&store).is_none(), "a request is out");
         drop(request);
         work.note("turn/started", &json!({ "threadId": "p", "turn": { "id": "t1" } }));
@@ -397,7 +401,7 @@ mod tests {
         let changed = work.subscribe();
         drop(work.hold(&store).expect("nothing runs"));
         assert!(!changed.has_changed().unwrap());
-        drop(work.request().await);
+        drop(idle_request(&work).await);
         assert!(changed.has_changed().unwrap());
     }
 
