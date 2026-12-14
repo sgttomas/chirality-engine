@@ -194,13 +194,18 @@ impl Recovery {
         }
         let old = &self.original;
         let selected = &old.basis.mark;
-        let competing = owner.journal.lock().unwrap().jobs.values().any(|job| {
+        let journal = owner.journal.lock().unwrap();
+        if !journal.protected {
+            return Err(Veto::NotRequested);
+        }
+        let competing = journal.jobs.values().any(|job| {
             let other = &job.report.plan.basis.mark;
             job.report.stage == Stage::Pending
                 && other.view == selected.view
                 && other.revision == selected.revision
                 && other.ids.iter().any(|row| selected.ids.contains(row))
         });
+        drop(journal);
         if competing {
             return Err(Veto::Spent);
         }
@@ -404,5 +409,26 @@ async fn another_pending_write_to_the_same_rows_prevents_a_retry_even_with_a_fai
     assert_eq!(recovery.inspect(Some(&owner)), Outcome::Unknown(id));
     assert_eq!(recovery.retry(&owner, &actor), Err(Veto::Spent));
     verify(&owner, before, &[costs(competing_id)]);
+    site.driver.close().await;
+}
+
+#[tokio::test]
+async fn losing_protection_does_not_dispatch_a_replacement_proposal_on_retry() {
+    let owner = program(1);
+    let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
+    let choice = site.select(Estimate);
+    let prompt = site.send(&choice).await;
+    let job = site.begin(&prompt, &choice.plan).await;
+    let id = job.id;
+    site.stop(&prompt.turn).await;
+    let mut recovery = Recovery::lost(&owner, choice.plan, job.outcome().await);
+    let failure = owner.settle(id, true, false).unwrap();
+    assert_eq!(recovery.inspect(Some(&owner)), Outcome::Confirmed(failure));
+    owner.journal.lock().unwrap().protected = false;
+    let before = snapshot(&owner);
+    assert_eq!(recovery.retry(&owner, &person("specialist")), Err(Veto::NotRequested));
+    assert_eq!(recovery.trace, [Check::Inspected(id, Some(Stage::Failed))]);
+    assert_eq!(owner.journal.lock().unwrap().jobs.len(), 1);
+    verify(&owner, before, &[]);
     site.driver.close().await;
 }
