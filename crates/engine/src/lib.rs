@@ -112,8 +112,6 @@ fn made(config: EngineConfig, tools: &Binding) -> Result<Engine> {
     Ok(engine)
 }
 
-/// The core and each harness's adapter beneath it, every standard session
-/// served the engine's own tools (answered through `tools`) before the application's.
 fn assemble(config: EngineConfig, gate: Arc<Gate>, installs: Arc<Installs>, make_codex: impl FnOnce(EngineConfig, Arc<Harnesses>, Arc<dyn Installed>, Arc<CodexStore>) -> Arc<Inner>, tools: &Binding) -> Result<(Engine, Arc<Inner>)> {
     chirality_engine_adapters::launch::check(&config.harnesses)?;
     if let Some(tools) = &config.tools {

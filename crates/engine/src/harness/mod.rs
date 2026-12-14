@@ -24,7 +24,7 @@ pub(crate) fn over_installs(installs: std::sync::Arc<install::Installs>, config:
     served_over_installs(installs, config, tools.map(|t| std::sync::Arc::new(crate::Served::application((*t).clone()))), native)
 }
 
-/// [`over_installs`], each standard session served `served`.
+/// [`over_installs`] with explicit tool catalogs.
 pub(crate) fn served_over_installs(installs: std::sync::Arc<install::Installs>, config: crate::HarnessesConfig, served: Option<std::sync::Arc<crate::Served>>, native: std::sync::Arc<NativeStore>) -> Harnesses {
     let managed = crate::managed::Managed::over(&installs);
     Harnesses::new(managed.clone(), managed, config, served, native)

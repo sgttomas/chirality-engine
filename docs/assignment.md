@@ -14,12 +14,12 @@ agent as an application's are.
 
 ## The tools
 
-Every standard session, on Codex, Claude Code and Antigravity, is served the
-namespace `chirality` over the tool plane (`IF-10`), as its own MCP server
-beside the application's namespaces. A contained session has none, nor does a
-restricted launch (the application's catalog alone). No application may declare
-the namespace: `EngineConfig::tools` naming it, and a bridge started with it,
-are refused.
+By default, standard sessions on all three harnesses offer `chirality`
+as its own MCP server beside the application's namespaces on the tool
+plane (`IF-10`). Engine omits this namespace in contained sessions and
+on a [restricted Claude Code launch](harnesses.md#application-tools)
+(`ToolPolicy::ApplicationCatalog`). Both `EngineConfig::tools` and the
+bridge reject application catalogs that name the reserved `chirality` namespace.
 
 - `assign`: start a new thread, on this thread's harness or another
   (`harness`: `codex`, `claudeCode` or `antigravity`), in this thread's project

@@ -1,7 +1,6 @@
-//! Assignment between threads (`IF-06`): the engine's own tools, namespace
-//! `chirality`, served to every standard session over the tool plane beside
-//! the application's, with which one thread gives work to another, ordinary
-//! thread on any harness and the two exchange messages.
+//! Assignment between threads (`IF-06`). The `chirality` namespace lets one
+//! thread give work to another and the two exchange messages. Standard
+//! sessions offer it by default alongside the application's tools.
 //!
 //! - `tools`: the namespace, and the answer to each call.
 //! - `read`: another thread, as an agent reads it.
@@ -66,8 +65,7 @@ impl Binding {
         Binding { asking: tools.iter().map(|t| t.to_string()).collect(), ..Binding::default() }
     }
 
-    /// What a standard session's tool endpoint serves: the engine's namespace,
-    /// answered by the engine, then the application's, answered by its handler.
+    /// Build the default catalog and retain the application catalog for restricted launches.
     pub fn served(&self, app: Option<AppTools>) -> Served {
         let mut namespaces = vec![tools::namespace(&self.asking)];
         namespaces.extend(app.iter().flat_map(|a| a.namespaces.iter().cloned()));

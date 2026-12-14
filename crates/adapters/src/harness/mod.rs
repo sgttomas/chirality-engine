@@ -117,7 +117,6 @@ struct Registry {
 pub struct Harnesses {
     /// How each harness is launched.
     config: HarnessesConfig,
-    /// What each standard session is served: the engine's own namespace beside the application's.
     served: Option<Arc<Served>>,
     /// The application's own servers, given to each session's supplier directly.
     external: Vec<ExternalServer>,
@@ -161,8 +160,7 @@ impl Harnesses {
         }
     }
 
-    /// With the application's own servers, which each session's supplier is given.
-    /// What each standard session is served, the engine's own namespace among it.
+    /// The configured catalogs, before a session selects one by tool policy.
     pub fn served(&self) -> Option<Arc<Served>> {
         self.served.clone()
     }
