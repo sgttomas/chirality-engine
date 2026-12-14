@@ -14,12 +14,18 @@ use crate::mcp::{Attribution, Bridge};
 
 #[tokio::test]
 async fn a_buffered_supplier_result_precedes_the_command_and_does_not_grant_it_tools() {
-    for hold_command in [true, false] {
-        tokio::time::timeout(Duration::from_secs(4), burst(hold_command)).await.expect("the supplier turn must not wait for the user command");
+    for order in [Order::Held, Order::Buffered, Order::Abandoned] {
+        tokio::time::timeout(Duration::from_secs(4), burst(order)).await.expect("the supplier turn must not wait for the user command");
     }
 }
 
-async fn burst(hold_command: bool) {
+enum Order {
+    Held,
+    Buffered,
+    Abandoned,
+}
+
+async fn burst(order: Order) {
     let (process, mut cli) = SupervisedChild::double().unwrap();
     let frames = piped(process, None, super::wire::MAX_FRAME);
     let mut requests = BufReader::new(&mut cli.stdin).lines();
@@ -54,7 +60,7 @@ async fn burst(hold_command: bool) {
     let end = json!({"type":"result","subtype":"success","is_error":false});
     let start = json!({"type":"command_lifecycle","state":"started","command_uuid":user["uuid"],"session_id":"session"});
     let mut batch = format!("{init}\n{end}\n");
-    if !hold_command {
+    if matches!(order, Order::Buffered) {
         batch.push_str(&format!("{start}\n{init}\n{end}\n"));
     }
     cli.stdout.write_all(batch.as_bytes()).await.unwrap();
@@ -67,7 +73,7 @@ async fn burst(hold_command: bool) {
     let own = ended().await;
     assert_ne!(own, command, "the supplier's result came first");
     assert!(!tools.active(&thread, &own, &project));
-    if hold_command {
+    if !matches!(order, Order::Buffered) {
         assert!(!run.is_finished());
         assert!(!tools.active(&thread, &command, &project));
         cli.stdout.write_all(format!("{start}\n{init}\n").as_bytes()).await.unwrap();
@@ -75,7 +81,23 @@ async fn burst(hold_command: bool) {
             tokio::task::yield_now().await;
         }
         assert!(!session.full_access(&thread, &command, &project));
-        session.withdraw_tools();
+        // A worker for another turn cannot retire the current lease.
+        session.withdraw_tools(Some(&own));
+        assert!(tools.active(&thread, &command, &project));
+        if matches!(order, Order::Abandoned) {
+            run.abort();
+            assert!(run.await.unwrap_err().is_cancelled());
+            assert!(!tools.active(&thread, &command, &project));
+            let ask = json!({"type":"control_request","request_id":"closed","request":{"subtype":"can_use_tool"}});
+            cli.stdout.write_all(format!("{ask}\n").as_bytes()).await.unwrap();
+            let response: Value = serde_json::from_str(&requests.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(response["response"]["request_id"], "closed");
+            assert_eq!(response["response"]["error"], "No active Claude Code turn.");
+            tools.close().await;
+            cli.exit(0);
+            return;
+        }
+        session.withdraw_tools(None);
         assert!(!tools.active(&thread, &command, &project));
         cli.stdout.write_all(format!("{end}\n").as_bytes()).await.unwrap();
     }

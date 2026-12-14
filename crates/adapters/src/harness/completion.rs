@@ -30,6 +30,7 @@ impl Completion {
         // Revoke before publishing a terminal state, including on worker abort.
         drop(self.tools.take());
         let Some(output) = self.output.take() else { return };
+        self.session.withdraw_tools(Some(output.turn_id()));
         let state = match result {
             Ok(TurnState::Running) => TurnState::Failed {
                 message: "The harness ended without a final turn state.".into(),

@@ -313,8 +313,8 @@ impl NativeSession for Session {
         self.conn.hosted(thread, turn);
         Ok(None)
     }
-    fn withdraw_tools(&self) {
-        self.conn.withdraw_tools();
+    fn withdraw_tools(&self, turn: Option<&TurnId>) {
+        self.conn.withdraw_tools(turn);
     }
     async fn stop_subagent(&self, task: &str) -> Result<()> {
         if !self.subagents.lock().unwrap().running(task) {

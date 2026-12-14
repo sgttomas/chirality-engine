@@ -59,8 +59,9 @@ pub trait NativeSession: Send + Sync {
     fn hosted(&self, thread: NativeThread, turn: &TurnId) -> Result<Option<TurnLease>> {
         thread.lease(turn)
     }
-    /// Withdraw any authority still waiting for the supplier to start a command.
-    fn withdraw_tools(&self) {}
+    /// Withdraw current or pending authority for this turn on worker exit,
+    /// or for the entire session on Stop and close.
+    fn withdraw_tools(&self, _turn: Option<&TurnId>) {}
     /// Stops the supplier's own subagent `task`; its turn goes on.
     async fn stop_subagent(&self, _task: &str) -> Result<()> {
         Err(crate::ports::unavailable())

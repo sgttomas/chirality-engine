@@ -530,7 +530,7 @@ async fn an_init_received_before_the_prompt_is_written_cannot_borrow_its_lease()
         cli.taken().await;
         assert!(!tools.active(&thread(), out.turn_id(), &project));
         if stop {
-            session.withdraw_tools();
+            session.withdraw_tools(None);
         }
         let running = tokio::spawn({
             let (session, out) = (session.clone(), out.clone());

@@ -101,7 +101,7 @@ async fn closed(tools: Option<Arc<Bridge>>) {
 
 impl Open {
     async fn close(self) {
-        self.session.withdraw_tools();
+        self.session.withdraw_tools(None);
         if let Some(tools) = &self.tools {
             tools.deactivate();
         }
@@ -480,7 +480,7 @@ impl Harnesses {
         if let Some(open) = &*entry
             && open.live.lock().unwrap().running()
         {
-            open.session.withdraw_tools();
+            open.session.withdraw_tools(None);
             if let Some(tools) = &open.tools {
                 tools.deactivate();
             }

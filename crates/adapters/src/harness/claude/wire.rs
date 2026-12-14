@@ -320,10 +320,13 @@ impl Connection {
         self.state.lock().unwrap().thread.clone()
     }
 
-    pub(super) fn withdraw_tools(&self) {
+    pub(super) fn withdraw_tools(&self, retiring: Option<&TurnId>) {
         let mut state = self.state.lock().unwrap();
-        state.expected = None;
-        if let Some(turn) = &mut state.turn {
+        let withdraw = |id: &Option<TurnId>| retiring.is_none() || id.as_ref() == retiring;
+        if withdraw(&state.expected) {
+            state.expected = None;
+        }
+        if let Some(turn) = state.turn.as_mut().filter(|t| withdraw(&t.live)) {
             turn.stopped = true;
             turn.lease = None;
         }
@@ -523,16 +526,16 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
             Err(error) => break error,
         };
         let orphan = match route {
-            Route::Turn(tx, published) => {
-                let sent = tx.send(Ok(TurnFrame::Message(frame))).await;
-                if let Some(finished) = published {
-                    let _ = finished.await;
+            Route::Turn(tx, published) => match tx.reserve().await {
+                Ok(permit) => {
+                    permit.send(Ok(TurnFrame::Message(frame)));
+                    if let Some(finished) = published {
+                        let _ = finished.await;
+                    }
+                    None
                 }
-                sent.err().and_then(|e| match e.0 {
-                    Ok(TurnFrame::Message(frame)) => Some(frame),
-                    _ => None,
-                })
-            }
+                Err(_) => Some(frame),
+            },
             Route::Between(between, after) => between.send(Between::Frame(frame, after)).err().and_then(|e| if let Between::Frame(frame, _) = e.0 { Some(frame) } else { None }),
             Route::Nowhere => Some(frame),
         };
