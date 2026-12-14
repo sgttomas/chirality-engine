@@ -3,8 +3,8 @@ schema: chirality-deliverable-sow/v1
 deliverable_id: DEL-04-04
 package_id: PKG-04
 decomposition_basis: execution/_Decomposition/DECOMPOSITION.md
-project_scope_refs: [SOW-034]
-package_objective_refs: [OBJ-008]
+project_scope_refs: [SOW-034, SOW-069, SOW-076]
+package_objective_refs: [OBJ-004, OBJ-008]
 ---
 
 # Scope of Work — DEL-04-04 Access Ceiling per Adapter

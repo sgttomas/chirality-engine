@@ -1,0 +1,70 @@
+id: DEL-09-03
+name: Custody and recovery
+needs:
+  - from: DEL-09-02
+    condition: >-
+      The synthetic operation in crates/engine/src/testkit/conditional_action.rs
+      exposes independently inspectable operations by owner ID, a pause
+      after admission and simultaneous pending work surviving handler drop
+      (DEL-09-02/AC-004). Use its selectable cancellation support by ID
+      to test targeting here. Compare draft basis and scope of effect
+      with what the caller learned from actual bridge replies or their loss.
+    when: Arranging concurrent work, loss of confirmation and inspection.
+  - from: DEL-09-02
+    condition: >-
+      Reuse the proposal, current host and program limits and independently
+      changeable draft and rule conditions (DEL-09-02/AC-001 through
+      DEL-09-02/AC-003, crates/engine/src/testkit/conditional_action.rs). A
+      fresh read alone cannot establish protection. Coordinate helper changes
+      with the author and rerun the earlier case and dependents before relying
+      on them.
+    when: Trying later consent, decline and safe retry.
+  - from: DEL-08-02
+    condition: >-
+      Reuse the fixed indication and driver in
+      crates/engine/src/testkit/indication.rs (DEL-08-02/AC-001,
+      DEL-08-02/AC-003 and DEL-08-02/AC-004). Distinct host, project, thread and
+      owner bindings survive overlapping sends and reject mismatches and expiry.
+      No reference confers authority or requires new public fields.
+    when: Linking each conversation request to the intended work.
+  - from: DEL-02-05
+    condition: >-
+      The public Engine::send operation (DEL-02-05/AC-003,
+      crates/core/src/engine.rs) carries the local reference in Message.text.
+      Observe actual delivery even if a send steers or queues.
+    when: Sending through the selected standard thread.
+  - from: DEL-05-02
+    condition: >-
+      The configured application tool is reachable through the assembled Codex
+      MCP endpoint (DEL-05-02/AC-001 and DEL-05-02/AC-009,
+      crates/adapters/src/codex/plane.rs). Use the scripted transport in
+      crates/engine/src/testkit/fake.rs and endpoint exercise in
+      crates/engine/src/testkit/tool_plane.rs only in the enclosing test.
+    when: Driving the supplier side of the exchange without live calls.
+  - from: DEL-05-01
+    condition: >-
+      The active caller's lease attributes the typed call. Withdrawal rejects
+      late calls and drops the pending future while independently admitted host
+      work survives (DEL-05-01/AC-003, DEL-05-01/AC-005 and DEL-05-01/AC-007,
+      crates/mcp/src/leases.rs and crates/mcp/src/dispatch.rs). Neither a lost
+      reply nor the invocation ID identifies a settled domain outcome. OQ-011
+      remains open for real delayed execution and cancellation.
+    when: Separating turn authority from owner custody and testing a fresh lease.
+  - from: DEL-05-02
+    condition: >-
+      Stop via Engine::interrupt withdraws the calling thread's authority
+      (DEL-05-02/AC-009, crates/core/src/engine.rs and
+      crates/adapters/src/codex/turns.rs). Keep the endpoint available to test a
+      late request with a fresh ID before starting a replacement turn.
+    when: Interrupting an admitted call and probing refusal.
+  - from: DEL-09-02
+    condition: >-
+      Take the integrated crates/engine/src/testkit/mod.rs with
+      conditional_action and all earlier tests discoverable under
+      DEL-09-02/AC-005 and the decomposition’s registration order. Add only
+      custody_recovery and compare discovery with that baseline. Hand the
+      complete registration to the integration owner.
+    when: Integrating the shared registration after DEL-09-02.
+code_paths:
+  - crates/engine/src/testkit/custody_recovery.rs
+  - crates/engine/src/testkit/mod.rs

@@ -3,7 +3,7 @@ schema: chirality-deliverable-sow/v1
 deliverable_id: DEL-02-03
 package_id: PKG-02
 decomposition_basis: execution/_Decomposition/DECOMPOSITION.md
-project_scope_refs: [SOW-016, SOW-017]
+project_scope_refs: [SOW-016, SOW-017, SOW-075]
 package_objective_refs: [OBJ-004, OBJ-008]
 ---
 

@@ -19,6 +19,8 @@ code_paths:
 - Cargo.toml
 - Cargo.lock
 - crates/anchor/**
-- crates/embedded/**
+- crates/adapters/src/frames.rs
+- crates/adapters/src/frames_tests.rs
+- crates/adapters/tests/contained_recorded.rs
 - crates/engine/src/**
 - execution/PRODUCT_STRUCTURE.md

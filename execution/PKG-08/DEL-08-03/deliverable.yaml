@@ -1,0 +1,31 @@
+id: DEL-08-03
+name: Incoming question admission
+needs:
+  - from: DEL-08-02
+    condition: >-
+      The local owner and fixed indication distinguish original unsaved
+      objects and the owning view from changed focus and saved values
+      (DEL-08-02/AC-002 and DEL-08-02/AC-003). Compare the incoming
+      selection and returned target independently, including view expiry.
+  - from: DEL-08-02
+    condition: >-
+      The public send and leased application-tool exchange can run in
+      distinct host instances with an observable caller, answer and
+      actual destination (DEL-08-02/AC-001 and DEL-08-02/AC-004).
+      Reuse it behind admission so colliding names cannot mask a wrong
+      host or an extra delivery.
+  - from: doc:crates/core/src/api.rs
+    condition: >-
+      Snapshot.queued and the numbered events for queueing and turn
+      starts complement supplier traffic and host send counts. Inspect
+      both engines for work admitted despite an apparent refusal.
+  - from: DEL-08-01
+    condition: >-
+      The shared crates/engine/src/testkit/mod.rs includes the saved
+      inputs case and all earlier registrations (DEL-08-01/AC-005,
+      decomposition Allocation, registration order). Preserve their
+      discovery when adding the incoming question tests.
+    when: Integrating the shared registration only.
+code_paths:
+  - crates/engine/src/testkit/incoming_question.rs
+  - crates/engine/src/testkit/mod.rs

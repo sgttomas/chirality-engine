@@ -1,0 +1,48 @@
+id: DEL-08-02
+name: Indication and return
+needs:
+  - from: DEL-02-05
+    condition: >-
+      IF-03 exposes the same typed send operation on an existing thread
+      (DEL-02-05/AC-003, crates/core/src/engine.rs and api.rs). The host
+      can send the question and local reference in Message.text without a
+      new field or a turn identifier from send.
+  - from: DEL-02-03
+    condition: >-
+      Snapshot capability declarations distinguish steering from waiting
+      and a non-steering send waits for its own turn (DEL-02-03/AC-001
+      and DEL-02-03/AC-003). Track the second indication to actual delivery even
+      when both sends succeed before the first reply.
+  - from: DEL-02-01
+    condition: >-
+      Ordered numbered events in standard mode (DEL-02-01/AC-006,
+      Engine::subscribe in crates/core/src/engine.rs) let the observer
+      check each destination against the independently chosen conversation.
+  - from: DEL-05-01
+    condition: >-
+      IF-10 admits only the active caller and delivers typed project,
+      thread, turn and arguments (DEL-05-01/AC-003 and DEL-05-01/AC-007). Compare
+      these with the host binding before the owner resolves an indication,
+      including a wrong caller with a valid lease of its own.
+  - from: DEL-05-02
+    condition: >-
+      Application tool discovery and calls reach the assembled Engine
+      through MCP during a turn (DEL-05-02/AC-001 and DEL-05-02/AC-009). The
+      scripted supplier must be able to call the registered host tool
+      and inspect its real reply independently of the host.
+  - from: doc:crates/engine/src/testkit/fake.rs
+    condition: >-
+      The scripted transport exposes the sent inputs and lets the test
+      hold a reply while another question is sent. Use the endpoint
+      exercise in crates/engine/src/testkit/tool_plane.rs as the driver
+      reference. Neither private setup nor frame injection is host behavior.
+  - from: doc:crates/engine/src/testkit/mod.rs
+    condition: >-
+      The existing test registrations give the discovery baseline for
+      the first addition under DECOMPOSITION.md, Order and shared work.
+      Preserve them and hand on the combined registration.
+    when: Integrating the first registration in the shared testkit.
+code_paths:
+  - crates/engine/src/testkit/indication.rs
+  - crates/engine/src/testkit/indication/**
+  - crates/engine/src/testkit/mod.rs

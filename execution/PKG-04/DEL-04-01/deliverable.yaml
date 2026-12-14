@@ -20,6 +20,6 @@ code_paths:
 - crates/engine/src/protocol/**
 - crates/engine/src/harness/**
 - crates/engine/fixtures/codex/**
-- crates/embedded/fixtures/codex/**
+- crates/adapters/tests/fixtures/contained/contained_*.ndjson
 - docs/harnesses.md
 - execution/PRODUCT_STRUCTURE.md
