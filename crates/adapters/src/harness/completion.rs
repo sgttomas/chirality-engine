@@ -2,29 +2,27 @@
 //! selection is told together with the terminal status, and the core's routing index keeps it.
 use std::sync::Arc;
 
-use super::{NativeSession, TurnOutput, current_settings};
-use crate::mcp::{Bridge, TurnLease};
-use crate::{ProjectId, Result, ThreadId, TurnId, TurnState};
+use super::{NativeSession, NativeThread, TurnOutput, current_settings};
+use crate::mcp::TurnLease;
+use crate::{Result, TurnId, TurnState};
 
 pub struct Completion {
     output: Option<TurnOutput>,
     tools: Option<TurnLease>,
     session: Arc<dyn NativeSession>,
-    id: ThreadId,
 }
 
 impl Completion {
-    pub fn new(output: TurnOutput, session: Arc<dyn NativeSession>, id: ThreadId) -> Self {
+    pub fn new(output: TurnOutput, session: Arc<dyn NativeSession>) -> Self {
         Self {
             output: Some(output),
             tools: None,
             session,
-            id,
         }
     }
 
-    pub fn admit_tools(&mut self, tools: &Bridge, turn: &TurnId, project: ProjectId) -> Result<()> {
-        self.tools = Some(tools.begin(self.id.clone(), turn.clone(), project)?);
+    pub fn hosted(&mut self, thread: NativeThread, turn: &TurnId) -> Result<()> {
+        self.tools = self.session.hosted(thread, turn)?;
         Ok(())
     }
 
@@ -32,6 +30,7 @@ impl Completion {
         // Revoke before publishing a terminal state, including on worker abort.
         drop(self.tools.take());
         let Some(output) = self.output.take() else { return };
+        self.session.withdraw_tools(Some(output.turn_id()));
         let state = match result {
             Ok(TurnState::Running) => TurnState::Failed {
                 message: "The harness ended without a final turn state.".into(),

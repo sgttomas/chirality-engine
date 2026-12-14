@@ -13,6 +13,8 @@ use tokio::sync::{mpsc, oneshot};
 use super::{access::{BYPASS, Launch}, invalid};
 use crate::frames::{self, FrameError, FrameSink, FrameSource, Frames, Supplier};
 use crate::installed::Launchable;
+use crate::harness::NativeThread;
+use crate::mcp::TurnLease;
 use crate::{EngineError, Result, TurnId};
 use chirality_engine_anchor::{Pipe, SpawnSpec};
 
@@ -70,10 +72,17 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The frame tells that the message `prompt` has begun its turn.
+    fn starts(&self, prompt: &str) -> bool {
+        self.kind == "command_lifecycle" && self.state == "started" && self.command_uuid.as_deref() == Some(prompt)
+            && self.parent_tool_use_id.is_none() && self.session_id.is_some()
+    }
+
+    /// An echo or a reference to the prompt can identify its result without
+    /// authorizing any calls. Only a matching start authorizes tools.
     fn begins(&self, prompt: &str) -> bool {
-        let started = self.kind == "command_lifecycle" && self.command_uuid.as_deref() == Some(prompt) && self.state == "started";
-        started || self.user_message_uuids.iter().any(|u| u == prompt) || (self.kind == "user" && self.uuid.as_deref() == Some(prompt))
+        let echo = self.kind == "user" && self.uuid.as_deref() == Some(prompt);
+        let named = self.user_message_uuids.iter().any(|u| u == prompt);
+        self.starts(prompt) || (self.parent_tool_use_id.is_none() && (named || echo))
     }
 }
 
@@ -83,7 +92,12 @@ impl Frame {
 pub enum Between {
     /// A frame, with the turn whose end it came after, as the engine names it, where known.
     Frame(Frame, Option<TurnId>),
-    Turn(mpsc::Receiver<Result<TurnFrame>>),
+    Turn {
+        frames: mpsc::Receiver<Result<TurnFrame>>,
+        source: mpsc::WeakSender<Result<TurnFrame>>,
+        after: Option<TurnId>,
+        published: oneshot::Sender<()>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -147,7 +161,7 @@ impl Grant {
             return;
         }
         let command = frame.kind == "command_lifecycle" && frame.command_uuid.as_deref() == Some(prompt);
-        if command && frame.state == "started" && frame.session_id.is_some() && *self == Self::Waiting {
+        if frame.starts(prompt) && *self == Self::Waiting {
             *self = Self::Started;
         } else if command && frame.state == "completed" {
             *self = Self::Denied;
@@ -171,10 +185,20 @@ pub struct ActiveTurn {
     grant: Grant,
     /// The engine's name for it, once it has one.
     live: Option<TurnId>,
+    /// Dropped as soon as the result arrives, even if publication is behind.
+    lease: Option<TurnLease>,
+    stopped: bool,
+    /// A turn Claude Code began must be told before the command behind it.
+    published: Option<oneshot::Receiver<()>>,
 }
 
 #[derive(Default)]
 pub struct Dispatch {
+    thread: Option<NativeThread>,
+    /// After Stop, supplier turns get no tools until the host offers another command.
+    supplier_tools: bool,
+    /// The command allowed to begin a lease when Claude Code confirms its start.
+    expected: Option<TurnId>,
     controls: HashMap<String, Control>,
     pub turn: Option<ActiveTurn>,
     /// The engine's turn sent while one Claude Code began by itself runs: Claude Code begins it after that one.
@@ -188,7 +212,7 @@ pub struct Dispatch {
 
 /// Where the reader sends a frame.
 enum Route {
-    Turn(mpsc::Sender<Result<TurnFrame>>),
+    Turn(mpsc::Sender<Result<TurnFrame>>, Option<oneshot::Receiver<()>>),
     Between(mpsc::UnboundedSender<Between>, Option<TurnId>),
     Nowhere,
 }
@@ -290,21 +314,49 @@ impl Connection {
         rx
     }
 
-    /// The turn Claude Code began by itself that runs now is the engine's `live`.
-    pub fn own_is(&self, live: TurnId) {
-        if let Some(own) = self.state.lock().unwrap().turn.as_mut().filter(|t| t.prompt.is_empty()) {
+    pub(super) fn hosted(&self, thread: NativeThread, turn: &TurnId) {
+        let mut state = self.state.lock().unwrap();
+        state.thread = Some(thread);
+        state.supplier_tools = true;
+        state.expected = Some(turn.clone());
+    }
+
+    pub(super) fn thread(&self) -> Option<NativeThread> {
+        self.state.lock().unwrap().thread.clone()
+    }
+
+    pub(super) fn withdraw_tools(&self, retiring: Option<&TurnId>) {
+        let mut state = self.state.lock().unwrap();
+        if retiring.is_none() {
+            state.supplier_tools = false;
+        }
+        let withdraw = |id: &Option<TurnId>| retiring.is_none() || id.as_ref() == retiring;
+        if withdraw(&state.expected) {
+            state.expected = None;
+        }
+        if let Some(turn) = state.turn.as_mut().filter(|t| withdraw(&t.live)) {
+            turn.stopped = true;
+            turn.lease = None;
+        }
+    }
+
+    /// A supplier turn may have ended before the thread publishes it.
+    /// Only the channel that started this turn can identify it.
+    pub fn own_is(&self, source: &mpsc::WeakSender<Result<TurnFrame>>, live: TurnId) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        let Dispatch { turn, thread, .. } = &mut *state;
+        if let Some(own) = turn.as_mut().filter(|t| source.upgrade().is_some_and(|tx| tx.same_channel(&t.channel))) {
+            if !own.stopped && let Some(thread) = thread {
+                own.lease = thread.lease(&live)?;
+            }
             own.live = Some(live);
         }
+        Ok(())
     }
 
     pub fn full_access(&self, turn: &TurnId) -> bool {
         let state = self.state.lock().unwrap();
         state.ended.is_none() && state.turn.as_ref().is_some_and(|t| t.live.as_ref() == Some(turn) && t.grant == Grant::Full)
-    }
-
-    /// Whether the engine's turn waits behind one Claude Code began by itself.
-    pub fn sent_behind(&self) -> bool {
-        self.state.lock().unwrap().next.is_some()
     }
 
     /// Resolves once the child has been reaped.
@@ -317,6 +369,7 @@ impl Connection {
     }
 
     pub async fn close(&self) {
+        self.withdraw_tools(None);
         self.supplier.end(self.writer.0.close()).await;
     }
 
@@ -337,7 +390,7 @@ impl Connection {
             return Err(error.clone());
         }
         let (tx, rx) = mpsc::channel(32);
-        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, grant: Grant::Waiting, live };
+        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, grant: Grant::Waiting, live, lease: None, stopped: false, published: None };
         match &state.turn {
             None => state.turn = Some(turn),
             Some(own) if own.prompt.is_empty() && state.next.is_none() => state.next = Some(turn),
@@ -395,27 +448,42 @@ impl Drop for Pending<'_> {
 /// Where `frame` goes: to the engine's turn, which a result of its own ends;
 /// else between turns, where an `init` begins a turn of Claude Code's own,
 /// whose frames from this one on go to it, its receiver sent between turns first.
-fn routed(state: &mut Dispatch, frame: &Frame) -> Route {
+fn routed(state: &mut Dispatch, frame: &Frame) -> Result<Route> {
+    // The recorded supplier init names no user message. A command's own
+    // init can precede its start confirmation or arrive without one.
+    let init = frame.kind == "system" && frame.subtype.as_deref() == Some("init")
+        && frame.parent_tool_use_id.is_none() && frame.user_message_uuids.is_empty();
+    if init && state.between.is_some() && state.turn.as_ref().is_some_and(|t| !t.begun) {
+        state.next = state.turn.take();
+    }
     if let Some(turn) = &mut state.turn {
         turn.begun |= frame.begins(&turn.prompt);
         turn.grant.observe(frame, &turn.prompt);
+        if frame.starts(&turn.prompt) && let Some(id) = &state.expected && turn.live.as_ref() == Some(id) {
+            turn.lease = state.thread.as_ref().expect("a hosted command has a thread").lease(id)?;
+            state.expected = None;
+        }
         if frame.kind != "result" {
-            return Route::Turn(turn.channel.clone());
+            return Ok(Route::Turn(turn.channel.clone(), None));
         }
         if turn.begun {
             let ended = std::mem::replace(&mut state.turn, state.next.take()).unwrap();
             state.last_ended = ended.live;
-            return Route::Turn(ended.channel);
+            return Ok(Route::Turn(ended.channel, ended.published));
         }
     }
-    let Some(between) = state.between.clone() else { return Route::Nowhere };
-    if state.turn.is_some() || frame.kind != "system" || frame.subtype.as_deref() != Some("init") {
-        return Route::Between(between, state.last_ended.clone());
+    let Some(between) = state.between.clone() else { return Ok(Route::Nowhere) };
+    if state.turn.is_some() || !init {
+        return Ok(Route::Between(between, state.last_ended.clone()));
     }
     let (tx, rx) = mpsc::channel(32);
-    state.turn = Some(ActiveTurn { prompt: String::new(), channel: tx.clone(), begun: true, grant: Grant::Denied, live: None });
-    let _ = between.send(Between::Turn(rx));
-    Route::Turn(tx)
+    let (published, done) = oneshot::channel();
+    state.turn = Some(ActiveTurn {
+        prompt: String::new(), channel: tx.clone(), begun: true, grant: Grant::Denied,
+        live: None, lease: None, stopped: !state.supplier_tools || frame.session_id.is_none(), published: Some(done),
+    });
+    let _ = between.send(Between::Turn { frames: rx, source: tx.downgrade(), after: state.last_ended.clone(), published });
+    Ok(Route::Turn(tx, None))
 }
 
 async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mutex<Dispatch>>, writer: Writer) {
@@ -446,7 +514,8 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
                             mark.store(true, Ordering::Release);
                             let listed = |turn: &Option<ActiveTurn>| {
                                 let cancelled = reply.response["cancelled"].as_array();
-                                turn.as_ref().is_some_and(|turn| cancelled.is_some_and(|list| list.iter().any(|id| id.as_str() == Some(&turn.prompt))))
+                                turn.as_ref().is_some_and(|turn| !turn.prompt.is_empty()
+                                    && cancelled.is_some_and(|list| list.iter().any(|id| id.as_str() == Some(&turn.prompt))))
                             };
                             // A turn sent behind one Claude Code began is cancelled where it waits.
                             cancelled = if listed(&state.next) { state.next.take() } else if listed(&state.turn) { state.turn.take() } else { None };
@@ -464,12 +533,21 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
             }
             continue;
         }
-        let route = routed(&mut state.lock().unwrap(), &frame);
+        let route = match routed(&mut state.lock().unwrap(), &frame) {
+            Ok(route) => route,
+            Err(error) => break error,
+        };
         let orphan = match route {
-            Route::Turn(tx) => tx.send(Ok(TurnFrame::Message(frame))).await.err().and_then(|e| match e.0 {
-                Ok(TurnFrame::Message(frame)) => Some(frame),
-                _ => None,
-            }),
+            Route::Turn(tx, published) => match tx.reserve().await {
+                Ok(permit) => {
+                    permit.send(Ok(TurnFrame::Message(frame)));
+                    if let Some(finished) = published {
+                        let _ = finished.await;
+                    }
+                    None
+                }
+                Err(_) => Some(frame),
+            },
             Route::Between(between, after) => between.send(Between::Frame(frame, after)).err().and_then(|e| if let Between::Frame(frame, _) = e.0 { Some(frame) } else { None }),
             Route::Nowhere => Some(frame),
         };
@@ -492,56 +570,14 @@ async fn ended(state: &Mutex<Dispatch>, error: EngineError) {
         for (_, request) in state.controls.drain() {
             let _ = request.answer.send(Err(error.clone()));
         }
-        [state.turn.take(), state.next.take()]
+        [state.turn.take(), state.next.take()].map(|turn| turn.map(|t| t.channel))
     };
     for tx in tx.into_iter().flatten() {
-        let _ = tx.channel.send(Err(error.clone())).await;
+        let _ = tx.send(Err(error.clone())).await;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ToolPolicy;
-
-    #[test]
-    fn only_an_explicit_standard_launch_allows_switching_and_all_start_manual() {
-        for policy in [ToolPolicy::Standard, ToolPolicy::ApplicationCatalog] {
-            for selected in [true, false] {
-                let args = arguments("session", Begin::New, true, "", Launch::for_policy(policy, selected)).unwrap();
-                assert!(args.windows(2).any(|w| w == ["--permission-mode", "manual"]));
-                assert_eq!(args.contains(&"--allow-dangerously-skip-permissions"), selected && policy == ToolPolicy::Standard);
-                assert_eq!(args.contains(&"--restricted"), policy == ToolPolicy::ApplicationCatalog);
-            }
-        }
-    }
-
-    #[test]
-    fn only_the_started_command_and_its_first_init_can_confirm_full_access() {
-        let start = json!({"type":"command_lifecycle","state":"started","command_uuid":"prompt","session_id":"session"});
-        let init = json!({"type":"system","subtype":"init","permissionMode":BYPASS,"session_id":"session"});
-        let full = |frames: Vec<Value>| {
-            let mut grant = Grant::Waiting;
-            for frame in frames {
-                grant.observe(&serde_json::from_value(frame).unwrap(), "prompt");
-            }
-            grant == Grant::Full
-        };
-        assert!(full(vec![start.clone(), init.clone()]));
-        assert!(!full(vec![init.clone()]));
-        for (key, value) in [("command_uuid", json!("other")), ("session_id", Value::Null), ("state", json!("queued"))] {
-            let mut changed = start.clone();
-            changed[key] = value;
-            assert!(!full(vec![changed, init.clone()]));
-        }
-        for (key, value) in [("permissionMode", Value::Null), ("permissionMode", json!("default")), ("session_id", Value::Null), ("parent_tool_use_id", json!("task"))] {
-            let mut changed = init.clone();
-            changed[key] = value;
-            assert!(!full(vec![start.clone(), changed]));
-        }
-        let lower = json!({"type":"system","subtype":"status","permissionMode":"plan","session_id":"session"});
-        assert!(!full(vec![start.clone(), init.clone(), lower, init.clone()]));
-        let completed = json!({"type":"command_lifecycle","state":"completed","command_uuid":"prompt"});
-        assert!(!full(vec![start, init, completed]));
-    }
-}
+mod attribution_tests;
+#[cfg(test)]
+mod tests;

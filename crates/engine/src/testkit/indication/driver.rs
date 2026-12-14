@@ -111,7 +111,7 @@ impl Driver {
         let project = fake::add_listing(&engine, &mut codex, &folder, listed).await.id;
         let (target, native, server) = match supplier {
             Harness::ClaudeCode => {
-                let (thread, wire, channel) = claude(&engine, &project).await;
+                let (thread, wire, channel) = claude(&engine, &project, "work").await;
                 (thread, Some(wire), Some(channel))
             }
             Harness::Codex => (ThreadId("chosen".into()), None, None),
@@ -407,7 +407,7 @@ fn end(wire: &frames::StandIn, session: &str, text: &str) {
     wire.say(&json!({"type":"result","subtype":"success","is_error":false,"session_id":session,"result":text}));
 }
 
-async fn claude(engine: &Engine, project: &ProjectId) -> (ThreadId, frames::StandIn, Channel) {
+pub(in crate::testkit) async fn claude(engine: &Engine, project: &ProjectId, namespace: &str) -> (ThreadId, frames::StandIn, Channel) {
     let (frames, mut wire) = frames::stand_in();
     let given = Arc::new(Given::default());
     given.frames.lock().unwrap().push_back(frames);
@@ -428,7 +428,7 @@ async fn claude(engine: &Engine, project: &ProjectId) -> (ThreadId, frames::Stan
         let init = wire.next().await.unwrap();
         assert_eq!(init["request"]["subtype"], "initialize");
         let servers = init["request"]["mcpServers"].as_object().unwrap();
-        let channel = Channel::offered(&servers["work"], "headers");
+        let channel = Channel::offered(&servers[namespace], "headers");
         let success = |request: &Value, reply: Value| {
             json!({"type":"control_response",
             "response":{"subtype":"success","request_id":request["request_id"],"response":reply}})

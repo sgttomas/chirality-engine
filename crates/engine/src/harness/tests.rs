@@ -428,7 +428,7 @@ fn aborting_a_worker_tells_the_changed_permission_mode_with_the_stopped_turn() {
         ready: tokio::sync::watch::channel(false).0,
     }));
     let out = TurnOutput::begin(native.clone(), live, Default::default(), id.clone(), message()).unwrap();
-    let completion = completion::Completion::new(out, session.clone(), id.clone());
+    let completion = completion::Completion::new(out, session.clone());
 
     session.interrupted.store(true, Ordering::Release);
     drop(completion);

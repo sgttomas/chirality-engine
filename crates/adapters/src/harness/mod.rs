@@ -1,9 +1,18 @@
 //! Routing and admission for independently installed, session-oriented harnesses.
+#[cfg(feature = "testkit")]
+pub mod adapter;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod adapter;
+#[cfg(feature = "testkit")]
+pub mod claude;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod claude;
+#[cfg(feature = "testkit")]
+pub mod completion;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod completion;
 reached! {
-    mod adapter;
     mod antigravity;
-    mod claude;
-    mod completion;
     mod fork;
     mod native_store;
     mod output;
@@ -67,11 +76,7 @@ pub struct Slot {
 
 impl Default for Slot {
     fn default() -> Self {
-        Self {
-            renew: Default::default(),
-            closed: tokio::sync::watch::channel(false).0,
-            open: Default::default(),
-        }
+        Self { renew: Default::default(), closed: tokio::sync::watch::channel(false).0, open: Default::default() }
     }
 }
 
@@ -96,6 +101,7 @@ async fn closed(tools: Option<Arc<Bridge>>) {
 
 impl Open {
     async fn close(self) {
+        self.session.withdraw_tools(None);
         if let Some(tools) = &self.tools {
             tools.deactivate();
         }
@@ -201,11 +207,7 @@ impl Harnesses {
                 return Err(invalid("This session belongs to a different harness or project."));
             }
         }
-        Ok(Key {
-            project: project.clone(),
-            harness,
-            thread: thread.cloned(),
-        })
+        Ok(Key { project: project.clone(), harness, thread: thread.cloned() })
     }
 
     fn record(&self, id: &ThreadId) -> Result<ThreadSummary> {
@@ -456,10 +458,10 @@ impl Harnesses {
                 return Box::pin(self.send_within(project, harness, thread, message, settings, input, ceiling)).await;
             }
         };
-        open.session.hosted(NativeThread { host: out.host(), tools: open.tools.clone(), project: project.clone() });
         let session = open.session.clone();
-        let mut completion = completion::Completion::new(out.clone(), session.clone(), id.clone());
-        if let Some(tools) = &open.tools && let Err(error) = completion.admit_tools(tools, out.turn_id(), project) {
+        let mut completion = completion::Completion::new(out.clone(), session.clone());
+        let caller = NativeThread { host: out.host(), tools: open.tools.clone(), project };
+        if let Err(error) = completion.hosted(caller, out.turn_id()) {
             completion.end(Err(error.clone()));
             return Err(error);
         }
@@ -478,6 +480,7 @@ impl Harnesses {
         if let Some(open) = &*entry
             && open.live.lock().unwrap().running()
         {
+            open.session.withdraw_tools(None);
             if let Some(tools) = &open.tools {
                 tools.deactivate();
             }

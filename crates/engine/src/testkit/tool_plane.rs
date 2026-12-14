@@ -1,7 +1,6 @@
-//! The Codex adapter's shared-process endpoint, against the scripted Codex:
-//! one endpoint per app-server process, a lease for each thread's running
-//! turn, and a restarted Codex's endpoint admitting under its own leases while
-//! the one before admits nothing.
+//! The shared-process and session-bound endpoints with scripted suppliers.
+//! On Codex each app-server admits calls under the running thread's lease.
+//! On Claude Code a session can run its own turn ahead of a queued command.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -207,4 +206,268 @@ async fn an_application_cannot_take_the_engines_own_namespace() {
         assert!(message.contains("engine's own"), "{message}");
     }
     let _ = std::fs::remove_dir_all(state);
+}
+
+/// Exercise the session-bound endpoint through the real adapter and its scripted stream.
+mod claude {
+    use super::*;
+    use crate::testkit::{
+        fake,
+        frames::StandIn,
+        harness,
+        indication::driver::{self, Channel},
+    };
+    use tokio::sync::broadcast::Receiver;
+
+    struct Exchange {
+        engine: crate::Engine,
+        thread: ThreadId,
+        project: ProjectId,
+        cli: StandIn,
+        channel: Channel,
+        events: Receiver<Numbered>,
+        root: std::path::PathBuf,
+    }
+
+    impl Exchange {
+        async fn open() -> Self {
+            let (engine, _, mut wire, _, folder) = fake::start_engine("claude-caller", Some(tools())).await;
+            let project = fake::add_listing(&engine, &mut wire, &folder, vec![]).await.id;
+            let (thread, cli, channel) = driver::claude(&engine, &project, "estimate").await;
+            let events = engine.subscribe();
+            Self { engine, thread, project, cli, channel, events, root: folder.parent().unwrap().into() }
+        }
+
+        async fn send(&mut self) -> (TurnId, Value) {
+            self.engine
+                .send(&self.thread, harness::text("Next"), TurnSettings { access: Access::Ask, values: Default::default() })
+                .await
+                .unwrap();
+            let prompt = self.cli.next().await.unwrap();
+            assert_eq!(prompt["message"]["content"], "Next");
+            (self.started().await, prompt)
+        }
+
+        async fn started(&mut self) -> TurnId {
+            loop {
+                if let Event::TurnStarted { thread, turn } = self.event().await {
+                    assert_eq!(thread, self.thread);
+                    return turn;
+                }
+            }
+        }
+
+        async fn event(&mut self) -> Event {
+            tokio::time::timeout(Duration::from_secs(5), self.events.recv()).await.expect("missing turn event").unwrap().event
+        }
+
+        async fn finish(&mut self, expected: &TurnId) {
+            self.cli.say(&json!({"type":"result","subtype":"success","is_error":false}));
+            self.ended(expected, TurnState::Completed).await;
+            self.check(None).await;
+        }
+
+        async fn ended(&mut self, expected: &TurnId, outcome: TurnState) {
+            loop {
+                match self.event().await {
+                    Event::TurnStarted { turn, .. } => panic!("unexpected extra turn {turn:?}"),
+                    Event::TurnEnded { thread, turn, state } => {
+                        assert_eq!((&thread, &turn, state), (&self.thread, expected, outcome));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        async fn stopping(&mut self) -> (tokio::task::JoinHandle<Result<()>>, Value) {
+            let (engine, id) = (self.engine.clone(), self.thread.clone());
+            let stopping = tokio::spawn(async move { engine.interrupt(&id).await });
+            let request = self.cli.next().await.unwrap();
+            assert_eq!(request["request"]["subtype"], "interrupt");
+            (stopping, request["request_id"].clone())
+        }
+
+        fn confirm_stop(&self, id: Value, cancelled: &[Value]) {
+            self.cli.say(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"cancelled":cancelled}}}));
+        }
+
+        async fn check(&self, turn: Option<&TurnId>) {
+            self.cli.taken().await;
+            let answer = self.channel.rpc("tools/call", json!({"name":"check","arguments":{}})).await;
+            match turn {
+                Some(turn) => assert_eq!(answer["result"]["content"][0]["text"], format!("{} {} {}", self.thread.0, turn.0, self.project.0)),
+                None => assert_eq!(answer["error"]["code"], -32000, "unexpected tool dispatch: {answer}"),
+            }
+        }
+
+        fn start_command(&self, prompt: &Value) {
+            self.cli.say(&json!({"type":"command_lifecycle","state":"started","session_id":prompt["session_id"],"command_uuid":prompt["uuid"]}));
+        }
+
+        async fn close(self) {
+            self.engine.shutdown().await;
+            std::fs::remove_dir_all(self.root).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_suppliers_turn_before_the_command_starts_has_its_own_lease() {
+        let mut x = Exchange::open().await;
+        let (command, prompt) = x.send().await;
+        x.cli.say(&json!({"type":"command_lifecycle","state":"queued","session_id":prompt["session_id"],"command_uuid":prompt["uuid"]}));
+        x.check(None).await;
+        x.cli.say(&json!({"type":"system","subtype":"init","session_id":prompt["session_id"],"permissionMode":"default"}));
+        let supplier = x.started().await;
+        assert_ne!(command, supplier);
+        x.check(Some(&supplier)).await;
+        x.finish(&supplier).await;
+        x.start_command(&prompt);
+        x.cli.say(&json!({"type":"system","subtype":"init","session_id":prompt["session_id"],"permissionMode":"default"}));
+        x.check(Some(&command)).await;
+        x.finish(&command).await;
+        x.close().await;
+    }
+
+    #[tokio::test]
+    async fn stop_withdraws_a_command_before_its_start_is_confirmed() {
+        let mut x = Exchange::open().await;
+        let (turn, prompt) = x.send().await;
+        let (stopping, id) = x.stopping().await;
+        x.start_command(&prompt);
+        x.check(None).await;
+        x.confirm_stop(id, &[]);
+        stopping.await.unwrap().unwrap();
+        x.finish(&turn).await;
+        let (next, prompt) = x.send().await;
+        x.start_command(&prompt);
+        x.check(Some(&next)).await;
+        x.finish(&next).await;
+        x.close().await;
+    }
+
+    async fn supplier_during_stop(running: bool) {
+        let mut x = Exchange::open().await;
+        let (command, prompt) = x.send().await;
+        if running {
+            x.start_command(&prompt);
+            x.check(Some(&command)).await;
+        }
+        let (stopping, id) = x.stopping().await;
+        if running {
+            x.finish(&command).await;
+        }
+        let init = json!({"type":"system","subtype":"init","session_id":prompt["session_id"]});
+        x.cli.say(&init);
+        let supplier = x.started().await;
+        assert_ne!(supplier, command);
+        x.check(None).await;
+        // A supplier turn has no command UUID. An empty cancellation entry cannot end it.
+        let cancelled = if running { vec![json!("")] } else { vec![prompt["uuid"].clone()] };
+        x.confirm_stop(id, &cancelled);
+        stopping.await.unwrap().unwrap();
+        if !running {
+            x.ended(&command, TurnState::Interrupted).await;
+        }
+        x.check(None).await;
+        x.finish(&supplier).await;
+        x.cli.say(&init);
+        let later = x.started().await;
+        x.check(None).await;
+        x.finish(&later).await;
+        let (fresh, prompt) = x.send().await;
+        x.start_command(&prompt);
+        x.check(Some(&fresh)).await;
+        x.finish(&fresh).await;
+        x.cli.say(&init);
+        let own = x.started().await;
+        x.check(Some(&own)).await;
+        x.finish(&own).await;
+        x.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_supplier_turn_during_stop_of_a_pending_command_cannot_restore_tools() {
+        supplier_during_stop(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_supplier_turn_during_stop_of_a_running_command_cannot_restore_tools() {
+        supplier_during_stop(true).await;
+    }
+
+    #[tokio::test]
+    async fn an_init_naming_the_command_cannot_substitute_for_its_start() {
+        for stopped in [false, true] {
+            let mut x = Exchange::open().await;
+            let (command, prompt) = x.send().await;
+            if stopped {
+                let (stopping, id) = x.stopping().await;
+                x.confirm_stop(id, &[]);
+                stopping.await.unwrap().unwrap();
+            }
+            x.cli.say(&json!({"type":"system","subtype":"init","session_id":prompt["session_id"],"user_message_uuids":[prompt["uuid"]]}));
+            x.check(None).await;
+            x.finish(&command).await;
+            x.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_init_without_a_session_can_report_activity_but_cannot_admit_a_call() {
+        let mut x = Exchange::open().await;
+        x.cli.say(&json!({"type":"system","subtype":"init"}));
+        let own = x.started().await;
+        x.check(None).await;
+        x.finish(&own).await;
+        x.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_closed_endpoint_cannot_lend_a_turn_another_lease() {
+        for own in [true, false] {
+            let mut x = Exchange::open().await;
+            let hub = &x.engine.inner().harnesses;
+            let key = hub.session_key(&x.project, Harness::ClaudeCode, Some(&x.thread)).unwrap();
+            let slot = hub.session_slot(&key).unwrap();
+            let tools = slot.open().lock().await.as_ref().unwrap().tools.clone().unwrap();
+            tools.close().await;
+            let started = if own {
+                x.cli.say(&json!({"type":"system","subtype":"init","session_id":x.thread.0.strip_prefix("claudeCode:").unwrap()}));
+                x.started().await
+            } else {
+                let (turn, prompt) = x.send().await;
+                x.start_command(&prompt);
+                turn
+            };
+            loop {
+                if let Event::TurnEnded { turn, state, .. } = x.event().await {
+                    assert_eq!(turn, started);
+                    assert_eq!(state, TurnState::Failed { message: "The MCP bridge has closed.".into() });
+                    break;
+                }
+            }
+            x.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_sessions_own_started_command_can_obtain_a_lease() {
+        let mut x = Exchange::open().await;
+        let (turn, prompt) = x.send().await;
+        for frame in [
+            json!({"type":"command_lifecycle","state":"started","session_id":prompt["session_id"],"command_uuid":"other"}),
+            json!({"type":"command_lifecycle","state":"started","command_uuid":prompt["uuid"]}),
+            json!({"type":"command_lifecycle","state":"started","session_id":prompt["session_id"],"command_uuid":prompt["uuid"],"parent_tool_use_id":"task"}),
+            json!({"type":"user","uuid":prompt["uuid"]}),
+            json!({"type":"system","subtype":"status","user_message_uuids":[prompt["uuid"]]}),
+        ] {
+            x.cli.say(&frame);
+            x.check(None).await;
+        }
+        x.start_command(&prompt);
+        x.check(Some(&turn)).await;
+        x.finish(&turn).await;
+        x.close().await;
+    }
 }

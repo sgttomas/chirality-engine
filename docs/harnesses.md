@@ -59,6 +59,18 @@ thread in `_meta.threadId`, a subagent's own included; a subagent has its
 parent's MCP servers. Every call reaches the handler with its thread, turn and
 project; a call from a thread in none of the engine's projects is refused.
 
+On a Claude Code session, sending a user message leaves its tool calls
+disabled until the supplier reports `command_lifecycle` with `started`
+for that command and session. An `init` naming the message can identify
+its result but grants no tools. When Claude Code starts a turn of its own,
+its `init` names the session and no user message. That turn has its own
+lease until its result arrives, even if the thread view is catching up.
+Stop withdraws active and pending access. Any supplier turn that begins
+between Stop and Engine's next command runs without tools.
+A session-bound call identifies the thread and its active turn.
+It cannot identify which instruction led to a call or
+distinguish an unnamed background subagent from its parent.
+
 The harness asks for approval, and the person answers. An `AppTool` whose
 `approval` is `ToolApproval::PreApproved` runs with no prompt where the
 harness offers a per-tool setting, which `HarnessCapabilities::tool_pre_approval`
