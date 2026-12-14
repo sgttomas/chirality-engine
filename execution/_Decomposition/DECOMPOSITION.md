@@ -1,5 +1,42 @@
 # Chirality Engine toward v1.0
 
+## Conditional turn admission
+
+The [eight comparisons](https://github.com/sgttomas/chirality-engine/pull/122) are integrated
+at [efe1790](https://github.com/sgttomas/chirality-engine/commit/efe17905858352ee0a685675f9424fa5e3061d55).
+The earlier proposal and audit below describe their own revision. The current
+registers add one IN item, SOW-150, and one Deliverable, DEL-02-06, under
+PKG-02. That brings the working registers to 150 items (120 IN, 18 OUT,
+12 TBD) and 35 Deliverables. All previous IDs and mappings stand.
+DEL-02-05 keeps the common start and ordinary send on all harnesses
+and extends its parity check to the new condition.
+The [allocation](../PRODUCT_STRUCTURE.md#6-conditional-turn-admission)
+names the affected Modules and Interfaces.
+
+A host can keep a question until a conversation looks idle. Another sender
+can already be starting a turn there. Ordinary send can then join the two
+questions in one turn or leave the second waiting inside Engine. The host
+may need to withdraw the second before it goes or to ask about a different
+selection under a separate turn. Rechecking a snapshot cannot reserve the
+thread. See the [overlap](../../crates/engine/src/testkit/indication.rs)
+and [concurrent sends](../../crates/engine/src/testkit/admission.rs).
+
+Give the host an explicit choice to start a turn in an existing standard
+conversation only if idle. Check the selected project and thread together.
+Decline the conditional request on a busy thread without steering,
+queueing or sending its message. Return the actual turn ID on acceptance.
+The host decides whether to try again, pairs work with the turn and
+checks authority before use. A missing reply leaves acceptance uncertain.
+
+An accepted turn can receive later instructions. Neither its ID nor a
+supplier's choice of a valid reference proves which question motivated a
+call. A host must withhold work it cannot match. An incoming source can
+still substitute a different permitted destination before Engine sees it.
+No cross-application channel, permission, stored association, or change to
+a contained session follows.
+
+## Basis for the earlier comparison work
+
 > **Later setup note · [PR #108](https://github.com/sgttomas/chirality-engine/pull/108).**
 > [PR #107](https://github.com/sgttomas/chirality-engine/pull/107) records Group 3 acceptance.
 > The pending wording and 2026-12-13 results below describe the
@@ -132,7 +169,14 @@ The eight cases use these Interfaces unchanged.
 
 ## Allocation
 
-Allocation here describes work still to produce. Earlier landings,
+- **DEL-02-06** — After the eight comparisons, one owner integrates the core
+  and standard adapters with the generated client and IPC boundary in
+  [the new allocation](../PRODUCT_STRUCTURE.md#6-conditional-turn-admission).
+  Host examples exercise the assembled Engine without moving into the product.
+
+### Earlier allocation
+
+The following allocation covers the comparisons. Earlier landings,
 cross-Package examinations, contention treatments and the completed
 coupled core are preserved in [the existing allocation](../PRODUCT_STRUCTURE.md#3-allocation)
 and numbered §13 below. Each existing row has **no new landing**.
@@ -189,6 +233,17 @@ Existing captured frames are read-only. Local work samples are synthetic,
 case-owned and independent of recordings. No contention in product Modules.
 
 ## Examination and Integrated Path
+
+- **DEL-02-06** — Compare two independent senders while one start awaits
+  acknowledgement. Include a busy turn discovered during resume. Check the
+  supplier input, waiting list and returned turn through settlement.
+  Require an explicit new submission after refusal. Repeat the accepted
+  path on all three adapters (OBJ-004).
+  Follow the typed call through Tauri to the observed turn (OBJ-010).
+  Use two host examples with different work and withdrawal rules to check
+  the target and late replies (OBJ-011). Keep the ordinary send runs.
+
+### Earlier examinations
 
 Each row names a repeatable check. “Yes” means an inexpensive local
 examination exists, even where the final claim also needs live evidence.

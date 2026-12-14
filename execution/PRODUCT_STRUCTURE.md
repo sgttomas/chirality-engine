@@ -1,6 +1,7 @@
 # chirality-engine — Product Structure, Interface Register and Allocation
 
-**Current allocation.** See [§5](#5-current-allocation-for-the-eight-comparisons)
+**Current allocation.** See [§6](#6-conditional-turn-admission) for conditional
+turn admission and [§5](#5-current-allocation-for-the-eight-comparisons)
 for the test-only work accepted in [#107](https://github.com/sgttomas/chirality-engine/pull/107).
 The live product contracts remain in §§1–2. Sections 3–4 describe the
 earlier allocation and target.
@@ -400,3 +401,23 @@ shared conformance and native recordings, distinguishing replay from
 steps requiring owner sign-in. The [original registers](https://github.com/sgttomas/chirality-engine/tree/696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca/execution/_Decomposition)
 and the numbered v0.5.0 reference in the decomposition retain the basis
 of the earlier local scopes.
+
+## 6. Conditional turn admission
+
+DEL-02-06 (PKG-02) follows the eight comparisons at `efe1790`. One
+change carries the operation through the following existing boundaries.
+
+| Module | Allocation for DEL-02-06 |
+| --- | --- |
+| MOD-02 | IF-03 defines conditional admission and its result. Reserve the existing conversation against competing starts and waiting deliveries. Use IF-13 for the actual turn identity. |
+| MOD-09 | Implement the admission condition through the standard adapters with their existing settings and launch policies. Preserve ordinary send and supplier-initiated activity. |
+| MOD-10 | Re-export through IF-17. Exercise the assembled paths with independent host examples outside product code. |
+| MOD-04 | Generate the IF-07 command and permission from the single operation declaration. Exercise real IPC. |
+| MOD-05 | Carry the typed operation in IF-08 and exercise a consumer. Leave the ordinary composer on send. |
+
+No new Module, Interface, dependency or change of stewardship is required.
+One owner integrates the change after the existing work in each Module.
+Update the live Interface descriptions when the operation lands. Check
+IF-10 attribution against the accepted turn without changing the bridge,
+and preserve IF-14. Host examples own their distinct work, grants and
+withdrawal decisions. Their test fixtures remain outside the product.

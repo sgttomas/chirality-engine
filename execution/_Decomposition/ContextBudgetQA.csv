@@ -8,6 +8,7 @@ DEL-02-02,PKG-02,M,Medium,Retain original examination and local criteria,Histori
 DEL-02-03,PKG-02,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
 DEL-02-04,PKG-02,L,High,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
 DEL-02-05,PKG-02,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-02-06,PKG-02,L,High,"Hold the first start in flight and check the supplier inputs, the returned turn and the complete queue independently.",One cross-module API change. Separating a port or generated client from its adapters would leave a partial public contract.
 DEL-03-01,PKG-03,S,Low,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
 DEL-03-02,PKG-03,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
 DEL-03-03,PKG-03,M,High,Retain original examination and local criteria,Historical sizing under #47. No new assignment.

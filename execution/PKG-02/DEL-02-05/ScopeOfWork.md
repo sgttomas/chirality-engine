@@ -46,7 +46,7 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 ### Requirements
 
 - **REQ-001** — `IF-03` has no harness-specific name. Each name listed in OUT-001 is removed or replaced by a form that applies to any harness, and no other harness-specific name is added.
-- **REQ-002** — Every harness is reached through the same operations: one operation starts a thread on a named harness and one sends to a thread, whichever harness it runs, and behaviour differs only where the harness's capability declaration says so.
+- **REQ-002** — One common operation starts a thread on a named harness. One common send starts a turn or handles a busy thread by steering or queueing as declared. Every harness offers the same option to request a new turn only if idle. Behaviour differs only where the capability declaration says so.
 - **REQ-003** — A thread's settings and a harness's account and models are reported per harness, in one form for every harness.
 - **REQ-004** — `IF-03` offers the harness-neutral access type, and the operation that starts a thread accepts it on every harness.
 - **REQ-005** — The public `Harness` enum and `Harness::ALL` remain in `IF-03`.
@@ -59,7 +59,7 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 
 - **AC-001** — None of the names listed in OUT-001 remains in the public Rust API or the generated bindings.
 - **AC-002** — No public item of `IF-03` or of the generated bindings, apart from the `Harness` enum's variants and capability values, is named for or applies to only one harness.
-- **AC-003** — On each of the three harnesses, the same start and send operations start a thread and send to it, and the start accepts the access type.
+- **AC-003** — On each of the three harnesses, the same operations start a thread and send to it, and the start accepts the access type. The conditional start uses the same operation and result type on all three.
 - **AC-004** — `Harness` and `Harness::ALL` are public in `IF-03`.
 - **AC-005** — The bindings equal a fresh `npm run bindings`, the interface typechecks, and `npm run consumer` passes.
 - **AC-006** — The four command lists of `IF-07` name the same set, and the thin path passes.
@@ -78,7 +78,7 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 
 - **VER-001** — AC-001, comparison with a named reference (the list of harness-specific names in `execution/_Decomposition/DECOMPOSITION.md` §11 and in `Deliverables.csv` for this deliverable, searched in the public Rust API and the bindings): fails when any listed name survives.
 - **VER-002** — AC-002, executable check (searches the public Rust API and the generated bindings for items whose names contain a harness's name, outside the `Harness` enum and capability values) and judgment by the independent reviewer of the delivering pull request (reads each remaining public item for meaning that applies to one harness): fails when a harness-specific item remains or is added under a neutral name.
-- **VER-003** — AC-003, executable check (a conformance scenario per harness that starts a thread with an access value and sends to it through the same operations on recorded frames): fails when any harness needs a different operation or rejects the access type.
+- **VER-003** — AC-003, executable check. Replay a conformance scenario for each harness that starts a thread with an access value and sends to it through the same operations. Fail if any harness needs a different operation or rejects the access type. Keep those ordinary sends and repeat the exchange under conditional admission on each harness. Compare the returned turn ID with the turn that ran.
 - **VER-004** — AC-004, executable check (compiles a use of `Harness::ALL` against `IF-03`): fails when the enum or its list is no longer public.
 - **VER-005** — AC-005, executable check (bindings zero-drift, `npm run typecheck` and `npm run consumer` in `packages/ui`): fails when the bindings drift, the interface uses a removed name, or a clean consumer cannot build the package.
 - **VER-006** — AC-006, executable check (the existing `IF-07` command-set check and `thin-path.mjs --stage all`): fails when one command list disagrees with another or the path from engine to interface breaks.
