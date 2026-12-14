@@ -40,7 +40,7 @@ needs:
       Exercise concurrent start, resume and Stop on that adapter.
   - from: DEL-04-04
     condition: >-
-      The native access mappings and assignment ceilings remain bounded by
+      The adapter access mappings and assignment ceilings remain bounded by
       each harness's own policy (DEL-04-04/AC-001 through DEL-04-04/AC-004).
       Check the conditional path against those limits independently of send.
   - from: DEL-04-05
@@ -91,11 +91,13 @@ needs:
       earlier cases alongside the new work.
     when: Adding the host examples and checking discovery.
 code_paths:
+  - crates/core/src/lib.rs
   - crates/core/src/api.rs
   - crates/core/src/api/operations.rs
   - crates/core/src/engine.rs
   - crates/core/src/ports.rs
   - crates/core/src/queue.rs
+  - crates/core/src/store.rs
   - crates/core/src/store/queue.rs
   - crates/adapters/src/codex/turns.rs
   - crates/adapters/src/codex/threads.rs
@@ -105,6 +107,7 @@ code_paths:
   - crates/adapters/src/harness/claude.rs
   - crates/adapters/src/harness/claude/wire.rs
   - crates/adapters/src/harness/output.rs
+  - crates/engine/src/lib.rs
   - crates/engine/src/testkit/admission.rs
   - crates/engine/src/testkit/mod.rs
   - crates/engine/src/testkit/conformance/**
@@ -114,6 +117,7 @@ code_paths:
   - crates/tauri/tests/ipc/**
   - packages/ui/src/engine/bindings/**
   - packages/ui/src/engine/types.ts
+  - packages/ui/src/engine/client.ts
   - packages/ui/src/engine/commands.ts
   - packages/ui/src/fake/engine.ts
   - packages/ui/src/testing/transport.ts
