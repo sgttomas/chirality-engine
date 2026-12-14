@@ -175,12 +175,17 @@ pub enum ToolPolicy {
 /// runs with no prompt. `external_mcp_auth`: the supplier, at its Tested
 /// Version, keeps an external server's header no longer than the session it
 /// was given for, so a session can take an authenticated `ExternalServer`.
+///
+/// When `session_settings` is true, prepare the session's choices with
+/// [`crate::Engine::harness_options`] before a conditional start. Otherwise
+/// the adapter applies the selections to the requested turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HarnessCapabilities {
     pub actions: Vec<HarnessAction>,
     pub settings: Vec<HarnessSetting>,
+    pub session_settings: bool,
     pub tool_pre_approval: bool,
     pub external_mcp_auth: bool,
 }

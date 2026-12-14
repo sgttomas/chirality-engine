@@ -1,5 +1,7 @@
 //! One CLI process per session. Control replies have request IDs; a user turn ends
 //! with a result in stdout order. Interrupts and answers can write during a turn.
+mod admission;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -199,6 +201,8 @@ pub struct Dispatch {
     supplier_tools: bool,
     /// The command allowed to begin a lease when Claude Code confirms its start.
     expected: Option<TurnId>,
+    /// Turns and requests received between commands, awaiting publication.
+    unpublished: usize,
     controls: HashMap<String, Control>,
     pub turn: Option<ActiveTurn>,
     /// The engine's turn sent while one Claude Code began by itself runs: Claude Code begins it after that one.
@@ -389,8 +393,7 @@ impl Connection {
         if let Some(error) = &state.ended {
             return Err(error.clone());
         }
-        let (tx, rx) = mpsc::channel(32);
-        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, grant: Grant::Waiting, live, lease: None, stopped: false, published: None };
+        let (turn, rx) = ActiveTurn::command(prompt, live);
         match &state.turn {
             None => state.turn = Some(turn),
             Some(own) if own.prompt.is_empty() && state.next.is_none() => state.next = Some(turn),
@@ -474,6 +477,9 @@ fn routed(state: &mut Dispatch, frame: &Frame) -> Result<Route> {
     }
     let Some(between) = state.between.clone() else { return Ok(Route::Nowhere) };
     if state.turn.is_some() || !init {
+        if frame.occupies_thread() {
+            state.unpublished += 1;
+        }
         return Ok(Route::Between(between, state.last_ended.clone()));
     }
     let (tx, rx) = mpsc::channel(32);
@@ -482,6 +488,7 @@ fn routed(state: &mut Dispatch, frame: &Frame) -> Result<Route> {
         prompt: String::new(), channel: tx.clone(), begun: true, grant: Grant::Denied,
         live: None, lease: None, stopped: !state.supplier_tools || frame.session_id.is_none(), published: Some(done),
     });
+    state.unpublished += 1;
     let _ = between.send(Between::Turn { frames: rx, source: tx.downgrade(), after: state.last_ended.clone(), published });
     Ok(Route::Turn(tx, None))
 }

@@ -34,7 +34,7 @@ fn declaration_covers_the_callable_engine_api() {
         }
     }
     assert!(api.remove("shutdown") && api.remove("subscribe"));
-    assert!(api.len() >= 27);
+    assert!(api.contains("try_start_turn") && api.len() >= 28);
     let declared: Vec<_> = operations::declaration().iter().map(|op| op.name).collect();
     assert_eq!(declared.iter().map(|name| name.to_string()).collect::<BTreeSet<_>>(), api);
     assert_eq!(declared, crate::COMMANDS);

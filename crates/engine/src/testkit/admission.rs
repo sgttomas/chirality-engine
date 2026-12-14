@@ -5,6 +5,10 @@
 //! shutdown: once, for every caller, ending a Codex still starting, and
 //! returning once Codex is reaped.
 
+mod hosts;
+mod conditional;
+mod native;
+
 use std::path::Path;
 
 use serde_json::{Value, json};

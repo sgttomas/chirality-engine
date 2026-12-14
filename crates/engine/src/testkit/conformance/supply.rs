@@ -112,6 +112,10 @@ impl Native {
         format!("departures {:?}; {stands:?}; {} recorded sessions not started", self.failures.lock().unwrap(), self.sessions.lock().unwrap().len())
     }
 
+    pub(super) fn remaining(&self) -> usize {
+        self.sessions.lock().unwrap().len()
+    }
+
     /// Replay: fails unless every recorded session was started.
     pub fn finish(&self) {
         let left = self.sessions.lock().unwrap().len();

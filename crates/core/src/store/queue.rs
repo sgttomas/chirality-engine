@@ -18,6 +18,27 @@ impl Store {
         self.working_in(&self.state.lock().unwrap(), thread)
     }
 
+    /// Take the same delivery slot as a send, in the step that checks the
+    /// current project and conversation. A route can outlive either.
+    pub fn reserve_turn(&self, project: &ProjectId, thread: &ThreadId) -> Result<Option<u64>> {
+        let state = self.state.lock().unwrap();
+        if state.deliveries_stopped {
+            return Err(EngineError::Invalid { message: "The engine has shut down.".into() });
+        }
+        let Some((_, summary)) = state.threads.get(thread).filter(|(_, s)| &s.project == project)
+            .filter(|_| state.projects.iter().any(|p| &p.id == project))
+        else {
+            return Err(EngineError::NotFound { what: "selected conversation".into() });
+        };
+        if summary.subagent.is_some() {
+            return Err(EngineError::Invalid { message: "A subagent takes its messages from the agent that started it.".into() });
+        }
+        if summary.status != ThreadStatus::Idle || state.requests.iter().any(|(_, r)| &r.thread == thread) {
+            return Ok(None);
+        }
+        Ok(self.turns.starting(thread))
+    }
+
     pub fn offer(&self, entry: Queued) -> Result<Option<(Queued, u64)>> {
         let mut state = self.state.lock().unwrap();
         if state.deliveries_stopped {

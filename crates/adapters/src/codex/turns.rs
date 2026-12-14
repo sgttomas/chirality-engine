@@ -32,24 +32,41 @@ const STOP_SETTLE: Duration = Duration::from_millis(1200);
 pub struct Admission(Mutex<HashMap<ThreadId, Arc<tokio::sync::Mutex<()>>>>);
 
 impl Admission {
+    fn slot(&self, thread: &ThreadId) -> Arc<tokio::sync::Mutex<()>> {
+        self.0.lock().unwrap().entry(thread.clone()).or_default().clone()
+    }
+
     async fn admit(&self, thread: &ThreadId) -> tokio::sync::OwnedMutexGuard<()> {
-        let lock = self.0.lock().unwrap().entry(thread.clone()).or_default().clone();
-        lock.lock_owned().await
+        self.slot(thread).lock_owned().await
     }
 }
 
 /// Runs `op` as the engine's own task; the caller only waits for it.
-async fn owned<F>(op: F) -> Result<()>
+async fn owned<F, T: Send + 'static>(op: F) -> Result<T>
 where
-    F: Future<Output = Result<()>> + Send + 'static,
+    F: Future<Output = Result<T>> + Send + 'static,
 {
     tokio::spawn(op).await.unwrap_or_else(|e| Err(EngineError::Invalid { message: format!("the engine's task ended: {e}") }))
+}
+
+/// The reply may arrive before the start event or after the end. A
+/// conflicting event or an old ID cannot confirm a fresh admission.
+fn confirms(answer: &TurnId, before: Option<&TurnId>, active: Option<&TurnId>, ended: Option<&TurnId>) -> bool {
+    if answer.0.is_empty() || before == Some(answer) {
+        return false;
+    }
+    match active {
+        Some(running) => running == answer,
+        None => ended == before || ended == Some(answer),
+    }
 }
 
 /// How a message is sent to its thread.
 pub(crate) enum Sending {
     /// Starts a turn, or steers the one running.
     MaySteer,
+    /// A conditional request for an existing thread in this project.
+    IfIdle(ProjectId),
     /// Starts the first turn of a thread its assigner's ceiling bounds.
     Bounded(crate::ports::AssignmentCeiling),
 }
@@ -57,13 +74,18 @@ pub(crate) enum Sending {
 impl Inner {
     /// Sends a message: starts a turn, or steers the one running.
     pub(crate) async fn send(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings) -> Result<()> {
-        self.send_as(thread, message, settings, Sending::MaySteer).await
+        self.send_as(thread, message, settings, Sending::MaySteer).await.map(|_| ())
     }
 
-    pub(crate) async fn send_as(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, sending: Sending) -> Result<()> {
+    pub(crate) async fn send_as(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, sending: Sending) -> Result<Option<TurnId>> {
         let (inner, thread) = (self.clone(), thread.clone());
         owned(async move {
-            let _admitted = inner.admission.admit(&thread).await;
+            let _admitted = if matches!(sending, Sending::IfIdle(_)) {
+                let Ok(slot) = inner.admission.slot(&thread).try_lock_owned() else { return Ok(None) };
+                slot
+            } else {
+                inner.admission.admit(&thread).await
+            };
             inner.send_admitted(&thread, message, settings, sending).await
         })
         .await
@@ -80,14 +102,36 @@ impl Inner {
         .await
     }
 
-    async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, sending: Sending) -> Result<()> {
+    async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, sending: Sending) -> Result<Option<TurnId>> {
         let may_steer = matches!(sending, Sending::MaySteer);
-        // Counted as Codex work until Codex answers; waits while Codex moves to another version.
-        let _work = self.work.request().await;
+        let idle_only = matches!(sending, Sending::IfIdle(_));
+        let _work = if idle_only {
+            // A normal connection joins a restart after the previous
+            // process retires. Claim admission before it can wait there.
+            let Some(request) = self.work.try_request() else { return Ok(None) };
+            self.store.ready().await;
+            // A dead process can also be replaced without a managed hold.
+            // Once a live session exists, listing its projects need not block.
+            if self.live_session().is_none() && self.restarting.try_lock().is_err() {
+                return Ok(None);
+            }
+            self.connect().await?;
+            request
+        } else {
+            self.work.request().await
+        };
         let session = self.session()?;
         let entry = self.known_thread(thread)?;
         if entry.subagent.is_some() {
             return Err(EngineError::Invalid { message: "A subagent takes its messages from the agent that started it.".into() });
+        }
+        if let Sending::IfIdle(required) = &sending {
+            if &entry.project != required {
+                return Err(EngineError::NotFound { what: "selected conversation".into() });
+            }
+            if session.client.pending_for(&thread.0) || entry.active_turn.is_some() || self.work.occupied(&thread.0) {
+                return Ok(None);
+            }
         }
         let project = self.project(&entry.project)?;
         let workflow = match &message.workflow {
@@ -99,14 +143,14 @@ impl Inner {
         // A turn a Stop could not settle may have ended unannounced: the send is
         // a start, which Codex takes as a steer if that turn still runs.
         if let Some(turn) = entry.active_turn.filter(|t| may_steer && entry.unsettled.as_ref() != Some(t)) {
-            let params = p::TurnSteerParams { thread_id: thread.0.clone(), expected_turn_id: turn.0, input };
+            let params = p::TurnSteerParams { thread_id: thread.0.clone(), expected_turn_id: turn.0.clone(), input };
             session.call_value("turn/steer", params).await?;
-            return Ok(());
+            return Ok(Some(turn));
         }
 
         // Another thread's message (it opens with that thread's mark) runs at a saved access the
         // engine has not seen confirmed no higher than Codex resumed the thread at; the person's at their own.
-        let resumed = self.load(&session, thread).await?;
+        let super::threads::Load::Ready(resumed) = self.load(&session, thread, idle_only).await? else { return Ok(None) };
         let delivered = chirality_engine_core::assignment::mark::parse(&message.text).is_some();
         let settings = match (delivered && !entry.access_known, resumed) {
             (true, Some(at)) => CodexSettings { access: settings.access.at_most(at), ..settings },
@@ -121,10 +165,25 @@ impl Inner {
             let _ = session.call_value("thread/unsubscribe", json!({ "threadId": thread.0 })).await;
             return Err(error);
         }
-        let (approval_policy, sandbox_policy) = match !may_steer || self.store.is_bounded(thread) {
+        let (approval_policy, sandbox_policy) = match matches!(sending, Sending::Bounded(_)) || self.store.is_bounded(thread) {
             true => crate::codex::access::bounded_policy(settings.access),
             false => mapping::access_policy(settings.access),
         };
+        if let Sending::IfIdle(required) = &sending {
+            if session.client.pending_for(&thread.0) {
+                return Ok(None);
+            }
+            self.project(required)?;
+            let current = self.known_thread(thread)?;
+            if &current.project != required || current.subagent.is_some() {
+                return Err(EngineError::NotFound { what: "selected conversation".into() });
+            }
+            if current.last_ended != entry.last_ended || self.work.occupied(&thread.0)
+                || !self.store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Idle)
+            {
+                return Ok(None);
+            }
+        }
         let params = p::TurnStartParams {
             thread_id: thread.0.clone(),
             input,
@@ -146,17 +205,28 @@ impl Inner {
             }
         };
         let turn = TurnId(started.turn.id);
-        self.store.update_thread(thread, |e| {
+        let confirmed = self.store.update_thread(thread, |e| {
+            if idle_only && !confirms(&turn, entry.last_ended.as_ref(), e.active_turn.as_ref(), e.last_ended.as_ref()) {
+                e.starting = None;
+                return false;
+            }
             if let Some(settings) = e.starting.take() {
                 e.settings = Some(settings);
                 e.access_known = true;
             }
+            if idle_only && e.last_ended.as_ref() == Some(&turn) {
+                return true;
+            }
             e.failed = None;
             if e.active_turn.is_none() && e.last_ended.as_ref() != Some(&turn) {
-                e.active_turn = Some(turn);
+                e.active_turn = Some(turn.clone());
             }
+            true
         });
-        Ok(())
+        if idle_only && confirmed != Some(true) {
+            return Err(EngineError::Supplier { harness: Harness::Codex, message: "Codex did not confirm a new turn.".into() });
+        }
+        Ok(Some(turn))
     }
 
     async fn interrupt_admitted(&self, thread: &ThreadId) -> Result<()> {
@@ -227,5 +297,36 @@ impl Inner {
                 Mention { thread: ThreadRef { thread: r.thread.clone(), title }, project }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_reply_must_be_fresh_and_consistent_with_the_observed_turn() {
+        let previous = TurnId("earlier".into());
+        let current = TurnId("new".into());
+        let other = TurnId("different".into());
+        let before = Some(&previous);
+        assert!(confirms(&current, before, None, before));
+        assert!(confirms(&current, before, Some(&current), before));
+        assert!(confirms(&current, before, None, Some(&current)));
+        assert!(!confirms(&TurnId(String::new()), before, None, before));
+        assert!(!confirms(&previous, before, None, before));
+        assert!(!confirms(&current, before, Some(&other), before));
+        assert!(!confirms(&current, before, None, Some(&other)));
+    }
+
+    #[tokio::test]
+    async fn concurrent_claims_share_only_their_threads_slot() {
+        let admission = Admission::default();
+        let thread = ThreadId("one".into());
+        let first = admission.admit(&thread).await;
+        assert!(admission.slot(&thread).try_lock_owned().is_err());
+        assert!(admission.slot(&ThreadId("other".into())).try_lock_owned().is_ok());
+        drop(first);
+        assert!(admission.slot(&thread).try_lock_owned().is_ok());
     }
 }

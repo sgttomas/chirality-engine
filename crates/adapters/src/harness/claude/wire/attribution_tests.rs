@@ -242,3 +242,162 @@ async fn cancellation_can_only_retire_a_command_with_a_matching_nonempty_id() {
     .expect("interrupt did not settle");
     cli.exit(0);
 }
+
+#[test]
+fn conditional_admission_cannot_overtake_an_init_or_request_already_read_by_the_wire() {
+    for incoming in [
+        json!({"type":"system","subtype":"init"}),
+        json!({"type":"control_request","request_id":"pending"}),
+        json!({"type":"system","subtype":"task_started","task_id":"a"}),
+    ] {
+        let (tx, _unpublished) = mpsc::unbounded_channel();
+        let mut state = Dispatch { between: Some(tx), ..Default::default() };
+        let command = TurnId("conditional".into());
+        let init = incoming["subtype"] == "init";
+        let _ = routed(&mut state, &frame(incoming)).unwrap();
+        assert_eq!(state.unpublished, 1);
+        assert!(state.reserve("first", &command, || true).is_none());
+        assert!(state.next.is_none());
+        if init {
+            let _ = routed(&mut state, &frame(json!({"type":"result"}))).unwrap();
+            assert!(state.reserve("still held", &command, || true).is_none());
+        }
+        state.unpublished -= 1;
+        assert!(state.reserve("busy", &command, || false).is_none());
+        assert!(state.turn.is_none());
+        let _rx = state.reserve("fresh", &command, || true).unwrap();
+        assert!(state.reserve("competing", &command, || true).is_none());
+        let active = state.turn.as_ref().unwrap();
+        assert_eq!(active.prompt, "fresh");
+        assert_eq!(active.live.as_ref(), Some(&command));
+        assert!(state.next.is_none());
+    }
+    let mut ended = Dispatch { ended: Some(invalid("closed")), ..Default::default() };
+    assert!(ended.reserve("closed", &TurnId("conditional".into()), || true).is_none());
+}
+
+#[test]
+fn non_request_frames_do_not_hold_future_work() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut state = Dispatch { between: Some(tx), ..Default::default() };
+    for event in [
+        json!({"type":"system","subtype":"status"}),
+        json!({"type":"command_lifecycle","state":"completed"}),
+        json!({"type":"control_cancel_request","request_id":"earlier"}),
+    ] {
+        assert!(matches!(routed(&mut state, &frame(event)), Ok(Route::Between(..))));
+        assert_eq!(state.unpublished, 0);
+    }
+    let _rx = state.reserve("new", &TurnId("new".into()), || true).unwrap();
+}
+
+struct Reserved {
+    conn: Connection,
+    cli: chirality_engine_anchor::Double,
+    between: mpsc::UnboundedReceiver<Between>,
+    rx: mpsc::Receiver<Result<TurnFrame>>,
+    caller: NativeThread,
+    command: TurnId,
+}
+
+impl Reserved {
+    async fn start() -> Self {
+        use crate::api::{Message, ProjectId, ThreadId};
+        use crate::harness::{TurnOutput, native_store, output::Live};
+        use crate::mcp::{Attribution, Bridge};
+        use tokio::io::AsyncWriteExt;
+
+        let (process, mut cli) = chirality_engine_anchor::SupervisedChild::double().unwrap();
+        let conn = Connection::over(frames::piped(process, None, MAX_FRAME), "session");
+        let between = conn.between();
+        let (_core, store) = native_store::detached();
+        let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+        let message = Message { text: "go".into(), attachments: vec![], threads: vec![], workflow: None };
+        let out = TurnOutput::begin(store, live, Arc::default(), ThreadId("claudeCode:session".into()), message).unwrap();
+        let catalog = chirality_engine_core::assignment::Binding::new().served(None);
+        let tools = Arc::new(Bridge::serve(&catalog, Attribution::SessionBound).await.unwrap());
+        let caller = NativeThread { host: out.host(), tools: Some(tools), project: ProjectId("project".into()) };
+        let command = out.turn_id().clone();
+        let mut rx = conn.reserve("offered", &command, || true).unwrap();
+        conn.hosted(caller.clone(), &command);
+        cli.stdout.write_all(format!("{}\n", started()).as_bytes()).await.unwrap();
+        assert!(matches!(rx.recv().await, Some(Ok(TurnFrame::Message(_)))));
+        let running = Self { conn, cli, between, rx, caller, command };
+        assert!(running.active(&running.command));
+        running
+    }
+
+    fn active(&self, turn: &TurnId) -> bool {
+        self.caller.tools.as_ref().unwrap().active(self.caller.host.thread(), turn, &self.caller.project)
+    }
+
+    fn reserve_next(&self) -> bool {
+        self.conn.reserve("next", &TurnId("later".into()), || true).is_some()
+    }
+
+    async fn close(self) {
+        self.cli.exit(0);
+        self.caller.tools.unwrap().close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_failed_reader_retires_the_reserved_turn_before_the_error_fits() {
+    use tokio::io::AsyncWriteExt;
+    tokio::time::timeout(Duration::from_secs(4), async {
+        let mut r = Reserved::start().await;
+        let capacity = r.rx.max_capacity();
+        let full = format!("{}\n", json!({"type":"stream_event","session_id":"session"})).repeat(capacity);
+        r.cli.stdout.write_all(format!("{full}invalid frame\n").as_bytes()).await.unwrap();
+        while r.conn.alive() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(r.rx.len(), capacity);
+        assert!(!r.active(&r.command), "the undelivered error kept the lease active");
+        assert!(!r.reserve_next());
+        for _ in 0..capacity {
+            assert!(matches!(r.rx.recv().await, Some(Ok(TurnFrame::Message(_)))));
+        }
+        assert!(matches!(r.rx.recv().await, Some(Err(_))));
+        assert!(!r.reserve_next());
+        r.close().await;
+    })
+    .await
+    .expect("the reader did not report the failure");
+}
+
+#[tokio::test]
+async fn a_supplier_turn_awaiting_publication_blocks_admission_and_respects_stop() {
+    use tokio::io::AsyncWriteExt;
+    for stop in [false, true] {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            let mut r = Reserved::start().await;
+            let end = json!({"type":"result","session_id":"session"});
+            let init = json!({"type":"system","subtype":"init","session_id":"session"});
+            r.cli.stdout.write_all(format!("{end}\n{init}\n").as_bytes()).await.unwrap();
+            let Between::Turn { mut frames, source, after, published } = r.between.recv().await.unwrap() else {
+                panic!("expected supplier turn")
+            };
+            assert_eq!(after.as_ref(), Some(&r.command));
+            assert!(!r.active(&r.command));
+            if stop {
+                r.conn.withdraw_tools(None);
+            }
+            assert!(!r.reserve_next());
+            r.conn.published();
+            let own = TurnId("supplier".into());
+            r.conn.own_is(&source, own.clone()).unwrap();
+            assert!(!r.reserve_next());
+            assert_eq!(r.active(&own), !stop, "publication changed the authority left by Stop");
+            assert!(matches!(frames.recv().await, Some(Ok(TurnFrame::Message(f))) if f.subtype.as_deref() == Some("init")));
+            r.cli.stdout.write_all(format!("{end}\n").as_bytes()).await.unwrap();
+            assert!(matches!(frames.recv().await, Some(Ok(TurnFrame::Message(f))) if f.kind == "result"));
+            assert!(!r.active(&own));
+            published.send(()).unwrap();
+            assert!(r.reserve_next());
+            r.close().await;
+        })
+        .await
+        .expect("the supplier turn did not finish");
+    }
+}

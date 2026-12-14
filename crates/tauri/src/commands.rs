@@ -2,14 +2,14 @@
 
 use std::path::PathBuf;
 
-use chirality_engine::{Answer, Harness, HarnessOption, Message, Project, ProjectId, RequestId, Result, Snapshot, ThreadId, ThreadView, TurnId, TurnSettings, Workflow, WorkflowDocument, WorkflowId};
+use chirality_engine::{Answer, Harness, HarnessOption, Message, Project, ProjectId, RequestId, Result, Snapshot, ThreadId, ThreadView, TurnAdmission, TurnId, TurnSettings, Workflow, WorkflowDocument, WorkflowId};
 use tauri::ipc::Invoke;
 use tauri::{Runtime, State};
 
 use crate::{Started, started};
 
 /// Each IPC command's name without the engine prefix.
-pub const COMMANDS: [&str; 27] = [
+pub const COMMANDS: [&str; 28] = [
     "snapshot",
     "sign_in",
     "cancel_sign_in",
@@ -22,6 +22,7 @@ pub const COMMANDS: [&str; 27] = [
     "start_thread",
     "harness_options",
     "send",
+    "try_start_turn",
     "interrupt",
     "stop_subagent",
     "fork",
@@ -53,6 +54,7 @@ pub(crate) fn handle<R: Runtime>(invoke: Invoke<R>) -> bool {
         start_thread,
         harness_options,
         send,
+        try_start_turn,
         interrupt,
         stop_subagent,
         fork,
@@ -132,6 +134,11 @@ async fn harness_options(s: S<'_>, project: ProjectId, harness: Harness, thread:
 #[tauri::command(rename = "engine:send")]
 async fn send(s: S<'_>, thread: ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
     started(&s).await?.send(&thread, message, settings).await
+}
+
+#[tauri::command(rename = "engine:try_start_turn")]
+async fn try_start_turn(s: S<'_>, project: ProjectId, thread: ThreadId, message: Message, settings: TurnSettings) -> Result<TurnAdmission> {
+    started(&s).await?.try_start_turn(&project, &thread, message, settings).await
 }
 
 #[tauri::command(rename = "engine:interrupt")]

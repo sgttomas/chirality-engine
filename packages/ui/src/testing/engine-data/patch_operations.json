@@ -23,6 +23,7 @@
             "signOut"
           ],
           "externalMcpAuth": true,
+          "sessionSettings": false,
           "settings": [
             "model",
             "effort",
@@ -214,6 +215,7 @@
             "signIn"
           ],
           "externalMcpAuth": false,
+          "sessionSettings": true,
           "settings": [
             "model",
             "effort",
@@ -252,6 +254,7 @@
             "stopSubagent"
           ],
           "externalMcpAuth": true,
+          "sessionSettings": true,
           "settings": [
             "model",
             "effort",
@@ -332,6 +335,7 @@
             "signOut"
           ],
           "externalMcpAuth": true,
+          "sessionSettings": false,
           "settings": [
             "model",
             "effort",
@@ -523,6 +527,7 @@
             "signIn"
           ],
           "externalMcpAuth": false,
+          "sessionSettings": true,
           "settings": [
             "model",
             "effort",
@@ -561,6 +566,7 @@
             "stopSubagent"
           ],
           "externalMcpAuth": true,
+          "sessionSettings": true,
           "settings": [
             "model",
             "effort",

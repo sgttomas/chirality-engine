@@ -12,7 +12,7 @@ use View::{Estimate, Schedule};
 use driver::{Answer, Driver, Prompt};
 use host::{Cells, Host, Reading, Reference, Refusal, Reply, Sheet, View, Workbook};
 
-fn workbook(offset: i32) -> Workbook {
+pub(super) fn workbook(offset: i32) -> Workbook {
     let sheet = |saved: Cells, draft: Cells| Sheet { saved, drafts: vec![Some(draft)], highlights: vec![] };
     let views = BTreeMap::from([
         (Estimate, sheet([(1, 1), (2, 2), (3, 3), (4, 4)].into(), [(1, 11 + offset), (2, 12 + offset), (3, 13 + offset), (4, -14)].into())),
@@ -21,7 +21,7 @@ fn workbook(offset: i32) -> Workbook {
     Workbook { views, reads: vec![] }
 }
 
-async fn open(instance: u32, harness: Harness, offset: i32) -> Driver {
+pub(super) async fn open(instance: u32, harness: Harness, offset: i32) -> Driver {
     let host = Host::new(instance, Arc::new(Mutex::new(workbook(offset))), (ThreadId("other".into()), Schedule));
     Driver::open(host, harness).await
 }

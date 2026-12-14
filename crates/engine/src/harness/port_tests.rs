@@ -317,3 +317,63 @@ async fn a_reopened_threads_choices_are_made_again_in_the_runtimes_order() {
     let refused = hub.restore_saved(&slot, open(refusing), saved()).await.err();
     assert_eq!(refused, Some(EngineError::Invalid { message: "refused".into() }), "a choice refused closes the session");
 }
+
+/// A transport that refuses to reserve its input after the public view and
+/// the adapter's read of the session both said idle.
+struct Contended;
+
+#[async_trait::async_trait]
+impl crate::harness::adapter::NativeSession for Contended {
+    fn alive(&self) -> bool { true }
+    fn id(&self) -> &str { "s1" }
+    fn options(&self) -> Vec<HarnessOption> { vec![] }
+    fn take_history(&self) -> Vec<Turn> { vec![] }
+    async fn configure(&self, _: Selections) -> Result<Vec<HarnessOption>> { panic!("unexpected configuration") }
+    fn reserve(self: Arc<Self>, _: &TurnId, _: String) -> Option<crate::harness::adapter::PreparedPrompt> { None }
+    async fn prompt(&self, _: String, _: Selections, _: TurnOutput) -> Result<TurnState> { panic!("unexpected prompt") }
+    async fn interrupt(&self) -> Result<()> { Ok(()) }
+    async fn close(&self) {}
+}
+
+#[tokio::test]
+async fn only_an_open_idle_native_session_with_a_reserved_input_can_publish_a_conditional_turn() {
+    use crate::harness::Open;
+    use crate::harness::adapter::NativeSession;
+    use TurnAdmission::{Accepted, NeedsPreparation, NotIdle};
+
+    let root = scratch("conditional");
+    let project = crate::projects::project_for(&root.0).unwrap();
+    let gate = Gate::empty();
+    let core = gate.observed();
+    let store = native(&gate);
+    let installs = Installs::alone(&crate::testkit::harness::harnesses(&root.0, None, None, None));
+    let hub = Arc::new(over_installs(installs, Default::default(), None, store.clone()));
+    let id = ThreadId("claudeCode:s1".into());
+    let adapter = NativeAdapter::new(Harness::ClaudeCode, hub.clone(), vec![]);
+    adapter.projects_changed(std::slice::from_ref(&project));
+    let baseline = recorded(&id, &project.id, None);
+    adapter.recorded(vec![baseline.clone()]);
+    let ask = async || adapter.try_start_turn(&project.id, &id, crate::testkit::harness::text("offer"), baseline.settings.clone().unwrap()).await;
+    let mut events = core.subscribe();
+    assert_eq!(ask().await, Ok(NeedsPreparation));
+    let key = hub.session_key(&project.id, Harness::ClaudeCode, Some(&id)).unwrap();
+    let slot = hub.session_slot(&key).unwrap();
+    assert_eq!(ask().await, Ok(NeedsPreparation));
+    let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+    let open = |session: Arc<dyn NativeSession>| Open { tools: None, session, live: live.clone(), worker: None, running: None };
+    *slot.open().lock().await = Some(open(Arc::new(Contended)));
+    assert_eq!(ask().await, Ok(NotIdle));
+    assert_eq!(core.summary(&id).as_ref(), Some(&baseline));
+    assert!(live.lock().unwrap().turns.is_empty());
+    assert!(events.try_recv().is_err());
+
+    *slot.open().lock().await = Some(open(Arc::new(Quiet)));
+    store.change_native(&id, |entry| entry.status = ThreadStatus::NeedsApproval);
+    assert_eq!(ask().await, Ok(NotIdle));
+    store.change_native(&id, |entry| entry.status = ThreadStatus::Idle);
+    assert!(live.lock().unwrap().turns.is_empty());
+    let Accepted { turn } = ask().await.unwrap() else { panic!("idle thread refused") };
+    assert_eq!(live.lock().unwrap().turns[0].id, turn);
+    hub.close(None).await;
+    assert!(matches!(ask().await, Err(EngineError::Invalid { .. })));
+}

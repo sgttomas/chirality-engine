@@ -70,6 +70,7 @@ pub(super) fn declaration() -> Vec<Operation> {
         async start_thread(project: &ProjectId, harness: Harness, message: Message, settings: TurnSettings) -> ThreadId;
         async harness_options(project: &ProjectId, harness: Harness, thread: Option<&ThreadId>, settings: Option<TurnSettings>) -> Vec<HarnessOption>;
         async send(thread: &ThreadId, message: Message, settings: TurnSettings) -> ();
+        async try_start_turn(project: &ProjectId, thread: &ThreadId, message: Message, settings: TurnSettings) -> TurnAdmission;
         async interrupt(thread: &ThreadId) -> ();
         async stop_subagent(thread: &ThreadId, subagent: &str) -> ();
         async fork(thread: &ThreadId, through: &TurnId) -> ThreadId;

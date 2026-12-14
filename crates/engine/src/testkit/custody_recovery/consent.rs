@@ -517,3 +517,53 @@ async fn when_protection_remains_unavailable_either_route_can_only_propose() {
         assert_eq!(journal.jobs[&plan.id].caller.name, later.name);
     }
 }
+
+/// A later decision can request an idle turn. Its receipt identifies the
+/// requesting turn without replacing the owner's current authority check.
+#[tokio::test]
+async fn a_conditionally_admitted_later_turn_still_needs_the_later_callers_grant() {
+    use crate::testkit::harness::{settings, text};
+    use crate::{Access, TurnAdmission};
+
+    for revoked in [false, true] {
+        let owner = program(1);
+        let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
+        let (mut offer, old) = propose(&mut site).await;
+        let later = person("later-agent");
+        let plan = offer.prepare(&site, Some(&later)).unwrap();
+        assert_eq!(offer.agent(&site, &plan).err(), Some(Veto::NotRequested));
+        offer.decide(&owner, true).unwrap();
+        site.late(&old).await;
+        owner.journal.lock().unwrap().protected = true;
+        let fresh = offer.agent(&site, &plan).unwrap();
+        *site.host.actor.lock().unwrap() = Some(later.clone());
+        let chosen = site.driver.host.lock().unwrap().choices[&fresh.reference].clone();
+        let engine = site.driver.engine.clone();
+        let start = engine.try_start_turn(
+            &chosen.destination.project, &chosen.destination.thread, text(&chosen.question), settings(Access::Ask),
+        );
+        let (answer, prompt) = tokio::join!(start, site.driver.receive());
+        assert_eq!(answer.unwrap(), TurnAdmission::Accepted { turn: prompt.turn.clone() });
+        assert_ne!(prompt.turn, old.turn);
+        assert_eq!(prompt.reference, fresh.reference);
+        assert_eq!(offer.agent(&site, &plan).err(), Some(Veto::Spent));
+        let before = snapshot(&owner);
+        if revoked {
+            later.grant.lock().unwrap().objects.remove(&(Estimate, 2));
+            site.refused(&prompt, Veto::Access(Denied::Object)).await;
+            assert!(owner.journal.lock().unwrap().admitted.is_empty());
+            verify(&owner, before, &[]);
+        } else {
+            let job = site.begin(&prompt, &plan).await;
+            assert_eq!(job.call.turn, prompt.turn);
+            owner.settle(job.id, false, true).unwrap();
+            assert_eq!(job.outcome().await, Outcome::Confirmed(expect_report(&costs(plan.id), Stage::Applied)));
+            assert_eq!(owner.journal.lock().unwrap().jobs[&plan.id].caller.name, later.name);
+            verify(&owner, before, &[costs(plan.id)]);
+        }
+        site.driver.finish(&prompt.turn).await;
+        let events = site.driver.close().await;
+        assert_eq!(events.iter().filter(|e| matches!(e, Event::TurnStarted { .. })).count(), 2);
+        assert!(!events.iter().any(|e| matches!(e, Event::Queued { .. } | Event::Dequeued { .. })));
+    }
+}

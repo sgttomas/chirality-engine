@@ -50,6 +50,13 @@ pub enum Incoming {
     Request { id: Value, method: String, params: Value },
 }
 
+impl Incoming {
+    pub(super) fn thread(&self) -> Option<&str> {
+        let (Self::Notification { params, .. } | Self::Request { params, .. }) = self;
+        params["threadId"].as_str().or_else(|| params["thread"]["id"].as_str())
+    }
+}
+
 type Reply = oneshot::Sender<Result<Value, RpcError>>;
 
 pub struct RpcClient {
@@ -72,6 +79,9 @@ pub struct RpcClient {
 struct Gate {
     routed: u64,
     handled: u64,
+    /// Only the most recent unhandled frame for each thread. An admission
+    /// need not wait on an unrelated thread or an account read.
+    threads: HashMap<String, u64>,
     closed: bool,
     frozen: bool,
 }
@@ -152,18 +162,32 @@ impl RpcClient {
 
     /// A frame Codex sent of its own accord is queued: counted, unless the
     /// session is frozen, when it is dropped (`false`) and never handled.
-    fn take(&self) -> bool {
+    fn take(&self, incoming: &Incoming) -> bool {
         self.change(|g| {
             if !g.frozen {
                 g.routed += 1;
+                if let Some(thread) = incoming.thread() {
+                    g.threads.insert(thread.to_owned(), g.routed);
+                }
             }
             !g.frozen
         })
     }
 
     /// One frame Codex sent of its own accord has been handled.
-    pub fn mark_handled(&self) {
-        self.change(|g| g.handled += 1);
+    pub(super) fn mark_handled(&self, thread: Option<String>) {
+        self.change(|g| {
+            g.handled += 1;
+            if let Some(thread) = thread && g.threads.get(&thread) == Some(&g.handled) {
+                g.threads.remove(&thread);
+            }
+        });
+    }
+
+    /// A notification or supplier request already reached the transport,
+    /// but its effect is not yet known to the adapter.
+    pub(super) fn pending_for(&self, thread: &str) -> bool {
+        self.gate.lock().unwrap().threads.contains_key(thread)
     }
 
     /// No more frames will be handled: whoever reads them has stopped (the
@@ -254,14 +278,13 @@ fn route(mut frame: Value, pending: &Mutex<HashMap<i64, Reply>>, events: &mpsc::
     let params = frame.get_mut("params").map(Value::take).unwrap_or(Value::Null);
     match (method, id) {
         // Of a frozen session (being stopped), nothing Codex sends of its own accord is queued.
-        (Some(method), Some(id)) => {
-            if client.take() {
-                let _ = events.send(Incoming::Request { id, method, params });
-            }
-        }
-        (Some(method), None) => {
-            if client.take() {
-                let _ = events.send(Incoming::Notification { method, params });
+        (Some(method), id) => {
+            let incoming = match id {
+                Some(id) => Incoming::Request { id, method, params },
+                None => Incoming::Notification { method, params },
+            };
+            if client.take(&incoming) {
+                let _ = events.send(incoming);
             }
         }
         (None, Some(id)) => {
@@ -296,6 +319,32 @@ mod tests {
         let (in_tx, in_rx) = mpsc::unbounded_channel();
         let (client, events, _) = RpcClient::start(Connection { outgoing: out_tx, incoming: in_rx, stopper: Box::new(NoStop), ended: Default::default() }, None, None);
         (client, events, out_rx, in_tx)
+    }
+
+    #[tokio::test]
+    async fn admission_tracks_only_its_threads_frames_until_the_last_is_handled() {
+        let (client, mut events, _out, inbound) = pair();
+        for frame in [
+            json!({"method":"thread/started","params":{"thread":{"id":"a"}}}),
+            json!({"method":"turn/started","params":{"threadId":"b"}}),
+            json!({"id":7,"method":"item/tool/requestUserInput","params":{"threadId":"a"}}),
+            json!({"method":"account/updated","params":{}}),
+        ] {
+            inbound.send(frame.to_string()).unwrap();
+        }
+        let mut ordered = vec![];
+        for _ in 0..4 {
+            ordered.push(events.recv().await.unwrap());
+        }
+        for (frame, a, b) in [
+            (&ordered[0], true, true), (&ordered[1], true, false),
+            (&ordered[2], false, false), (&ordered[3], false, false),
+        ] {
+            assert!(!client.pending_for("other"));
+            client.mark_handled(frame.thread().map(str::to_owned));
+            assert_eq!((client.pending_for("a"), client.pending_for("b")), (a, b));
+        }
+        assert!(client.drained().await);
     }
 
     #[tokio::test]
@@ -362,7 +411,7 @@ mod tests {
         while client.routed() == 0 {
             tokio::task::yield_now().await;
         }
-        client.mark_handled();
+        client.mark_handled(None);
         assert!(client.drained().await);
         client.stop_handling();
         assert!(client.drained().await, "everything queued was handled before it stopped");
@@ -402,7 +451,7 @@ mod tests {
         assert!(!client.try_freeze(), "a frame is queued and not handled");
         events.recv().await.unwrap();
         assert!(!client.try_freeze(), "a frame is being handled");
-        client.mark_handled();
+        client.mark_handled(None);
         assert!(client.try_freeze());
         inbound.send(r#"{"method":"turn/started","params":{}}"#.into()).unwrap();
         inbound.send(r#"{"id":"s2","method":"ask","params":{}}"#.into()).unwrap();

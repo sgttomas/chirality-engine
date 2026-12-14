@@ -11,12 +11,20 @@ pub(crate) mod claude;
 pub mod completion;
 #[cfg(not(feature = "testkit"))]
 pub(crate) mod completion;
+#[cfg(feature = "testkit")]
+pub mod output;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod output;
+mod admission;
+#[cfg(feature = "testkit")]
+pub mod port;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod port;
+
 reached! {
     mod antigravity;
     mod fork;
     mod native_store;
-    mod output;
-    mod port;
     mod runtime;
     mod selections;
     mod start;
@@ -459,16 +467,7 @@ impl Harnesses {
             }
         };
         let session = open.session.clone();
-        let mut completion = completion::Completion::new(out.clone(), session.clone());
-        let caller = NativeThread { host: out.host(), tools: open.tools.clone(), project };
-        if let Err(error) = completion.hosted(caller, out.turn_id()) {
-            completion.end(Err(error.clone()));
-            return Err(error);
-        }
-        open.worker = Some(tokio::spawn(async move {
-            let result = session.prompt(input, Selections::new(), out).await;
-            completion.end(result);
-        }));
+        open.run(out, project, move |out| async move { session.prompt(input, Selections::new(), out).await })?;
         Ok(id)
     }
 

@@ -219,7 +219,8 @@ pub struct ToolCall {
     /// The project of that thread. A call whose thread is in no project of the
     /// engine's never reaches the handler.
     pub project: ProjectId,
-    /// The turn of that thread that made the call.
+    /// The turn whose lease admitted the call. An unidentified subagent
+    /// shares its session's thread and active turn.
     pub turn: TurnId,
     /// The Codex call item's ID. For MCP this is an engine-issued invocation
     /// ID. Suppliers can attach optional transcript metadata; the bridge

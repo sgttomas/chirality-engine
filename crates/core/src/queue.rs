@@ -61,7 +61,9 @@ enum Phase {
     /// The first message waiting is delivered once the deliverer claims it.
     Due,
     /// A delivery is under way until its token ends it or its turn starts.
-    Delivering(u64, Origin),
+    /// An end can arrive first. Retain it only until the start reply can
+    /// identify whether that was the admitted turn.
+    Delivering(u64, Origin, Option<TurnId>),
 }
 
 #[derive(Default)]
@@ -84,7 +86,7 @@ struct State {
 
 impl State {
     fn begin(&mut self, token: u64, entry: &Queued) {
-        self.phases.insert(entry.to.clone(), Phase::Delivering(token, (entry.from.clone(), entry.kind)));
+        self.phases.insert(entry.to.clone(), Phase::Delivering(token, (entry.from.clone(), entry.kind), None));
     }
 
     fn discard(&mut self, thread: &ThreadId) -> Vec<u64> {
@@ -171,7 +173,7 @@ impl TurnQueue {
         }
         state.tokens += 1;
         let token = state.tokens;
-        state.phases.insert(thread.clone(), Phase::Delivering(token, (Sender::Person, Delivery::Message)));
+        state.phases.insert(thread.clone(), Phase::Delivering(token, (Sender::Person, Delivery::Message), None));
         Some(token)
     }
 
@@ -222,7 +224,7 @@ impl TurnQueue {
                 state.older.entry(thread.clone()).or_default().insert(running, origin);
                 None
             }
-            Some(Phase::Delivering(_, origin) | Phase::Running(_, Some(origin))) => Some(origin),
+            Some(Phase::Delivering(_, origin, _) | Phase::Running(_, Some(origin))) => Some(origin),
             _ => None,
         };
         state.phases.insert(thread.clone(), Phase::Running(Some(turn.clone()), origin));
@@ -274,6 +276,10 @@ impl TurnQueue {
             }
             Some(origin) => origin,
             None => {
+                if let Some(Phase::Delivering(_, _, ended)) = state.phases.get_mut(thread) {
+                    *ended = Some(turn.clone());
+                    return None;
+                }
                 let Some(Phase::Running(running, origin)) = state.phases.get(thread).cloned() else { return None };
                 // A turn the queue does not know of ends while it knows another runs: nothing is freed.
                 if running.as_ref().is_some_and(|running| running != turn) {
@@ -297,12 +303,25 @@ impl TurnQueue {
         }
     }
 
+    /// Keep a confirmed conditional start until its own end, including when
+    /// the supplier has not sent a start notification. The delivery guard
+    /// releases a turn already over and cannot affect a newer reservation.
+    pub fn confirm(&self, thread: &ThreadId, token: u64, turn: &TurnId) {
+        let mut state = self.lock();
+        if let Some(Phase::Delivering(at, origin, ended)) = state.phases.get(thread)
+            && *at == token && ended.as_ref() != Some(turn)
+        {
+            let held = Phase::Running(Some(turn.clone()), Some(origin.clone()));
+            state.phases.insert(thread.clone(), held);
+        }
+    }
+
     /// The delivery `token` ended: unless its turn started, the thread is free
     /// for the next. One its supplier `accepted` runs from now on, with its
     /// origin, though its supplier has not told of its start yet.
     pub fn delivered(&self, thread: &ThreadId, token: u64, accepted: bool) -> Option<u64> {
         let mut state = self.lock();
-        if let Some(Phase::Delivering(at, origin)) = state.phases.get(thread).cloned()
+        if let Some(Phase::Delivering(at, origin, _)) = state.phases.get(thread).cloned()
             && at == token
         {
             // Refused while a turn its supplier began runs: that turn holds the thread, and its end frees it.

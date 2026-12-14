@@ -361,6 +361,58 @@ conservatively. Codex runs an unknown level read only. Claude Code and
 Antigravity take the access with a thread's start and send, run at the level
 their own selections set, and report it as unknown.
 
+#### Starting a turn only when idle
+
+Use `Engine::try_start_turn(project, thread, message, settings)` on an
+existing standard conversation when the host needs to retain an unsent
+message. Ordinary `send` still steers or queues according to the adapter.
+The conditional operation checks the selected project and thread together.
+A snapshot alone cannot rule out a start in flight, an earlier peer
+delivery or work the supplier has begun.
+
+| `TurnAdmission` | What the host can rely on |
+| --- | --- |
+| `Accepted { turn }` | The adapter admitted a new Engine turn for the selected conversation. Follow its events for completion or failure. |
+| `NotIdle` | The thread was ineligible, for example because of a running turn, a pending question, unfinished background work or an earlier delivery. |
+| `NeedsPreparation` | The session needs opening or its current choices do not meet the request. Prepare it separately before a fresh attempt. |
+
+Both refusals leave the message with the host. Engine sends no prompt or
+steer, schedules no later delivery and applies none of the request's
+settings. The host can discard the message or decide to try again.
+
+Read `HarnessCapabilities::session_settings` (`sessionSettings` on the
+client). When true, use `harness_options` with the existing thread to open
+the session and select any changes. Claude Code and Antigravity compare
+each specified value with the prepared session. Omitted choices retain
+their current values, except that Claude Code Full access requires explicit
+selection and confirmation and must be requested again. A refusal leaves
+the prepared session as it was. With turn-local choices, Codex can resume
+the thread and applies the settings to the new turn.
+
+An invalid destination or an unsupported input fails before prompt
+dispatch. An error after submission can mean the reply was lost. Inspect
+the conversation and the application's own outcome before considering a
+repeat. Engine does not retry a conditional message. A native prompt
+write can still fail after admission. That turn reports failure.
+
+Keep the Engine instance, project and thread with the returned ID. Codex
+supplies its turn ID. Engine names native turns locally, and history can
+give them different names after reopening. A later ordinary message can
+join a turn. A leased call can precede the reply. A host that needs the
+match can withhold the call and check a fresh one once it knows the ID.
+The host still has to verify the caller, intended work and current
+authority. An accepted turn proves neither the cause of a call nor the
+outcome of an operation. Stop withdraws calls while admitted application
+work remains with its owner.
+
+Desktop hosts adopt the Rust crates and interface package at the same
+revision, update their copy of [the generated permission
+file](../crates/tauri/permissions/engine.toml) and grant `allow-engine` to
+the intended windows. The typed client exposes `tryStartTurn` through
+`engine:try_start_turn`. Client implementations must provide the method
+and the new capability field. Ordinary composers can continue using
+`send`.
+
 #### File changes in a conversation
 
 A `fileChange` item preserves the proposed diff. In Codex events and

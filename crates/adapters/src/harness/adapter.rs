@@ -22,8 +22,11 @@ impl NativeThread {
     }
 }
 
+/// A prompt reserved at the transport before its turn is published.
+pub type PreparedPrompt = Box<dyn FnOnce(TurnOutput) -> std::pin::Pin<Box<dyn Future<Output = Result<TurnState>> + Send>> + Send>;
+
 #[async_trait::async_trait]
-pub trait NativeSession: Send + Sync {
+pub trait NativeSession: Send + Sync + 'static {
     fn alive(&self) -> bool;
     /// Resolves once the session's process has ended and been reaped.
     fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
@@ -53,6 +56,11 @@ pub trait NativeSession: Send + Sync {
     }
     async fn configure(&self, settings: Selections) -> Result<Vec<HarnessOption>>;
     async fn prompt(&self, input: String, settings: Selections, events: TurnOutput) -> Result<TurnState>;
+    /// A session with no supplier-initiated turns is held by its open slot.
+    /// A supplier that can start a turn must also reserve its frame channel.
+    fn reserve(self: Arc<Self>, _id: &TurnId, input: String) -> Option<PreparedPrompt> {
+        Some(Box::new(move |out| Box::pin(async move { self.prompt(input, Selections::new(), out).await })))
+    }
     async fn interrupt(&self) -> Result<()>;
     /// The thread and turn this prompt runs for. A supplier that starts its
     /// own turns takes the lease when it identifies the running command.

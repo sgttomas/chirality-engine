@@ -170,7 +170,7 @@ impl HarnessAdapter for Fake {
         let tool_pre_approval = self.harness != Harness::Antigravity;
         // As the real adapters declare it: Codex alone renames a thread.
         let actions = if self.harness == Harness::Codex { vec![Send, Stop, Rename, Archive] } else { vec![Send, Stop, Archive] };
-        HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval, external_mcp_auth: false }
+        HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval, session_settings: false, external_mcp_auth: false }
     }
 
     async fn open(&self, project: &ProjectId, message: Message, settings: TurnSettings) -> Result<ThreadId> {

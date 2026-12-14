@@ -25,6 +25,7 @@ import type {
   ThreadSummary,
   ThreadView,
   Turn,
+  TurnAdmission,
   TurnId,
   TurnSettings,
   WorkflowId,
@@ -246,9 +247,31 @@ export class FakeEngine implements EngineClient {
     if (!this.views.has(thread)) return fail({ kind: "notFound", what: `thread ${thread}` });
     if (this.summary(thread).subagent) return fail({ kind: "invalid", message: "A subagent takes its messages from the agent that started it." });
     const running = this.running.get(thread);
-    if (!running) return this.startTurn(thread, message, settings);
+    if (!running) {
+      this.startTurn(thread, message, settings);
+      return;
+    }
     running.steers.push(message);
     this.addItem(thread, running.turn, this.userItem(message));
+  }
+  async tryStartTurn(project: ProjectId, thread: ThreadId, message: Message, settings: TurnSettings): Promise<TurnAdmission> {
+    const target = this.views.get(thread)?.summary;
+    if (!target || target.project !== project || !this.snap.projects.some((p) => p.id === project)) {
+      return fail({ kind: "notFound", what: "selected conversation" });
+    }
+    if (target.subagent) return fail({ kind: "invalid", message: "A subagent takes its messages from the agent that started it." });
+    const { harness } = target;
+    const { actions, sessionSettings } = this.snap.harnesses.find((h) => h.harness === harness)!.capabilities;
+    const action = message.attachments.length && !actions.includes("attach") ? "attach" : message.threads.length && !actions.includes("mention") ? "mention" : null;
+    if (action) return fail({ kind: "unsupported", harness, action, message: `${harnessNames[harness]} does not offer ${action}.` });
+    if (this.running.has(thread) || target.status.state !== "idle") return { kind: "notIdle" };
+    if (sessionSettings) {
+      const current = target.settings;
+      if (!current || Object.entries(settings.values).some(([key, value]) => current.values[key] !== value)) return { kind: "needsPreparation" };
+      if (current.values.permissionMode === "bypassPermissions" && settings.values.permissionMode !== "bypassPermissions") return { kind: "needsPreparation" };
+      settings = current;
+    }
+    return { kind: "accepted", turn: this.startTurn(thread, message, settings) };
   }
   async interrupt(thread: ThreadId) {
     const running = this.running.get(thread);
@@ -351,6 +374,7 @@ export class FakeEngine implements EngineClient {
         () => this.endTurn(thread, running, { state: "completed" }),
         (e) => this.endTurn(thread, running, e instanceof Stopped ? { state: "interrupted" } : { state: "failed", message: String(e) }),
       );
+    return turn.id;
   }
 
   private async answerSteers(run: Run, running: Running) {

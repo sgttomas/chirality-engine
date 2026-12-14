@@ -17,6 +17,7 @@ commands.allow = [
   "engine:start_thread",
   "engine:harness_options",
   "engine:send",
+  "engine:try_start_turn",
   "engine:interrupt",
   "engine:stop_subagent",
   "engine:fork",

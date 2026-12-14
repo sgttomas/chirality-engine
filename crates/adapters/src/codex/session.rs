@@ -32,6 +32,14 @@ const DEATH_WINDOW: Duration = Duration::from_secs(60);
 /// The engine's status, and what it says to every request, once it has shut down.
 const SHUT_DOWN: &str = "the engine has shut down";
 
+/// Resuming an active thread establishes its session, but not idleness.
+/// Keep the observation even when a different operation did the loading.
+#[derive(Clone, Copy)]
+pub(super) struct Loaded {
+    pub access: Option<Access>,
+    pub idle_seen: bool,
+}
+
 /// One connection to one Codex process.
 pub struct Session {
     pub client: Arc<RpcClient>,
@@ -43,7 +51,7 @@ pub struct Session {
     pub(crate) done: tokio::sync::watch::Sender<bool>,
     /// Threads this process has started, resumed or forked, with the access
     /// Codex reported when it resumed or forked one.
-    loaded: Mutex<HashMap<ThreadId, Option<Access>>>,
+    loaded: Mutex<HashMap<ThreadId, Loaded>>,
     /// Threads the engine started in this process and has not yet read, with
     /// the number of the last event before each started where it is known,
     /// else the core's number before it first told of the thread: Codex may
@@ -60,13 +68,16 @@ impl Session {
         self.loading.lock().unwrap().entry(thread.clone()).or_default().clone()
     }
 
-    /// `None` if the thread is not loaded, else the access Codex loaded it with, if it said.
-    pub fn loaded_access(&self, thread: &ThreadId) -> Option<Option<Access>> {
+    pub(super) fn loaded(&self, thread: &ThreadId) -> Option<Loaded> {
         self.loaded.lock().unwrap().get(thread).copied()
     }
 
     pub fn mark_loaded(&self, thread: &ThreadId, access: Option<Access>) {
-        self.loaded.lock().unwrap().insert(thread.clone(), access);
+        self.remember_load(thread, Loaded { access, idle_seen: true });
+    }
+
+    pub(super) fn remember_load(&self, thread: &ThreadId, loaded: Loaded) {
+        self.loaded.lock().unwrap().insert(thread.clone(), loaded);
     }
 
     /// Codex has unloaded the thread; the next turn resumes it.
@@ -440,12 +451,13 @@ impl Inner {
                 if session.retired.load(Ordering::SeqCst) {
                     break;
                 }
+                let thread = message.thread().map(str::to_owned);
                 match message {
                     Incoming::Notification { method, params } => self.on_notification(&method, params).await,
                     Incoming::Request { id, method, params } => self.on_request(session.generation, id, &method, params),
                 }
                 // Counted on its own client, even once it is no longer current.
-                session.client.mark_handled();
+                session.client.mark_handled(thread);
             }
             session.client.stop_handling();
             // Callers that saw this end go on once it is handled, however this goes.

@@ -16,6 +16,7 @@ use crate::sink::{EventSink, SinkMode, StreamEvent, Update};
 pub(super) struct Turns {
     pub(super) sink: EventSink,
     declared: HarnessCapabilities,
+    pub(super) release: tokio::sync::Notify,
     calls: Mutex<Vec<String>>,
     /// Each turn begun, as the supplier's history holds it.
     turns: Mutex<Vec<(ThreadId, Turn)>>,
@@ -105,6 +106,24 @@ impl HarnessAdapter for Turns {
         Ok(())
     }
 
+    async fn try_start_turn(&self, project: &ProjectId, thread: &ThreadId, message: Message, _: TurnSettings) -> Result<TurnAdmission> {
+        assert_eq!(project.0, "p");
+        self.call(format!("conditional {}", message.text));
+        match message.text.as_str() {
+            "withheld" => return Ok(TurnAdmission::NotIdle),
+            "unprepared" => return Ok(TurnAdmission::NeedsPreparation),
+            "held" => self.release.notified().await,
+            "late error" => {
+                self.release.notified().await;
+                return Err(EngineError::Invalid { message: "failed".into() });
+            }
+            "lost task" => panic!("simulated adapter failure"),
+            "before notification" => {}
+            _ => self.begin(thread, &message.text),
+        }
+        Ok(TurnAdmission::Accepted { turn: TurnId(message.text) })
+    }
+
     async fn steer(&self, _thread: &ThreadId, message: Message, _settings: TurnSettings) -> Result<()> {
         self.call(format!("steer {}", message.text));
         Ok(())
@@ -174,8 +193,8 @@ impl HarnessAdapter for Turns {
 pub(super) fn engine_over(name: &str, actions: Vec<HarnessAction>) -> (Engine, Arc<Turns>, std::path::PathBuf) {
     let (config, root) = config(name);
     let gate = Gate::empty();
-    let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval: false, external_mcp_auth: false };
-    let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, calls: Mutex::default(), turns: Mutex::default(), failing: Mutex::default(), slow: Mutex::default() });
+    let declared = HarnessCapabilities { actions, settings: vec![HarnessSetting::Model], tool_pre_approval: false, session_settings: false, external_mcp_auth: false };
+    let turns = Arc::new(Turns { sink: gate.sink(Harness::ClaudeCode, SinkMode::Standard), declared, release: Default::default(), calls: Mutex::default(), turns: Mutex::default(), failing: Mutex::default(), slow: Mutex::default() });
     let adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(Idle(Harness::Codex)), Arc::new(Idle(Harness::Antigravity)), turns.clone()];
     let engine = Engine::assemble(config, gate, adapters, Arc::new(NoInstalls), &[project_p(&root)], &Default::default()).unwrap();
     (engine, turns, root)

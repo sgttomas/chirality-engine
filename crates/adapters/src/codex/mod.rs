@@ -6,13 +6,38 @@ pub mod contained;
 pub(crate) mod mapping;
 pub(crate) mod protocol;
 
+#[cfg(feature = "testkit")]
+pub mod codex_port;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod codex_port;
+#[cfg(feature = "testkit")]
+pub mod codex_work;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod codex_work;
+#[cfg(feature = "testkit")]
+pub mod threads;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod threads;
+#[cfg(feature = "testkit")]
+pub mod turns;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod turns;
+
+#[cfg(feature = "testkit")]
+pub mod session;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod session;
+
+#[cfg(feature = "testkit")]
+pub mod rpc;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod rpc;
+
 reached! {
     mod access;
     mod account;
-    mod codex_port;
     mod codex_settings;
     mod codex_store;
-    mod codex_work;
     mod elicit;
     mod events;
     mod marker;
@@ -20,11 +45,7 @@ reached! {
     mod plane;
     mod projects;
     mod restart;
-    mod rpc;
-    mod session;
-    mod threads;
     mod transport;
-    mod turns;
 }
 
 pub use codex_port::CodexAdapter;

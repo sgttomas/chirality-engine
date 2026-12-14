@@ -54,6 +54,11 @@ needs:
       A real leased IF-10 handler receives typed project, thread, turn
       and arguments (DEL-05-01/AC-003, DEL-05-01/AC-004 and DEL-05-01/AC-007).
       Use this as an independent observation of the admitted turn.
+  - from: DEL-05-03
+    condition: >-
+      A loaded session keeps its existing external server configuration
+      (DEL-05-03/AC-001). If a Codex resume reports activity, a later
+      conditional check must not configure a second session to check status.
   - from: DEL-07-01
     condition: >-
       Generate the command, permission and typed client together from
@@ -94,32 +99,60 @@ code_paths:
   - crates/core/src/lib.rs
   - crates/core/src/api.rs
   - crates/core/src/api/operations.rs
+  - crates/core/src/api/settings.rs
+  - crates/core/src/api/harness.rs
+  - crates/core/src/api/app_tools.rs
   - crates/core/src/engine.rs
+  - crates/core/src/engine_admission_tests.rs
+  - crates/core/src/engine_queue_tests.rs
   - crates/core/src/ports.rs
   - crates/core/src/queue.rs
   - crates/core/src/store.rs
   - crates/core/src/store/queue.rs
+  - crates/adapters/src/codex/mod.rs
   - crates/adapters/src/codex/turns.rs
   - crates/adapters/src/codex/threads.rs
   - crates/adapters/src/codex/codex_port.rs
+  - crates/adapters/src/codex/codex_work.rs
+  - crates/adapters/src/codex/session.rs
+  - crates/adapters/src/codex/rpc.rs
   - crates/adapters/src/harness/mod.rs
+  - crates/adapters/src/harness/adapter.rs
+  - crates/adapters/src/harness/admission.rs
   - crates/adapters/src/harness/port.rs
   - crates/adapters/src/harness/claude.rs
+  - crates/adapters/src/harness/claude/turns.rs
   - crates/adapters/src/harness/claude/wire.rs
+  - crates/adapters/src/harness/claude/wire/admission.rs
+  - crates/adapters/src/harness/claude/wire/attribution_tests.rs
   - crates/adapters/src/harness/output.rs
   - crates/engine/src/lib.rs
+  - crates/engine/src/harness/port_tests.rs
   - crates/engine/src/testkit/admission.rs
+  - crates/engine/src/testkit/admission/**
   - crates/engine/src/testkit/mod.rs
   - crates/engine/src/testkit/conformance/**
+  - crates/engine/src/testkit/delivery_paths.rs
+  - crates/engine/src/testkit/delivery_paths/admission.rs
+  - crates/engine/src/testkit/indication.rs
+  - crates/engine/src/testkit/indication/driver.rs
+  - crates/engine/src/testkit/custody_recovery/consent.rs
   - crates/tauri/src/commands.rs
   - crates/tauri/permissions/engine.toml
   - crates/tauri/tests/thin_path.rs
+  - crates/tauri/tests/turn.ts
   - crates/tauri/tests/ipc/**
   - packages/ui/src/engine/bindings/**
   - packages/ui/src/engine/types.ts
   - packages/ui/src/engine/client.ts
   - packages/ui/src/engine/commands.ts
+  - packages/ui/src/engine/admission.test.ts
   - packages/ui/src/fake/engine.ts
+  - packages/ui/src/fake/harnesses.ts
   - packages/ui/src/testing/transport.ts
+  - packages/ui/src/testing/engine-data/**
+  - packages/ui/src/ui/harnessManagement.test.tsx
+  - packages/ui/scripts/consumer-check.mjs
+  - README.md
   - docs/harnesses.md
   - execution/PRODUCT_STRUCTURE.md

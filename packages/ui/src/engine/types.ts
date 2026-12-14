@@ -52,6 +52,7 @@ export type { ThreadTool } from "./bindings/ThreadTool";
 export type { ThreadView } from "./bindings/ThreadView";
 export type { ToolCallStatus } from "./bindings/ToolCallStatus";
 export type { Turn } from "./bindings/Turn";
+export type { TurnAdmission } from "./bindings/TurnAdmission";
 export type { TurnEnd } from "./bindings/TurnEnd";
 export type { TurnId } from "./bindings/TurnId";
 export type { TurnSettings } from "./bindings/TurnSettings";
