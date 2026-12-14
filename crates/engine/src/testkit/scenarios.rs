@@ -199,6 +199,94 @@ pub async fn file_change(ctx: &mut Ctx) {
     }
 }
 
+/// The added file is byte-for-byte the patch to the other file.
+pub async fn patch_operations(ctx: &mut Ctx) {
+    let root = ctx.run.project();
+    for (file, text) in [("edit.txt", "-- old\n"), ("remove.txt", "@@ not a hunk\n-- plain\n++ plain\n"), ("move.txt", "before\n")] {
+        std::fs::write(root.join(file), text).unwrap();
+    }
+    let project = project(ctx).await;
+    let patch = "*** Begin Patch
+*** Add File: patch.txt
++@@ -1 +1 @@
++--- old
+++++ new
+*** Update File: edit.txt
+@@
+--- old
++++ new
+*** Delete File: remove.txt
+*** Update File: move.txt
+*** Move to: moved.txt
+@@
+-before
++after
+*** Add File: notes.txt
++@@ title
++first
++second
++3
++4
++5
++6
++7
++8
++9
++10
++last line
+*** End Patch\n";
+    let mut thread = None;
+    for (key, decision, outcome) in [("reject", Answer::Decline, WorkStatus::Declined), ("allow", Answer::Allow, WorkStatus::Completed)] {
+        ctx.script(key, calls(key, patch_call(&format!("call_{key}"), patch), false));
+        let message = text(&format!("STUB[{key}] propose the file changes"));
+        let settings = settings(Access::ReadOnly);
+        let id = match &thread {
+            Some(id) => {
+                ctx.engine.send(id, message, settings).await.unwrap();
+                id.clone()
+            }
+            None => ctx.engine.start_thread(&project.id, Harness::Codex, message, settings).await.unwrap(),
+        };
+        let pending = ctx.pending(&id).await;
+        let Request::FileChange { files, .. } = &pending.request else { panic!("missing proposal") };
+        assert_eq!(files.len(), 5);
+        let file = |name: &str| files.iter().find(|f| f.path == root.join(name)).unwrap();
+        assert_eq!(file("patch.txt").operation, Some(FileOperation::Add));
+        assert_eq!(file("edit.txt").operation, Some(FileOperation::Update { move_to: None }));
+        assert_eq!(file("patch.txt").diff, "@@ -1 +1 @@\n--- old\n+++ new\n");
+        assert_eq!(file("edit.txt").diff, file("patch.txt").diff);
+        assert_eq!(file("remove.txt").operation, Some(FileOperation::Delete));
+        assert_eq!(file("remove.txt").diff, "@@ not a hunk\n-- plain\n++ plain\n");
+        assert_eq!(file("move.txt").operation, Some(FileOperation::Update { move_to: Some(root.join("moved.txt")) }));
+        assert_eq!(file("notes.txt").operation, Some(FileOperation::Add));
+        ctx.engine.answer(&pending.id, decision).await.unwrap();
+        let (turn, state) = ctx.turn_ended(&id).await;
+        assert_eq!(state, TurnState::Completed);
+        let history = turns(ctx, &id).await;
+        let recorded = history.iter().find(|t| t.id == turn).unwrap();
+        let changes: Vec<_> = recorded.items.iter().filter_map(|item| match &item.body {
+            ItemBody::FileChange { files, status } => Some((item.done, files, *status)),
+            _ => None,
+        }).collect();
+        assert_eq!(changes, [(true, files, Some(outcome))]);
+        if ctx.is_live() {
+            let completed = outcome == WorkStatus::Completed;
+            for name in ["patch.txt", "notes.txt", "moved.txt"] {
+                assert_eq!(root.join(name).try_exists().unwrap(), completed);
+            }
+            for name in ["remove.txt", "move.txt"] {
+                assert_ne!(root.join(name).try_exists().unwrap(), completed);
+            }
+            assert_eq!(std::fs::read_to_string(root.join("edit.txt")).unwrap(), if completed { "++ new\n" } else { "-- old\n" });
+            if completed {
+                assert_eq!(std::fs::read_to_string(root.join("patch.txt")).unwrap(), file("edit.txt").diff);
+                assert_eq!(std::fs::read_to_string(root.join("moved.txt")).unwrap(), "after\n");
+            }
+        }
+        thread = Some(id);
+    }
+}
+
 pub async fn question(ctx: &mut Ctx) {
     let project = project(ctx).await;
     let questions = json!([{"id": "colour", "header": "Colour", "question": "Which colour?", "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue", "description": "Cool"}]}]);

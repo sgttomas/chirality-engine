@@ -445,8 +445,24 @@ pub enum PlanStepStatus {
 #[serde(rename_all = "camelCase")]
 pub struct FileDiff {
     pub path: PathBuf,
-    /// Unified diff.
+    /// The supplier's original text. An operation identifies how to read it.
     pub diff: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub operation: Option<FileOperation>,
+}
+
+/// The proposed operation, independent of whether the supplier performed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum FileOperation {
+    /// The text is the new file's contents.
+    Add,
+    /// The text is the removed file's contents.
+    Delete,
+    /// The text describes an edit in unified diff form, optionally with a move.
+    Update { move_to: Option<PathBuf> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

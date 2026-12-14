@@ -124,6 +124,7 @@ async fn capture(name: &str) -> Value {
             "workflow_turn" => scenarios::workflow_turn(ctx).await,
             "command_approved" => scenarios::command_approved(ctx).await,
             "file_change" => scenarios::file_change(ctx).await,
+            "patch_operations" => scenarios::patch_operations(ctx).await,
             "question" => scenarios::question(ctx).await,
             "interrupt" => scenarios::interrupt(ctx).await,
             "fork" => scenarios::fork(ctx).await,
@@ -178,7 +179,7 @@ async fn capture(name: &str) -> Value {
     value
 }
 
-const SCENARIOS: [&str; 12] = ["text_turn", "workflow_turn", "command_approved", "file_change", "question", "interrupt", "fork", "app_tool", "subagent", "assignment", "thread_refs", "assignment_read"];
+const SCENARIOS: [&str; 13] = ["text_turn", "workflow_turn", "command_approved", "file_change", "patch_operations", "question", "interrupt", "fork", "app_tool", "subagent", "assignment", "thread_refs", "assignment_read"];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interface_data() {

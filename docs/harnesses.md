@@ -357,6 +357,13 @@ history, `status` carries the supplier's report (`running`, `completed`,
 outcome unknown. `done` alone cannot establish application. A declined
 patch can be a finished item in a completed turn.
 
+Each `FileDiff` keeps the supplier's original `diff` text. `operation`
+distinguishes added and deleted file contents from an update in unified
+diff form. An update can also specify a move destination (`move_to` in
+Rust, `moveTo` in TypeScript). The same text can describe an edit or be
+the contents of a new file. Keep unclassified supplier text literal when
+the operation is absent.
+
 The UI's `completedFileDiffs(item)` and `changesOf(view)` count only
 finished patches reported completed. Inspect the file in the owning
 workspace to establish its current contents. An approval response
