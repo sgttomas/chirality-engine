@@ -1,16 +1,314 @@
 # Chirality Engine toward v1.0
 
-**Working surface · Group 1 proposal · 2026-12-13 · awaiting Ryan's decision**
+**Working surface · Group 2 proposal · owner decision open**
 
-The decision is whether the [scope](#structured-scope-of-work), [terms](#vocabulary-map-for-this-proposal),
-[objectives](#objectives-for-this-proposal) and [signals](#work-and-product-structure-signals)
-below faithfully express the accepted product direction, with the
-[limits and open choices](#gaps-and-proposed-treatment) shown here.
-Confirmation would give Group 2 its basis. It would authorize no implementation.
+[Group 1](https://github.com/sgttomas/chirality-engine/blob/696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca/execution/_Decomposition/DECOMPOSITION.md)
+was accepted at `696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca` on
+[PR #107](https://github.com/sgttomas/chirality-engine/pull/107).
+Ryan authorized this structural proposal. The PR holds his exact decision.
+No setup, trial, implementation or release is authorized here.
 
-**Looking up existing work?** Use the [v0.5.0 reference](#v050-reference)
-for all existing numbered sections, local scope citations and register mappings.
-The unnumbered proposal above that reference is the only candidate.
+**Recommendation.** First find out how far a host can go with the Engine
+it already embeds. Propose eight runnable examples and comparisons, using
+the same work and operations across independent host contexts. Measure
+exactly where the existing contracts suffice and where the host loses a
+guarantee. Keep this work outside the shipped product. A demonstrated gap
+would give the owner a concrete choice of what to add, with its own scope
+and structural consequences.
+
+- [Packages and Deliverables](#packages) · [Structure](#product-structure) · [Allocation and order](#allocation)
+- [Examinations and first working exchange](#examination-and-integrated-path) · [Coverage](#coverage--telemetry) · [Open choices](#open-issues)
+- [Accepted basis](#basis-and-provenance) · [Previous numbered sections](#v050-reference)
+
+## Packages
+
+The first seven domains retain their existing accountabilities. The new
+split follows two questions that can vary independently. What work did
+the person mean, and what may happen to it? A reference can survive a
+handoff without conveying any right to operate.
+
+| PackageID | Name | Scope and inclusion | Exclusion |
+|---|---|---|---|
+| PKG-01 | Verification Gate & Boundary Enforcement | Existing boundary, size and verification conditions | No new gate or release work |
+| PKG-02 | Engine Core & Orchestration | Typed host API, projects, threads, workflows, events, assignment and assembly | Supplier wire and domain meaning |
+| PKG-03 | Harness Supply & Verified Launch | Installation, versions, platform seams, executable identity and process lifetime | In-session policy |
+| PKG-04 | Harness Adapters & Test Fidelity | Supplier offers, access ceilings, capability evidence and replacement comparisons against actual suppliers | Live document availability |
+| PKG-05 | MCP Tool Plane | Bridge attribution and limits, leases, restricted catalogs and direct server separation | Authorization and execution of domain work |
+| PKG-06 | Contained Sessions | IF-14 and its bounds, observed activity, host choices and refusals | New standard-session interactions |
+| PKG-07 | Desktop Kit | Optional IPC, composable views, public state, installation and conversation controls | Application-specific layout and operation semantics |
+| PKG-08 | Shared attention and continuity | Pair a conversation with indicated work, admit an incoming question and revisit the basis of a result | Permission to act, durable evidence storage |
+| PKG-09 | Application operations and controls | Reuse an operation across hosts and callers, compare routes, check conditions and inspect effects | Bridge admission, supplier selection and the program's domain rules |
+
+## Deliverables
+
+[Deliverables.csv](Deliverables.csv) gives the full records grouped by
+Package. The 26 existing rows carry earlier artifacts and original sizes.
+Their historical descriptions and phases refer to work already integrated,
+including #90–97 and the later gate work through #106. A mapping on those
+rows identifies where to look for preservation evidence. It does not
+backdate a requirement into a local contract, certify a criterion or
+commission a rebuild. The four L contexts belonged to that earlier work.
+
+The eight proposed `TEST_SUITE` Deliverables below produce executable Rust
+reference uses. A host example must use public Engine surfaces for the
+exchange. The enclosing test may drive a scripted supplier, inspect a
+recording or observe calls independently. Keep the two roles distinguishable
+so a test-only facility never masquerades as a reusable public feature.
+
+| DeliverableID | Proposed result | Required input and use | Size |
+|---|---|---|---|
+| DEL-04-06 | Compare a real interaction difference across harnesses, checking what a host can discover before attempting it. | Snapshot declarations and Tested Version recordings of a supported and an unsupported action. Use fork as the existing contrast, without claiming new supplier support. | S |
+| DEL-08-01 | Reopen a separate result with another harness and distinguish observed inputs from current files. | Public workflow choice and message path (REQ-013), two saved inputs and independently kept owner evidence. Vary the file at the same path and withhold a source. | M |
+| DEL-08-02 | Send a question from a chosen conversation about indicated work and point back to the same work after focus changes. | Two conversations, a local owner with distinguishable views, a fixed indication and an explicit follow choice. Use public send and a host tool under a real bridge lease. No incoming route needed. | M |
+| DEL-08-03 | Admit a simulated incoming question to just the intended host and thread, or withhold it. | Reuse DEL-08-02's round trip with two host instances. Supply source, caller, grants, closure and withdrawal as test inputs. Real caller verification is open under OQ-010. | M |
+| DEL-09-01 | Reuse one local connection in two host contexts and substitute one read without widening any grant. | DEL-08-02's owner and indication give an independent target. DEL-04-06 distinguishes observed supplier offers from test substitutes. Keep the second read local where no equivalent supplier action exists. | M |
+| DEL-09-02 | Exercise a conditional change through a leased tool and compare actual owner effects with the reported outcome. | DEL-09-01's connection and access cases. Supply an owner with independently changing draft and rule inputs and an option to enforce conditions at application. | M |
+| DEL-09-03 | Interrupt a call and recover its actual outcome without reviving a turn. | DEL-09-02's identified operation, independent owner observation and a controllable gap between admission and reply. Compare a new human action with a request in a fresh turn. | M |
+| DEL-09-04 | Exercise one operation through conversation, an instrument and a custom control. | DEL-09-02's owner rule and actual effect. Provide host-selected caller contexts for each route. Model authorship as data. The host chooses what may execute. | M |
+
+The case author owns the result and its examination. People are unassigned.
+Cases produce local observations and a comparison of what Engine supplied,
+what the host supplied and what remains unknown. Reproducing a missing
+guarantee can complete a comparison. It leaves that product outcome unmet.
+A simulated owner, supplier or control cannot establish the corresponding
+real program's behavior. No case grants authority or requires a named
+application, connector, supplier upgrade or authenticated account.
+
+## Product Structure
+
+**Existing structure carried by reference.** Inherit [the ratified live
+tables](https://github.com/sgttomas/chirality-engine/blob/d55b5d3b51d7e2e381c4edc24d0d4b0011f95837/execution/PRODUCT_STRUCTURE.md)
+§§1–2, including locations, stewards, high-consequence classifications,
+all contract fields and existing checks. No proposed product delta. The
+subjects under test already exist. Reference cases are neither a second
+product implementation nor a new dependency of the core.
+
+The one-way dependency order remains MOD-06, MOD-01, MOD-02, MOD-07,
+MOD-09, MOD-08, MOD-10, MOD-04, MOD-05. Only MOD-06 is external. Only
+MOD-05 has high consequence marked no, subject to Interface and effect
+routing. There are no current departures or staged second implementations.
+The numbered reference below describes an earlier transition.
+
+## Interface Register
+
+Use the same live §2 by provider, including each `DefinedBy`, `MustHold`
+and change rule. No new or amended Interface. The following limits matter to the proposed cases.
+
+- The typed Message selects a workflow by ID. Neither the ID nor a
+  prior inspection proves the text used. The public thread reference
+  does not identify live work. Keep the owning program's evidence and
+  conversation association in the reference host (IF-03, IF-17).
+- A declared action is supplier evidence (IF-13). A connection can
+  disappear while a catalog is still visible. A handler must test its
+  present availability and authority at use. The bridge supplies caller
+  context, without validating domain semantics (IF-03, IF-10).
+- A tool invocation ID need not identify an operation in the owning
+  program. The handler future can be dropped before the caller learns
+  what happened. Retain the effect and cancellation decision with that
+  owner. A binary tool success value alone cannot establish the effect.
+- Apply the REQ-009 restricted-launch exception to IF-06 as defined in
+  [the assignment contract](../../docs/assignment.md#the-tools).
+  The live summary discrepancy remains visible below. IF-04 and IF-14
+  stay intact. No test host defines a wire format or shared stored form.
+
+## Allocation
+
+Allocation here describes work still to produce. Earlier landings,
+cross-Package examinations, contention treatments and the completed
+coupled core are preserved in [the existing allocation](../PRODUCT_STRUCTURE.md#3-allocation)
+and numbered §13 below. Each existing row has **no new landing**.
+
+| DeliverableID | Product landing | Authored test material |
+|---|---|---|
+| DEL-01-01, DEL-01-02, DEL-01-03, DEL-01-04 | none | Earlier gate work only |
+| DEL-02-01, DEL-02-02, DEL-02-03, DEL-02-04, DEL-02-05 | none | Existing core and assembly |
+| DEL-03-01, DEL-03-02, DEL-03-03, DEL-03-04 | none | Existing supply and launch |
+| DEL-04-01, DEL-04-02, DEL-04-03, DEL-04-04, DEL-04-05 | none | Existing adapters and replay |
+| DEL-05-01, DEL-05-02, DEL-05-03 | none | Existing tool plane |
+| DEL-06-01, DEL-06-02 | none | Existing contained modes |
+| DEL-07-01, DEL-07-02, DEL-07-03 | none | Existing desktop kit |
+| DEL-04-06 | none | Capability comparison |
+| DEL-08-01 | none | Saved inputs, changed source and clean receiving context |
+| DEL-08-02 | none | Local work owner, paired exchange and isolated test driver |
+| DEL-08-03 | none | Source and destination admission cases |
+| DEL-09-01 | none | Two read routes and a separately withdrawable indication |
+| DEL-09-02 | none | Owner action, controlled mutation and effect observation |
+| DEL-09-03 | none | Cancellation, late action and uncertain outcome |
+| DEL-09-04 | none | Independent caller and control entry cases |
+
+### Order and shared work
+
+Use the established test-only area `crates/engine/src/testkit` (live §1,
+outside the product partition). The existing scripted transport can drive
+an assembled Engine. It is not a supplier observation. Use recordings
+unchanged to check real differences separately. A new recording requires
+its own authorized capture. No generated file, manifest, release data,
+activation check or shared product source is an output.
+
+1. DEL-04-06, DEL-08-01 and DEL-08-02 can start independently on the
+   current product. The first inspectable exchange is DEL-08-02 on its
+   own. No dependency on saved-result handoff or an inbound sender.
+2. DEL-08-03 follows DEL-08-02. DEL-09-01 follows DEL-08-02 and DEL-04-06.
+3. DEL-09-02 follows DEL-09-01.
+4. DEL-09-03 and DEL-09-04 each follow DEL-09-02 and can proceed separately.
+
+Phase hints give earliest positions, without a barrier between unrelated
+cases. In each case keep additions in its own test files. The shared
+authored registration in `testkit/mod.rs` is the one shared edit.
+Registration order: DEL-08-02 > DEL-04-06 > DEL-08-01 > DEL-08-03 > DEL-09-01 > DEL-09-02 > DEL-09-03 > DEL-09-04.
+This serializes landing, even when preparation can overlap. Each addition
+registers its own case only. Reuse earlier helpers by reading them.
+When another case needs a changed helper, its author coordinates with
+the earlier author and reruns the earlier cases plus their dependents.
+The integration owner checks all cases together after the last addition.
+Existing captured frames are read-only. Local work samples are synthetic,
+case-owned and independent of recordings. No contention in product Modules.
+
+## Examination and Integrated Path
+
+Each row names a repeatable check. “Yes” means an inexpensive local
+examination exists, even where the final claim also needs live evidence.
+For preserved rows the original local criteria remain in force. The table
+identifies evidence for the current meanings, including conditions split
+out at Group 1.
+
+| DeliverableID | Observe | Cheap |
+|---|---|---|
+| DEL-01-01 | Boundary and router fixtures distinguish violations and review routes. | Yes |
+| DEL-01-02 | Check warrants, route selection, thin path output and failing-main disarm fixtures. | Yes |
+| DEL-01-03 | Each named gate attack trips the expected check. | Yes |
+| DEL-01-04 | Native metadata rejects dependency departures and distinguishes 600 from 601 lines. Inspect whether each boundary still hides one responsibility. | Yes |
+| DEL-02-01 | Core has no adapter dependency. Replay numbered reads including overlaps, workflow discovery and selection, questions and approvals. | Yes |
+| DEL-02-02 | Restart preserves the chosen harness and saved settings without Claude Full access, transcripts or queue persistence. Check workflow paths separately from content. | Yes |
+| DEL-02-03 | Unsupported action reaches no supplier. Waiting messages reappear in order from Engine state. | Yes |
+| DEL-02-04 | Observe eight assignment pairs, refusals, messaging, thread listing and reading, report and close within the access ceiling. | Yes |
+| DEL-02-05 | Compile a Rust consumer, verify generated bindings and check public operation parity without desktop dependencies in the core. | Yes |
+| DEL-03-01 | Check reported versions and refusal of below-minimum versions in all transitions. | Yes |
+| DEL-03-02 | Exercise local supply fixtures through cancellation, failed update, running leases, rollback, pending restart and unmanaged path. | Yes |
+| DEL-03-03 | Identity substitution fails. The supervisor handles exit and shutdown before reap where supported. | Yes |
+| DEL-03-04 | Exercise the supported wrapper and denied decoy against IF-01 on the primary platform. | Yes |
+| DEL-04-01 | Compare Codex protocol and recording versions with the Tested Version. | Yes |
+| DEL-04-02 | Replay real frames for each harness and compare Engine-produced interface fixtures, including failure and restart. Actual supplier and sign-in evidence stay separate. | Yes |
+| DEL-04-03 | Replay shared Codex startup, history overlap, interruption of one turn and survival of the shared process. | Yes |
+| DEL-04-04 | Observe grant subset or refusal before start, including the confirmed Claude turn and absence of a durable Full grant. | Yes |
+| DEL-04-05 | Observe capability-dependent forks, child visibility and Stop, including the parent-only Antigravity case. | Yes |
+| DEL-05-01 | Exercise discovery, bearer handling, bounds, raw arguments, repeated IDs, caller attribution, withdrawal and loss of the reply. | Yes |
+| DEL-05-02 | Compare MCP registration, application and restricted catalogs, native subagent calls and per-tool approvals. | Yes |
+| DEL-05-03 | Check direct routes, no unsolicited header, refusal before callback and startup, Codex header lifetime and independent agent selection. | Yes |
+| DEL-06-01 | Exercise Codex catalog, refusal, supplier request, fixed reservations and bound through close with one readable cause. | Yes |
+| DEL-06-02 | Repeat on native recordings, checking actual offers against allowed calls. Keep outstanding live registration evidence distinct. | Yes |
+| DEL-07-01 | Compare generated command, ACL and client lists and run the marked IPC thin path. | Yes |
+| DEL-07-02 | Use Engine data to exercise first use, sign-in controls, recovery and restart for each harness. Owner sign-in remains separate. | Yes |
+| DEL-07-03 | Compose independent views and CSS-free state in a consumer. Observe available actions, diffs and event recovery. | Yes |
+| DEL-04-06 | Compare fork outcomes at a specified message against declarations and supplier frames. Record retained context and qualifications, refusal without dispatch and unrelated actions still available. | Yes |
+| DEL-08-01 | Inspect both saved inputs, originals unchanged and separate result. Replace instructions between inspection and send and again before reopening. Attribute only what independent observations support. Reopen with a different harness, no prior conversation, one unavailable source and fresh access checks. | Yes |
+| DEL-08-02 | Compare fixed rows and a reapplied filter with equal counts but different identities. Change focus and draft values. Observe destination, actual rows read and return indication. Close each reference in turn and require reselection. Reject a zero-row false match. | Yes |
+| DEL-08-03 | With two hosts and colliding local names, observe no source disclosure before choice, one permitted destination after choice, and no delivery or turn for a stale association, closed host or unauthorized caller. | Yes |
+| DEL-09-01 | Compare exact objects, coverage, draft values, grants and recovery on both reads. Disconnect highlighting, call a stale listing, deny an out-of-grant object and show what remains reachable. Compare refusing in place with fresh session discovery. | Yes |
+| DEL-09-02 | Admit only a matching operation. Change just the rules between read and write, then revoke access. Check all-or-nothing refusal, a separate proposal or copy where write-time protection is absent, and unchanged source after decline. Distinguish attempted, applied, refused and lost confirmation. | Yes |
+| DEL-09-03 | Stop the turn after admission. Show late calls refused, host work still identifiable, cancellation directed only to its target where supported and independent inspection before retry. Exercise lost confirmation both with and without effect. Recheck authority and inputs on later consent by either route. | Yes |
+| DEL-09-04 | Compare affected objects, qualifications and actual outcomes on three entries. Distinguish who admits each, deny the same forbidden edit under a narrowed grant and separate saving a control from running it again. Identify a missing calculation rather than synthesizing authority. | Yes |
+
+**Thin end-to-end path.** DEL-08-02 carries the first exchange. In one
+standard host choose an existing idle thread and a fixed indication.
+Send a question through `Engine::send`. A scripted supplier calls the
+registered read on Engine's bridge during that turn. The handler checks
+project, thread, turn and the host's current work association. Return the
+observed selection through the tool response and point back to it in the
+owning view. Change focus before the response and compare both the
+destination's events and the actual objects with the work owner. This
+exercise shows the exchange on a local example, without an incoming
+channel or an assumption about a real supplier reading a live view.
+The prior desktop path via EngineClient and Tauri remains a separate
+regression check. No new coupled core is needed. Each later case has
+a usable predecessor and its own observation.
+
+### Objective checks and carriers
+
+| ObjectiveID | Comparison | Carrier |
+|---|---|---|
+| OBJ-001, OBJ-002, OBJ-003 | Existing pilot only. Check partition, proportional route, warrants and failure under attacks. | DEL-01-01, DEL-01-02, DEL-01-03 respectively |
+| OBJ-004 | Match actual supplier offers, refusals, queue behavior and availability after partial substitution. Check what the alternative cannot replace. | DEL-04-06 with DEL-09-01 and core replay |
+| OBJ-005 | Compare each isolated first-use, update and recovery path with the verified installation and restart. | DEL-07-02 with PKG-03, owner for sign-in |
+| OBJ-006 | Exercise the separate domain consumer and each harness. Compare discovery, routed calls, post-Stop refusal and independent owner custody. | DEL-05-02 with DEL-05-01, DEL-05-03 and DEL-07-03 |
+| OBJ-007 | Compare bounds, causes after close and revocation for each catalog-only session, including supplier requests. | DEL-06-01 and DEL-06-02 |
+| OBJ-008 | Inspect instructions at send, the person's actual answers, diffs, supported forks, assignment pairs, reports and ceiling refusals. | DEL-02-04 with DEL-04-05 and DEL-07-03 |
+| OBJ-009 | Match Tested Version observations to replay and Engine data to interface tests. Account separately for unavailable live checks. | DEL-04-02 |
+| OBJ-010 | Build the independent consumer at one revision and compare generated operations, state exports and boundary checks. | DEL-07-01 with DEL-07-03 and DEL-01-04 |
+| OBJ-011 | Follow one authorized exchange through changed focus. Check loss of either reference and absence of premature disclosure. | DEL-08-03 with DEL-08-02 |
+| OBJ-012 | Compare owner effects before and after interruption with reported outcomes, including independent control and recovery limits. | DEL-09-03 with DEL-09-01, DEL-09-02 and DEL-09-04 |
+| OBJ-013 | Check the same permitted and forbidden actions across each control with no authority gained by composition. | DEL-09-04 |
+| OBJ-014 | Compare original observations with changed and unavailable sources on handoff under fresh grants. | DEL-08-01 |
+
+## Coverage & Telemetry
+
+Group 2 draft, 2026-12-13, based on the accepted Group 1 commit above.
+The PR identifies each revision. Figures below keep the two populations
+separate.
+
+| Population | IN | OUT | TBD | Scope items | Objectives | Deliverables |
+|---|---:|---:|---:|---:|---:|---:|
+| Group 1 basis | 107 | 16 | 12 | 135 | 11 | 23 existing and 8 proposed |
+| Prior identities only | 12 | 2 | 0 | 14 | 3 | Existing rows only |
+| Combined registers | 119 | 18 | 12 | 149 | 14 | 34 distinct |
+
+Nine flat Packages. Every item has one home. All IN items have at least
+one Deliverable and every objective has a carrier. No production mapping
+on OUT or TBD. Of the current IN items, 85 preserve requirements and 22
+guide proposed comparisons. No claim of product fulfillment follows from
+a link. New contexts are 1 S, 7 M, 0 L, 0 XL. Combined totals are 3 S,
+27 M, 4 L, 0 XL.
+
+Nine live Modules and 15 live Interfaces by reference. No missing steward,
+definer or builder. No new contended Module or untreated shared edit.
+Current open issues comprise twelve TBD items, two evidence limits and one
+description discrepancy below. No context or coupled-core exception sought.
+
+## Open Issues
+
+- **Contained choices (4).** SOW-063 through SOW-065 and SOW-131
+  retain DEL-06-01 TBD-001 through TBD-004 without a landing. No proposal
+  changes host isolation, traffic inspection or proof of launch.
+- **Direction (8).** OQ-006 through OQ-012 correspond to SOW-132
+  through SOW-139. OQ-008 separates host execution from reusable support.
+  [The ledger](ScopeLedger.csv) carries the owner and trigger for each.
+  The [comparisons below](#what-would-resolve-the-open-product-choices)
+  supply evidence, never those decisions.
+- **Qualification.** Preserve the v0.5.0 limits below. Local replay
+  cannot establish authenticated use, live registration or downstream
+  adoption. The continuing scenarios still require their own evidence.
+- **External validity.** An actual program's selection identity,
+  caller verification, conditional write, cancellation, inspection and
+  withdrawal behavior are unknown. No actual program, supplier-native
+  selection, channel or protected operation is assumed. Before offering
+  one, compare it with the controlled cases under the relevant OQ. If
+  support requires a new public contract, present the actual consumer
+  gap, candidate provider and effects for a separate structural decision.
+- **IF-06.** Carry the [restricted catalog discrepancy](#identity-and-continuity)
+  for a separate factual correction. No relaxation of REQ-009.
+
+### Outside assumptions and decision log
+
+The proposed order relies on existing local replay and a controllable
+supplier substitute, not on new OS support. During preparation the offline
+conformance and pair replays, restricted-offer test, queue recovery,
+workflow discovery, direct-server restriction, bridge cancellation and
+handler-drop tests, and a recorded request to a contained client passed.
+They support reusing the seams. They do not prove a new interaction.
+`testkit/fake.rs` and `tool_plane.rs` drive a scripted supplier and actual
+leased endpoint. `testkit/conformance/scenario.rs` describes calls of
+Engine's own tools. It cannot by itself prove application effects.
+Recorded replies constrain replay, so vary owner effects in the scripted
+driver without rewriting recordings. No unobserved external behavior is
+needed for the proposed landings.
+
+**Decision requested.** Accept or revise the nine domains, the eight
+bounded reference uses on unchanged product contracts, their order and
+examinations, and the stated limits. The key choice is whether this is
+enough to inform the outstanding product decisions. Recommend it before
+selecting a product extension. A comparison that fails to demonstrate
+reuse must identify the shortfall. A reusable result available through
+today's route should not trigger a new layer.
 
 ## Basis and provenance
 
@@ -33,12 +331,15 @@ The unnumbered proposal above that reference is the only candidate.
   merge `46d624e2b4a8091fabd99d6266f356767b11324d`). The reference below
   retains subsequent clarifications from #76–78. The old opening description
   of unfinished review was stale.
-- In `execution/_Decomposition/`, this document is the working surface.
-  [ScopeLedger.csv](ScopeLedger.csv) (scope and homes),
-  [Deliverables.csv](Deliverables.csv) (work and coverage) and
-  [ContextBudgetQA.csv](ContextBudgetQA.csv) (size and risk) remain the
-  authoritative companion registers **for existing work**. The proposal's
-  tables hold the new normalization pending structural decisions.
+- `execution/_Decomposition/DECOMPOSITION.md` is the working surface.
+  [ScopeLedger.csv](ScopeLedger.csv) is the structured scope of work
+  and gives each home, source and mapping. [Deliverables.csv](Deliverables.csv)
+  holds the work, artifacts, responsibilities, context and order hints.
+  [ContextBudgetQA.csv](ContextBudgetQA.csv) records size, risk and treatment.
+  All three are authoritative companion registers for the proposal.
+  The [Group 1 registers](https://github.com/sgttomas/chirality-engine/tree/696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca/execution/_Decomposition)
+  remain the exact lookup for existing local scopes and the numbered
+  sections below. No proposed link changes those contracts.
 - Current code, [product structure](../PRODUCT_STRUCTURE.md), local contracts,
   gate and §8 references inform feasibility and interpretation only. This
   includes the [embedding example](../../README.md#using-the-parts-in-an-application),
@@ -70,210 +371,17 @@ The unnumbered proposal above that reference is the only candidate.
 | Stop | turn interruption | Ends further bridge authority for that turn. Operation cancellation and reversal require separate support (§2). |
 | Assignment | delegation to another thread | Separate from a supplier's native subagent, whose visibility and control depend on the supplier (REQ-015, REQ-016). |
 
-## Structured scope of work
+## Scope Ledger
 
-The 135 items include 85 inherited obligations, 22 intended outcomes,
-16 exclusions and 12 open choices. Of the 67 previous IDs, 53 recur here
-and 14 remain in the existing records only. All 82 additional IDs describe
-clauses of the accepted text, including the splits of prior rows.
-
-Every scope SourceRef below resolves in the accepted PRD. Goals are in §1,
-scenarios in §5 and OQs in §9. The last column maps each IN item to
-an objective. A dash means no production mapping.
-
-- **IN** preserves a requirement or constraint, or, in the separate direction
-  table, describes an intended outcome for standard sessions. A direction
-  is a basis for proposals, without a claim that it ships or a commitment
-  to deliver a mechanism.
-- **OUT** marks an excluded responsibility or form. **TBD** reserves a
-  choice. A trial is a way to gather evidence, never a product commitment.
-- Earlier IDs keep their subject. Where a compound row needed separating,
-  its principal obligation keeps the ID and additional clauses start at
-  SOW-068. The [continuity notes](#identity-and-continuity) account for
-  prior rows outside this normalization.
-
-### IN · Embedded use, conversation and continuity
-
-| ScopeItemID | Status | Statement | SourceRef | Objective |
-|---|---|---|---|---|
-| SOW-009 | IN | The core owns projects, threads, turns, numbered events, workflows and the person's actions. | REQ-010 | OBJ-004 |
-| SOW-140 | IN | Reach every harness through the same core ports without a core dependency on an adapter. | REQ-010 | OBJ-004 |
-| SOW-010 | IN | Offer one framework-free typed Rust API independent of any application. | REQ-001, Goal 3 | OBJ-010 |
-| SOW-068 | IN | Generate TypeScript types from that API and keep Engine–interface exchange typed throughout. | REQ-001 | OBJ-010 |
-| SOW-011 | IN | Let the person choose a new thread's harness and offered model and settings. | REQ-002 | OBJ-004 |
-| SOW-141 | IN | Retain the thread's harness and saved settings through restart and default changes. | REQ-002 | OBJ-004 |
-| SOW-069 | IN | Never save or restore Claude Code's Full access selection. | REQ-002 | OBJ-004 |
-| SOW-070 | IN | Isolate missing executables, sign-in needs and startup failures to the affected harness. | REQ-002 | OBJ-004 |
-| SOW-012 | IN | Number events and position snapshots and thread reads so a gap can be repaired by rereading. | REQ-014 | OBJ-004 |
-| SOW-071 | IN | Apply every event after the read position even when Codex history overlaps later events. | REQ-014 | OBJ-004 |
-| SOW-013 | IN | Keep durable history with the supplier. Native adapters load it on open and keep live conversation in memory. | REQ-014 | OBJ-004 |
-| SOW-014 | IN | Rediscover workflows in configured roots and the project on request. | REQ-013 | OBJ-008 |
-| SOW-072 | IN | Let the person inspect name, summary, source and instructions before selecting a workflow for a message. | Goal 2, REQ-013 | OBJ-008 |
-| SOW-073 | IN | Send the instructions read for that message. | REQ-013 | OBJ-008 |
-| SOW-074 | IN | Identify the workflow by path in history without treating today's file as the previous instructions. | REQ-013 | OBJ-008 |
-| SOW-015 | IN | Pass supplier approvals and questions to the person unchanged in standard sessions and carry their own answers back unchanged. Engine never answers for them. | REQ-012 | OBJ-008 |
-| SOW-016 | IN | Identify the harness by `Harness` and declared capabilities in public operations. Offer actions according to that declaration. | REQ-010, REQ-011, OQ-005 | OBJ-004 |
-| SOW-075 | IN | Reject undeclared actions, including unsupported attachments and mentions, before supplier dispatch. Fabricate no event. | REQ-011 | OBJ-004 |
-| SOW-017 | IN | Without mid-turn steering, hold waiting messages in Engine memory for ordered delivery as separate turns. Expose that waiting list. | REQ-011, OQ-005 | OBJ-004 |
-| SOW-033 | IN | Support assigning work on eight of nine ordered harness pairs. Let an agent message another thread, list and read threads, receive a report and close an assignment. | REQ-015, scenario 4 | OBJ-008 |
-| SOW-034 | IN | Start no recipient above the assigner's demonstrated ceiling. Any increase requires the supplier's request to the person. | REQ-015, scenario 4 | OBJ-008 |
-| SOW-076 | IN | For an Antigravity recipient require Full access on Codex or an explicit confirmed Full access turn on Claude Code. Refuse Antigravity to itself. | REQ-015 | OBJ-008 |
-| SOW-035 | IN | Retain thread identities and assignment relationships in the routing index while the supplier retains the messages. | OQ-003, REQ-014 | OBJ-008 |
-| SOW-077 | IN | Allow the person to open, address and stop either thread. | Scenario 4 | OBJ-008 |
-| SOW-037 | IN | Show, follow, read and stop native subagents where exposed by Codex and Claude Code. Antigravity exposes parent activity and the tool call without independent read or Stop. | REQ-016, OQ-002 | OBJ-008 |
-| SOW-043 | IN | Allow a fork where supported. | Scenario 4, REQ-011 | OBJ-008 |
-| SOW-078 | IN | Let the person inspect changes as a diff. | Scenario 4, §2 | OBJ-008 |
-
-### IN · Supply and lifecycle
-
-| ScopeItemID | Status | Statement | SourceRef | Objective |
-|---|---|---|---|---|
-| SOW-018 | IN | Offer desktop install, cancel, update and rollback of optional official runtimes. | REQ-003 | OBJ-005 |
-| SOW-142 | IN | Download only on request, with no bundling or PATH search. | REQ-003, §3 | OBJ-005 |
-| SOW-019 | IN | Verify each unmodified release by checksum and version probe. | REQ-003, §3 | OBJ-005 |
-| SOW-020 | IN | Report each Minimum and Tested Version in the snapshot. | REQ-003 | OBJ-005 |
-| SOW-079 | IN | Block below-minimum install, promotion, restore and start. Mark an active such version incompatible. | REQ-003 | OBJ-005 |
-| SOW-080 | IN | Preserve the working installation after failure or cancellation. | REQ-003 | OBJ-005 |
-| SOW-081 | IN | Keep running sessions on their version while new native sessions use the promoted version. | REQ-003 | OBJ-005 |
-| SOW-082 | IN | Move the shared Codex process only when idle and offer Apply for a pending restart. | REQ-003 | OBJ-005 |
-| SOW-021 | IN | Keep the shared installation layout IF-04 compatible across revisions unless explicitly versioned. | §6 | OBJ-005 |
-| SOW-022 | IN | For every Engine launch use Anchor to check the digest and execute the same file. Fail with a typed error if identity cannot be established. | REQ-004 | OBJ-005 |
-| SOW-024 | IN | Leave profiles and authentication with suppliers, including reuse of valid profiles across restarts. Engine never enters, reads or stores supplier credentials. | REQ-005 | OBJ-005 |
-| SOW-083 | IN | Offer supplier sign-in, cancellation and renewal from the desktop, including renewal from an open project. | REQ-005, scenario 1 | OBJ-005 |
-| SOW-025 | IN | Permit unmanaged `path_override` for a Rust host only, outside the standard interface. | REQ-006 | OBJ-005 |
-| SOW-026 | IN | Start each supplier in its own process group. On exit or shutdown end it before reaping where supported. Unix processes leaving the group escape that guarantee. | REQ-021 | OBJ-005 |
-| SOW-084 | IN | Keep the shared app-server running when stopping one Codex turn. | REQ-021 | OBJ-005 |
-| SOW-042 | IN | With any harness alone, support first use through progress, cancel and retry, sign-in, project creation and a reply. | Scenario 1 | OBJ-005 |
-| SOW-143 | IN | Recover threads under their original projects after quit. | Scenario 1 | OBJ-005 |
-
-### IN · Tool calls and authority
-
-| ScopeItemID | Status | Statement | SourceRef | Objective |
-|---|---|---|---|---|
-| SOW-027 | IN | Serve application tools to all three harnesses in both modes through stateless Streamable HTTP MCP, POST with JSON responses, without SSE or stdio child servers. | REQ-007, OQ-001 | OBJ-006 |
-| SOW-028 | IN | Bind the loopback bridge bearer privately to one supplier process or session, comparing it in constant time. | REQ-008 | OBJ-006 |
-| SOW-144 | IN | Exclude the bearer from formatting, serialization, logs and Engine persistence. | REQ-008 | OBJ-006 |
-| SOW-085 | IN | Permit discovery before a prompt. | REQ-008 | OBJ-006 |
-| SOW-145 | IN | Admit a call only under the caller's own active turn lease. | REQ-008 | OBJ-006 |
-| SOW-066 | IN | Withdraw bridge call authority on Stop, completion and shutdown even if the supplier retained registration data. | REQ-008, OQ-004 | OBJ-006 |
-| SOW-086 | IN | Bound payloads, concurrency, time and encoding memory at the bridge. | REQ-008 | OBJ-006 |
-| SOW-087 | IN | Refuse reuse of an admitted request ID on the same server by that caller. | REQ-008 | OBJ-006 |
-| SOW-088 | IN | Permit the host to inspect raw call arguments. | REQ-008 | OBJ-006 |
-| SOW-029 | IN | By default allow zero or more application namespaces, direct external servers and reserved Engine orchestration in standard sessions. Reject application claims on reserved names. | REQ-009 | OBJ-006 |
-| SOW-030 | IN | Connect standard harness sessions directly to compatible external servers. The application and server enforce admission, attribution and revocation independently of Engine Stop. | REQ-009, OQ-004, §2 | OBJ-006 |
-| SOW-089 | IN | Send no authentication header for an unauthenticated server. | REQ-009 | OBJ-006 |
-| SOW-090 | IN | Refuse an authenticated server before requesting a header or launching a supplier without `external_mcp_auth`, including Antigravity 1.5.22 with header retention. | REQ-009, OQ-004 | OBJ-006 |
-| SOW-091 | IN | Account for a live Codex connection retaining its header until unload or restart. | OQ-004 | OBJ-006 |
-| SOW-092 | IN | Limit `ToolPolicy::ApplicationCatalog` to Claude Code with a host catalog. Exclude orchestration and reject any external server in that configuration. | REQ-009 | OBJ-006 |
-| SOW-146 | IN | Keep named Antigravity agent selection independent of the restricted launch policy. | REQ-009 | OBJ-006 |
-| SOW-031 | IN | Deliver each admitted application bridge call to its handler with project, thread and turn. | REQ-018 | OBJ-006 |
-| SOW-093 | IN | Keep catalog, per-invocation read and change authority and outcomes with the host. | Goal 6, REQ-018 | OBJ-006 |
-| SOW-094 | IN | Keep admitted work in host custody if the caller disappears. Stop cannot undo an edit. | REQ-018, §2 | OBJ-006 |
-
-### IN · Containment, embedding and evidence
-
-| ScopeItemID | Status | Statement | SourceRef | Objective |
-|---|---|---|---|---|
-| SOW-023 | IN | Allow verified launch under the contained host's own OS restrictions. The host supplies launch and the session cannot certify how it happened. | §2, REQ-004, REQ-017 | OBJ-007 |
-| SOW-038 | IN | Enforce one host catalog for observed activity on each harness. Exclude external servers and Engine orchestration. | REQ-009, REQ-017 | OBJ-007 |
-| SOW-039 | IN | Share adapters between standard and contained sessions, allowing contained use over the host's own transport without the desktop assembly. | §2, §3, §6, REQ-017 | OBJ-007 |
-| SOW-095 | IN | Leave sandbox, relay, session admission and domain authority with the contained host, including controls outside the session. | §2, §4, §7 | OBJ-007 |
-| SOW-096 | IN | End a contained session when the supplier makes a request to its client or when Engine observes a policy violation or unrecognized tool activity. | REQ-012, REQ-017 | OBJ-007 |
-| SOW-147 | IN | Distinguish actual supplier offers from bridge admission and unobservable activity. | REQ-017, OQ-001, scenario 3 | OBJ-007 |
-| SOW-097 | IN | Reserve fixed capacities at startup and charge dynamic buffers against a bound computable before startup. | REQ-017 | OBJ-007 |
-| SOW-098 | IN | Supply typed refusals and item classes. | REQ-017 | OBJ-007 |
-| SOW-099 | IN | Expose one terminal cause with fixed precedence, readable after close. | REQ-017, scenario 3 | OBJ-007 |
-| SOW-100 | IN | Preserve IF-14 across all standard-session intentions and trials. A new supplier feature confers no contained authority. | §4, scenario 3 | OBJ-007 |
-| SOW-040 | IN | Carry one Tauri `engine:<method>` command per IPC-callable operation and use the marked event channel for subscription. | REQ-019 | OBJ-010 |
-| SOW-041 | IN | Let hosts compose selected parts and independent conversations using only public operations and state. StandardLayout composes the same parts. | REQ-019, §2, scenario 2 | OBJ-010 |
-| SOW-101 | IN | Offer state and hooks without CSS. | §2 | OBJ-010 |
-| SOW-148 | IN | Allow Rust use without a desktop interface. | §2, Goal 3 | OBJ-010 |
-| SOW-102 | IN | Support separate application repositories pinning one Engine revision across crates and interface package without a registry. Contained hosts may take only needed parts. | §6 | OBJ-010 |
-| SOW-044 | IN | Exercise each real harness at its Tested Version with a scratch profile and local stub model. | REQ-020 | OBJ-009 |
-| SOW-045 | IN | Compare recordings at each reference version with runtime exercises, including failure, interruption and restart. | REQ-020, scenario 5 | OBJ-009 |
-| SOW-103 | IN | Replay Engine-produced data in interface tests. | REQ-020 | OBJ-009 |
-| SOW-104 | IN | Distinguish replay, runtime exercises and owner sign-in. Control replay cannot establish browser handoff or authenticated use. | REQ-020 | OBJ-009 |
-| SOW-046 | IN | Keep product files within about 600 lines. | Goal 5, §7 | OBJ-010 |
-| SOW-149 | IN | Keep modules single-purpose with typed boundaries. | Goal 5, §7 | OBJ-010 |
-| SOW-049 | IN | Keep macOS on Apple silicon primary with seams for Windows and Linux to follow without redesign. | §6 | OBJ-010 |
-
-### IN · Direction for standard sessions
-
-| ScopeItemID | Status | Statement | SourceRef | Objective |
-|---|---|---|---|---|
-| SOW-105 | IN | Let hosts discover useful new supplier interactions through the same typed operations after verifying support. Other harnesses can retain their present capabilities. | INT-01, Goal 4 | OBJ-004 |
-| SOW-106 | IN | Keep supplier capability, connection capability and current host permission distinct. Refuse an unavailable operation even if still listed. | §3, INT-01 | OBJ-004 |
-| SOW-107 | IN | Allow part of an interaction to be replaced independently while retaining the other parts and their grants. Adding read access must never extend write access. | §3, Goal 4 | OBJ-004 |
-| SOW-108 | IN | Judge equivalence for the particular use by what was examined, what could change and what is recoverable. Keep an existing route when equally effective. | §3, §5 useful evidence, OQ-009 | OBJ-004 |
-| SOW-109 | IN | Let either participant point to work and the other inspect the answer in context, with the host choosing how to ask and where to show it. | INT-02, §2, Goal 1 | OBJ-011 |
-| SOW-110 | IN | Keep the intended host, project and thread paired with the work the owning program identified through the exchange. | INT-02, §2 | OBJ-011 |
-| SOW-111 | IN | Keep a question and selection at source until the destination is clear. Require a verified caller, authorized source and permitted destination before admission. | INT-02, §3 | OBJ-011 |
-| SOW-112 | IN | Preserve the indication at the time where available. Require a separate choice to follow later selections. | INT-02 | OBJ-011 |
-| SOW-113 | IN | On expiry of either reference ask for a fresh choice. Never silently substitute focus, active thread or saved state. | INT-02 | OBJ-011 |
-| SOW-114 | IN | Allow hosts to expose operations through reusable connections subject to both host and owning program limits. | INT-03, §2 | OBJ-012 |
-| SOW-115 | IN | Distinguish gesture and interpretation from authority. For a person's control the host identifies the caller and checks current authority with the program, without a turn lease. | §2, INT-03 | OBJ-012 |
-| SOW-116 | IN | Carry the intended target and the owner's applicable preconditions with an operation, preserving distinctions such as draft versus saved state. | INT-03, §3 | OBJ-012 |
-| SOW-117 | IN | Report what was proposed, attempted, applied, refused or uncertain, distinguishing confirmed failure from lost confirmation. | INT-03, §1 example | OBJ-012 |
-| SOW-118 | IN | Offer Stop for the intended operation where identifiable and supported by the program. | INT-03, §2 | OBJ-012 |
-| SOW-119 | IN | Allow inspection of actual effects before retrying an uncertain operation. | INT-03 | OBJ-012 |
-| SOW-120 | IN | Never revive an expired turn lease by accepting a proposal. Any later execution needs current authority for its route. | §2, INT-03 | OBJ-012 |
-| SOW-121 | IN | State the limits of mediation. Any exclusive-control claim requires the host to constrain independent write paths too. | §3 | OBJ-012 |
-| SOW-122 | IN | Let a host reuse an operation from conversation, an instrument or a custom control, including one authored by an agent. | INT-04 | OBJ-013 |
-| SOW-123 | IN | Leave execution location and reach to the host. Generating a control adds no authority. | INT-04, §7 | OBJ-013 |
-| SOW-124 | IN | Let a host refer to the work and inputs actually used where known. Distinguish that basis from current state and expose what cannot be resolved. | INT-05, §3 | OBJ-014 |
-| SOW-125 | IN | Leave durable evidence with the owning application. | INT-05 | OBJ-014 |
-| SOW-126 | IN | Resolve live references, capabilities and access afresh on harness handoff. Transfer no account, permission or session through an artifact reference. | INT-05 | OBJ-014 |
-
-### OUT · Exclusions
-
-| ScopeItemID | Status | Statement | SourceRef | Objective |
-|---|---|---|---|---|
-| SOW-051 | OUT | Taking over application experience, domain rules, authorization or release. | §2, §7 | — |
-| SOW-052 | OUT | Compatibility shims or deprecated forms across revisions. The IF-04 layout constraint still applies. | §6 | — |
-| SOW-053 | OUT | Proxying direct external server calls through Engine. | §2, OQ-004 | — |
-| SOW-054 | OUT | Unsolicited explanations, warnings or disclosures. | §7 | — |
-| SOW-055 | OUT | A second supplier conversation store or general records ledger. | §7 | — |
-| SOW-056 | OUT | Adding a permission or trust model over the supplier's. | §7, REQ-012 | — |
-| SOW-057 | OUT | State words or counters the person has to interpret. | §7 | — |
-| SOW-058 | OUT | Requirements, tests or reviews about interface wording. | §7 | — |
-| SOW-059 | OUT | Hand-shaped data between Engine and interface. | §7 | — |
-| SOW-060 | OUT | Workflow stages, declared position or staleness tracking. Checking a revision for a particular act remains possible. | §7 | — |
-| SOW-061 | OUT | Standalone Engine daemon, CLI or network service. | §7 | — |
-| SOW-062 | OUT | Hosting one application inside another. | §7 | — |
-| SOW-127 | OUT | A universal document model or editing vocabulary. | §7 | — |
-| SOW-128 | OUT | A universal renderer or window manager. | §7 | — |
-| SOW-129 | OUT | An Engine runtime for generated controls. | §7 | — |
-| SOW-130 | OUT | Engine assuming the host's OS containment responsibility. | §7 | — |
-
-### TBD · Choices and their owners
-
-The first four questions remain with the contained host under §2. The
-[existing contract](../PKG-06/DEL-06-01/ScopeOfWork.md) identifies them
-in row order as TBD-001 through TBD-004 (REQ-010, AC-007). The current
-[embedding account](../../docs/embedding.md) leaves all four open.
-Continue present bounded decoding and host responsibilities. No choice here
-can change IF-14 without a separate decision.
-
-| ScopeItemID | Status | Statement | SourceRef | Objective |
-|---|---|---|---|---|
-| SOW-063 | TBD | Who performs any whole-frame lexical prescan before parsing, including size, UTF-8, duplicate keys and precision loss? | §2 Contained hosts, REQ-017 | — |
-| SOW-064 | TBD | Who provides a tool endpoint reachable in a deny-by-default sandbox with host-supplied bearer? | §2 Contained hosts, REQ-008 | — |
-| SOW-065 | TBD | Does Engine have any part in inspecting offers the supplier sends its model? | §2 Contained hosts, REQ-017 | — |
-| SOW-131 | TBD | Must the host demonstrate sealed Anchor launch for IF-14 or answer for launch behind its own transport? | §2 Contained hosts, REQ-017 | — |
-| SOW-132 | TBD | What references can survive a conversation? Engine and App owners decide before promising resumption elsewhere. | OQ-006 | — |
-| SOW-133 | TBD | What can a live connection identify, follow and safely change, including after capability loss? Engine and host owners decide before live control or protected edits. | OQ-007 | — |
-| SOW-134 | TBD | What may a composed control execute? The host decides before live use. | OQ-008 | — |
-| SOW-135 | TBD | Which reusable composition facilities should Engine supply? Engine's owner decides. | OQ-008 | — |
-| SOW-136 | TBD | When may a supplier facility replace an Engine part? Engine's owner and the consumer decide before equivalence or retirement claims. | OQ-009 | — |
-| SOW-137 | TBD | How are destination choice, caller and source verification and withdrawal established across hosts? Engine and participating application owners decide before incoming questions. | OQ-010 | — |
-| SOW-138 | TBD | Who executes after a turn and how can the person cancel or establish the outcome? Engine and host owners decide before delayed actions or cancellation promises. | OQ-011 | — |
-| SOW-139 | TBD | Which connections should Engine maintain? Engine's owner and consuming applications decide before committing to a program. | OQ-012 | — |
+The ledger reproduces the accepted 135 statements, classifications,
+PRD references and objective mappings. Goals are in §1, scenarios in
+§5 and OQs in §9. Additional rows flagged as prior accountability only
+retain their original basis. Only IN rows map to work. SOW-105 through
+SOW-126 express standard-session direction. The three experiments remain
+exploratory. A Package home records accountability even for an exclusion
+or unresolved choice.
 
 ## Objectives for this proposal
-
-The scope tables map IN items to these objectives. All eleven objectives
-lack successor Deliverable mappings pending Group 2. These are success
-conditions, with no claim of a passing result.
 
 | ObjectiveID | Observable outcome | Notes |
 |---|---|---|
@@ -337,7 +445,7 @@ product basis for this proposal.
 | Prior references | Proposed treatment |
 |---|---|
 | SOW-001–SOW-008, OBJ-001–OBJ-003 | Preserve completed pilot identities and exclusions under PS §3. Recent gate changes are supporting conditions only. |
-| SOW-009–SOW-031, SOW-033–SOW-035, SOW-037–SOW-046, SOW-049, SOW-051–SOW-066, OBJ-004–OBJ-010 | Retain the corresponding subjects above at current PRD limits. Existing source mappings remain readable in the register. One-time migrations such as removal of Codex dynamic tools and the separate embedded engine have already occurred. |
+| SOW-009–SOW-031, SOW-033–SOW-035, SOW-037–SOW-046, SOW-049, SOW-051–SOW-066, OBJ-004–OBJ-010 | Retain the corresponding subjects above at current PRD limits. The Group 1 registers preserve original source mappings. One-time migrations such as removal of Codex dynamic tools and the separate embedded engine have already occurred. |
 | SOW-032, SOW-036, SOW-067 | Preserve native subagent tool inheritance, nested assignment attribution and per-tool approval commitments in DEL-05-02 and DEL-02-04. #47 explicitly made SOW-067 IN. The new PRD does not independently specify these mechanisms. Keep their existing checks without inferring new grants or recasting them as new product work. |
 | SOW-047, SOW-048 | Single IPC declaration and native build boundaries remain established means under DEL-07-01 and DEL-01-04. Preserve the contracts without deriving fresh gate work from Goals 3 and 5. |
 | SOW-050 | Historical exclusion of Windows and Linux qualification for v0.5.0. §6 retains platform seams under SOW-049 and sets no new qualification date. |
@@ -378,17 +486,6 @@ guarantees. No trial result or authorization to run it is implied.
 | EXP-02, INT-01, INT-02 | Compare fixed rows with a reapplied filter, saved with unsaved state and allowed with out-of-grant work. Substitute only the read, disconnect highlighting and try a stale listing. Compare refusal with reopening and identify independently reachable paths. Compare reuse and residual work across hosts. | OQ-007, OQ-009, OQ-012, SOW-133, SOW-136, SOW-139 |
 | EXP-02, INT-03 | Change a contributing input, rule pack or grant after a turn. Compare fresh host action with a new turn, decline, interrupt and inspect before retry. Rereading alone cannot protect a write. Compare proposal or copy where write-time enforcement is absent. Test draft identity independently of equal results and separate creation from calculation. | OQ-007, OQ-011, SOW-133, SOW-138 |
 | EXP-03, INT-04 | Compare available routes for the same operation under narrowed access. Separate rearranging existing controls from new code or domain calculation. Keeping a control confers no permission to run it later. | OQ-008, SOW-134, SOW-135 |
-
-### Decision requested
-
-Confirm or correct this Group 1 basis, classification, vocabulary, objectives
-and signals together. In particular, retain existing contracts at their own
-sources, carry the five intentions as conditional direction for standard
-sessions and leave the experiments exploratory. Keep the seven product
-questions and four contained-host choices open. Structural proposals,
-coverage and examination await a recorded decision on this commit.
-
----
 
 ## v0.5.0 reference
 
