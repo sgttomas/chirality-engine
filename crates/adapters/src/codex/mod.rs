@@ -5,22 +5,9 @@
 pub mod contained;
 pub(crate) mod mapping;
 pub(crate) mod protocol;
-
-#[cfg(feature = "testkit")]
-pub mod codex_port;
-#[cfg(not(feature = "testkit"))]
 pub(crate) mod codex_port;
-#[cfg(feature = "testkit")]
-pub mod codex_work;
-#[cfg(not(feature = "testkit"))]
 pub(crate) mod codex_work;
-#[cfg(feature = "testkit")]
-pub mod threads;
-#[cfg(not(feature = "testkit"))]
 pub(crate) mod threads;
-#[cfg(feature = "testkit")]
-pub mod turns;
-#[cfg(not(feature = "testkit"))]
 pub(crate) mod turns;
 
 #[cfg(feature = "testkit")]
@@ -61,3 +48,6 @@ pub use session::Inner;
 #[cfg(feature = "testkit")]
 pub use transport::Connector;
 pub use transport::{Launch, ProcessConnector, settings};
+
+#[cfg(test)]
+mod admission_tests;

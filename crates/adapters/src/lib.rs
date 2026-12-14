@@ -50,3 +50,6 @@ pub use chirality_engine_mcp as mcp;
 use chirality_engine_core::api::*;
 use chirality_engine_core::{api, ports, sink, workflows};
 use codex::{codex_settings, elicit, codex_store, codex_work, mapping, marker, once, plane, protocol, restart, rpc, session, transport, turns};
+
+#[cfg(test)]
+mod port_tests;

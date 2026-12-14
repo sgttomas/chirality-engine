@@ -321,6 +321,20 @@ mod tests {
         (client, events, out_rx, in_tx)
     }
 
+    async fn delivered<T>(delivery: impl Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(2), delivery)
+            .await
+            .expect("the RPC client stopped making progress")
+    }
+
+    /// Observe routing without taking the frame from the receiver.
+    async fn queue_one(client: &RpcClient, inbound: &mpsc::UnboundedSender<String>) {
+        let mut changed = client.changed.subscribe();
+        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
+        delivered(changed.changed()).await.unwrap();
+        assert_eq!(client.routed(), 1);
+    }
+
     #[tokio::test]
     async fn admission_tracks_only_its_threads_frames_until_the_last_is_handled() {
         let (client, mut events, _out, inbound) = pair();
@@ -334,7 +348,7 @@ mod tests {
         }
         let mut ordered = vec![];
         for _ in 0..4 {
-            ordered.push(events.recv().await.unwrap());
+            ordered.push(delivered(events.recv()).await.unwrap());
         }
         for (frame, a, b) in [
             (&ordered[0], true, true), (&ordered[1], true, false),
@@ -344,7 +358,7 @@ mod tests {
             client.mark_handled(frame.thread().map(str::to_owned));
             assert_eq!((client.pending_for("a"), client.pending_for("b")), (a, b));
         }
-        assert!(client.drained().await);
+        assert!(delivered(client.drained()).await);
     }
 
     #[tokio::test]
@@ -354,14 +368,14 @@ mod tests {
             let client = client.clone();
             async move { client.request_value("a/b", json!({"x": 1})).await }
         });
-        let sent: Value = serde_json::from_str(&out.recv().await.unwrap()).unwrap();
+        let sent: Value = serde_json::from_str(&delivered(out.recv()).await.unwrap()).unwrap();
         assert_eq!(sent, json!({"id": 1, "method": "a/b", "params": {"x": 1}}));
         inbound.send(r#"{"method":"n","params":{"k":2}}"#.into()).unwrap();
         inbound.send(r#"{"id":"s1","method":"ask","params":{}}"#.into()).unwrap();
         inbound.send(r#"{"id":1,"result":{"ok":true}}"#.into()).unwrap();
-        assert_eq!(call.await.unwrap(), Ok(json!({"ok": true})));
-        assert!(matches!(events.recv().await, Some(Incoming::Notification { method, .. }) if method == "n"));
-        assert!(matches!(events.recv().await, Some(Incoming::Request { id, .. }) if id == json!("s1")));
+        assert_eq!(delivered(call).await.unwrap(), Ok(json!({"ok": true})));
+        assert!(matches!(delivered(events.recv()).await, Some(Incoming::Notification { method, .. }) if method == "n"));
+        assert!(matches!(delivered(events.recv()).await, Some(Incoming::Request { id, .. }) if id == json!("s1")));
     }
 
     #[tokio::test]
@@ -371,16 +385,16 @@ mod tests {
             let client = client.clone();
             async move { client.request_value("x", json!({})).await }
         });
-        out.recv().await.unwrap();
+        delivered(out.recv()).await.unwrap();
         inbound.send(r#"{"id":1,"error":{"code":-32600,"message":"no"}}"#.into()).unwrap();
-        assert_eq!(first.await.unwrap(), Err(RpcError::Server { code: -32600, message: "no".into() }));
+        assert_eq!(delivered(first).await.unwrap(), Err(RpcError::Server { code: -32600, message: "no".into() }));
         let second = tokio::spawn({
             let client = client.clone();
             async move { client.request_value("y", json!({})).await }
         });
-        out.recv().await.unwrap();
+        delivered(out.recv()).await.unwrap();
         drop(inbound);
-        assert_eq!(second.await.unwrap(), Err(RpcError::Closed));
+        assert_eq!(delivered(second).await.unwrap(), Err(RpcError::Closed));
         let third = tokio::time::timeout(std::time::Duration::from_millis(500), client.request_value("z", json!({})));
         assert_eq!(third.await.expect("failed at once, not left waiting"), Err(RpcError::Closed), "asked after the connection ended");
     }
@@ -390,11 +404,8 @@ mod tests {
     #[tokio::test]
     async fn drained_ends_when_frames_will_never_be_handled() {
         let (client, _events, _out, inbound) = pair();
-        assert!(client.drained().await, "nothing queued");
-        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed() == 0 {
-            tokio::task::yield_now().await;
-        }
+        assert!(delivered(client.drained()).await, "nothing queued");
+        queue_one(&client, &inbound).await;
         let waiting = tokio::spawn({
             let client = client.clone();
             async move { client.drained().await }
@@ -404,17 +415,14 @@ mod tests {
         client.close();
         let drained = tokio::time::timeout(std::time::Duration::from_secs(2), waiting).await.expect("not left waiting").unwrap();
         assert!(!drained);
-        assert!(!client.drained().await, "closed: never drained again");
+        assert!(!delivered(client.drained()).await, "closed: never drained again");
 
         let (client, _events, _out, inbound) = pair();
-        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed() == 0 {
-            tokio::task::yield_now().await;
-        }
+        queue_one(&client, &inbound).await;
         client.mark_handled(None);
-        assert!(client.drained().await);
+        assert!(delivered(client.drained()).await);
         client.stop_handling();
-        assert!(client.drained().await, "everything queued was handled before it stopped");
+        assert!(delivered(client.drained()).await, "everything queued was handled before it stopped");
     }
 
     /// The connection's end alone (no close, no shutdown) ends a wait for a
@@ -422,10 +430,7 @@ mod tests {
     #[tokio::test]
     async fn drained_ends_when_the_connection_ends() {
         let (client, events, _out, inbound) = pair();
-        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed() == 0 {
-            tokio::task::yield_now().await;
-        }
+        queue_one(&client, &inbound).await;
         drop(events);
         let waiting = tokio::spawn({
             let client = client.clone();
@@ -444,12 +449,9 @@ mod tests {
     #[tokio::test]
     async fn a_frozen_client_takes_no_more_frames() {
         let (client, mut events, _out, inbound) = pair();
-        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed() == 0 {
-            tokio::task::yield_now().await;
-        }
+        queue_one(&client, &inbound).await;
         assert!(!client.try_freeze(), "a frame is queued and not handled");
-        events.recv().await.unwrap();
+        delivered(events.recv()).await.unwrap();
         assert!(!client.try_freeze(), "a frame is being handled");
         client.mark_handled(None);
         assert!(client.try_freeze());
@@ -458,6 +460,6 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert_eq!(client.routed(), 1, "dropped, not counted");
         assert!(events.try_recv().is_err(), "nothing handed on");
-        assert!(client.drained().await);
+        assert!(delivered(client.drained()).await);
     }
 }

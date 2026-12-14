@@ -63,7 +63,9 @@ async fn the_adapter_rechecks_the_project_the_resumed_identity_and_the_target_af
     let mut site = Site::open().await;
     let d = &site.driver;
     let adapter = crate::codex::CodexAdapter(d.engine.inner().codex.clone());
-    let wrong = adapter.try_start_turn(&ProjectId("other".into()), &d.target, message(INPUT), settings("m")).await;
+    let wrong = timeout(LIMIT, adapter.try_start_turn(&ProjectId("other".into()), &d.target, message(INPUT), settings("m")))
+        .await
+        .expect("a mismatched project reached the supplier");
     assert!(matches!(wrong, Err(EngineError::NotFound { .. })));
     let job = site.submit(INPUT, settings("m"));
     let frame = site.driver.codex.next().await;

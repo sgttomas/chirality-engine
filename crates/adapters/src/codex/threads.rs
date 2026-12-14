@@ -369,3 +369,24 @@ impl Inner {
         self.store.update_thread(thread, |e| e.unread = false);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_load_can_confirm_idle_only_for_the_requested_thread() {
+        let chosen = ThreadId("chosen".into());
+        let status = |thread: &str, state: &str| {
+            let response = serde_json::from_value(json!({"id":thread,"cwd":"/project","status":{"type":state}})).unwrap();
+            idle_response(&chosen, &response)
+        };
+        assert_eq!(status("chosen", "idle"), Ok(true));
+        for busy in ["notLoaded", "active", "systemError"] {
+            assert_eq!(status("chosen", busy), Ok(false));
+        }
+        for state in ["idle", "active"] {
+            assert!(matches!(status("other", state), Err(EngineError::Supplier { harness: Harness::Codex, .. })));
+        }
+    }
+}

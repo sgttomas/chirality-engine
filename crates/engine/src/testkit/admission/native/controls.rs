@@ -362,3 +362,42 @@ async fn when_a_native_lease_cannot_begin_no_prompt_or_false_receipt_is_sent() {
     }
     site.close().await;
 }
+
+#[tokio::test]
+async fn a_supplier_report_of_full_access_cannot_replace_explicit_preparation() {
+    let mut site = Native::open(ClaudeCode, true).await;
+    let normal = selected(ClaudeCode, "default", "default");
+    let prepare = site.prepare(normal.clone());
+    let mode = site.cli.next().await.unwrap();
+    site.expect_control(&mode, "mode", "default");
+    site.confirm(&mode, "default");
+    prepare.await.unwrap().unwrap();
+    site.choices("default", "default").await;
+    let (turn, frame) = site.allowed(normal, "default").await;
+    site.cli.say(&json!({"type":"system","subtype":"status","session_id":SESSION,"permissionMode":"bypassPermissions"}));
+    site.end(&turn, &frame, false).await;
+    let hub = &site.engine.inner().harnesses;
+    let slot = hub.session_slot(&hub.session_key(&site.project, site.harness, Some(&site.thread)).unwrap()).unwrap();
+    let session = slot.open().lock().await.as_ref().unwrap().session.clone();
+    assert!(session.allows_full_access());
+    assert!(session.options().iter().any(|o| o.id == "permissionMode" && o.current == "bypassPermissions"));
+    assert!(session.confirmed_options().is_none());
+    assert!(site.summary().settings.unwrap().value("permissionMode").is_none());
+    let full = selected(ClaudeCode, "default", "bypassPermissions");
+    site.declined(full.clone(), NeedsPreparation).await;
+    // The unconfirmed mode is no longer an offered choice. First restore
+    // a permitted mode, then explicitly select and confirm Full access.
+    let reset = site.prepare(selected(ClaudeCode, "default", "default"));
+    let request = site.cli.next().await.unwrap();
+    site.expect_control(&request, "mode", "default");
+    site.confirm(&request, "default");
+    reset.await.unwrap().unwrap();
+    let prepare = site.prepare(full.clone());
+    let confirm = site.cli.next().await.unwrap();
+    site.expect_control(&confirm, "mode", "bypassPermissions");
+    site.confirm(&confirm, "bypassPermissions");
+    prepare.await.unwrap().unwrap();
+    let (turn, frame) = site.allowed(full, "bypassPermissions").await;
+    site.end(&turn, &frame, false).await;
+    site.close().await;
+}

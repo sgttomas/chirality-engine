@@ -46,7 +46,11 @@ impl Site {
     fn submit(&self, input: &str, settings: TurnSettings) -> JoinHandle<Result<TurnAdmission>> {
         let d = &self.driver;
         let (engine, project, thread, input) = (d.engine.clone(), d.project.clone(), d.target.clone(), message(input));
-        tokio::spawn(async move { engine.try_start_turn(&project, &thread, input, settings).await })
+        tokio::spawn(async move {
+            timeout(Duration::from_secs(15), engine.try_start_turn(&project, &thread, input, settings))
+                .await
+                .expect("conditional start never settled on the scripted connection")
+        })
     }
 
     fn status(&self) -> ThreadSummary {

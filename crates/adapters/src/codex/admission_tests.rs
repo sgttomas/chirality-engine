@@ -1,0 +1,209 @@
+//! A single connection with no core queue, so a public refusal cannot mask
+//! a missing check on the adapter's side of the port.
+use crate::api::*;
+use crate::codex::{CodexAdapter, CodexStore, Inner};
+use crate::codex_store::tests::NoInstalls;
+use crate::installed::Launchable;
+use crate::port_tests::*;
+use crate::ports::HarnessAdapter;
+use crate::sink::{Gate, InstallChange, SinkMode, Update};
+use crate::transport::{ConnectFuture, Connection, Connector, Stopper};
+use TurnAdmission::{Accepted, NotIdle};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+
+struct Link(Mutex<Option<Connection>>);
+impl Connector for Link {
+    fn connect(&self, _: Option<Launchable>) -> ConnectFuture {
+        let link = self.0.lock().unwrap().take().expect("unexpected replacement");
+        Box::pin(async move { Ok(link) })
+    }
+}
+struct NoProcess;
+impl Stopper for NoProcess {
+    fn stop(&self) {}
+    fn kill(&self) {}
+}
+
+struct Wire {
+    sent: mpsc::UnboundedReceiver<String>,
+    reply: mpsc::UnboundedSender<String>,
+}
+
+impl Wire {
+    async fn read(&mut self, method: &str) -> Value {
+        let frame: Value = serde_json::from_str(&self.sent.recv().await.unwrap()).unwrap();
+        assert_eq!(frame["method"], method);
+        frame
+    }
+
+    fn answer(&self, request: Value, result: Value) {
+        self.reply.send(json!({"id":request["id"],"result":result}).to_string()).unwrap();
+    }
+
+    async fn respond(&mut self, method: &str, result: Value) {
+        let request = self.read(method).await;
+        self.answer(request, result);
+    }
+
+    async fn note(&self, adapter: &CodexAdapter, method: &str, params: Value) {
+        let session = adapter.0.session().unwrap();
+        let previous = session.client.routed();
+        self.reply.send(json!({"method":method,"params":params}).to_string()).unwrap();
+        while session.client.routed() == previous {
+            tokio::task::yield_now().await;
+        }
+        assert!(session.client.drained().await);
+    }
+}
+
+async fn open() -> (CodexAdapter, Wire, ThreadSummary) {
+    let gate = Gate::empty();
+    let sink = gate.sink(Harness::Codex, SinkMode::Standard);
+    let install = InstallState::Ready { version: "0.174.0".into(), path: "codex".into(), update_available: None, rollback_version: None };
+    sink.commit(vec![Update::Install(InstallChange::new(move |s| s.install = install))]).unwrap();
+    let store = Arc::new(CodexStore::new(sink, Arc::new(NoInstalls(gate.observed()))));
+    let config =
+        EngineConfig { harnesses: Default::default(), state_dir: Default::default(), workflow_roots: vec![], tools: None, external: vec![] };
+    let (outgoing, sent) = mpsc::unbounded_channel();
+    let (reply, incoming) = mpsc::unbounded_channel();
+    let connection = Connection { outgoing, incoming, stopper: Box::new(NoProcess), ended: Default::default() };
+    let link = Arc::new(Link(Mutex::new(Some(connection))));
+    let native = sessions(&gate, config.harnesses.clone());
+    let adapter = CodexAdapter(Inner::new(config, native, Arc::new(NoInstalls(gate.observed())), store, link));
+    let mut wire = Wire { sent, reply };
+    let (ready, ()) = tokio::join!(adapter.start(), async {
+        wire.respond("initialize", json!({"userAgent":"chirality/0.174.0 (test)"})).await;
+        wire.read("initialized").await;
+        wire.respond("account/read", json!({"account":null})).await;
+        wire.respond("model/list", json!({"data":[], "nextCursor":null})).await;
+    });
+    ready.unwrap();
+    let target = thread(Harness::Codex);
+    adapter.projects_changed(&[project()]);
+    adapter.recorded(vec![target.clone()]);
+    assert!(adapter.capabilities().offers(HarnessAction::Steer));
+    assert!(!adapter.capabilities().session_settings);
+    (adapter, wire, target)
+}
+
+fn load(status: &str) -> Value {
+    json!({"thread":{"id":"thread","cwd":"/project","status":{"type":status}}})
+}
+
+fn turn(id: &str, state: &str) -> Value {
+    json!({"id":id,"status":state,"items":[]})
+}
+
+#[tokio::test]
+async fn a_busy_load_must_be_rechecked_on_that_connection_before_one_fresh_start() {
+    within(async {
+        let (adapter, mut wire, t) = open().await;
+        let offer = || adapter.try_start_turn(&t.project, &t.id, input(), settings());
+        let wrong = adapter.try_start_turn(&ProjectId("other".into()), &t.id, input(), settings()).await;
+        assert!(matches!(wrong, Err(EngineError::NotFound { .. })));
+        for method in ["thread/resume", "thread/read"] {
+            let (answer, ()) = tokio::join!(offer(), wire.respond(method, load("active")));
+            assert_eq!(answer, Ok(NotIdle));
+            assert!(wire.sent.is_empty());
+        }
+        let (answer, ()) = tokio::join!(offer(), async {
+            wire.respond("thread/read", load("idle")).await;
+            let request = wire.read("turn/start").await;
+            assert_eq!(request["params"]["threadId"], "thread");
+            assert_eq!(request["params"]["input"][0]["text"], "inspect");
+            wire.answer(request, json!({"turn":turn("one","inProgress")}));
+        });
+        assert_eq!(answer, Ok(Accepted { turn: TurnId("one".into()) }));
+        assert_eq!(offer().await, Ok(NotIdle));
+        let (sent, ()) = tokio::join!(adapter.prompt(&t.id, input(), settings()), async {
+            let request = wire.read("turn/steer").await;
+            assert_eq!(request["params"]["expectedTurnId"], "one");
+            wire.answer(request, json!({}));
+        });
+        sent.unwrap();
+        wire.note(&adapter, "turn/completed", json!({"threadId":"thread","turn":turn("one","completed")})).await;
+        assert_eq!(adapter.0.store.summary(&t.id).unwrap().status, ThreadStatus::Idle);
+        let (reused, ()) = tokio::join!(offer(), wire.respond("turn/start", json!({"turn":turn("one","inProgress")})));
+        assert!(matches!(reused, Err(EngineError::Supplier { .. })));
+        assert!(wire.sent.is_empty());
+        adapter.shutdown().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn activity_or_a_different_target_during_load_withholds_the_input() {
+    within(async {
+        let (adapter, mut wire, t) = open().await;
+        let offer = || adapter.try_start_turn(&t.project, &t.id, input(), settings());
+        let session = adapter.0.session().unwrap();
+        let (loaded, ()) = tokio::join!(adapter.0.ensure_loaded(&session, &t.id), wire.respond("thread/resume", load("active")));
+        loaded.unwrap();
+        let (answer, ()) = tokio::join!(offer(), async {
+            let read = wire.read("thread/read").await;
+            wire.note(&adapter, "thread/status/changed", json!({"threadId":"thread","status":{"type":"active"}})).await;
+            wire.answer(read, load("idle"));
+        });
+        assert_eq!(answer, Ok(NotIdle));
+        assert_eq!(offer().await, Ok(NotIdle));
+        wire.note(&adapter, "thread/status/changed", json!({"threadId":"thread","status":{"type":"idle"}})).await;
+        session.forget_loaded(&t.id);
+        let (answer, ()) = tokio::join!(offer(), async {
+            let read = wire.read("thread/resume").await;
+            adapter.0.store.update_thread(&t.id, |entry| entry.project = ProjectId("elsewhere".into()));
+            wire.answer(read, load("idle"));
+        });
+        assert!(matches!(answer, Err(EngineError::NotFound { .. })));
+        assert!(wire.sent.is_empty());
+        adapter.shutdown().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pending_notification_and_an_active_status_each_prevent_a_load() {
+    within(async {
+        let (adapter, mut wire, t) = open().await;
+        let offer = || adapter.try_start_turn(&t.project, &t.id, input(), settings());
+        let session = adapter.0.session().unwrap();
+        // Keep the reader ahead of the event handler, then let it catch up.
+        wire.reply.send(json!({"method":"account/updated","params":{}}).to_string()).unwrap();
+        let account = wire.read("account/read").await;
+        let at = session.client.routed();
+        wire.reply
+            .send(json!({"method":"thread/status/changed","params":{"threadId":"thread","status":{"type":"active"}}}).to_string())
+            .unwrap();
+        while session.client.routed() == at {
+            tokio::task::yield_now().await;
+        }
+        assert!(session.client.pending_for(&t.id.0));
+        assert!(!adapter.0.work.occupied(&t.id.0));
+        assert_eq!(offer().await, Ok(NotIdle));
+        wire.answer(account, json!({"account":null}));
+        assert!(session.client.drained().await);
+        assert!(adapter.0.work.occupied(&t.id.0));
+        assert_eq!(offer().await, Ok(NotIdle));
+        assert!(wire.sent.is_empty());
+        wire.note(&adapter, "thread/status/changed", json!({"threadId":"thread","status":{"type":"idle"}})).await;
+
+        // Once a replacement is live it can take a bounded start even
+        // while the restart task still owns the project listing.
+        adapter.0.store.bound(&t.id);
+        let listing = adapter.0.restarting.lock().await;
+        let (result, ()) = tokio::join!(offer(), async {
+            wire.respond("thread/resume", load("idle")).await;
+            let request = wire.read("turn/start").await;
+            let sandbox = &request["params"]["sandboxPolicy"];
+            assert_eq!(sandbox["type"], "workspaceWrite");
+            assert_eq!(sandbox["excludeTmpdirEnvVar"], true);
+            assert_eq!(sandbox["excludeSlashTmp"], true);
+            wire.answer(request, json!({"turn":turn("bounded","inProgress")}));
+        });
+        drop(listing);
+        assert_eq!(result, Ok(Accepted { turn: TurnId("bounded".into()) }));
+        adapter.shutdown().await;
+    })
+    .await;
+}
