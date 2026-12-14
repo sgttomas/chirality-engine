@@ -21,6 +21,10 @@ export async function turn(client: EngineClient, path: string) {
     () => { throw new Error("the ungranted window entered Engine"); },
     (error) => { if (!String(error).includes("not allowed")) throw error; },
   );
+  await start("Settings lost in transit").then(
+    () => { throw new Error("an incomplete request was admitted"); },
+    (error) => { if (!String(error).includes("settings")) throw error; },
+  );
   const admission = await start("STUB[none] check the estimate");
   if (admission.kind !== "accepted" || admission.turn === view.turns[0].id) throw new Error("missing fresh turn");
   if ((await start("Hold this request here")).kind !== "notIdle") throw new Error("missing busy refusal");

@@ -121,6 +121,7 @@ code_paths:
   - crates/adapters/src/harness/admission.rs
   - crates/adapters/src/harness/port.rs
   - crates/adapters/src/harness/claude.rs
+  - crates/adapters/src/harness/claude/order_tests.rs
   - crates/adapters/src/harness/claude/turns.rs
   - crates/adapters/src/harness/claude/wire.rs
   - crates/adapters/src/harness/claude/wire/admission.rs
@@ -141,6 +142,7 @@ code_paths:
   - crates/tauri/permissions/engine.toml
   - crates/tauri/tests/thin_path.rs
   - crates/tauri/tests/turn.ts
+  - crates/tauri/tests/webview/mod.rs
   - crates/tauri/tests/ipc/**
   - packages/ui/src/engine/bindings/**
   - packages/ui/src/engine/types.ts

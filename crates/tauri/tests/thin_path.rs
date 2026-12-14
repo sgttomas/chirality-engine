@@ -370,6 +370,13 @@ fn the_thin_path() {
     let denied = client.invoke::<TurnAdmission>(&blocked, "engine:try_start_turn").unwrap_err();
     assert!(denied.to_string().contains("not allowed"), "{denied}");
     assert_eq!(entries.load(Ordering::SeqCst), 0);
+    let missing = client
+        .invoke_after::<TurnAdmission>(&webview, "engine:try_start_turn", |args| {
+            assert!(args.remove("settings").is_some());
+        })
+        .unwrap_err();
+    assert!(missing.to_string().contains("settings"), "{missing}");
+    assert_eq!(entries.load(Ordering::SeqCst), 1);
     assert_eq!(engine.snapshot().seq, after.seq);
     assert_eq!(calls.lock().unwrap().len(), 1);
     let admitted: TurnAdmission = client.invoke(&webview, "engine:try_start_turn").unwrap();
@@ -377,7 +384,7 @@ fn the_thin_path() {
     assert_ne!(second, turn.id);
     let declined: TurnAdmission = client.invoke(&webview, "engine:try_start_turn").unwrap();
     assert_eq!(declined, TurnAdmission::NotIdle);
-    assert_eq!(entries.load(Ordering::SeqCst), 2);
+    assert_eq!(entries.load(Ordering::SeqCst), 3);
     assert!(engine.snapshot().queued.is_none());
     release.notify_one();
     let inputs = tauri::async_runtime::block_on(async {

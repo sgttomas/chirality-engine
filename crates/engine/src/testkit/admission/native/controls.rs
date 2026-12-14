@@ -274,6 +274,37 @@ async fn undeclared_inputs_and_a_removed_native_project_never_reach_a_supplier()
 }
 
 #[tokio::test]
+async fn a_conditional_prompt_uses_the_selected_projects_current_workflow() {
+    for harness in [ClaudeCode, Antigravity] {
+        let mut site = Native::open(harness, false).await;
+        let dir = site.root.join("project/.chirality/workflows/estimate");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("WORKFLOW.md");
+        std::fs::write(&file, "Earlier instructions.").unwrap();
+        let flow = site.engine.workflows(&site.project).await.unwrap().into_iter().find(|w| w.name == "estimate").unwrap();
+        let mut input = message(INPUT);
+        input.workflow = Some(flow.id.clone());
+        std::fs::remove_file(&file).unwrap();
+        let before = site.summary();
+        let gone = site.engine.try_start_turn(&site.project, &site.thread, input.clone(), current()).await;
+        assert!(matches!(gone, Err(EngineError::NotFound { .. })));
+        assert_eq!(site.summary(), before);
+        assert!(site.cli.sent.is_empty());
+        assert!(site.engine.snapshot().queued.is_none());
+
+        let body = "Check quantities before calculating.";
+        std::fs::write(&file, body).unwrap();
+        let result = site.engine.try_start_turn(&site.project, &site.thread, input, current()).await.unwrap();
+        let expected = format!("{INPUT}\n\n<workflow>\n<name>estimate</name>\n<path>{}</path>\n{body}\n</workflow>", flow.id.0);
+        let (turn, frame) = site.prompt(&expected, "default").await;
+        assert_eq!(result, Accepted { turn: turn.clone() });
+        site.check(Some(&turn)).await;
+        site.end(&turn, &frame, false).await;
+        site.close().await;
+    }
+}
+
+#[tokio::test]
 async fn a_refusal_leaves_the_following_peer_delivery_at_the_prepared_choices() {
     for h in [ClaudeCode, Antigravity] {
         for competing in [false, true] {
