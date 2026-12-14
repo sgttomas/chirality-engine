@@ -144,3 +144,101 @@ fn a_connection_without_a_between_turn_reader_keeps_its_pending_command() {
     assert!(state.next.is_none());
     assert_eq!(state.turn.unwrap().prompt, "offered");
 }
+
+#[tokio::test]
+async fn close_and_read_failure_revoke_tools_before_the_supplier_exits() {
+    for fault in [false, true] {
+        tokio::time::timeout(Duration::from_secs(4), end_while_running(fault)).await.expect("session termination stalled");
+    }
+}
+
+async fn end_while_running(fault: bool) {
+    use crate::api::{Message, ProjectId, ThreadId};
+    use crate::harness::{TurnOutput, native_store, output::Live};
+    use crate::mcp::{Attribution, Bridge};
+    use chirality_engine_anchor::SupervisedChild;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (process, mut cli) = SupervisedChild::double().unwrap();
+    let conn = Connection::over(frames::piped(process, None, MAX_FRAME), "session");
+    let mut between = conn.between();
+    let (_core, store) = native_store::detached();
+    let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+    let thread = ThreadId("claudeCode:session".into());
+    let project = ProjectId("project".into());
+    let message = Message { text: "go".into(), attachments: vec![], threads: vec![], workflow: None };
+    let out = TurnOutput::begin(store, live, Arc::default(), thread.clone(), message).unwrap();
+    let tools =
+        Arc::new(Bridge::serve(&chirality_engine_core::assignment::Binding::new().served(None), Attribution::SessionBound).await.unwrap());
+    let command = out.turn_id();
+    conn.hosted(NativeThread { host: out.host(), tools: Some(tools.clone()), project: project.clone() }, command);
+    let mut rx = conn.turn_of("offered", Some(command.clone())).unwrap();
+    cli.stdout.write_all(format!("{}\n", started()).as_bytes()).await.unwrap();
+    assert!(matches!(rx.recv().await, Some(Ok(TurnFrame::Message(_)))));
+    assert!(tools.active(&thread, command, &project));
+
+    if fault {
+        cli.stdout.write_all(b"invalid frame\n").await.unwrap();
+        assert!(matches!(rx.recv().await, Some(Err(_))));
+        assert!(!tools.active(&thread, command, &project));
+        assert!(!conn.alive());
+        cli.exit(0);
+    } else {
+        let mut closing = std::pin::pin!(conn.close());
+        let mut byte = [0];
+        tokio::select! {
+            biased;
+            () = &mut closing => panic!("close returned before the process exited"),
+            count = cli.stdin.read(&mut byte) => assert_eq!(count.unwrap(), 0, "supplier input must be closed"),
+        }
+        assert!(!tools.active(&thread, command, &project));
+        // The output pipe can still deliver another init before process exit.
+        let init = json!({"type":"system","subtype":"init","session_id":"session"});
+        cli.stdout.write_all(format!("{}\n{init}\n", json!({"type":"result"})).as_bytes()).await.unwrap();
+        let Between::Turn { source, frames: _frames, .. } = between.recv().await.unwrap() else { panic!("missing supplier turn") };
+        let own = TurnId("supplier".into());
+        conn.own_is(&source, own.clone()).unwrap();
+        assert!(!tools.active(&thread, &own, &project));
+        cli.exit(0);
+        closing.await;
+    }
+    tools.close().await;
+}
+
+#[tokio::test]
+async fn cancellation_can_only_retire_a_command_with_a_matching_nonempty_id() {
+    use chirality_engine_anchor::SupervisedChild;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let (process, mut cli) = SupervisedChild::double().unwrap();
+    let conn = Connection::over(frames::piped(process, None, MAX_FRAME), "session");
+    let mut between = conn.between();
+    let mut requests = BufReader::new(&mut cli.stdin).lines();
+    tokio::time::timeout(Duration::from_secs(4), async {
+        let mut command = conn.turn("offered").unwrap();
+        for id in ["other", "offered", ""] {
+            if id.is_empty() {
+                let init = json!({"type":"system","subtype":"init","session_id":"session"});
+                cli.stdout.write_all(format!("{init}\n").as_bytes()).await.unwrap();
+                assert!(matches!(between.recv().await, Some(Between::Turn { .. })));
+            }
+            let control = conn.control(json!({"subtype":"interrupt","cancel_queued":true}), Some(Arc::default()));
+            let reply = async {
+                let request: Value = serde_json::from_str(&requests.next_line().await.unwrap().unwrap()).unwrap();
+                let response = json!({"type":"control_response","response":{"subtype":"success",
+                    "request_id":request["request_id"],"response":{"cancelled":[id]}}});
+                cli.stdout.write_all(format!("{response}\n").as_bytes()).await.unwrap();
+            };
+            let (sent, ()) = tokio::join!(control, reply);
+            sent.unwrap();
+            let remaining = conn.state.lock().unwrap().turn.is_some();
+            assert_eq!(remaining, id != "offered");
+            if !remaining {
+                assert!(matches!(command.recv().await, Some(Ok(TurnFrame::Cancelled))));
+            }
+        }
+    })
+    .await
+    .expect("interrupt did not settle");
+    cli.exit(0);
+}
