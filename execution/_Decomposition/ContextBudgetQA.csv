@@ -2,26 +2,34 @@ DeliverableID,PackageID,ContextEnvelope,Risk,RecommendedAction,Notes
 DEL-01-01,PKG-01,M,Low,None (completed),Carried for register continuity
 DEL-01-02,PKG-01,M,Low,None (completed),Carried for register continuity
 DEL-01-03,PKG-01,M,Low,None (completed),Carried for register continuity
-DEL-01-04,PKG-01,M,Medium,Run the gate-attack suite against the new checks before deleting the old parsers,Lands in no Module; edits shared CI files
-DEL-02-01,PKG-02,L,High,Accept as L inside the coupled core; hold the decisive checks (generated TypeScript equal to the pre-move bytes and to a fresh generation; Codex and assignment replays unchanged) at every commit,"Member of coupled core {DEL-02-01, DEL-04-03}"
-DEL-02-02,PKG-02,M,Medium,,G2-06 decided: no carry-over of pre-v0.5.0 records
-DEL-02-03,PKG-02,M,Medium,The queue overlaps assignment/delivery.rs until DEL-02-04 adopts it; hold the assignment replays unchanged,
-DEL-02-04,PKG-02,L,High,Accepted as L (owner decision on G2-04),
-DEL-02-05,PKG-02,M,Medium,Examine against IF-03 MustHold; consumer check,
-DEL-03-01,PKG-03,S,Low,,
-DEL-03-02,PKG-03,M,Medium,Keep IF-04 byte-compatible; examine against its MustHold,
-DEL-03-03,PKG-03,M,High,Examine against IF-01 MustHold on every platform the crate builds for,
-DEL-03-04,PKG-03,S,Medium,Examine against IF-01 MustHold,
-DEL-04-01,PKG-04,M,Low,dynamicTools confirmed on 0.174.0 (G2-05),
-DEL-04-02,PKG-04,M,Medium,Scenarios as separate files so later Deliverables add without editing the runner,
-DEL-04-03,PKG-04,L,High,Accept as L inside the coupled core,"Member of coupled core {DEL-02-01, DEL-04-03}"
-DEL-04-04,PKG-04,M,High,Examine against IF-06 MustHold,
-DEL-04-05,PKG-04,M,Low,,
-DEL-05-01,PKG-05,M,Medium,Examine against IF-10 MustHold,
-DEL-05-02,PKG-05,M,Medium,Re-recording Codex reference data is an explicit change in this Deliverable,
-DEL-05-03,PKG-05,M,Medium,,G2-11 remainder lands here
-DEL-06-01,PKG-06,L,High,Accepted as L (owner decision on G2-04); the removal lands with its replacement,
-DEL-06-02,PKG-06,M,Medium,,
-DEL-07-01,PKG-07,M,Medium,Show a synthetic second operation added in one place and invoked end to end through EngineClient and the ACL,
-DEL-07-02,PKG-07,M,Low,,
-DEL-07-03,PKG-07,M,Low,,
+DEL-01-04,PKG-01,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-02-01,PKG-02,L,High,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-02-02,PKG-02,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-02-03,PKG-02,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-02-04,PKG-02,L,High,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-02-05,PKG-02,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-03-01,PKG-03,S,Low,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-03-02,PKG-03,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-03-03,PKG-03,M,High,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-03-04,PKG-03,S,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-04-01,PKG-04,M,Low,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-04-02,PKG-04,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-04-03,PKG-04,L,High,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-04-04,PKG-04,M,High,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-04-05,PKG-04,M,Low,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-04-06,PKG-04,S,Medium,Require an observed positive and negative. No inference about future supplier features.,One comparison using existing declarations and replay controls.
+DEL-05-01,PKG-05,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-05-02,PKG-05,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-05-03,PKG-05,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-06-01,PKG-06,L,High,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-06-02,PKG-06,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-07-01,PKG-07,M,Medium,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-07-02,PKG-07,M,Low,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-07-03,PKG-07,M,Low,Retain original examination and local criteria,Historical sizing under #47. No new assignment.
+DEL-08-01,PKG-08,M,Medium,Compare sent instructions with current contents independently. Keep history and access separate.,One result lineage across two contexts with a replaceable workflow.
+DEL-08-02,PKG-08,M,High,Keep both indications distinct through overlapping sends. Check the owner and each actual destination.,One two-way interaction with two views and a local work owner.
+DEL-08-03,PKG-08,M,High,Check source egress as well as arrivals. Invalidate grants and prior associations.,One inbound boundary around the established exchange. Synthetic callers only.
+DEL-09-01,PKG-09,M,High,"Check denied writes before and after read substitution. Separate listing from refusal and reopening from rebuilding.",One operation and a separately withdrawable indication with two route implementations.
+DEL-09-02,PKG-09,M,High,Force a change after the last read and before application. Compare with independent owner state.,One conditional operation over independently changing inputs.
+DEL-09-03,PKG-09,M,High,Hold a second operation concurrently and check the correct one. Observe work outside the reply future.,"One operation with controlled admission, loss of reply and reconciliation."
+DEL-09-04,PKG-09,M,High,Use one owner rule and compare actual effects after a grant narrows. Run no generated code.,Three entries into one existing test operation with different caller contexts.
