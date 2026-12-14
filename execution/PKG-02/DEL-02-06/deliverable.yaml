@@ -38,6 +38,11 @@ needs:
       Retain Codex's shared process, per-thread behavior and unaltered
       requests and answers under IF-13 (DEL-04-03/AC-002 and DEL-04-03/AC-006).
       Exercise concurrent start, resume and Stop on that adapter.
+  - from: DEL-04-04
+    condition: >-
+      The native access mappings and assignment ceilings remain bounded by
+      each harness's own policy (DEL-04-04/AC-001 through DEL-04-04/AC-004).
+      Check the conditional path against those limits independently of send.
   - from: DEL-04-05
     condition: >-
       Preserve the observed native session differences and supported
@@ -66,6 +71,13 @@ needs:
       driver in crates/engine/src/testkit/indication (DEL-08-02/AC-001
       and DEL-08-02/AC-004). Keep the independently selected target
       separate from the supplier echo and the returned turn ID.
+  - from: DEL-08-03
+    condition: >-
+      Use the source and recipient controls for destination choice and
+      withdrawal (DEL-08-03/AC-001 through DEL-08-03/AC-003). The earlier
+      example exposes the limit of rechecking permission when a different
+      authorized destination has been substituted. The host examples must
+      keep their choices independently.
   - from: DEL-09-03
     condition: >-
       The owner retains admitted work after Stop. Later consent requires
@@ -90,12 +102,20 @@ code_paths:
   - crates/adapters/src/codex/codex_port.rs
   - crates/adapters/src/harness/mod.rs
   - crates/adapters/src/harness/port.rs
+  - crates/adapters/src/harness/claude.rs
+  - crates/adapters/src/harness/claude/wire.rs
+  - crates/adapters/src/harness/output.rs
+  - crates/engine/src/testkit/admission.rs
   - crates/engine/src/testkit/mod.rs
   - crates/engine/src/testkit/conformance/**
   - crates/tauri/src/commands.rs
   - crates/tauri/permissions/engine.toml
   - crates/tauri/tests/thin_path.rs
+  - crates/tauri/tests/ipc/**
+  - packages/ui/src/engine/bindings/**
+  - packages/ui/src/engine/types.ts
   - packages/ui/src/engine/commands.ts
   - packages/ui/src/fake/engine.ts
   - packages/ui/src/testing/transport.ts
   - docs/harnesses.md
+  - execution/PRODUCT_STRUCTURE.md

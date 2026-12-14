@@ -32,10 +32,14 @@ PRD/REQ-019.
 The caller supplies a project, thread, message and settings to the selected
 Engine instance. A conditional start can take the conversation only when
 Engine observes it idle and can reserve it for immediate delivery. The
-reservation covers competing starts and deliveries, including those inside
-Engine. An adapter may discover activity after the core's check. Opening or
-configuring a session can take time. No request may wait behind another
-turn for that turn to finish.
+public status must be Idle. A pending approval or question, including one
+between turns, makes the conversation ineligible. Earlier deliveries, an
+incomplete start or adapter activity can still occupy an apparently idle
+thread. Check through the point where the adapter takes
+the request. Include a supplier turn already known at the transport before
+its public event. Opening or configuring a session can take time. A
+conditional request must never wait for another turn or admission to end.
+A supplier can act outside what Engine observes.
 
 Acceptance identifies the Engine turn the adapter admitted. Codex supplies
 its turn ID. The session adapters create theirs locally. Admission alone
@@ -60,11 +64,11 @@ uncertain.
 ### Acceptance criteria
 
 - **AC-001** — On every harness a matching idle request starts one turn with the chosen input and settings. Its returned ID agrees with the admitted turn in the selected thread and project. Two successive admissions of identical text have distinct turn IDs.
-- **AC-002** — A mismatched or missing destination, removed project, archived thread, subagent or undeclared input fails before prompt dispatch. A different valid thread stays usable. Neither the conditional path nor ordinary send expands access.
+- **AC-002** — A mismatched or missing destination, removed project, archived thread, subagent or undeclared input fails before prompt dispatch. A different valid thread stays usable. Ordinary and conditional starts preserve explicit choices and existing access limits without an automatic increase.
 - **AC-003** — On each harness refuse a busy request without steering, queueing, sending or later dispatch. Include a turn awaiting approval or an answer, earlier queued work, internal messages and reports, and an unresolved Stop. The first eligible explicit request after settlement can start.
 - **AC-004** — A competing conditional request cannot enter behind a start in flight even when a snapshot looks idle. Dropping the first caller, receiving an early turn end or discovering activity at the adapter cannot open a path for a delayed send. A refusal or failure releases only its own reservation.
 - **AC-005** — Loss of confirmation after the supplier receives the prompt never produces a definite non-admission or an automatic retry. A leased call may precede the result. The host can withhold an unmatched call and check a fresh one against the actual accepted turn. Stop still withdraws the lease without undoing admitted work.
-- **AC-006** — The generated client exercises both outcomes through Tauri with the declared permission. With the command denied, no request reaches Engine. A test double or replay cannot invent acceptance. Existing clients within Engine build against the generated contract.
+- **AC-006** — The generated client exercises both outcomes through Tauri with the declared permission. With the command denied, no request reaches Engine. The fake admits only matching idle targets. Replay rejects an unrecorded choice. Existing clients within Engine build against the generated contract.
 - **AC-007** — Two hosts with different work and withdrawal rules keep their own choices through focus changes and late replies. A refused request can be withdrawn locally. A different valid reference does not silently redirect either example. Later consent requires a new decision and current authority.
 - **AC-008** — All earlier send, assignment, containment and comparison checks remain effective. The public contract states the limits of the evidence and the consuming application changes needed at adoption. No stored request registry, new permission model or change to ordinary send is introduced.
 
@@ -75,14 +79,21 @@ supplier inputs and host effects. Permit stand-ins to control order and
 hold acknowledgements. Keep a recorded exchange distinct from a live
 exercise. No test driver supplies the host's selection from a later echo.
 
-- **VER-001** — Comparison with a named reference. Use the Tested Version recordings of `start_and_send` on Codex, Claude Code and Antigravity. Keep ordinary replay and repeat the idle send through conditional admission. Check exact input, settings and the turn carrying the answer. Executable check with repeated text compares the returned ID with the Codex start reply or the native turn at its creation, and with the public stream and a leased handler. A coincidentally matching next event is insufficient.
-- **VER-002** — Executable check varies each invalid input and binding separately. Observe the typed error, unchanged waiting list, no supplier prompt and no new turn. Include unavailable attachment and mention support. Exercise a valid control and compare selected settings and access with the ordinary path.
-- **VER-003** — Executable check holds a turn open on each adapter. Require definite refusal before releasing it. Inspect every outbound prompt and steer, queue events and resulting turns through settlement. Include waiting questions and approvals, an unconfirmed Stop, a peer delivery and report, and a waiting ordinary message. Observe the original work in order, followed only by a fresh explicit submission.
-- **VER-004** — Executable check holds a start before acknowledgement against another sender and a single host sender against Engine-internal delivery. Exercise an abandoned caller, an end before acknowledgement, a refused first start, active Codex resume and native supplier activity during preparation. Require refusal while held and no delayed input after release. Check recovery and progress on an unrelated thread.
-- **VER-005** — Executable check admits a call before the start reply, withholds work until matched and then exercises a new call. Separately lose the start reply after observing handler entry. Require an error distinct from refusal and observe no repeat. Interrupt admitted work and compare the lease and owner outcome independently.
-- **VER-006** — Executable check uses the typed client and real Tauri dispatch. Compare the accepted ID with the tool call and thread read, including a failed operation on an accepted turn. Check busy and denied requests independently. Regenerate bindings, commands and ACL, exercise fake and recorded clients, typecheck and build the clean consumer.
-- **VER-007** — Executable check uses public interfaces in two host examples. Change a copy or focus and attempt a crossed return with both references valid. Retire a second host's arrangement with a request withheld and an earlier reply in flight. Check actual reads, destinations and reply association, then exercise later consent with fresh and revoked authority separately.
-- **VER-008** — Executable check reruns prior discovery, steering and queueing, assignment, contained replays, host comparisons and the complete thin path. Judgment by the independent reviewer of the delivering change checks the diff and observations against CLM-001, CLM-002 and the affected Interface contracts, including a later ordinary steer and the distinction between admission and effect.
+For each busy case, obtain the definite refusal while the competing work
+is still held. Inspect all supplier prompts and steers, queue transitions
+and turns through settlement. Require zero conditional dispatch or
+queueing, including inside the adapter. Check the other work in order
+and show that a fresh explicit attempt succeeds once eligible. An error,
+a timeout and silence by themselves cannot establish the refusal.
+
+- **VER-001** — Comparison with a named reference. Retain the ordinary Tested Version `start_and_send` recordings and repeat the idle send against those frames on all three harnesses. Executable check on each harness submits identical input twice with the same settings. Separately select non-default settings and inspect the outbound frames, including native configuration. Compare each returned ID with the Codex start reply or that native turn's creation, with its event stream and an IF-10 handler on the selected project and thread. Require distinct IDs.
+- **VER-002** — Executable check varies each invalid destination and subagent case and each unsupported input separately. Observe typed error, unchanged queue, no prompt and no turn, then a usable control. Check ordinary and conditional supplier policies independently against the declared access limits for each harness. Include assigned Codex bounds, restricted Claude Code refusal of Full access, explicit confirmation for Full access, downgrade when no longer requested and absence of a saved Full grant.
+- **VER-003** — Executable check on each adapter attempts the conditional call during a running turn, approval and question. Include a between-turn request. Hold the old turn unended after Stop returns, including a Codex timeout and native acknowledgement. With public status idle, pause delivery of earlier work after its turn ends and before claim. Separately pause recovery of an uncertain delivery. Exercise ordinary messages, peer messages and reports, including their original order. Hold a peer message and a report in flight independently of host sends.
+- **VER-004** — Executable check on every adapter holds a start in flight including after its caller leaves. While held, try another request after both a busy refusal and an invalid competitor. Exercise a first start that fails, an end before acknowledgement, an internal delivery and unrelated-thread progress. Attempt twice on a Codex resume reporting active before letting it become idle. Exercise native activity during preparation and Claude Code's own turn between receipt of its init and publication. Observe the adapter's pending input and outgoing frames independently.
+- **VER-005** — Executable check lets an early leased call reach the host before the start reply. Withhold work until matched, admit a fresh matching call, and reject a wrong turn after acceptance. Lose the start reply separately after handler entry. Require an error distinct from refusal and no repeat. Fail a native prompt write after local admission and distinguish the failed turn from a refusal. Interrupt admitted work and compare lease withdrawal and owner outcome independently.
+- **VER-006** — Executable check uses the typed client and real Tauri dispatch with the generated application ACL enabled. With the command granted, check both outcomes and compare the ID with the handler and thread read, including an operation failure. Remove the grant and observe denial before Engine entry, no turn and no supplier input. Reject busy, wrong or removed project and subagent attempts in the fake. Reject absent and ordinary-send evidence in replay. Regenerate bindings, commands and ACL, typecheck and build a clean consumer.
+- **VER-007** — Executable check uses public interfaces in two host examples. Change a copy or focus and attempt a crossed return with both references valid. Retire the other host's arrangement after a definite conditional refusal, with an earlier reply in flight. Verify withdrawal locally, no delayed prompt or turn, actual reads, destinations and the original association of the late reply. Exercise later consent with fresh and revoked authority separately.
+- **VER-008** — Executable check reruns prior discovery, ordinary steering and queueing, assignment, contained replays, host comparisons and the complete thin path. Judgment by the independent reviewer of the delivering change checks CLM-001, CLM-002, affected Interfaces, harness-neutral naming and meaning, unchanged retention and supplier authority, documented client and ACL adoption, a later ordinary steer and the distinction between admission and effect.
 
 ## Governing Values and Decisions — Axiology
 
