@@ -51,4 +51,5 @@ needs:
     when: Integrating the shared registration after DEL-09-01.
 code_paths:
   - crates/engine/src/testkit/conditional_action.rs
+  - crates/engine/src/testkit/conditional_action/**
   - crates/engine/src/testkit/mod.rs
