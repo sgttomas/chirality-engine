@@ -7,6 +7,9 @@
 > Setup reconciles its 78 scope and eight objective omissions in existing
 > frontmatter. Separately, the current registers add DEL-04-02 alongside
 > DEL-04-01 for SOW-045 evidence. See [current allocation](../PRODUCT_STRUCTURE.md#5-current-allocation-for-the-eight-comparisons).
+> [PR #109](https://github.com/sgttomas/chirality-engine/pull/109) at
+> `f09ea3501e27310ac8c456cc6c78cc1445d6ad6d` separately proposes the
+> IF-06 and MOD-10 correction, including the [assembly comment at e56638b](https://github.com/sgttomas/chirality-engine/blob/e56638bd99a174546931b784157836cbda6dc78c/crates/engine/src/lib.rs#L115).
 > Existing criteria and the checkpoint record stand.
 
 **Working surface · Group 3 candidate · final owner acceptance pending**
