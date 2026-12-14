@@ -123,6 +123,7 @@ code_paths:
   - crates/adapters/src/harness/adapter.rs
   - crates/adapters/src/harness/admission.rs
   - crates/adapters/src/harness/admission/tests.rs
+  - crates/adapters/src/harness/antigravity/wire.rs
   - crates/adapters/src/harness/port.rs
   - crates/adapters/src/harness/claude.rs
   - crates/adapters/src/harness/claude/order_tests.rs

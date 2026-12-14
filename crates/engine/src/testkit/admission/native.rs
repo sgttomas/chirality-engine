@@ -312,6 +312,21 @@ async fn native_stop_withdraws_calls_while_an_unended_turn_still_blocks_admissio
 }
 
 #[tokio::test]
+async fn a_reaped_session_with_an_open_output_pipe_cannot_take_another_prompt() {
+    for harness in [ClaudeCode, Antigravity] {
+        let site = Native::open(harness, false).await;
+        let hub = &site.engine.inner().harnesses;
+        let key = hub.session_key(&site.project, harness, Some(&site.thread)).unwrap();
+        let slot = hub.session_slot(&key).unwrap();
+        let session = slot.open().lock().await.as_ref().unwrap().session.clone();
+        site.cli.process.exit(0);
+        timeout(LIMIT, session.exited()).await.expect("process reaped");
+        site.declined(current(), NeedsPreparation).await;
+        site.close().await;
+    }
+}
+
+#[tokio::test]
 async fn an_admitted_native_turn_whose_prompt_write_fails_is_reported_as_failed() {
     for h in [ClaudeCode, Antigravity] {
         let mut site = Native::open(h, false).await;
