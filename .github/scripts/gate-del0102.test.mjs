@@ -108,6 +108,11 @@ describe('REQ-002 routes', () => {
   // VER-002: the steps on commits built to touch one kind of file.
   test('VER-002 scratch commits run their route\'s steps and no other', () => {
     const at = (files) => classify({ root: repo, base: baseSha, head: change(files) });
+    const patches = 'crates/engine/src/testkit/export/patches.json';
+    assert.ok(fs.existsSync(path.join(REPO, patches)));
+    const dataOnly = at({ [patches]: '\n' });
+    assert.equal(dataOnly.route, 'engine');
+    assert.ok(dataOnly.rustPackages.includes(ENGINE_CRATE));
     const doc = at({ 'README.md': '\nmore\n', 'docs/harnesses.md': '\nmore\n' });
     const pkg = at({ 'execution/PKG-01/DEL-01-02/ScopeOfWork.md': '\n' });
     const structure = at({ 'execution/PRODUCT_STRUCTURE.md': '\n' });

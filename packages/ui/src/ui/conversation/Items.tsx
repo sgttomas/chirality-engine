@@ -1,5 +1,5 @@
 import type { Item, PlanStep, ThreadId, Workflow } from "../../engine/types";
-import { nameOf, shortPath } from "../../state/selectors";
+import { completedFileDiffs, nameOf, shortPath } from "../../state/selectors";
 import { useProjectRoot, useStore } from "../../state/store";
 import { Diff, DiffStat } from "../Diff";
 import { Icon } from "../Icon";
@@ -140,31 +140,37 @@ export function Plan({ steps }: { steps: PlanStep[] }) {
   );
 }
 
+const patchOutcomes = { running: "Proposed", declined: "Declined", failed: "Failed", unknown: "Outcome unknown" } as const;
+
 export function FileChange({ item }: { item: Item }) {
   const panel = usePanel();
   const root = useProjectRoot();
   if (item.body.kind !== "fileChange") return null;
+  const { files, status } = item.body;
+  const canOpen = panel && completedFileDiffs(item).length > 0;
+  const outcome = item.done ? status ?? "unknown" : "running";
   return (
     <div className="change">
-      {item.body.files.map((file) => {
+      {files.map((file) => {
         const head = (
           <>
             <Icon name="file" />
             <span className="change-path">{shortPath(file.path, root)}</span>
+            {outcome !== "completed" && <span className="change-outcome" data-status={outcome}>{patchOutcomes[outcome]}</span>}
             <DiffStat diff={file.diff} />
           </>
         );
         return (
-        <div key={file.path} className="change-file">
-          {panel ? (
-            <button className="change-head" onClick={() => panel.show("changes", file.path)}>
-              {head}
-            </button>
-          ) : (
-            <div className="change-head">{head}</div>
-          )}
-          <Diff diff={file.diff} limit={8} />
-        </div>
+          <div key={file.path} className="change-file">
+            {canOpen ? (
+              <button className="change-head" onClick={() => panel.show("changes", file.path)}>
+                {head}
+              </button>
+            ) : (
+              <div className="change-head">{head}</div>
+            )}
+            <Diff diff={file.diff} limit={canOpen ? 8 : undefined} />
+          </div>
         );
       })}
     </div>
