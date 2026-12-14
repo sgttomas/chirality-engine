@@ -8,6 +8,8 @@ mod permissions;
 mod projection;
 mod subagents;
 mod turns;
+#[cfg(test)]
+mod order_tests;
 reached! {
     mod access;
 }

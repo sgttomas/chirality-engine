@@ -90,7 +90,12 @@ impl Frame {
 pub enum Between {
     /// A frame, with the turn whose end it came after, as the engine names it, where known.
     Frame(Frame, Option<TurnId>),
-    Turn(mpsc::Receiver<Result<TurnFrame>>, mpsc::WeakSender<Result<TurnFrame>>),
+    Turn {
+        frames: mpsc::Receiver<Result<TurnFrame>>,
+        source: mpsc::WeakSender<Result<TurnFrame>>,
+        after: Option<TurnId>,
+        published: oneshot::Sender<()>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -181,6 +186,8 @@ pub struct ActiveTurn {
     /// Dropped as soon as the result arrives, even if publication is behind.
     lease: Option<TurnLease>,
     stopped: bool,
+    /// A turn Claude Code began must be told before the command behind it.
+    published: Option<oneshot::Receiver<()>>,
 }
 
 #[derive(Default)]
@@ -201,7 +208,7 @@ pub struct Dispatch {
 
 /// Where the reader sends a frame.
 enum Route {
-    Turn(mpsc::Sender<Result<TurnFrame>>),
+    Turn(mpsc::Sender<Result<TurnFrame>>, Option<oneshot::Receiver<()>>),
     Between(mpsc::UnboundedSender<Between>, Option<TurnId>),
     Nowhere,
 }
@@ -341,11 +348,6 @@ impl Connection {
         state.ended.is_none() && state.turn.as_ref().is_some_and(|t| t.live.as_ref() == Some(turn) && t.grant == Grant::Full)
     }
 
-    /// Whether the engine's turn waits behind one Claude Code began by itself.
-    pub fn sent_behind(&self) -> bool {
-        self.state.lock().unwrap().next.is_some()
-    }
-
     /// Resolves once the child has been reaped.
     pub fn exited(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
         self.supplier.reaped()
@@ -376,7 +378,7 @@ impl Connection {
             return Err(error.clone());
         }
         let (tx, rx) = mpsc::channel(32);
-        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, grant: Grant::Waiting, live, lease: None, stopped: false };
+        let turn = ActiveTurn { prompt: prompt.to_owned(), channel: tx, begun: false, grant: Grant::Waiting, live, lease: None, stopped: false, published: None };
         match &state.turn {
             None => state.turn = Some(turn),
             Some(own) if own.prompt.is_empty() && state.next.is_none() => state.next = Some(turn),
@@ -448,12 +450,12 @@ fn routed(state: &mut Dispatch, frame: &Frame) -> Result<Route> {
             state.expected = None;
         }
         if frame.kind != "result" {
-            return Ok(Route::Turn(turn.channel.clone()));
+            return Ok(Route::Turn(turn.channel.clone(), None));
         }
         if turn.begun {
             let ended = std::mem::replace(&mut state.turn, state.next.take()).unwrap();
             state.last_ended = ended.live;
-            return Ok(Route::Turn(ended.channel));
+            return Ok(Route::Turn(ended.channel, ended.published));
         }
     }
     let Some(between) = state.between.clone() else { return Ok(Route::Nowhere) };
@@ -461,9 +463,13 @@ fn routed(state: &mut Dispatch, frame: &Frame) -> Result<Route> {
         return Ok(Route::Between(between, state.last_ended.clone()));
     }
     let (tx, rx) = mpsc::channel(32);
-    state.turn = Some(ActiveTurn { prompt: String::new(), channel: tx.clone(), begun: true, grant: Grant::Denied, live: None, lease: None, stopped: false });
-    let _ = between.send(Between::Turn(rx, tx.downgrade()));
-    Ok(Route::Turn(tx))
+    let (published, done) = oneshot::channel();
+    state.turn = Some(ActiveTurn {
+        prompt: String::new(), channel: tx.clone(), begun: true, grant: Grant::Denied,
+        live: None, lease: None, stopped: false, published: Some(done),
+    });
+    let _ = between.send(Between::Turn { frames: rx, source: tx.downgrade(), after: state.last_ended.clone(), published });
+    Ok(Route::Turn(tx, None))
 }
 
 async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mutex<Dispatch>>, writer: Writer) {
@@ -517,10 +523,16 @@ async fn read(mut source: Box<dyn FrameSource>, session: String, state: Arc<Mute
             Err(error) => break error,
         };
         let orphan = match route {
-            Route::Turn(tx) => tx.send(Ok(TurnFrame::Message(frame))).await.err().and_then(|e| match e.0 {
-                Ok(TurnFrame::Message(frame)) => Some(frame),
-                _ => None,
-            }),
+            Route::Turn(tx, published) => {
+                let sent = tx.send(Ok(TurnFrame::Message(frame))).await;
+                if let Some(finished) = published {
+                    let _ = finished.await;
+                }
+                sent.err().and_then(|e| match e.0 {
+                    Ok(TurnFrame::Message(frame)) => Some(frame),
+                    _ => None,
+                })
+            }
             Route::Between(between, after) => between.send(Between::Frame(frame, after)).err().and_then(|e| if let Between::Frame(frame, _) = e.0 { Some(frame) } else { None }),
             Route::Nowhere => Some(frame),
         };
@@ -553,48 +565,4 @@ async fn ended(state: &Mutex<Dispatch>, error: EngineError) {
 #[cfg(test)]
 mod attribution_tests;
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ToolPolicy;
-
-    #[test]
-    fn only_an_explicit_standard_launch_allows_switching_and_all_start_manual() {
-        for policy in [ToolPolicy::Standard, ToolPolicy::ApplicationCatalog] {
-            for selected in [true, false] {
-                let args = arguments("session", Begin::New, true, "", Launch::for_policy(policy, selected)).unwrap();
-                assert!(args.windows(2).any(|w| w == ["--permission-mode", "manual"]));
-                assert_eq!(args.contains(&"--allow-dangerously-skip-permissions"), selected && policy == ToolPolicy::Standard);
-                assert_eq!(args.contains(&"--restricted"), policy == ToolPolicy::ApplicationCatalog);
-            }
-        }
-    }
-
-    #[test]
-    fn only_the_started_command_and_its_first_init_can_confirm_full_access() {
-        let start = json!({"type":"command_lifecycle","state":"started","command_uuid":"prompt","session_id":"session"});
-        let init = json!({"type":"system","subtype":"init","permissionMode":BYPASS,"session_id":"session"});
-        let full = |frames: Vec<Value>| {
-            let mut grant = Grant::Waiting;
-            for frame in frames {
-                grant.observe(&serde_json::from_value(frame).unwrap(), "prompt");
-            }
-            grant == Grant::Full
-        };
-        assert!(full(vec![start.clone(), init.clone()]));
-        assert!(!full(vec![init.clone()]));
-        for (key, value) in [("command_uuid", json!("other")), ("session_id", Value::Null), ("state", json!("queued"))] {
-            let mut changed = start.clone();
-            changed[key] = value;
-            assert!(!full(vec![changed, init.clone()]));
-        }
-        for (key, value) in [("permissionMode", Value::Null), ("permissionMode", json!("default")), ("session_id", Value::Null), ("parent_tool_use_id", json!("task"))] {
-            let mut changed = init.clone();
-            changed[key] = value;
-            assert!(!full(vec![start.clone(), changed]));
-        }
-        let lower = json!({"type":"system","subtype":"status","permissionMode":"plan","session_id":"session"});
-        assert!(!full(vec![start.clone(), init.clone(), lower, init.clone()]));
-        let completed = json!({"type":"command_lifecycle","state":"completed","command_uuid":"prompt"});
-        assert!(!full(vec![start, init, completed]));
-    }
-}
+mod tests;
