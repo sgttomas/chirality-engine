@@ -115,7 +115,7 @@ an objective. A dash means no production mapping.
 | SOW-016 | IN | Identify the harness by `Harness` and declared capabilities in public operations. Offer actions according to that declaration. | REQ-010, REQ-011, OQ-005 | OBJ-004 |
 | SOW-075 | IN | Reject undeclared actions, including unsupported attachments and mentions, before supplier dispatch. Fabricate no event. | REQ-011 | OBJ-004 |
 | SOW-017 | IN | Without mid-turn steering, hold waiting messages in Engine memory for ordered delivery as separate turns. Expose that waiting list. | REQ-011, OQ-005 | OBJ-004 |
-| SOW-033 | IN | Support assignment, messaging, listing, reading and closing assignments on the eight permitted ordered pairs, with a report back to the assigner. | REQ-015, scenario 4 | OBJ-008 |
+| SOW-033 | IN | Support assigning work on eight of nine ordered harness pairs. Let an agent message another thread, list and read threads, receive a report and close an assignment. | REQ-015, scenario 4 | OBJ-008 |
 | SOW-034 | IN | Start no recipient above the assigner's demonstrated ceiling. Any increase requires the supplier's request to the person. | REQ-015, scenario 4 | OBJ-008 |
 | SOW-076 | IN | For an Antigravity recipient require Full access on Codex or an explicit confirmed Full access turn on Claude Code. Refuse Antigravity to itself. | REQ-015 | OBJ-008 |
 | SOW-035 | IN | Retain thread identities and assignment relationships in the routing index while the supplier retains the messages. | OQ-003, REQ-014 | OBJ-008 |
@@ -178,7 +178,7 @@ an objective. A dash means no production mapping.
 | SOW-038 | IN | Enforce one host catalog for observed activity on each harness. Exclude external servers and Engine orchestration. | REQ-009, REQ-017 | OBJ-007 |
 | SOW-039 | IN | Share adapters between standard and contained sessions, allowing contained use over the host's own transport without the desktop assembly. | §2, §3, §6, REQ-017 | OBJ-007 |
 | SOW-095 | IN | Leave sandbox, relay, session admission and domain authority with the contained host, including controls outside the session. | §2, §4, §7 | OBJ-007 |
-| SOW-096 | IN | End a contained session on a client request, observed policy violation or unrecognized tool activity. | REQ-012, REQ-017 | OBJ-007 |
+| SOW-096 | IN | End a contained session when the supplier makes a request to its client or when Engine observes a policy violation or unrecognized tool activity. | REQ-012, REQ-017 | OBJ-007 |
 | SOW-147 | IN | Distinguish actual supplier offers from bridge admission and unobservable activity. | REQ-017, OQ-001, scenario 3 | OBJ-007 |
 | SOW-097 | IN | Reserve fixed capacities at startup and charge dynamic buffers against a bound computable before startup. | REQ-017 | OBJ-007 |
 | SOW-098 | IN | Supply typed refusals and item classes. | REQ-017 | OBJ-007 |
