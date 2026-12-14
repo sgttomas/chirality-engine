@@ -244,6 +244,18 @@ impl Program {
         Cancellation::Cancelled
     }
 
+    /// An independent owner action, available only on a proposed alternative.
+    pub fn proposed_total(&self, id: Id) -> Option<i32> {
+        let mut log = self.journal.lock().unwrap();
+        let job = log.jobs.get(&id)?;
+        if job.report.stage != Stage::Proposed {
+            return None;
+        }
+        let total = job.report.plan.after.values().sum();
+        log.calculations.push(id);
+        Some(total)
+    }
+
     pub fn decline(&self, id: Id) -> bool {
         let mut log = self.journal.lock().unwrap();
         let Some(job) = log.jobs.get_mut(&id) else { return false };

@@ -3,6 +3,7 @@
 
 pub(super) mod owner;
 pub(super) mod session;
+mod timing;
 
 use std::sync::Arc;
 
@@ -210,6 +211,7 @@ async fn a_real_lease_cannot_authorize_a_foreign_expired_or_forbidden_target() {
             assert_eq!(serde_json::from_str::<Denied>(&result.text).unwrap(), Denied::Object);
         }
         site.refused(&prompt, Veto::Access(Denied::Object)).await;
+        assert!(site.host.client.grant.lock().unwrap().objects.insert((Estimate, 2)));
         *site.host.actor.lock().unwrap() = None;
         site.refused(&prompt, Veto::Unverified).await;
         verify(&owner, baseline, &[]);
@@ -354,6 +356,9 @@ async fn two_pending_operations_outlive_the_handlers_that_requested_them() {
     owner.journal.lock().unwrap().cancellable = false;
     let b = site.select(Schedule);
     let next = site.send(&b).await;
+    site.refused(&next, Veto::Ambiguous).await;
+    assert_eq!(site.host.confirm(&a), Err(Veto::NotRequested));
+    site.host.confirm(&b).unwrap();
     let job_b = site.begin(&next, &b.plan).await;
     assert_eq!(first.turn, next.turn);
     assert_ne!(job_a.id, job_b.id);
@@ -362,6 +367,9 @@ async fn two_pending_operations_outlive_the_handlers_that_requested_them() {
     site.stop(&first.turn).await;
     assert_eq!(job_a.outcome().await, Outcome::Unknown(a.plan.id));
     assert_eq!(job_b.outcome().await, Outcome::Unknown(b.plan.id));
+    let mut lost = owner.journal.lock().unwrap().abandoned.clone();
+    lost.sort();
+    assert_eq!(lost, [a.plan.id, b.plan.id]);
     site.late(&first).await;
     assert_eq!(owner.inspect(a.plan.id), Some(expect_report(&costs(a.plan.id), Stage::Pending)));
     assert_eq!(owner.inspect(b.plan.id), Some(expect_report(&dates(b.plan.id, 1), Stage::Pending)));
@@ -395,9 +403,9 @@ async fn loss_of_an_applied_operations_reply_is_uncertainty_for_the_caller() {
     assert_eq!(owner.settle(job.id, false, false), Ok(expect_report(&expected, Stage::Applied)));
     site.stop(&prompt.turn).await;
     assert_eq!(job.outcome().await, Outcome::Unknown(expected.id));
+    assert_eq!(owner.journal.lock().unwrap().abandoned, [expected.id]);
     site.late(&prompt).await;
     site.driver.close().await;
-    assert_eq!(owner.journal.lock().unwrap().abandoned, [expected.id]);
     verify(&owner, before, &[expected]);
 }
 
@@ -484,4 +492,26 @@ async fn the_program_rejects_retargeting_and_a_new_draft_with_the_same_values() 
     verify(&owner, current, &[]);
     site.driver.finish(&prompt.turn).await;
     site.driver.close().await;
+}
+
+#[tokio::test]
+async fn calculating_a_proposed_total_requires_a_separate_action() {
+    let owner = program(1);
+    owner.journal.lock().unwrap().protected = false;
+    let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
+    let choice = site.select(Estimate);
+    let prompt = site.send(&choice).await;
+    let before = snapshot(&owner);
+    let proposal = site.proposal(&prompt).await;
+    let id = choice.plan.id;
+    assert_eq!(proposal, expect_report(&costs(id), Stage::Proposed));
+    assert!(owner.journal.lock().unwrap().calculations.is_empty());
+    assert_eq!(owner.proposed_total(id), Some(36));
+    assert!(owner.decline(id));
+    assert_eq!(owner.proposed_total(id), None);
+    assert_eq!(owner.journal.lock().unwrap().calculations, [id]);
+    site.driver.finish(&prompt.turn).await;
+    site.driver.close().await;
+    assert_eq!(snapshot(&owner), before);
+    assert!(owner.link.writes.lock().unwrap().is_empty());
 }

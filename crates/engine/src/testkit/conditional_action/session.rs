@@ -2,7 +2,7 @@
 //! reference from the message. All grants and authority remain at the host.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -14,9 +14,9 @@ use super::owner::{Actor, Id, Plan, Program, Report, Stage, Submission, Veto};
 use crate::testkit::connection_substitution::{connection::Client, grant};
 use crate::testkit::indication::{
     driver::{Answer, Driver, Prompt},
-    host::{Reference, View},
+    host::{Destination, Reference, View},
 };
-use crate::{AppTool, AppTools, Event, Harness, ToolApproval, ToolCall, ToolOutput, TurnId, TurnState};
+use crate::{AppTool, AppTools, Engine, Event, Harness, ToolApproval, ToolCall, ToolOutput, TurnId, TurnState};
 
 struct Waiting {
     owner: Arc<Program>,
@@ -37,12 +37,22 @@ struct Apply {
     reference: Reference,
 }
 
+struct Bound {
+    plan: Plan,
+    destination: Destination,
+    question: String,
+    turn: Option<TurnId>,
+    confirmed: Option<(TurnId, String)>,
+    spent: bool,
+}
+
 #[derive(Clone)]
 pub struct Host {
     pub owner: Arc<Program>,
     pub client: Client,
     pub actor: Arc<Mutex<Option<Actor>>>,
-    plans: Arc<Mutex<BTreeMap<Reference, Plan>>>,
+    plans: Arc<Mutex<BTreeMap<Reference, Bound>>>,
+    engine: Arc<OnceLock<Weak<Engine>>>,
     entered: mpsc::UnboundedSender<Id>,
 }
 
@@ -52,25 +62,55 @@ impl Host {
         let caller = self.actor.lock().unwrap().clone().ok_or(Veto::Unverified)?;
         let mark = self.client.target(call, &reference).map_err(Veto::Access)?;
         let mut plans = self.plans.lock().unwrap();
-        let plan = plans.get(&reference).ok_or(Veto::NotRequested)?;
-        if plan.basis.mark != mark {
+        let engine = self.engine.get().and_then(Weak::upgrade).ok_or(Veto::Unverified)?;
+        let queued = engine.snapshot().queued.unwrap_or_default();
+        let host = self.client.host.lock().unwrap();
+        let mut possible = 0;
+        for (key, request) in plans.iter_mut() {
+            let to = &request.destination;
+            if to.instance != host.instance || to.thread != call.thread || to.project != call.project {
+                continue;
+            }
+            if let Some(turn) = host.choices.get(key).and_then(|c| c.observed.clone()) {
+                request.turn = Some(turn);
+            }
+            // A reserved write may already have reached the supplier before
+            // its echo. A dropped binding or pending response cannot settle intent.
+            if request
+                .turn
+                .as_ref()
+                .map_or_else(|| !queued.iter().any(|q| q.thread == call.thread && q.message.text == request.question), |turn| *turn == call.turn)
+            {
+                possible += 1;
+            }
+        }
+        let choice = plans.get_mut(&reference).ok_or(Veto::NotRequested)?;
+        if choice.spent || choice.plan.basis.mark != mark || choice.turn.as_ref() != Some(&call.turn) {
             return Err(Veto::NotRequested);
         }
-        let host = self.client.host.lock().unwrap();
-        let mut eligible = host.choices.iter().filter(|(key, choice)| {
-            plans.contains_key(*key)
-                && choice.destination.instance == host.instance
-                && choice.destination.project == call.project
-                && choice.destination.thread == call.thread
-                && choice.observed.as_ref() == Some(&call.turn)
-        });
-        if eligible.next().is_none() || eligible.next().is_some() {
+        if possible != 1 && choice.confirmed.take() != Some((call.turn.clone(), caller.name.clone())) {
             return Err(Veto::Ambiguous);
         }
-        let id = plan.id;
-        let result = self.owner.submit(caller, plan.clone())?;
-        plans.remove(&reference);
+        let id = choice.plan.id;
+        let result = self.owner.submit(caller, choice.plan.clone())?;
+        choice.spent = true;
         Ok((id, result))
+    }
+
+    /// A separate, one-use decision by the person for this exact plan.
+    pub fn confirm(&self, selection: &Selection) -> Result<(), Veto> {
+        let actor = self.actor.lock().unwrap().clone().ok_or(Veto::Unverified)?;
+        let mut plans = self.plans.lock().unwrap();
+        let request = plans.get_mut(&selection.reference).ok_or(Veto::NotRequested)?;
+        let host = self.client.host.lock().unwrap();
+        let choice = host.choices.get(&selection.reference).ok_or(Veto::NotRequested)?;
+        if request.spent || request.plan != selection.plan || request.destination != choice.destination || request.plan.basis.mark != choice.mark
+        {
+            return Err(Veto::NotRequested);
+        }
+        let turn = choice.observed.clone().ok_or(Veto::NotRequested)?;
+        request.confirmed = Some((turn, actor.name));
+        Ok(())
     }
 
     fn tools(&self) -> AppTools {
@@ -144,6 +184,7 @@ pub struct Session {
     pub host: Host,
     pub driver: Driver,
     supplier: Harness,
+    engine: Arc<Engine>,
     entries: mpsc::UnboundedReceiver<Id>,
 }
 
@@ -155,19 +196,25 @@ impl Session {
         let client = Client::new(instance, owner.link.clone(), rights);
         let actor = Actor { name: format!("agent-{instance}"), grant: client.grant.clone() };
         let (entered, entries) = mpsc::unbounded_channel();
-        let host = Host { owner, client, actor: Arc::new(Mutex::new(Some(actor))), plans: Default::default(), entered };
+        let host =
+            Host { owner, client, actor: Arc::new(Mutex::new(Some(actor))), plans: Default::default(), engine: Default::default(), entered };
         let driver = Driver::configured(host.client.host.clone(), supplier, host.tools()).await;
-        Self { host, driver, supplier, entries }
+        let engine = Arc::new(driver.engine.clone());
+        host.engine.set(Arc::downgrade(&engine)).unwrap();
+        Self { host, driver, supplier, engine, entries }
     }
 
     pub fn choose(&self, view: View, question: &str) -> Reference {
         let mut host = self.driver.host.lock().unwrap();
         host.focus = (self.driver.target.clone(), view);
-        host.choose(&self.driver.engine, question).unwrap()
+        host.choose(&self.engine, question).unwrap()
     }
 
     pub fn bind(&self, reference: Reference, plan: Plan) -> Selection {
-        assert!(self.host.plans.lock().unwrap().insert(reference.clone(), plan.clone()).is_none());
+        let choice = self.driver.host.lock().unwrap().choices[&reference].clone();
+        let bound =
+            Bound { plan: plan.clone(), destination: choice.destination, question: choice.question, turn: None, confirmed: None, spent: false };
+        assert!(self.host.plans.lock().unwrap().insert(reference.clone(), bound).is_none());
         Selection { reference, plan }
     }
 
@@ -215,7 +262,11 @@ impl Session {
 
     pub async fn immediate(&mut self, prompt: &Prompt) -> Answer {
         let args = json!({"reference":prompt.reference});
-        tokio::time::timeout(Duration::from_secs(5), self.driver.invoke("apply", args, &prompt.turn)).await.expect("immediate decision")
+        tokio::select! {
+            id = self.entries.recv() => panic!("unexpected owner admission {id:?}"),
+            answer = self.driver.invoke("apply",args,&prompt.turn) => answer,
+            _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("missing decision"),
+        }
     }
 
     pub async fn refused(&mut self, prompt: &Prompt, reason: Veto) {
