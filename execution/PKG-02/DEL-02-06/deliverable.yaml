@@ -1,0 +1,101 @@
+id: DEL-02-06
+name: Conditional turn admission
+needs:
+  - from: DEL-02-01
+    condition: >-
+      IF-13 supplies the adapter boundary and ordered standard event sink
+      (DEL-02-01/AC-003, DEL-02-01/AC-005 and DEL-02-01/AC-006). Keep
+      the admission decision in the core independent of supplier protocols.
+  - from: DEL-02-02
+    condition: >-
+      The core routes each existing thread to its own harness and keeps
+      its settings across restart (DEL-02-02/AC-001 and DEL-02-02/AC-006).
+      Check the current project and thread together before admission.
+  - from: DEL-02-03
+    condition: >-
+      Reuse declared action checks and per-thread delivery order in
+      crates/core/src/queue.rs (DEL-02-03/AC-001 through DEL-02-03/AC-004).
+      Preserve steering and FIFO delivery of ordinary messages without
+      placing conditional requests on that queue.
+  - from: DEL-02-04
+    condition: >-
+      Engine's own messages and reports reach peer threads independently
+      of host dispatch (DEL-02-04/AC-001 and DEL-02-04/AC-006). Exercise
+      conditional admission against an in-flight delivery and waiting work.
+  - from: DEL-02-05
+    condition: >-
+      Use the common ordinary start and send, access and generated types
+      in IF-03 (DEL-02-05/AC-002, DEL-02-05/AC-003 and DEL-02-05/AC-005).
+      DEL-02-06 supplies and verifies the additional conditional part
+      of DEL-02-05/AC-003. It is not a prerequisite.
+  - from: DEL-04-02
+    condition: >-
+      Use the independent recorded frames and replay runner on all
+      three harnesses (DEL-04-02/AC-002 and DEL-04-02/AC-003). Preserve
+      ordinary start_and_send and its recorded inputs at each Tested Version.
+  - from: DEL-04-03
+    condition: >-
+      Retain Codex's shared process, per-thread behavior and unaltered
+      requests and answers under IF-13 (DEL-04-03/AC-002 and DEL-04-03/AC-006).
+      Exercise concurrent start, resume and Stop on that adapter.
+  - from: DEL-04-05
+    condition: >-
+      Preserve the observed native session differences and supported
+      actions (DEL-04-05/AC-001, DEL-04-05/AC-005 and DEL-04-05/AC-007).
+      Include the Claude Code background subagent replay when checking
+      activity a supplier can initiate independently.
+  - from: DEL-05-01
+    condition: >-
+      A real leased IF-10 handler receives typed project, thread, turn
+      and arguments (DEL-05-01/AC-003, DEL-05-01/AC-004 and DEL-05-01/AC-007).
+      Use this as an independent observation of the admitted turn.
+  - from: DEL-07-01
+    condition: >-
+      Generate the command, permission and typed client together from
+      crates/core/src/api/operations.rs (DEL-07-01/AC-001 through
+      DEL-07-01/AC-004). Keep the original thin path and check the
+      additional operation through real Tauri dispatch.
+  - from: DEL-07-03
+    condition: >-
+      Exercise the public EngineClient and packaged test surfaces without
+      a hand-built IPC call (DEL-07-03/AC-006, DEL-07-03/AC-008 and
+      DEL-07-03/AC-009). Retain ordinary composer behavior.
+  - from: DEL-08-02
+    condition: >-
+      Use the public-surface indication comparison and its scripted
+      driver in crates/engine/src/testkit/indication (DEL-08-02/AC-001
+      and DEL-08-02/AC-004). Keep the independently selected target
+      separate from the supplier echo and the returned turn ID.
+  - from: DEL-09-03
+    condition: >-
+      The owner retains admitted work after Stop. Later consent requires
+      a fresh caller and current checks (DEL-09-03/AC-001, DEL-09-03/AC-004
+      and DEL-09-03/AC-005). Use these cases to test the later action
+      separately from conditional admission.
+  - from: DEL-09-04
+    condition: >-
+      The eight prior comparisons are integrated in the shared testkit
+      (DEL-09-04/AC-005). Preserve their registration and exercise the
+      earlier cases alongside the new work.
+    when: Adding the host examples and checking discovery.
+code_paths:
+  - crates/core/src/api.rs
+  - crates/core/src/api/operations.rs
+  - crates/core/src/engine.rs
+  - crates/core/src/ports.rs
+  - crates/core/src/queue.rs
+  - crates/core/src/store/queue.rs
+  - crates/adapters/src/codex/turns.rs
+  - crates/adapters/src/codex/threads.rs
+  - crates/adapters/src/codex/codex_port.rs
+  - crates/adapters/src/harness/mod.rs
+  - crates/adapters/src/harness/port.rs
+  - crates/engine/src/testkit/mod.rs
+  - crates/engine/src/testkit/conformance/**
+  - crates/tauri/src/commands.rs
+  - crates/tauri/permissions/engine.toml
+  - crates/tauri/tests/thin_path.rs
+  - packages/ui/src/engine/commands.ts
+  - packages/ui/src/fake/engine.ts
+  - packages/ui/src/testing/transport.ts
+  - docs/harnesses.md
