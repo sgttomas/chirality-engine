@@ -21,6 +21,7 @@ mod incoming_question;
 mod connection_substitution;
 mod conditional_action;
 mod custody_recovery;
+mod host_controls;
 mod antigravity;
 mod claude;
 mod claude_model;
