@@ -28,11 +28,11 @@ pub struct Reading {
     pub rows: Cells,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
-    view: View,
-    revision: usize,
-    ids: Vec<u16>,
+    pub view: View,
+    pub revision: usize,
+    pub ids: Vec<u16>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -88,7 +88,7 @@ pub struct Indication {
     pub destination: Destination,
     pub mark: Mark,
     pub question: String,
-    observed: Option<TurnId>,
+    pub observed: Option<TurnId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,16 +169,21 @@ impl Host {
         self.choices.retain(|_, choice| &choice.destination.thread != thread);
     }
 
-    fn lookup(&mut self, key: &Reference) -> Result<Indication, Refusal> {
+    fn authorized(&mut self, key: &Reference) -> Result<Indication, Refusal> {
         self.update();
         let choice = self.choices.get(key).ok_or(Refusal::Reselect)?;
         if !self.allowed || choice.destination.instance != self.instance {
             return Err(Refusal::Denied);
         }
+        Ok(choice.clone())
+    }
+
+    fn lookup(&mut self, key: &Reference) -> Result<Indication, Refusal> {
+        let choice = self.authorized(key)?;
         if !self.book().available(&choice.mark) {
             return Err(Refusal::Reselect);
         }
-        Ok(choice.clone())
+        Ok(choice)
     }
 
     pub async fn ask(host: &Shared, engine: &Engine, key: &Reference, settings: TurnSettings) -> Result<(), Refusal> {
@@ -227,9 +232,12 @@ impl Host {
         }
     }
 
-    fn answer(&mut self, call: &ToolCall) -> Result<Reply, Refusal> {
-        let Request { reference } = serde_json::from_str(&call.arguments).map_err(|_| Refusal::Reselect)?;
-        let choice = self.lookup(&reference)?;
+    pub fn binding(&mut self, call: &ToolCall, reference: &Reference) -> Result<Mark, Refusal> {
+        let choice = self.authorized(reference)?;
+        self.for_caller(call, choice)
+    }
+
+    fn for_caller(&self, call: &ToolCall, choice: Indication) -> Result<Mark, Refusal> {
         let binding = choice.destination;
         if binding.thread != call.thread || binding.project != call.project {
             return Err(Refusal::Denied);
@@ -237,7 +245,14 @@ impl Host {
         if self.active.get(&call.thread) != Some(&call.turn) || choice.observed.as_ref() != Some(&call.turn) {
             return Err(Refusal::WrongTurn);
         }
-        let read = self.book().read_and_point(&choice.mark)?;
+        Ok(choice.mark)
+    }
+
+    fn answer(&mut self, call: &ToolCall) -> Result<Reply, Refusal> {
+        let Request { reference } = serde_json::from_str(&call.arguments).map_err(|_| Refusal::Reselect)?;
+        let choice = self.lookup(&reference)?;
+        let mark = self.for_caller(call, choice)?;
+        let read = self.book().read_and_point(&mark)?;
         Ok(Reply { reference, read })
     }
 

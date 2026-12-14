@@ -11,10 +11,11 @@ use tokio::sync::{broadcast, mpsc};
 use super::host::{Host, Reference, Refusal, Shared};
 use crate::testkit::{ceiling::Given, fake, frames, harness, mcp_replay};
 use crate::{
-    Access, Engine, Event, Harness, HarnessAction, InstallState, ItemBody, Numbered, ProjectId, Reach, ThreadId, ThreadStatus, ToolCall, TurnId,
-    TurnSettings, TurnState,
+    Access, AppTools, Engine, Event, Harness, HarnessAction, InstallState, ItemBody, Numbered, ProjectId, Reach, ThreadId, ThreadStatus,
+    ToolCall, TurnId, TurnSettings, TurnState,
 };
 
+#[derive(Clone)]
 pub struct Channel {
     url: String,
     authorization: String,
@@ -28,7 +29,7 @@ impl Channel {
         }
     }
 
-    async fn rpc(&self, method: &str, params: Value) -> Value {
+    pub async fn rpc(&self, method: &str, params: Value) -> Value {
         let id = uuid::Uuid::new_v4().to_string();
         let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
         let response = tokio::time::timeout(Duration::from_secs(10), mcp_replay::post(&self.url, &self.authorization, &body.to_string()))
@@ -69,14 +70,15 @@ pub struct Driver {
     pub other: ThreadId,
     pub events: Vec<Event>,
     pub host: Shared,
-    codex: fake::Wire,
+    pub codex: fake::Wire,
     native: Option<frames::StandIn>,
     server: Option<Channel>,
     signals: broadcast::Receiver<Numbered>,
-    calls: mpsc::UnboundedReceiver<ToolCall>,
+    pub calls: mpsc::UnboundedReceiver<ToolCall>,
     root: PathBuf,
     sequence: u64,
     count: usize,
+    resumes: usize,
 }
 
 fn settings(native: bool) -> TurnSettings {
@@ -89,8 +91,12 @@ async fn next(events: &mut broadcast::Receiver<Numbered>) -> Numbered {
 
 impl Driver {
     pub async fn open(host: Shared, supplier: Harness) -> Self {
+        let tools = Host::tools(&host);
+        Self::configured(host, supplier, tools).await
+    }
+
+    pub async fn configured(host: Shared, supplier: Harness, mut tools: AppTools) -> Self {
         let (sent, calls) = mpsc::unbounded_channel();
-        let mut tools = Host::tools(&host);
         let handler = tools.handler;
         tools.handler = Arc::new(move |call: ToolCall| {
             sent.send(call.clone()).unwrap();
@@ -135,6 +141,7 @@ impl Driver {
             root: folder.parent().unwrap().into(),
             sequence: snapshot.seq,
             count: 0,
+            resumes: 0,
         }
     }
 
@@ -220,6 +227,7 @@ impl Driver {
         let thread = &self.target.0;
         let mut frame = self.codex.next().await;
         if frame["method"] == "thread/resume" {
+            self.resumes += 1;
             assert_eq!(frame["params"]["threadId"], *thread);
             let server = Channel::offered(&frame["params"]["config"]["mcp_servers"]["work"], "http_headers");
             assert_eq!(server.list().await[0]["name"], "inspect");
@@ -249,7 +257,40 @@ impl Driver {
 
     pub async fn inspect(&mut self, echo: Option<&Reference>, turn: &TurnId) -> Answer {
         let args = echo.map_or(json!({}), |key| json!({"reference":key}));
-        let mut params = json!({"name":"inspect","arguments":args});
+        self.invoke("inspect", args, turn).await
+    }
+
+    pub fn channel(&self) -> &Channel {
+        self.server.as_ref().expect("endpoint received from the supplier configuration")
+    }
+
+    pub async fn offered(&self) -> Vec<String> {
+        let list = self.channel().list().await;
+        list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
+    }
+
+    pub async fn resume(&mut self, key: &Reference) -> Prompt {
+        assert!(self.native.is_none());
+        let target = self.target.clone();
+        let prior = self.resumes;
+        let previous = self.server.take().unwrap();
+        self.codex.send(json!({"method":"thread/closed","params":{"threadId":target.0}}));
+        // The following name change has crossed the same stream when it reaches the host.
+        self.codex.send(json!({"method":"thread/name/updated","params":{"threadId":target.0,"threadName":"Unloaded"}}));
+        self.observe(|e| matches!(e, Event::Thread { thread } if thread.id == target && thread.title.as_deref() == Some("Unloaded"))).await;
+        let params = json!({"name":"highlight","arguments":{"reference":key},"_meta":{"threadId":target.0}});
+        let late = previous.rpc("tools/call", params).await;
+        assert_eq!(late["error"]["code"], -32000);
+        assert!(self.calls.is_empty());
+        let prompt = self.send(key).await;
+        assert_eq!(self.resumes, prior + 1);
+        let offered = self.server.as_ref().unwrap();
+        assert!(offered.url == previous.url && offered.authorization == previous.authorization, "the same Codex process endpoint");
+        prompt
+    }
+
+    pub async fn invoke(&mut self, tool: &str, args: Value, turn: &TurnId) -> Answer {
+        let mut params = json!({"name":tool,"arguments":args});
         if self.native.is_none() {
             params["_meta"] = json!({"threadId":self.target.0});
         }
@@ -258,7 +299,7 @@ impl Driver {
         assert!(self.calls.is_empty());
         assert_eq!((&call.project, &call.thread, &call.turn), (&self.project, &self.target, turn));
         assert_eq!(call.namespace.as_deref(), Some("work"));
-        assert_eq!(call.tool, "inspect");
+        assert_eq!(call.tool, tool);
         assert_eq!(serde_json::from_str::<Value>(&call.arguments).unwrap(), args);
         assert_eq!(result["content"].as_array().unwrap().len(), 1);
         let text = result["content"][0]["text"].as_str().unwrap().into();
