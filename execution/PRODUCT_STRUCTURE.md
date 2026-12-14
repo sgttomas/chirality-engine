@@ -344,7 +344,11 @@ integrated at `e56638bd99a174546931b784157836cbda6dc78c` carries forward
 the product structure and Interface Register in §§1–2 by reference from
 `d55b5d3b51d7e2e381c4edc24d0d4b0011f95837`. [PR #107](https://github.com/sgttomas/chirality-engine/pull/107)
 records Group 3 acceptance at `f7669afe6ad5fb8502bfd17d4c1195cbe8e15d6a`.
-The working document's pending language belongs to that examined version.
+The working document's pending language and 2026-12-13 results describe
+that examined version. [Setup PR #108](https://github.com/sgttomas/chirality-engine/pull/108)
+reconciles the 78 scope and eight objective references missing from 20
+inherited scope headers at that point. The seven registration handoffs
+below now have local declarations.
 
 All eight Deliverables land outside product Modules, in
 `crates/engine/src/testkit`. PKG-04 compares supplier capabilities.
@@ -388,9 +392,11 @@ intact. A comparison can expose a limitation without resolving it.
 The 26 earlier Deliverables retain their scopes, phases and handoffs.
 The [ledger](_Decomposition/ScopeLedger.csv) and local scope references
 identify evidence for the current PRD. These links do not extend the
-original acceptance criteria. For example, SOW-045 draws on DEL-04-01
-for Codex recordings and DEL-04-02 for shared conformance and native
-recordings. The latter also distinguishes replay from steps requiring
-owner sign-in. The [original registers](https://github.com/sgttomas/chirality-engine/tree/696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca/execution/_Decomposition)
+original acceptance criteria. Separately from the 86 omissions, setup
+adds one reciprocal evidence link for SOW-045 in the current ledger,
+[Deliverables register](_Decomposition/Deliverables.csv) and DEL-04-02
+scope header. DEL-04-01 still covers Codex recordings. DEL-04-02 covers
+shared conformance and native recordings, distinguishing replay from
+steps requiring owner sign-in. The [original registers](https://github.com/sgttomas/chirality-engine/tree/696115f0a60c3f1bb3e2b3d27bfd6d127ffe66ca/execution/_Decomposition)
 and the numbered v0.5.0 reference in the decomposition retain the basis
 of the earlier local scopes.

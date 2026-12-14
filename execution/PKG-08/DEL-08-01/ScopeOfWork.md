@@ -56,11 +56,18 @@ A test observation of prompt contents can detect a false attribution but
 cannot supply evidence to the example host. Register after DEL-04-06 in
 `testkit/mod.rs`. This handoff does not constrain independent preparation.
 
+For the capability control, use a real difference in Engine's declared
+actions relevant to the chosen result use, such as sending the result as
+a file attachment. Observe successful delivery on a supporting recipient
+and the missing action on another. Hold the result and permissions fixed.
+Check actual result use separately from receipt of an attachment path.
+A host test flag cannot establish supplier capability. Use no real account.
+
 - **VER-001** — Executable check comparing the public inspection, outbound message captured by the driver, public history ID and fresh selection with independent A, B and C markers. Fail if the ID changes, the driver sees A or C at send, B is absent or the host infers old instructions from the path.
 - **VER-002** — Executable check comparing owner read observations and the reopened result with the two initial byte sequences and their independently expected differing values. Vary each input separately. Fail for a skipped or swapped input, zero coverage, a constant answer or a changed original.
-- **VER-003** — Executable check observing historical and present evidence separately after changing one source, removing one and withholding the owner's supporting evidence. A replacement presented as an original, lost known provenance or an asserted basis from driver-only information fails.
-- **VER-004** — Executable check observing distinct harness and thread identities, the receiving context's actual capabilities, the owner's authorization decision and completed use. Start with an allowed read, then independently withdraw the grant and remove a needed capability. Check for zero unauthorized effects and no first-conversation sentinel, inherited grant or session in the receiving request. A permanently closed route also fails.
-- **VER-005** — Executable check comparing registered cases before and after the addition and exercising the handoff without a live supplier. Judgment by the independent reviewer checks the host's public inputs against driver observations and the diff against CLM-001 and CLM-002. Fail for lost coverage, altered shared evidence or a claim that depends on privileged test access.
+- **VER-003** — Executable check. Compare owner evidence with present contents after changing a source, removing it and recreating different contents at the same path. Separately withhold owner evidence while all files remain readable. Reject lost known provenance, attribution of replacement contents to the old result or reconstruction from a path or driver-only observation.
+- **VER-004** — Executable check. Observe a completed authorized read and use in a fresh thread on a different harness. Trace result resolution, the recipient's Engine declaration, owner decision, supplier dispatch and effects. Separately remove the result, replace it at the same location, revoke the grant and choose a recipient lacking the required action under an otherwise valid grant. Require observed re-resolution, no substitution of a different result and no corresponding unauthorized supplier dispatch or effect. Seed distinct synthetic first-conversation, session, account and grant markers. Require their presence at origin and absence in the handoff and receiving requests.
+- **VER-005** — Executable check requiring every earlier test through DEL-04-06 plus this case in discovery and exercising the handoff without a live supplier. Judgment by the independent reviewer checks the host's public inputs against driver observations and the diff against CLM-001 and CLM-002. Fail for lost coverage, altered shared evidence or a claim that depends on privileged test access.
 
 ## Governing Values and Decisions — Axiology
 

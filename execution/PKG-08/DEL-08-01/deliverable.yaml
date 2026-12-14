@@ -27,8 +27,8 @@ needs:
   when: Comparing the sent instructions with the owner's saved basis.
 - from: DEL-04-06
   condition: >-
-    Preserve the preceding capability case in crates/engine/src/testkit/mod.rs
-    and verify discovery alongside this addition (decomposition Allocation,
+    Take the capability case and every earlier registration in crates/engine/src/testkit/mod.rs
+    and verify their discovery alongside this addition (decomposition Allocation,
     registration order).
   when: Integrating the shared registration only. Preparation is independent.
 code_paths:

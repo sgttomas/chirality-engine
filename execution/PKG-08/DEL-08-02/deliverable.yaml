@@ -44,4 +44,5 @@ needs:
     when: Integrating the first registration in the shared testkit.
 code_paths:
   - crates/engine/src/testkit/indication.rs
+  - crates/engine/src/testkit/indication/**
   - crates/engine/src/testkit/mod.rs

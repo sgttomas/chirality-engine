@@ -1,5 +1,14 @@
 # Chirality Engine toward v1.0
 
+> **Later setup note · [PR #108](https://github.com/sgttomas/chirality-engine/pull/108).**
+> [PR #107](https://github.com/sgttomas/chirality-engine/pull/107) records Group 3 acceptance.
+> The pending wording and 2026-12-13 results below describe the
+> [audited basis integrated at e56638b](https://github.com/sgttomas/chirality-engine/tree/e56638bd99a174546931b784157836cbda6dc78c/execution/_Decomposition).
+> Setup reconciles its 78 scope and eight objective omissions in existing
+> frontmatter. Separately, the current registers add DEL-04-02 alongside
+> DEL-04-01 for SOW-045 evidence. See [current allocation](../PRODUCT_STRUCTURE.md#5-current-allocation-for-the-eight-comparisons).
+> Existing criteria and the checkpoint record stand.
+
 **Working surface · Group 3 candidate · final owner acceptance pending**
 
 Eight bounded comparisons would test where hosts can reuse existing
