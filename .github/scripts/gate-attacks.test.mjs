@@ -56,7 +56,7 @@ const DISABLE = {
   'continue-on-error': () => (block) => [block[0], `${' '.repeat(block[0].indexOf('name:'))}continue-on-error: true`, ...block.slice(1)],
 };
 
-wiringCases({ WORKFLOW, CONTROLS, editStep });
+wiringCases({ WORKFLOW, CONTROLS, editStep, scratch });
 renameAttacks();
 
 describe('workflow setup (REQ-004)', () => {
@@ -85,7 +85,7 @@ describe('workflow setup (REQ-004)', () => {
 
 describe('workflow wiring (AC-002)', () => {
   it('finds every attacked step wired in harness at the head', () => {
-    assert.deepEqual([...new Set(CONTROLS.map((k) => k.step))].sort(), ['Boundary check', 'Clippy', 'Diff-scoped mutation', 'Router report', 'Rust changed-line coverage', 'Safety scan', 'Thin path', 'UI tests']);
+    assert.deepEqual([...new Set(CONTROLS.map((k) => k.step))].sort(), ['Boundary check', 'Clippy', 'Diff-scoped mutation', 'Router report', 'Rust changed-line coverage', 'Safety scan', 'Thin path', 'UI changed-line coverage', 'UI tests']);
     for (const k of CONTROLS) {
       const w = wired(WORKFLOW, k.step, k.wiring);
       assert.equal(w.ok, true, `${k.step}: ${w.reason}`);
@@ -307,7 +307,7 @@ describe('suite environment (REQ-003)', () => {
 
 describe('cases (REQ-001, REQ-002)', () => {
   it('has one case per attack of the Ontology, each with an unattacked and an attacked run', () => {
-    assert.deepEqual(CASES.map((c) => c.id), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(CASES.map((c) => c.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     for (const c of CASES) {
       assert.ok(c.controls.length > 0);
       for (const k of c.controls) {
@@ -337,7 +337,13 @@ describe('cases (REQ-001, REQ-002)', () => {
   });
 
   it('dates every edited file anew in a copy', () => {
-    assert.deepEqual(editedFiles(), ['.github/scripts/comment-exclusions.mjs', '.github/scripts/thin-path.mjs', 'crates/tauri/Cargo.toml', 'crates/tauri/src/lib.rs', 'crates/tauri/src/limit_probe.rs', 'crates/tauri/src/tests.rs', 'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/theme.ts']);
+    assert.deepEqual(editedFiles(), [
+      '.github/scripts/comment-exclusions.mjs', '.github/scripts/thin-path.mjs', 'crates/adapters/tests/contained_graph.rs', 'crates/core/src/queue.rs',
+      'crates/tauri/Cargo.toml', 'crates/tauri/src/lib.rs', 'crates/tauri/src/limit_probe.rs', 'crates/tauri/src/tests.rs',
+      'execution/PKG-01/DEL-01-01/ScopeOfWork.md', 'init-prompt.md', 'packages/ui/src/snapshotProbe.test.ts',
+      'packages/ui/src/tauri/index.ts', 'packages/ui/src/thinPath.test.ts', 'packages/ui/src/ui/coverageProbe.test.ts', 'packages/ui/src/ui/coverageProbe.ts',
+      'packages/ui/src/ui/theme.ts', 'packages/ui/src/ui/unifiedDiff.ts', 'packages/ui/tsconfig.json',
+    ]);
   });
 
   it('takes a caught run only with its rule in the reason', () => {
@@ -354,8 +360,8 @@ describe('cases (REQ-001, REQ-002)', () => {
 
   it('selects cases by number', () => {
     assert.deepEqual(selectCases('2,5').map((c) => c.id), [2, 5]);
-    assert.equal(selectCases(undefined).length, 9);
-    assert.throws(() => selectCases('10'), /1 to 9/);
+    assert.equal(selectCases(undefined).length, 14);
+    assert.throws(() => selectCases('15'), /1 to 14/);
   });
 });
 

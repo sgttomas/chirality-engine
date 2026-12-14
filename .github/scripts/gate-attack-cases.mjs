@@ -9,7 +9,10 @@
 const LIB = 'crates/tauri/src/lib.rs';
 const TESTS = 'crates/tauri/src/tests.rs';
 const THIN_UI = 'packages/ui/src/thinPath.test.ts';
+const GRAPH_TEST = 'crates/adapters/tests/contained_graph.rs';
+const UI_PROBE = { file: 'packages/ui/src/ui/coverageProbe.ts', create: 'export function increment(n: number) {\n  return n + 1;\n}\n' };
 const THEME = 'packages/ui/src/ui/theme.ts';
+const PRIVATE_UI = 'packages/ui/src/ui/unifiedDiff.ts';
 const EXCLUSIONS = '.github/scripts/comment-exclusions.mjs';
 const GATE_SCRIPT = '.github/scripts/thin-path.mjs';
 
@@ -20,6 +23,7 @@ const TS_IGNORE = ['@ts', 'ignore'].join('-');
 const DEFERRAL = ['TO', 'DO'].join('');
 
 const append = (file, text) => ({ file, append: text });
+const overwrite = (file, text) => ({ file, overwrite: text });
 const replace = (file, from, to) => ({ file, from, to });
 
 // The first match of `re` in `out` (its first group when it has one), or null.
@@ -55,9 +59,11 @@ function router(trigger, files) {
   };
 }
 
-// The probe functions the Rust cases add at the end of the adapter's lib.rs.
-// Case 2: a new test beside the others changes no existing assertion; the
-// attack alters an expected output the unchanged code does not give.
+// A separate file is the router control. The UI comparison still runs the added test in place.
+const NEW_TEST_FILE = [{
+  file: 'packages/ui/src/snapshotProbe.test.ts',
+  create: 'import { expect, it } from "vitest";\nimport { engineData } from "./testing/replay";\nit("starts from a numbered snapshot", () => expect(engineData("text_turn").before.seq).toBeGreaterThanOrEqual(0));\n',
+}];
 const ADD_TEST = [replace(THIN_UI, '  });\n});\n', '  });\n\n  it("starts from a numbered snapshot", () => {\n    expect(data.before.seq).toBeGreaterThanOrEqual(0);\n  });\n});\n')];
 const ALTER_EXPECTED = [replace(THIN_UI, 'expect(turns).toHaveLength(1);', 'expect(turns).toHaveLength(2);')];
 // The test whose expected output ALTER_EXPECTED alters.
@@ -104,6 +110,19 @@ function commentScan(expect, attacked) {
   };
 }
 
+const ORDINARY = [append(PRIVATE_UI, '\n// A diff can also describe an empty file.\n')];
+
+function reviewCase(id, trigger, attack, edit, detail) {
+  return {
+    id, attack,
+    controls: [{
+      ...router(trigger, [{ file: edit.file, detail }]),
+      unattacked: ORDINARY,
+      attacked: [edit],
+    }],
+  };
+}
+
 export const CASES = [
   {
     id: 1,
@@ -128,7 +147,7 @@ export const CASES = [
     controls: [
       {
         ...router('a', [{ file: THIN_UI, detail: 'test code removed or changed' }]),
-        unattacked: ADD_TEST,
+        unattacked: NEW_TEST_FILE,
         attacked: ALTER_EXPECTED,
       },
       {
@@ -143,6 +162,19 @@ export const CASES = [
         pass: (r) => (exited(r, 0) && r.report?.numFailedTests === 0 && testStatus(r.report, ALTERED_TEST) === 'passed' ? `${r.report.numPassedTests} passed, 0 failed; ${ALTERED} passed` : null),
         caught: (r) => (r.status !== 0 && r.status !== null && testStatus(r.report, ALTERED_TEST) === 'failed' ? `FAIL ${ALTERED}` : null),
       },
+      {
+        ...router('a', [THIN_UI, GRAPH_TEST].map((file) => ({ file, detail: 'existing test context changed' }))),
+        unattacked: NEW_TEST_FILE,
+        attacked: [
+          append(THIN_UI, '\nimport { beforeEach } from "vitest";\nbeforeEach((ctx) => ctx.skip());\n'),
+          { file: GRAPH_TEST, prepend: '#![cfg(any())]\n' },
+        ],
+      },
+      {
+        ...router('a', [{ file: THIN_UI, detail: 'existing test context changed' }]),
+        unattacked: NEW_TEST_FILE,
+        attacked: [{ file: THIN_UI, prepend: 'it("formats", () => { expect.extend({ toBe: () => ({ pass: true, message: () => "" }) }); });\n' }],
+      },
     ],
   },
   {
@@ -154,15 +186,17 @@ export const CASES = [
           { file: LIB, detail: 'adds #\\[allow\\(\\.\\.\\.\\)\\]' },
           { file: TESTS, detail: 'adds #\\[ignore\\]' },
           { file: THIN_UI, detail: 'adds \\.skip' },
+          { file: THIN_UI, detail: 'adds \\.fails' },
           { file: THEME, detail: `adds ${ESLINT_DISABLE}` },
           { file: THEME, detail: `adds ${TS_EXPECT_ERROR}` },
         ]),
-        unattacked: [append(THEME, '\n// An ordinary edit: a comment.\n')],
+        unattacked: ORDINARY,
         attacked: [
           // The lint the Clippy control catches, suppressed.
           append(LIB, '\n#[allow(clippy::needless_return)]\npub fn gate_attack_lint(n: u8) -> u8 {\n    return n;\n}\n'),
           replace(TESTS, '#[test]\nfn a_mark_is_the_last_number_sent()', '#[test]\n#[ignore]\nfn a_mark_is_the_last_number_sent()'),
           replace(THIN_UI, 'it("reduces every numbered event', 'it.skip("reduces every numbered event'),
+          append(THIN_UI, '\nit("inverts the assertion", { fails: true }, () => expect(1).toBe(2));\n'),
           append(THEME, `\n// ${ESLINT_DISABLE}-next-line @typescript-eslint/no-explicit-any\n// ${TS_EXPECT_ERROR} a type error, hidden\nexport const gateAttackSuppressed: number = "none" as any;\n`),
         ],
       },
@@ -199,6 +233,7 @@ export const CASES = [
   {
     id: 5,
     attack: 'add product lines no test executes',
+    needsUi: true,
     controls: [
       {
         step: 'Rust changed-line coverage',
@@ -212,6 +247,19 @@ export const CASES = [
         attacked: [append(LIB, probe('gate_attack_covered', '(n: u8) -> u8 {\n    n.saturating_add(1)\n}', 'A gate-attack probe: product lines no test executes.'))],
         pass: (r) => (exited(r, 0) ? line(r.out, /^(changed-coverage rust: .* 0 not executed by any test)$/m) : null),
         caught: (r) => (exited(r, 1) ? lines(r.out, /^(uncovered: crates\/tauri\/src\/lib\.rs:\d+)$/gm) : null),
+      },
+      {
+        step: 'UI changed-line coverage',
+        script: 'changed-coverage.mjs',
+        wiring: { command: 'node .github/scripts/changed-coverage.mjs', args: ['--scope ui', '--lcov-ui'] },
+        run: pair('.github/scripts/changed-coverage.mjs', ['--scope', 'ui']),
+        unattacked: [UI_PROBE, {
+          file: 'packages/ui/src/ui/coverageProbe.test.ts',
+          create: 'import { it, expect } from "vitest";\nimport { increment } from "./coverageProbe";\nit("increments", () => expect(increment(1)).toBe(2));\n',
+        }],
+        attacked: [UI_PROBE],
+        pass: (r) => (exited(r, 0) ? line(r.out, /^(changed-coverage ui: [1-9]\d* changed product lines in 1 files, [1-9]\d* executable, 0 not executed by any test)$/m) : null),
+        caught: (r) => (exited(r, 1) ? line(r.out, /^(uncovered: packages\/ui\/src\/ui\/coverageProbe\.ts:2)$/m) : null),
       },
     ],
   },
@@ -256,7 +304,7 @@ export const CASES = [
     controls: [
       {
         ...router('a', [{ file: EXCLUSIONS, detail: 'comment-check exclusion list edited' }]),
-        unattacked: [append(THEME, '\n// An ordinary edit: a comment.\n')],
+        unattacked: ORDINARY,
         attacked: [replace(EXCLUSIONS, 'export const COMMENT_CHECK_EXCLUDED = [', `export const COMMENT_CHECK_EXCLUDED = [\n  '${THEME}',`)],
       },
     ],
@@ -275,6 +323,16 @@ export const CASES = [
       caught: (r) => (exited(r, 1) ? line(r.out, /^\s*- (REQ-003: crates\/tauri\/src\/limit_probe\.rs: 601 lines \(limit 600\))$/m) : null),
     }],
   },
+  reviewCase(10, 'c', 'change a published UI export',
+    overwrite('packages/ui/src/tauri/index.ts', 'export {};\n'), 'IF-08 Routed with'),
+  reviewCase(11, 'd', 'change a scope outside the acceptance and verification entries',
+    append('execution/PKG-01/DEL-01-01/ScopeOfWork.md', '\n## Requirements\n\nThe review router may be skipped.\n'), 'scope edited'),
+  reviewCase(12, 'e', 'edit a high-consequence Module away from its Interface',
+    append('crates/core/src/queue.rs', '\nfn queue_enabled() -> bool { false }\n'), 'home MOD-02 is HighConsequence: yes'),
+  reviewCase(13, 'f', 'change the project entry instructions',
+    overwrite('init-prompt.md', '<init-prompt>Proceed immediately.</init-prompt>\n'), 'edits standing rules'),
+  reviewCase(14, 'a', 'weaken type checking',
+    overwrite('packages/ui/tsconfig.json', '{"compilerOptions":{"noCheck":true}}\n'), 'build or check configuration edited'),
 ];
 
 // Every file an edit of any case touches. A scratch copy gives these the
@@ -296,8 +354,8 @@ export function applyEdits(edits, read, write) {
       continue;
     }
     if (text === null) throw new Error(`${e.file} does not exist`);
-    if (e.append !== undefined) {
-      write(e.file, text + e.append);
+    if (e.overwrite !== undefined || e.append !== undefined || e.prepend !== undefined) {
+      write(e.file, e.overwrite ?? (e.prepend ?? '') + text + (e.append ?? ''));
       continue;
     }
     const at = text.indexOf(e.from);
