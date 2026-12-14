@@ -13,7 +13,7 @@ import "../styles/base.css";
 export function WorkflowChip({ workflow, workflows }: { workflow: string; workflows: Workflow[] }) {
   const picked = workflows.find((w) => w.id === workflow);
   return (
-    <span className="chip chip--workflow">
+    <span className="chip chip--workflow" title={workflow}>
       <Icon name="book" /> {picked?.name ?? workflow.split("/").at(-2) ?? workflow}
     </span>
   );
@@ -23,10 +23,9 @@ export function UserMessage({ item, workflows }: { item: Item; workflows: Workfl
   const root = useProjectRoot();
   if (item.body.kind !== "userMessage") return null;
   const { text, attachments, workflow, threads } = item.body;
-  const picked = workflow ? workflows.find((w) => w.id === workflow) : undefined;
   return (
     <div className="msg-user">
-      {(picked || attachments.length > 0 || threads.length > 0) && (
+      {(workflow || attachments.length > 0 || threads.length > 0) && (
         <div className="chips">
           {workflow && <WorkflowChip workflow={workflow} workflows={workflows} />}
           <ThreadChips threads={threads} />
