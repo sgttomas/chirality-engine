@@ -4,9 +4,11 @@ needs:
   - from: DEL-09-02
     condition: >-
       The synthetic operation in crates/engine/src/testkit/conditional_action.rs
-      has independent owner identity, observable effects and a pause between
-      admission and reply (DEL-09-02/AC-004). Keep owner state observable after
-      the handler disappears to compare two interrupted outcomes.
+      exposes independently inspectable operations by owner ID, a pause
+      after admission and simultaneous pending work surviving handler drop
+      (DEL-09-02/AC-004). Use its selectable cancellation support by ID
+      to test targeting here. Compare draft basis and scope of effect
+      with what the caller learned from actual bridge replies or their loss.
     when: Arranging concurrent work, loss of confirmation and inspection.
   - from: DEL-09-02
     condition: >-

@@ -5,8 +5,10 @@ needs:
     condition: >-
       Use the same synthetic operation, program rule and independent state from
       crates/engine/src/testkit/conditional_action.rs (DEL-09-02/AC-001,
-      DEL-09-02/AC-002 and DEL-09-02/AC-004). Vary draft, rule and grant
-      separately and compare actual objects and effects for all entries. Use
+      DEL-09-02/AC-002 and DEL-09-02/AC-004). Use the owner's independent
+      operation identities, draft basis and scope of effect to compare
+      result qualifications with the actual objects and effects across
+      all three entries. Vary draft, rule and grant separately. Use
       synthetic controls only. Live execution and reusable support remain
       separate OQ-008 decisions. Coordinate helper changes with the author and
       rerun earlier cases and dependents before reliance.
