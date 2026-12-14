@@ -6,7 +6,9 @@ needs:
       The synthetic operation in crates/engine/src/testkit/conditional_action.rs
       exposes independently inspectable operations by owner ID, a pause
       after admission and simultaneous pending work surviving handler drop
-      (DEL-09-02/AC-004). Use its selectable cancellation support by ID
+      (DEL-09-02/AC-004). Require a separate one-use choice of the second
+      exact plan when a first write is still unanswered on the same turn
+      (DEL-09-02/AC-001). Use its selectable cancellation support by ID
       to test targeting here. Compare draft basis and scope of effect
       with what the caller learned from actual bridge replies or their loss.
     when: Arranging concurrent work, loss of confirmation and inspection.
@@ -67,4 +69,5 @@ needs:
     when: Integrating the shared registration after DEL-09-02.
 code_paths:
   - crates/engine/src/testkit/custody_recovery.rs
+  - crates/engine/src/testkit/custody_recovery/**
   - crates/engine/src/testkit/mod.rs
