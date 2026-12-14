@@ -7,7 +7,7 @@ use super::harness::{Ctx, settings, text};
 use super::stub::says;
 use crate::Reach;
 use crate::api::*;
-use crate::protocol as p;
+use crate::codex::ThreadResponse;
 
 /// A thread started without its first message, as the engine starts one.
 pub(super) async fn codex_thread(ctx: &Ctx, project: &Project) -> (ThreadId, u64) {
@@ -15,7 +15,7 @@ pub(super) async fn codex_thread(ctx: &Ctx, project: &Project) -> (ThreadId, u64
     let before = ctx.engine.snapshot().seq;
     let config = ctx.engine.inner().plane.config(session.generation);
     let params = json!({ "cwd": project.path.display().to_string(), "model": "gpt-6.2-sol", "config": config });
-    let started: p::ThreadResponse = session.call("thread/start", params).await.expect("Codex starts the thread");
+    let started: ThreadResponse = session.call("thread/start", params).await.expect("Codex starts the thread");
     let thread = ctx.engine.inner().adopt_thread(&started.thread, None).expect("the thread is in the project");
     session.mark_loaded(&thread, None);
     session.mark_unkept(&thread, before);
