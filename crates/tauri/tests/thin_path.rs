@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
-    AppTool, AppTools, EngineConfig, Event, Harness, HarnessConfig, HarnessesConfig, ItemBody, Numbered, Project, Snapshot, ThreadId, ThreadView,
-    ToolApproval, ToolCall, ToolCallStatus, ToolNamespace, ToolOutput, TurnState,
+    AppTool, AppTools, EngineConfig, Event, Harness, HarnessConfig, HarnessesConfig, InstallState, ItemBody, Numbered, Project, Snapshot,
+    ThreadId, ThreadView, ToolApproval, ToolCall, ToolCallStatus, ToolNamespace, ToolOutput, TurnState,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
 use serde::Serialize;
@@ -242,7 +242,20 @@ fn the_thin_path() {
     // MOD-02: the engine starts, a thread starts, and its turn runs to completion.
     let engine = tauri::async_runtime::block_on(engine(app.handle())).expect("mod02-engine: the engine starts");
     let mut events = engine.subscribe();
-    let before = engine.snapshot();
+    // Installation checks can advance the sequence while the webview starts.
+    let before = tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let snapshot = engine.snapshot();
+                if snapshot.harnesses.iter().all(|h| h.install != InstallState::Checking) {
+                    return snapshot;
+                }
+                events.recv().await.expect("mod02-engine: startup event stream");
+            }
+        })
+        .await
+        .expect("mod02-engine: initial installation checks finish")
+    });
     let mut client = webview::Client::new(&project_dir, "turn");
     let ipc_before: Snapshot = client.invoke(&webview, "engine:snapshot").unwrap();
     let project: Project = client.invoke(&webview, "engine:add_project").unwrap();
@@ -284,6 +297,8 @@ fn the_thin_path() {
 
     // MOD-04: the thread read, the same events and the snapshot, carried through IPC.
     assert_eq!(ipc_before.seq, before.seq, "mod04-tauri: the first snapshot");
+    assert!(ipc_before.harnesses.iter().all(|h| h.install != InstallState::Checking), "mod04-tauri: settled installation checks");
+    assert_eq!(serde_json::to_value(&ipc_before).unwrap(), serde_json::to_value(&before).unwrap(), "mod04-tauri: the complete first snapshot");
     let read: ThreadView = client.invoke(&webview, "engine:read_thread").expect("mod04-tauri: engine:read_thread");
     assert_eq!(agent_text(&read), ANSWER, "mod04-tauri: the thread read");
     let [turn] = &read.turns[..] else { panic!("one recorded turn") };
