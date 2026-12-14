@@ -95,6 +95,29 @@ answers. It is not consulted on pull requests or in review rounds. Agent 0
 keeps the decision: the advice needs no sign-off, changes no reserved choice,
 hold or required check, and does not replace independent review.
 
+## Engineering decisions
+
+The owner's grant to Engine Agent 0 for Chirality Engine follows.
+
+> You have delegated authority over engineering and implementation decisions.  Unless the product identity will be changing you can carry on making decisions on how to proceed, with coherence and consistency in terms of the implicit and explicit ontology, epistemology, praxeology, and axiology as guidance.
+
+Within the [product identity](docs/PRD.md#1-purpose-and-scope), Agent 0
+decides engineering trade-offs, including how to decompose, sequence,
+implement and verify the work. Check who owns each responsibility, what
+the evidence establishes, how the work can be repeated and which values a
+trade-off must protect. Contributors bring decisions beyond their
+assignment to Agent 0.
+
+This delegation covers revising an engineering criterion while preserving
+the product guarantee. Update the scope and its check together, on grounds
+independent of what the implementation happens to do. Record material
+decisions, who made them and why on the PR.
+
+Bring changes to Engine's identity to the owner. The grant cannot supply
+missing evidence, override review or merge conditions, or confer authority
+over another project. The owner retains sign-in, release, legal and spending
+decisions and the approvals reserved below.
+
 ## How to work
 
 - Use roles and workflows from `sgttomas/chirality-library` at
