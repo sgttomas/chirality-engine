@@ -149,22 +149,52 @@ async fn an_independent_choice_can_release_only_the_exact_confirmed_plan_once() 
     site.refused(&second, Veto::Ambiguous).await;
     site.host.confirm(&a).unwrap();
     site.refused(&second, Veto::Ambiguous).await;
+    site.host.actor.lock().unwrap().as_mut().unwrap().name = "different caller".into();
+    site.refused(&first, Veto::Ambiguous).await;
+    site.host.actor.lock().unwrap().as_mut().unwrap().name = "agent-1".into();
+    site.refused(&first, Veto::Ambiguous).await;
+    site.host.confirm(&a).unwrap();
     site.host.client.grant.lock().unwrap().write = false;
     site.refused(&first, Veto::Access(Denied::Host)).await;
     site.host.client.grant.lock().unwrap().write = true;
-    site.refused(&first, Veto::Ambiguous).await;
+    site.refused(&first, Veto::NotRequested).await;
+    assert_eq!(site.host.confirm(&a), Err(Veto::NotRequested));
+    site.refused(&second, Veto::Ambiguous).await;
     assert!(owner.journal.lock().unwrap().jobs.is_empty());
     verify(&owner, before.clone(), &[]);
-    site.host.confirm(&a).unwrap();
-    let job = site.begin(&first, &a.plan).await;
-    let expected = expect_report(&costs(job.id), Stage::Applied);
+    site.host.confirm(&b).unwrap();
+    let job = site.begin(&second, &b.plan).await;
+    let expected = expect_report(&dates(job.id, 1), Stage::Applied);
     owner.settle(job.id, false, true).unwrap();
     assert_eq!(job.outcome().await, Outcome::Confirmed(expected));
     site.refused(&first, Veto::NotRequested).await;
-    site.refused(&second, Veto::Ambiguous).await;
+    site.refused(&second, Veto::NotRequested).await;
     site.driver.finish(&first.turn).await;
     site.driver.close().await;
-    verify(&owner, before, &[costs(a.plan.id)]);
+    verify(&owner, before, &[dates(b.plan.id, 1)]);
+}
+
+#[tokio::test]
+async fn a_refused_plan_is_spent_and_does_not_block_a_fresh_permitted_turn() {
+    let owner = program(1);
+    let mut site = Session::open(1, owner.clone(), Harness::Codex).await;
+    let a = site.select(Estimate);
+    let first = site.send(&a).await;
+    site.host.client.grant.lock().unwrap().objects.remove(&(Estimate, 2));
+    site.refused(&first, Veto::Access(Denied::Object)).await;
+    site.driver.finish(&first.turn).await;
+    let b = site.select(Schedule);
+    let second = site.send(&b).await;
+    assert_ne!(first.turn, second.turn);
+    let before = snapshot(&owner);
+    let job = site.begin(&second, &b.plan).await;
+    let expected = expect_report(&dates(job.id, 1), Stage::Applied);
+    owner.settle(job.id, false, true).unwrap();
+    assert_eq!(job.outcome().await, Outcome::Confirmed(expected));
+    site.driver.finish(&second.turn).await;
+    site.driver.close().await;
+    assert_eq!(owner.journal.lock().unwrap().admitted, [b.plan.id]);
+    verify(&owner, before, &[dates(b.plan.id, 1)]);
 }
 
 #[tokio::test]

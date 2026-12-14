@@ -90,8 +90,10 @@ impl Host {
             return Err(Veto::Ambiguous);
         }
         let id = choice.plan.id;
-        let result = self.owner.submit(caller, choice.plan.clone())?;
+        // A decision on this plan, including refusal, answers the request.
+        // An unresolved ambiguity never reaches this point.
         choice.spent = true;
+        let result = self.owner.submit(caller, choice.plan.clone())?;
         Ok((id, result))
     }
 
