@@ -7,7 +7,7 @@ needs:
       objects and the owning view from changed focus and saved values
       (DEL-08-02/AC-002 and DEL-08-02/AC-003). Both hosts need access
       to the same open workbook. Capture the incoming revision without
-      changing focus and compare the returned target independently,
+      changing focus and compare the incoming selection and return independently,
       including view expiry.
   - from: DEL-08-02
     condition: >-
@@ -30,4 +30,5 @@ needs:
     when: Integrating the shared registration only.
 code_paths:
   - crates/engine/src/testkit/incoming_question.rs
+  - crates/engine/src/testkit/incoming_question/**
   - crates/engine/src/testkit/mod.rs

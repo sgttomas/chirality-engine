@@ -1,7 +1,10 @@
 //! A local source with two possible recipients. Caller verification, access
 //! and opening or closing a host window are inputs to this simulation.
 
-use std::sync::{Arc, Mutex, mpsc};
+mod lifetime;
+mod source;
+use source::{Transfer, observe_source};
+use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
 
 use super::indication::{
@@ -32,6 +35,7 @@ enum Access {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refusal {
+    Incomplete,
     Choose,
     Unverified,
     Source,
@@ -44,6 +48,7 @@ enum Refusal {
 struct Route {
     to: Destination,
     generation: u32,
+    views: [u32; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +63,7 @@ enum Choice {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Selection {
+    tag: uuid::Uuid,
     book: Book,
     view: View,
     revision: usize,
@@ -70,10 +76,10 @@ struct Request {
     selection: Selection,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Transfer {
-    route: Route,
-    request: Request,
+#[derive(Clone, Copy, Debug)]
+enum Closure {
+    Host,
+    Thread,
 }
 
 #[derive(Clone, Copy)]
@@ -81,9 +87,8 @@ struct Policy {
     book: Book,
     source: Access,
     destination: Access,
-    host_open: bool,
-    thread_open: bool,
-    view_open: bool,
+    closed: Option<Closure>,
+    views: [u32; 2],
     generation: u32,
 }
 
@@ -98,10 +103,11 @@ impl Policy {
         if self.destination != Access::Allowed {
             return Err(Refusal::Destination);
         }
-        if !(self.host_open && self.thread_open && self.view_open) {
+        if self.closed.is_some() {
             return Err(Refusal::Closed);
         }
-        if route.generation != self.generation {
+        let view = request.selection.view as usize;
+        if route.generation != self.generation || route.views[view] != self.views[view] {
             return Err(Refusal::Expired);
         }
         Ok(())
@@ -113,63 +119,26 @@ struct Listing {
     title: String,
     route: Route,
     known: Policy,
-    available: Vec<Selection>,
-}
-
-// The only exit from the source carries both the question and selection.
-fn release(directory: &[Listing], choice: &Choice, request: &Request, out: mpsc::Sender<Transfer>) -> Result<(), Refusal> {
-    let route = match choice {
-        Choice::Explicit(route) | Choice::Prior(route) => route,
-        Choice::Names(project, title) => {
-            return Err(if directory.iter().any(|l| &l.project == project && &l.title == title) { Refusal::Choose } else { Refusal::Expired });
-        }
-        Choice::Bare(id) => {
-            if directory.iter().any(|l| l.route.to.thread == *id) {
-                return Err(Refusal::Choose);
-            }
-            return Err(Refusal::Expired);
-        }
-        Choice::Focus | Choice::None => return Err(Refusal::Choose),
-    };
-    let current = directory.iter().find(|l| l.route.to == route.to).ok_or(Refusal::Expired)?;
-    current.known.check(route, request)?;
-    if !current.available.contains(&request.selection) {
-        return Err(Refusal::Expired);
-    }
-    out.send(Transfer { route: route.clone(), request: request.clone() }).unwrap();
-    Ok(())
-}
-
-fn observe_source(directory: &[Listing], choice: Choice, request: &Request) -> (Result<(), Refusal>, Vec<Transfer>) {
-    let (tx, rx) = mpsc::channel();
-    let result = release(directory, &choice, request, tx);
-    // Source completion drops the only sender, so this sees every transfer.
-    (result, rx.into_iter().collect())
+    available: Vec<(View, usize)>,
 }
 
 struct Site {
     driver: Driver,
     policy: Policy,
+    other_generation: u32,
     ingress: Vec<Transfer>,
     submitted: Vec<Reference>,
     events: Receiver<Numbered>,
 }
 
 impl Site {
-    async fn open(instance: u32, work: SharedWorkbook) -> Self {
+    async fn open(instance: u32, work: SharedWorkbook, supplier: Harness) -> Self {
         let host = Host::new(instance, work, (ThreadId("other".into()), View::Schedule));
-        let driver = Driver::open(host, Harness::Codex).await;
+        let driver = Driver::open(host, supplier).await;
         let events = driver.engine.subscribe();
-        let policy = Policy {
-            book: Book::Pier,
-            source: Access::Allowed,
-            destination: Access::Allowed,
-            host_open: true,
-            thread_open: true,
-            view_open: true,
-            generation: 1,
-        };
-        Self { driver, policy, ingress: vec![], submitted: vec![], events }
+        let policy =
+            Policy { book: Book::Pier, source: Access::Allowed, destination: Access::Allowed, closed: None, views: [1, 1], generation: 1 };
+        Self { driver, policy, other_generation: 1, ingress: vec![], submitted: vec![], events }
     }
 
     fn listings(&self) -> Vec<Listing> {
@@ -179,28 +148,36 @@ impl Site {
         snapshot
             .threads
             .into_iter()
-            .map(|t| Listing {
-                project: snapshot.projects.iter().find(|p| p.id == t.project).unwrap().name.clone(),
-                title: t.title.unwrap(),
-                route: Route { to: Destination { instance, project: t.project, thread: t.id }, generation: self.policy.generation },
-                known: self.policy,
-                available: host
-                    .book()
-                    .views
-                    .iter()
-                    .filter_map(|(&view, sheet)| {
-                        sheet.drafts.last()?.as_ref()?;
-                        Some(Selection { book: self.policy.book, view, revision: sheet.drafts.len() - 1 })
-                    })
-                    .collect(),
+            .map(|t| {
+                let policy = self.for_thread(&t.id);
+                Listing {
+                    project: snapshot.projects.iter().find(|p| p.id == t.project).unwrap().name.clone(),
+                    title: t.title.unwrap(),
+                    route: Route {
+                        to: Destination { instance, project: t.project, thread: t.id },
+                        generation: policy.generation,
+                        views: policy.views,
+                    },
+                    known: policy,
+                    available: host
+                        .book()
+                        .views
+                        .iter()
+                        .filter_map(|(&view, sheet)| {
+                            sheet.drafts.last()?.as_ref()?;
+                            Some((view, sheet.drafts.len() - 1))
+                        })
+                        .collect(),
+                }
             })
             .collect()
     }
 
     fn admit(&mut self, incoming: Transfer) -> Result<Reference, Refusal> {
         self.ingress.push(incoming.clone());
-        let Transfer { route, request } = incoming;
-        self.policy.check(&route, &request)?;
+        let request = incoming.request()?;
+        let route = incoming.route;
+        self.for_thread(&route.to.thread).check(&route, &request)?;
         let mut host = self.driver.host.lock().unwrap();
         let to = route.to;
         if to.instance != host.instance || !present(&self.driver.engine, &to.project, &to.thread) {
@@ -267,7 +244,7 @@ impl Pair {
         let sheet = |row, value| Sheet { saved: [(row, 10)].into(), drafts: vec![Some([(row, value)].into())], highlights: vec![] };
         let views = [(View::Estimate, sheet(8, 80)), (View::Schedule, sheet(3, 30))].into();
         let book = Arc::new(Mutex::new(Workbook { views, reads: vec![] }));
-        let (a, b) = tokio::join!(Site::open(1, book.clone()), Site::open(2, book));
+        let (a, b) = tokio::join!(Site::open(1, book.clone(), Harness::Codex), Site::open(2, book, Harness::Codex));
         let pair = Self { sites: [a, b], focused: 1 };
         let entries = pair.directory();
         assert_eq!(entries.len(), 4);
@@ -292,42 +269,61 @@ impl Pair {
         site.listings().into_iter().find(|l| l.route.to.thread == site.driver.target).unwrap().route
     }
 
+    async fn forward(&mut self, out: &[Transfer]) -> Vec<Result<(Reference, Prompt), Refusal>> {
+        let mut received = vec![];
+        for packet in out {
+            let site = self.sites.iter_mut().find(|s| s.driver.host.lock().unwrap().instance == packet.route.to.instance).unwrap();
+            received.push(site.receive(packet.clone()).await);
+        }
+        received
+    }
+
     async fn denied(&mut self, index: usize, route: &Route, request: &Request, reason: Refusal) {
         let expected = self.sites.each_ref().map(Site::counts);
+        let retained = self.sites.each_ref().map(|s| s.driver.host.lock().unwrap().choices.keys().cloned().collect::<Vec<_>>());
         let arrivals = self.sites.each_ref().map(|s| s.ingress.len());
         let (result, out) = observe_source(&self.directory(), Choice::Prior(route.clone()), request);
+        assert!(self.forward(&out).await.is_empty());
         assert_eq!(result, Err(reason));
         assert!(out.is_empty());
         assert_eq!(self.sites.each_ref().map(|s| s.ingress.len()), arrivals);
 
         // Drive the receiving check independently of the source filter.
-        let directed = Transfer { route: route.clone(), request: request.clone() };
+        let directed = Transfer::new(route, request);
         let site = &mut self.sites[index];
         assert_eq!(site.receive(directed.clone()).await.err(), Some(reason));
         assert_eq!(site.ingress.last(), Some(&directed));
         assert_eq!(site.ingress.len(), arrivals[index] + 1);
+        assert_eq!(self.sites.each_ref().map(|s| s.driver.host.lock().unwrap().choices.keys().cloned().collect::<Vec<_>>()), retained);
         for (s, counts) in self.sites.iter_mut().zip(expected) {
             s.unchanged(counts);
         }
     }
 
     async fn exchange(&mut self, index: usize, choice: Choice, request: Request) -> Destination {
-        let original = self.route(index);
+        let original = match &choice {
+            Choice::Explicit(route) | Choice::Prior(route) => route.clone(),
+            _ => panic!("a positive case requires a chosen destination"),
+        };
+        assert_eq!(original.to, self.route(index).to);
         let (status, out) = observe_source(&self.directory(), choice, &request);
         status.unwrap();
-        assert_eq!(out, [Transfer { route: original.clone(), request: request.clone() }]);
+        assert_eq!(out, [Transfer::new(&original, &request)]);
+        assert_eq!(out[0].disclosed(&request), (true, true));
         self.deliver(index, out.into_iter().next().unwrap()).await
     }
 
     async fn deliver(&mut self, index: usize, parcel: Transfer) -> Destination {
         self.focused = index;
         let original = self.route(index);
-        let request = &parcel.request;
+        let request = parcel.request().unwrap();
         let expected = self.sites.each_ref().map(Site::counts);
         let arrivals = self.sites.each_ref().map(|s| s.ingress.len());
-        let receiver = self.sites.iter_mut().find(|s| s.driver.host.lock().unwrap().instance == parcel.route.to.instance).unwrap();
-        let before = receiver.driver.host.lock().unwrap().focus.clone();
-        let (key, prompt) = receiver.receive(parcel.clone()).await.unwrap();
+        let before = self.sites[index].driver.host.lock().unwrap().focus.clone();
+        let mut delivered = self.forward(std::slice::from_ref(&parcel)).await;
+        assert_eq!(delivered.len(), 1);
+        let (key, prompt) = delivered.pop().unwrap().unwrap();
+        let receiver = &mut self.sites[index];
         assert_eq!(receiver.driver.host.lock().unwrap().focus, before);
         assert_eq!(receiver.ingress.last(), Some(&parcel));
         assert_eq!(receiver.ingress.len(), arrivals[index] + 1);
@@ -406,7 +402,7 @@ fn request(view: View, revision: usize) -> Request {
     Request {
         caller: Caller::Person,
         question: format!("Which quantities did I indicate? ({})", uuid::Uuid::new_v4()),
-        selection: Selection { book: Book::Pier, view, revision },
+        selection: Selection { tag: uuid::Uuid::new_v4(), book: Book::Pier, view, revision },
     }
 }
 
@@ -418,6 +414,7 @@ async fn labels_thread_ids_and_focus_release_nothing_until_a_destination_is_chos
     let entry = directory.iter().find(|e| e.route == first).unwrap();
     for hint in [Choice::None, Choice::Names(entry.project.clone(), entry.title.clone()), Choice::Bare(first.to.thread.clone()), Choice::Focus] {
         let (result, out) = observe_source(&directory, hint, &request(View::Estimate, 0));
+        assert!(pair.forward(&out).await.is_empty());
         assert_eq!(result, Err(Refusal::Choose));
         assert!(out.is_empty());
         for site in &mut pair.sites {
@@ -447,7 +444,7 @@ async fn a_prior_destination_does_not_grant_access_to_a_new_question() {
         Destination { project: other.to.project, ..prior.to.clone() },
         Destination { thread: ThreadId("missing".into()), ..prior.to.clone() },
     ] {
-        let crossed = Route { to: wrong, generation: prior.generation };
+        let crossed = Route { to: wrong, ..prior.clone() };
         pair.denied(0, &crossed, &question, Refusal::Expired).await;
     }
     let wrong_book = Request { selection: Selection { book: Book::Deck, ..question.selection.clone() }, ..question.clone() };
@@ -466,10 +463,10 @@ async fn a_prior_destination_does_not_grant_access_to_a_new_question() {
     }
     pair.sites[0].policy = permitted;
     let host = pair.sites[0].driver.host.clone();
-    let cells = host.lock().unwrap().book().views.get_mut(&View::Schedule).unwrap().drafts[0].take();
+    let cells = pair.remove_draft(View::Schedule, 0);
     pair.denied(0, &prior, &question, Refusal::Expired).await;
-    host.lock().unwrap().book().views.get_mut(&View::Schedule).unwrap().drafts[0] = cells;
-    pair.sites[0].policy.generation += 1;
+    pair.denied(0, &pair.route(0), &question, Refusal::Expired).await;
+    host.lock().unwrap().book().views.get_mut(&View::Schedule).unwrap().drafts[0] = Some(cells);
     pair.denied(0, &prior, &question, Refusal::Expired).await;
     let fresh = pair.route(0);
     pair.exchange(0, Choice::Explicit(fresh), question).await;
@@ -478,19 +475,24 @@ async fn a_prior_destination_does_not_grant_access_to_a_new_question() {
 
 #[tokio::test]
 async fn closing_and_reopening_a_destination_does_not_revive_or_forward_a_waiting_question() {
-    for closed in ["host", "thread", "view"] {
+    for closed in [Closure::Host, Closure::Thread] {
         let mut pair = Pair::open().await;
         let prior = pair.route(1);
         pair.exchange(1, Choice::Explicit(prior.clone()), request(View::Estimate, 0)).await;
-        let live = pair.sites[1].policy;
         let question = request(View::Schedule, 0);
-        pair.sites[1].policy = Policy { host_open: closed != "host", thread_open: closed != "thread", view_open: closed != "view", ..live };
+        let alternate = pair.sites[1].driver.other.clone();
+        let before = pair.sites[1].for_thread(&alternate).generation;
+        pair.sites[1].close(closed);
+        let other = pair.sites[1].for_thread(&alternate);
+        assert_eq!(other.closed.is_some(), matches!(closed, Closure::Host));
+        assert_eq!(other.generation != before, matches!(closed, Closure::Host));
         pair.denied(1, &prior, &question, Refusal::Closed).await;
-        pair.sites[1].policy = Policy { generation: live.generation + 1, ..live };
+        pair.sites[1].reopen();
+        assert_ne!(prior.generation, pair.route(1).generation);
         pair.denied(1, &prior, &question, Refusal::Expired).await;
         let fresh = pair.route(1);
         let mut new = question;
-        new.question = format!("Asked afresh after reopening the {closed}");
+        new.question = format!("Asked afresh after reopening the {closed:?}");
         pair.exchange(1, Choice::Explicit(fresh), new).await;
         pair.finish().await;
     }
