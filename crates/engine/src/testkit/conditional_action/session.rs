@@ -74,13 +74,11 @@ impl Host {
             if let Some(turn) = host.choices.get(key).and_then(|c| c.observed.clone()) {
                 request.turn = Some(turn);
             }
-            // A reserved write may already have reached the supplier before
-            // its echo. A dropped binding or pending response cannot settle intent.
-            if request
-                .turn
-                .as_ref()
-                .map_or_else(|| !queued.iter().any(|q| q.thread == call.thread && q.message.text == request.question), |turn| *turn == call.turn)
-            {
+            // An earlier echo cannot rule out a second dispatch. The current
+            // queue can account for an outstanding request before delivery.
+            let here = request.turn.as_ref() == Some(&call.turn);
+            let waiting = queued.iter().any(|q| q.thread == call.thread && q.message.text == request.question);
+            if here || (!request.spent && !waiting) {
                 possible += 1;
             }
         }

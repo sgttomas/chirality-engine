@@ -15,57 +15,76 @@ use crate::{Access, Event, ItemBody};
 #[tokio::test]
 async fn accepting_a_steer_before_echoing_it_cannot_hide_an_unanswered_write() {
     for id in 1..=2 {
-        let owner = program(id);
-        let mut site = Session::open(id, owner.clone(), Harness::Codex).await;
-        let a = site.select(Estimate);
-        let first = site.send(&a).await;
-        let b = site.select(Schedule);
-        let engine = site.driver.engine.clone();
-        let mut events = engine.subscribe();
-        let host = site.driver.host.clone();
-        let thread = site.driver.target.clone();
-        let before = snapshot(&owner);
-        let steer = {
-            let wire = &mut site.driver.codex;
-            let (sent, frame) = tokio::join!(Host::ask(&host, &engine, &b.reference, harness::settings(Access::Ask)), async {
-                let frame = wire.next().await;
-                assert_eq!(frame["method"], "turn/steer");
-                assert_eq!(frame["params"]["threadId"], thread.0);
-                assert_eq!(frame["params"]["expectedTurnId"], first.turn.0);
-                wire.send(json!({"id":frame["id"],"result":{}}));
-                frame
-            });
-            sent.unwrap();
-            frame
-        };
-        let accepted = steer["params"]["input"][0]["text"].as_str().unwrap();
-        assert_eq!(accepted, host.lock().unwrap().choices[&b.reference].question);
-        assert!(engine.snapshot().queued.is_none());
-        site.refused(&first, Veto::Ambiguous).await;
-        assert_eq!(host.lock().unwrap().choices[&b.reference].observed, None);
-        verify(&owner, before.clone(), &[]);
-        let item = json!({"type":"userMessage","id":"second","content":steer["params"]["input"]});
-        site.driver.codex.send(json!({"method":"item/completed","params":{"threadId":thread.0,"turnId":first.turn.0,"item":item}}));
-        let turn = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Event::Item { thread: target, turn, item } = events.recv().await.unwrap().event
-                    && matches!(item.body,ItemBody::UserMessage {ref text,..} if text==accepted)
-                {
-                    assert_eq!(target, thread);
-                    return turn;
-                }
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(turn, first.turn);
-        let second = Prompt { question: accepted.into(), reference: b.reference.clone(), turn };
-        site.refused(&second, Veto::Ambiguous).await;
-        assert!(owner.journal.lock().unwrap().admitted.is_empty());
-        verify(&owner, before, &[]);
-        site.driver.finish(&first.turn).await;
-        site.driver.close().await;
+        before_echo(id, false).await;
     }
+}
+
+#[tokio::test]
+async fn a_previous_turns_observation_cannot_clear_an_unanswered_write_sent_again() {
+    for id in 1..=2 {
+        before_echo(id, true).await;
+    }
+}
+
+async fn before_echo(id: u32, repeated: bool) {
+    let owner = program(id);
+    let mut site = Session::open(id, owner.clone(), Harness::Codex).await;
+    let b = site.select(Schedule);
+    let earlier = if repeated {
+        let sent = site.send(&b).await;
+        site.driver.finish(&sent.turn).await;
+        Some(sent.turn)
+    } else {
+        None
+    };
+    let a = site.select(Estimate);
+    let first = site.send(&a).await;
+    assert_ne!(earlier.as_ref(), Some(&first.turn));
+    let engine = site.driver.engine.clone();
+    let mut events = engine.subscribe();
+    let host = site.driver.host.clone();
+    let thread = site.driver.target.clone();
+    let before = snapshot(&owner);
+    let steer = {
+        let wire = &mut site.driver.codex;
+        let (sent, frame) = tokio::join!(Host::ask(&host, &engine, &b.reference, harness::settings(Access::Ask)), async {
+            let frame = wire.next().await;
+            assert_eq!(frame["method"], "turn/steer");
+            assert_eq!(frame["params"]["threadId"], thread.0);
+            assert_eq!(frame["params"]["expectedTurnId"], first.turn.0);
+            wire.send(json!({"id":frame["id"],"result":{}}));
+            frame
+        });
+        sent.unwrap();
+        frame
+    };
+    let accepted = steer["params"]["input"][0]["text"].as_str().unwrap();
+    assert_eq!(accepted, host.lock().unwrap().choices[&b.reference].question);
+    assert!(engine.snapshot().queued.is_none());
+    site.refused(&first, Veto::Ambiguous).await;
+    assert_eq!(host.lock().unwrap().choices[&b.reference].observed, earlier);
+    verify(&owner, before.clone(), &[]);
+    let item = json!({"type":"userMessage","id":"second","content":steer["params"]["input"]});
+    site.driver.codex.send(json!({"method":"item/completed","params":{"threadId":thread.0,"turnId":first.turn.0,"item":item}}));
+    let turn = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Event::Item { thread: target, turn, item } = events.recv().await.unwrap().event
+                && matches!(item.body,ItemBody::UserMessage {ref text,..} if text==accepted)
+            {
+                assert_eq!(target, thread);
+                return turn;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(turn, first.turn);
+    let second = Prompt { question: accepted.into(), reference: b.reference.clone(), turn };
+    site.refused(&second, Veto::Ambiguous).await;
+    assert!(owner.journal.lock().unwrap().admitted.is_empty());
+    verify(&owner, before, &[]);
+    site.driver.finish(&first.turn).await;
+    site.driver.close().await;
 }
 
 #[tokio::test]
