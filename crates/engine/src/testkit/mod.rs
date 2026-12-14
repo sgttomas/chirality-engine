@@ -14,6 +14,8 @@ pub(crate) use chirality_engine_adapters::codex::codex_settings::CodexSettings;
 
 mod admission;
 mod indication;
+#[cfg(unix)]
+mod supplier_capability;
 mod antigravity;
 mod claude;
 mod claude_model;
