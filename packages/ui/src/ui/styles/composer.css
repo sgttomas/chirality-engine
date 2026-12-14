@@ -83,7 +83,9 @@
   border: 1px solid var(--rule);
   font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-:where(.chirality) .ask-file { border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; max-height: 220px; overflow-y: auto; }
+:where(.chirality) .ask-files { display: grid; grid-auto-rows: max-content; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; max-height: 40vh; overflow-y: auto; }
+:where(.chirality) .ask-file { border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; }
+:where(.chirality) .ask-file-head .mono { min-width: 0; overflow-wrap: anywhere; }
 :where(.chirality) .ask-file-head { display: flex; justify-content: space-between; gap: 10px; padding: 5px 10px; background: var(--sunken); border-bottom: 1px solid var(--rule); }
 :where(.chirality) .ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 :where(.chirality) .ask-question { font-size: 13.5px; }

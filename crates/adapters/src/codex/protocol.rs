@@ -357,8 +357,23 @@ pub enum InputInfo {
 #[derive(Clone, Debug, Deserialize)]
 pub struct FileChangeInfo {
     pub path: String,
+    #[serde(default, deserialize_with = "patch_kind")]
+    pub kind: Option<PatchChangeKind>,
     #[serde(default)]
     pub diff: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PatchChangeKind {
+    Add,
+    Delete,
+    Update { move_path: Option<String> },
+}
+
+// An unfamiliar tag must not hide the proposed path and text from an approval.
+fn patch_kind<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PatchChangeKind>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
 }
 
 // ---------- turns ----------

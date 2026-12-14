@@ -669,6 +669,9 @@
           "files": [
             {
               "diff": "hello\n",
+              "operation": {
+                "kind": "add"
+              },
               "path": "/work/run/project/hello.txt"
             }
           ],
@@ -689,6 +692,9 @@
           "files": [
             {
               "diff": "hello\n",
+              "operation": {
+                "kind": "add"
+              },
               "path": "/work/run/project/hello.txt"
             }
           ],
@@ -757,6 +763,9 @@
           "files": [
             {
               "diff": "hello\n",
+              "operation": {
+                "kind": "add"
+              },
               "path": "/work/run/project/hello.txt"
             }
           ],
@@ -909,6 +918,9 @@
                   "files": [
                     {
                       "diff": "hello\n",
+                      "operation": {
+                        "kind": "add"
+                      },
                       "path": "/work/run/project/hello.txt"
                     }
                   ],

@@ -205,7 +205,16 @@ fn tool_status(status: Option<p::ToolStatusInfo>, error: bool, done: bool) -> To
 }
 
 pub(crate) fn file_diffs(changes: &[p::FileChangeInfo]) -> Vec<FileDiff> {
-    changes.iter().map(|c| FileDiff { path: c.path.clone().into(), diff: c.diff.clone() }).collect()
+    use p::PatchChangeKind as Kind;
+    changes.iter().map(|c| {
+        let operation = match &c.kind {
+            Some(Kind::Add) => Some(FileOperation::Add),
+            Some(Kind::Delete) => Some(FileOperation::Delete),
+            Some(Kind::Update { move_path }) => Some(FileOperation::Update { move_to: move_path.as_ref().map(PathBuf::from) }),
+            None => None,
+        };
+        FileDiff { path: c.path.clone().into(), diff: c.diff.clone(), operation }
+    }).collect()
 }
 
 pub(crate) fn turn_state(turn: &p::Turn) -> TurnState {
@@ -426,6 +435,23 @@ mod tests {
         use WorkStatus::*;
         assert_eq!(["inProgress", "completed", "failed", "declined", "other"].map(|s| status(command(s))), [Some(Running), Some(Completed), Some(Failed), Some(Declined), None]);
         assert_eq!(status(change("declined")), Some(Declined));
+    }
+
+    #[test]
+    fn identical_text_can_be_file_contents_or_an_edit_and_a_move_has_its_own_target() {
+        let text = "@@ -1 +1 @@\n--- old\n+++ new\n";
+        let mut changes = vec![json!({"path":"/work/file","diff":text})];
+        for kind in [json!({"type":"other"}), json!("unknown"), json!({}), json!({"type":"add"}), json!({"type":"delete"}),
+            json!({"type":"update"}), json!({"type":"update","move_path":"/work/moved"})] {
+            changes.push(json!({"path":"/work/file","diff":text,"kind":kind}));
+        }
+        let changes: Vec<p::FileChangeInfo> = serde_json::from_value(json!(changes)).unwrap();
+        let diffs = file_diffs(&changes);
+        assert!(diffs.iter().all(|f| f.diff == text && f.path == std::path::Path::new("/work/file")));
+        use FileOperation::*;
+        assert_eq!(diffs.into_iter().map(|f| f.operation).collect::<Vec<_>>(), [
+            None, None, None, None, Some(Add), Some(Delete), Some(Update { move_to: None }), Some(Update { move_to: Some("/work/moved".into()) })
+        ]);
     }
 
     #[test]

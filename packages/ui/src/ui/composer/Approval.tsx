@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 
 import type { Answer, PendingRequest } from "../../engine/types";
-import { shortPath } from "../../state/selectors";
 import { useProjectRoot, useScopedConversation, useStoreHandle } from "../../state/store";
 import { web } from "../conversation/Markdown";
-import { Diff, DiffStat } from "../Diff";
+import { Diff, DiffStat, PatchPath } from "../Diff";
 import { Icon } from "../Icon";
 import { RequestFrom } from "./RequestFrom";
 import { forShortcut } from "./shortcuts";
@@ -86,16 +85,27 @@ export function Approval({ pending }: { pending: PendingRequest }) {
           <Icon name="terminal" /> {request.command}
         </pre>
       )}
-      {request.kind === "fileChange" &&
-        request.files.map((f) => (
-          <div key={f.path} className="ask-file">
-            <div className="ask-file-head">
-              <span className="mono">{shortPath(f.path, root)}</span>
-              <DiffStat diff={f.diff} />
+      {request.kind === "fileChange" && (
+        <div
+          className="ask-files"
+          role="region"
+          aria-label="Proposed changes"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === "Escape") e.stopPropagation();
+          }}
+        >
+          {request.files.map((f) => (
+            <div key={f.path} className="ask-file">
+              <div className="ask-file-head">
+                <span className="mono"><PatchPath file={f} root={root} /></span>
+                <DiffStat diff={f.diff} operation={f.operation ?? null} />
+              </div>
+              <Diff diff={f.diff} operation={f.operation ?? null} />
             </div>
-            <Diff diff={f.diff} limit={10} />
-          </div>
-        ))}
+          ))}
+        </div>
+      )}
       <div className="ask-actions">
         <button className="primary" disabled={sent} onClick={() => answer({ kind: "allow" })}>
           Allow
