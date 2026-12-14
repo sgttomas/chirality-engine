@@ -25,6 +25,12 @@ needs:
     independently of the host's path and stored evidence. Driver observations
     cannot be treated as public history or proof of actual agent use.
   when: Comparing the sent instructions with the owner's saved basis.
+- from: doc:crates/engine/src/testkit/fake.rs
+  condition: >-
+    Separate Engine instances can open the same project with independent
+    state. The receiver's scripted Codex connection exposes the actual
+    thread start and turn inputs, including the attached file path.
+  when: Checking fresh recipient use and absence of dispatch on refusal.
 - from: DEL-04-06
   condition: >-
     Take the capability case and every earlier registration in crates/engine/src/testkit/mod.rs

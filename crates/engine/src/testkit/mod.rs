@@ -16,6 +16,7 @@ mod admission;
 mod indication;
 #[cfg(unix)]
 mod supplier_capability;
+mod saved_handoff;
 mod antigravity;
 mod claude;
 mod claude_model;
