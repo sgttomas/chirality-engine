@@ -240,31 +240,23 @@ impl Trial {
         expected_state.reads.push(Reading { view, revision: 0, rows: expected.basis.inputs.clone() });
         assert_eq!(snapshot(&self.owner), expected_state);
         assert_eq!(*self.owner.link.writes.lock().unwrap(), writes);
-        let denied = match case {
-            Case::Apply => None,
-            Case::StaleRule => {
-                self.owner.journal.lock().unwrap().step += 1;
-                None
-            }
+        match case {
+            Case::Apply => {}
+            Case::StaleRule => self.owner.journal.lock().unwrap().step += 1,
             Case::ChangedCell => {
                 self.owner.link.replace(Estimate, 0, [(2, 21)].into());
                 expected_state.views.get_mut(&Estimate).unwrap().drafts[0].as_mut().unwrap().insert(2, 21);
                 writes.push((Estimate, 0, [(2, 21)].into()));
-                None
             }
-            Case::Narrow => {
-                assert!(actor.grant.lock().unwrap().objects.remove(&(Estimate, 2)));
-                Some(Veto::Access(Denied::Object))
-            }
-            Case::Veto => {
-                *self.owner.link.permits.lock().unwrap() = false;
-                Some(Veto::Access(Denied::Program))
-            }
-        };
+            Case::Narrow => assert!(actor.grant.lock().unwrap().objects.remove(&(Estimate, 2))),
+            Case::Veto => *self.owner.link.permits.lock().unwrap() = false,
+        }
+        let denied = matches!(case, Case::Narrow | Case::Veto);
         let result = if let Some(prompt) = prompt {
-            let result = if let Some(reason) = denied {
-                self.site.refused(&prompt, reason).await;
-                Err(reason)
+            let result = if denied {
+                let reason = if matches!(case, Case::Narrow) { Denied::Object } else { Denied::Program };
+                self.site.refused(&prompt, Veto::Access(reason)).await;
+                None
             } else {
                 let invocation = self.site.begin(&prompt, &plan).await;
                 assert_eq!(invocation.call.turn, prompt.turn);
@@ -272,7 +264,7 @@ impl Trial {
                 assert_eq!(invocation.call.thread, self.site.driver.target);
                 self.owner.settle(invocation.id, false, true).unwrap();
                 let Outcome::Confirmed(report) = invocation.outcome().await else { panic!("missing result") };
-                Ok(report)
+                Some(report)
             };
             self.site.driver.finish(&prompt.turn).await;
             self.site.late(&prompt).await;
@@ -296,52 +288,36 @@ impl Trial {
                 Case::Veto => Err(Rejection::Owner(Veto::Access(Denied::Program))),
                 _ => Ok(()),
             };
-            assert_eq!(
-                self.local.decisions.last(),
-                Some(&Decision { entry, person: Some("planner".into()), action: Action::Shift, plan: id, decision: expected_decision })
-            );
-            let dispatched = !matches!(case, Case::Narrow);
-            assert_eq!(self.local.dispatches.len(), count + usize::from(dispatched));
-            if dispatched {
-                assert_eq!(self.local.dispatches.last(), Some(&(entry, Action::Shift, id)));
-            }
+            let record = Decision { entry, person: Some("planner".into()), action: Action::Shift, plan: id, decision: expected_decision };
+            assert_eq!(self.local.decisions.last(), Some(&record));
+            let dispatch = (!matches!(case, Case::Narrow)).then_some((entry, Action::Shift, id));
+            assert_eq!(&self.local.dispatches[count..], dispatch.as_slice());
             assert!(self.site.driver.calls.is_empty());
-            match sent {
-                Ok(submission) => Ok(complete(&self.owner, id, submission).await),
-                Err(rejection) => {
-                    assert_eq!(Some(rejection), expected_decision.err());
-                    Err(denied.unwrap())
-                }
-            }
+            assert_eq!(sent.as_ref().err().copied(), expected_decision.err());
+            if let Ok(submission) = sent { Some(complete(&self.owner, id, submission).await) } else { None }
         };
-        match result {
-            Err(reason) => {
-                assert_eq!(Some(reason), denied);
-                assert!(self.owner.inspect(id).is_none());
-            }
-            Ok(ref report) => {
-                assert!(denied.is_none());
-                let stage = match case {
-                    Case::StaleRule => Stage::Refused(Veto::ChangedRules),
-                    Case::ChangedCell => Stage::Refused(Veto::ChangedDraft),
-                    _ => Stage::Applied,
-                };
-                assert!(matches_expected(report, &expected, stage));
-                assert_eq!(self.owner.inspect(id).as_ref(), Some(report));
-                let caller = if entry == Entry::Conversation { "agent-1" } else { "planner" };
-                assert_eq!(self.owner.journal.lock().unwrap().jobs[&id].caller.name, caller);
-                if stage == Stage::Applied {
-                    expected_state = resulting(expected_state, &expected);
-                    writes.push((view, 0, expected.after.clone()));
-                    attempts.push(id);
-                }
+        assert_eq!(result.is_none(), denied);
+        assert_eq!(self.owner.inspect(id), result);
+        if let Some(report) = &result {
+            let stage = match case {
+                Case::StaleRule => Stage::Refused(Veto::ChangedRules),
+                Case::ChangedCell => Stage::Refused(Veto::ChangedDraft),
+                _ => Stage::Applied,
+            };
+            assert!(matches_expected(report, &expected, stage));
+            let caller = if entry == Entry::Conversation { "agent-1" } else { "planner" };
+            assert_eq!(self.owner.journal.lock().unwrap().jobs[&id].caller.name, caller);
+            if stage == Stage::Applied {
+                expected_state = resulting(expected_state, &expected);
+                writes.push((view, 0, expected.after.clone()));
+                attempts.push(id);
             }
         }
         assert_eq!(self.owner.journal.lock().unwrap().attempts, attempts);
         assert_eq!(self.owner.journal.lock().unwrap().applied, attempts);
         assert_eq!(snapshot(&self.owner), expected_state);
         assert_eq!(*self.owner.link.writes.lock().unwrap(), writes);
-        result.ok()
+        result
     }
 
     async fn finish(self, expected: &[Entry]) {
@@ -512,6 +488,30 @@ async fn neither_authorship_nor_reopening_runs_a_control_or_supplies_an_unavaila
         assert!(app.owner.link.trace.lock().unwrap().is_empty());
         app.finish(&[Entry::Custom; 6]).await;
     }
+}
+
+#[test]
+fn an_unavailable_calculation_cannot_fall_back_to_a_proposed_total() {
+    let owner = program(1);
+    owner.journal.lock().unwrap().protected = false;
+    let mut local = Local::new(owner.clone());
+    let choice = local.pick(costs(0).basis.mark);
+    let id = choice.plan.id;
+    let before = snapshot(&owner);
+    let Ok(Submission::Returned(proposal)) = local.instrument(&choice) else { panic!("expected a proposal") };
+    assert_eq!(proposal, expect_report(&costs(id), Stage::Proposed));
+    let control = Control::open(&Control::new(Author::Agent, Action::Recalculate).saved());
+    local.allow_once(&control, &choice);
+    assert_eq!(local.custom(&control, &choice).err(), Some(Rejection::CalculationUnavailable));
+    assert_eq!(local.dispatches, [(Entry::Instrument, Action::Shift, id)]);
+    assert_eq!(owner.inspect(id), Some(proposal));
+    assert_eq!(owner.journal.lock().unwrap().jobs.len(), 1);
+    assert!(owner.journal.lock().unwrap().attempts.is_empty());
+    assert!(owner.link.writes.lock().unwrap().is_empty());
+    assert_eq!(snapshot(&owner), before);
+    assert!(owner.journal.lock().unwrap().calculations.is_empty());
+    assert_eq!(owner.proposed_total(id), Some(36));
+    assert_eq!(owner.journal.lock().unwrap().calculations, [id]);
 }
 
 #[tokio::test]
