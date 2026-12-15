@@ -236,7 +236,7 @@ impl CodexStore {
         project: &ProjectId,
         previous: Option<&TurnId>,
         client: &crate::rpc::RpcClient,
-        reserve: impl FnOnce(&mut ThreadEntry),
+        reserve: impl FnOnce(&mut ThreadEntry) -> bool,
     ) -> Result<bool> {
         let mut state = self.state.lock().unwrap();
         let Some(entry) = state.threads.get(id).filter(|e| &e.project == project && e.subagent.is_none())
@@ -249,8 +249,7 @@ impl CodexStore {
         {
             return Ok(false);
         }
-        reserve(state.threads.get_mut(id).unwrap());
-        Ok(true)
+        Ok(reserve(state.threads.get_mut(id).unwrap()))
     }
 
     /// The Codex threads, newest first, and the projects, as a snapshot shows them.

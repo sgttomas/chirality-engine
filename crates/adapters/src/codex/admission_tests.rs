@@ -390,3 +390,63 @@ async fn a_receipt_without_a_start_notification_holds_until_its_own_completion()
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_late_start_reply_after_unload_cannot_restore_the_old_session() {
+    for reloaded in [false, true] {
+        within(async {
+            let (adapter, mut wire, t) = open().await;
+            let session = adapter.0.session().unwrap();
+            session.mark_loaded(&t.id, None);
+            let before = adapter.0.store.summary(&t.id).unwrap();
+            let offer = || adapter.try_start_turn(&t.project, &t.id, input(), settings());
+            let (result, ()) = tokio::join!(offer(), async {
+                let request = wire.read("turn/start").await;
+                wire.note(&adapter, "thread/closed", json!({"threadId":"thread"})).await;
+                if reloaded {
+                    session.mark_loaded(&t.id, None);
+                }
+                wire.answer(request, json!({"turn":turn("lost","inProgress")}));
+            });
+            assert!(matches!(result, Err(EngineError::Supplier { .. })), "{result:?}");
+            assert_eq!(adapter.0.store.summary(&t.id).unwrap(), before);
+            assert_eq!(session.loaded(&t.id).is_some(), reloaded);
+            assert!(wire.sent.is_empty());
+            let (fresh, ()) = tokio::join!(offer(), async {
+                if !reloaded {
+                    wire.respond("thread/resume", load("idle")).await;
+                }
+                wire.respond("turn/start", json!({"turn":turn("fresh","inProgress")})).await;
+            });
+            assert_eq!(fresh, Ok(Accepted { turn: TurnId("fresh".into()) }));
+            adapter.shutdown().await;
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_read_of_a_busy_load_cannot_reopen_it_after_a_close() {
+    within(async {
+        let (adapter, mut wire, t) = open().await;
+        let session = adapter.0.session().unwrap();
+        let offer = || adapter.try_start_turn(&t.project, &t.id, input(), settings());
+        let (first, ()) = tokio::join!(offer(), wire.respond("thread/resume", load("active")));
+        assert_eq!(first, Ok(NotIdle));
+        let mut attempt = std::pin::pin!(offer());
+        let read = tokio::select! {
+            early = &mut attempt => panic!("no recheck: {early:?}"),
+            read = wire.read("thread/read") => read,
+        };
+        wire.note(&adapter, "thread/closed", json!({"threadId":"thread"})).await;
+        wire.answer(read, load("idle"));
+        tokio::select! {
+            result = &mut attempt => assert_eq!(result, Ok(NotIdle)),
+            frame = wire.sent.recv() => panic!("a stale read sent {frame:?}"),
+        }
+        assert!(wire.sent.is_empty());
+        assert!(session.loaded(&t.id).is_none());
+        adapter.shutdown().await;
+    })
+    .await;
+}

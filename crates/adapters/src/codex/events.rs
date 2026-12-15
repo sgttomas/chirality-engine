@@ -10,7 +10,7 @@ use crate::api::*;
 use crate::codex_settings::CodexSettings;
 use crate::mapping;
 use crate::protocol as p;
-use crate::session::Inner;
+use crate::session::{Inner, Session};
 use crate::codex_store::{Pending, ThreadEntry};
 use crate::sink::StreamEvent;
 use chirality_engine_core::now;
@@ -30,7 +30,7 @@ impl Inner {
         });
     }
 
-    pub(crate) async fn on_notification(self: &Arc<Self>, method: &str, params: Value) {
+    pub(crate) async fn on_notification(self: &Arc<Self>, session: &Session, method: &str, params: Value) {
         self.work.note(method, &params);
         match method {
             "thread/started" => {
@@ -62,9 +62,7 @@ impl Inner {
                 let thread = ThreadId(note.thread_id);
                 self.plane.end(&thread);
                 // Codex no longer has it loaded: a later turn resumes it first.
-                if let Ok(session) = self.session() {
-                    session.forget_loaded(&thread);
-                }
+                session.forget_loaded(&thread);
                 if method == "thread/closed" {
                     self.store.drop_requests(&thread);
                     // Closed, no turn of it runs, even with no `turn/completed` to say so.
@@ -106,9 +104,7 @@ impl Inner {
                     e.unread |= e.subagent.is_none();
                     e.updated_at = now();
                 });
-                if let Ok(session) = self.session() {
-                    session.completed(&thread, &turn);
-                }
+                session.completed(&thread, &turn);
                 if known.is_some() {
                     self.store.emit(StreamEvent::TurnEnded { thread, turn, state });
                 }
@@ -153,7 +149,6 @@ impl Inner {
             }
             "serverRequest/resolved" => {
                 let Some(note) = decode::<p::ResolvedNote>(params) else { return };
-                let Ok(session) = self.session() else { return };
                 self.store.resolve(|p| p.generation == session.generation && p.rpc_id == note.request_id);
             }
             "account/updated" => self.read_account().await,

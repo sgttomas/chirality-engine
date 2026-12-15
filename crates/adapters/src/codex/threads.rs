@@ -2,6 +2,7 @@
 //! resumed, forked, reverted, renamed and archived.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
@@ -18,7 +19,7 @@ const PAGE: u32 = 100;
 /// The settings ceiling of a load, or activity the conditional caller
 /// must see before any prompt can be dispatched.
 pub(super) enum Load {
-    Ready(Option<Access>),
+    Ready(Arc<Loaded>),
     NotIdle,
 }
 /// Turns asked of Codex at a time by a reader who wants only the latest.
@@ -164,18 +165,18 @@ impl Inner {
     /// Resumes a thread this Codex has not loaded, under its load's lock.
     async fn resume(&self, session: &Session, thread: &ThreadId, idle_only: bool) -> Result<Load> {
         if let Some(loaded) = session.loaded(thread) {
-            if idle_only && loaded.awaiting_end.is_some() {
+            if idle_only && loaded.awaiting_end.lock().unwrap().is_some() {
                 return Ok(Load::NotIdle);
             }
-            if idle_only && !loaded.idle_seen {
+            if idle_only && !loaded.idle_seen.load(Ordering::Acquire) {
                 // Recheck on the same connection without issuing external headers twice.
                 let read: p::ThreadResponse = session.call("thread/read", json!({"threadId":thread.0})).await?;
                 if !idle_response(thread, &read.thread)? {
                     return Ok(Load::NotIdle);
                 }
-                session.mark_loaded(thread, loaded.access);
+                loaded.idle_seen.store(true, Ordering::Release);
             }
-            return Ok(Load::Ready(loaded.access));
+            return Ok(Load::Ready(loaded));
         }
         let entry = self.known_thread(thread)?;
         let config = self.thread_config(session.generation, &entry.project, Some(thread), None).await?;
@@ -183,8 +184,8 @@ impl Inner {
         let resumed: p::LoadResponse = session.call("thread/resume", params).await?;
         let idle_seen = idle_response(thread, &resumed.thread)?;
         let access = Some(resumed.access());
-        session.remember_load(thread, Loaded { access, idle_seen, awaiting_end: None });
-        Ok(if idle_only && !idle_seen { Load::NotIdle } else { Load::Ready(access) })
+        let loaded = session.remember_load(thread, access, idle_seen);
+        Ok(if idle_only && !idle_seen { Load::NotIdle } else { Load::Ready(loaded) })
     }
 
     /// The thread's history as Codex keeps it; for a thread Codex has not kept
@@ -321,11 +322,7 @@ impl Inner {
                 }
             }
         });
-        session.remember_load(&id, Loaded {
-            access: Some(forked.access()),
-            idle_seen: matches!(forked.thread.status, p::ThreadStatus::Idle),
-            awaiting_end: None,
-        });
+        session.remember_load(&id, Some(forked.access()), matches!(forked.thread.status, p::ThreadStatus::Idle));
         Ok(id)
     }
 

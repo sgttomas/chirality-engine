@@ -34,13 +34,12 @@ const SHUT_DOWN: &str = "the engine has shut down";
 
 /// Resuming an active thread establishes its session, but not idleness.
 /// Keep the observation even when a different operation did the loading.
-#[derive(Clone)]
 pub(super) struct Loaded {
     pub access: Option<Access>,
-    pub idle_seen: bool,
-    /// Codex answered a conditional start before announcing the turn.
-    /// An idle status can precede its actual completion.
-    pub awaiting_end: Option<TurnId>,
+    pub idle_seen: AtomicBool,
+    /// After a conditional start, idle status can precede the actual
+    /// completion even when Codex did not announce the turn's start.
+    pub awaiting_end: Mutex<Option<TurnId>>,
 }
 
 /// One connection to one Codex process.
@@ -54,7 +53,7 @@ pub struct Session {
     pub(crate) done: tokio::sync::watch::Sender<bool>,
     /// Threads this process has started, resumed or forked, with the access
     /// Codex reported when it resumed or forked one.
-    loaded: Mutex<HashMap<ThreadId, Loaded>>,
+    loaded: Mutex<HashMap<ThreadId, Arc<Loaded>>>,
     /// Threads the engine started in this process and has not yet read, with
     /// the number of the last event before each started where it is known,
     /// else the core's number before it first told of the thread: Codex may
@@ -71,29 +70,33 @@ impl Session {
         self.loading.lock().unwrap().entry(thread.clone()).or_default().clone()
     }
 
-    pub(super) fn loaded(&self, thread: &ThreadId) -> Option<Loaded> {
+    pub(super) fn loaded(&self, thread: &ThreadId) -> Option<Arc<Loaded>> {
         self.loaded.lock().unwrap().get(thread).cloned()
     }
 
     pub fn mark_loaded(&self, thread: &ThreadId, access: Option<Access>) {
-        self.remember_load(thread, Loaded { access, idle_seen: true, awaiting_end: None });
+        self.remember_load(thread, access, true);
     }
 
-    pub(super) fn remember_load(&self, thread: &ThreadId, loaded: Loaded) {
-        self.loaded.lock().unwrap().insert(thread.clone(), loaded);
+    pub(super) fn remember_load(&self, thread: &ThreadId, access: Option<Access>, idle_seen: bool) -> Arc<Loaded> {
+        let loaded = Arc::new(Loaded { access, idle_seen: AtomicBool::new(idle_seen), awaiting_end: Mutex::default() });
+        self.loaded.lock().unwrap().insert(thread.clone(), loaded.clone());
+        loaded
     }
 
-    pub(super) fn admitted(&self, thread: &ThreadId, turn: &TurnId) {
-        if let Some(loaded) = self.loaded.lock().unwrap().get_mut(thread) {
-            loaded.awaiting_end = Some(turn.clone());
+    /// Neither dispatch nor a late answer can claim a subsequent load.
+    pub(super) fn on_load(&self, thread: &ThreadId, expected: &Arc<Loaded>, apply: impl FnOnce()) -> bool {
+        let loaded = self.loaded.lock().unwrap();
+        if !loaded.get(thread).is_some_and(|current| Arc::ptr_eq(current, expected)) {
+            return false;
         }
+        apply();
+        true
     }
 
     pub(super) fn completed(&self, thread: &ThreadId, turn: &TurnId) {
-        if let Some(loaded) = self.loaded.lock().unwrap().get_mut(thread)
-            && loaded.awaiting_end.as_ref() == Some(turn)
-        {
-            loaded.awaiting_end = None;
+        if let Some(loaded) = self.loaded(thread) {
+            loaded.awaiting_end.lock().unwrap().take_if(|id| id == turn);
         }
     }
 
@@ -470,7 +473,7 @@ impl Inner {
                 }
                 let thread = message.thread().map(str::to_owned);
                 match message {
-                    Incoming::Notification { method, params } => self.on_notification(&method, params).await,
+                    Incoming::Notification { method, params } => self.on_notification(&session, &method, params).await,
                     Incoming::Request { id, method, params } => self.on_request(session.generation, id, &method, params),
                 }
                 // Counted on its own client, even once it is no longer current.

@@ -133,14 +133,15 @@ impl Inner {
         if entry.subagent.is_some() {
             return Err(EngineError::Invalid { message: "A subagent takes its messages from the agent that started it.".into() });
         }
-        let idle = |required: &ProjectId, requested: Option<Access>| {
+        let idle = |required: &ProjectId, requested: Option<(&Arc<crate::session::Loaded>, Access)>| {
             self.work.while_idle(&thread.0, || {
                 self.store.if_idle(thread, required, entry.last_ended.as_ref(), &session.client, |e| {
                     // A racing turn cannot borrow an unconfirmed increase. A
                     // previous higher ceiling is also uncertain until the reply.
-                    if let Some(access) = requested {
+                    let Some((loaded, access)) = requested else { return true };
+                    session.on_load(thread, loaded, || {
                         e.access_known &= e.settings.as_ref().is_some_and(|old| old.access.within(access));
-                    }
+                    })
                 })
             })
         };
@@ -166,7 +167,7 @@ impl Inner {
         // engine has not seen confirmed no higher than Codex resumed the thread at; the person's at their own.
         let super::threads::Load::Ready(resumed) = self.load(&session, thread, idle_only).await? else { return Ok(None) };
         let delivered = chirality_engine_core::assignment::mark::parse(&message.text).is_some();
-        let settings = match (delivered && !entry.access_known, resumed) {
+        let settings = match (delivered && !entry.access_known, resumed.access) {
             (true, Some(at)) => CodexSettings { access: settings.access.at_most(at), ..settings },
             _ => settings,
         };
@@ -193,7 +194,7 @@ impl Inner {
             sandbox_policy,
         };
         if let Sending::IfIdle(required) = &sending {
-            if !idle(required, Some(settings.access))? {
+            if !idle(required, Some((&resumed, settings.access)))? {
                 return Ok(None);
             }
         } else {
@@ -208,11 +209,19 @@ impl Inner {
         };
         let turn = TurnId(started.turn.id);
         let confirmed = self.store.update_thread(thread, |e| {
-            if idle_only && !confirms(&turn, entry.last_ended.as_ref(), e.active_turn.as_ref(), e.last_ended.as_ref()) {
-                e.starting = None;
-                return false;
-            }
             e.starting = None;
+            if idle_only {
+                if !confirms(&turn, entry.last_ended.as_ref(), e.active_turn.as_ref(), e.last_ended.as_ref()) {
+                    return false;
+                }
+                if !session.on_load(thread, &resumed, || {
+                    if e.last_ended.as_ref() != Some(&turn) {
+                        *resumed.awaiting_end.lock().unwrap() = Some(turn.clone());
+                    }
+                }) {
+                    return false;
+                }
+            }
             e.settings = Some(settings);
             e.access_known = true;
             if idle_only && e.last_ended.as_ref() == Some(&turn) {
@@ -221,9 +230,6 @@ impl Inner {
             e.failed = None;
             if e.active_turn.is_none() && e.last_ended.as_ref() != Some(&turn) {
                 e.active_turn = Some(turn.clone());
-                if idle_only {
-                    session.admitted(thread, &turn);
-                }
             }
             true
         });
