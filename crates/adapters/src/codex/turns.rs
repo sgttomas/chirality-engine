@@ -105,33 +105,47 @@ impl Inner {
     async fn send_admitted(self: &Arc<Self>, thread: &ThreadId, message: Message, settings: CodexSettings, sending: Sending) -> Result<Option<TurnId>> {
         let may_steer = matches!(sending, Sending::MaySteer);
         let idle_only = matches!(sending, Sending::IfIdle(_));
-        let _work = if idle_only {
+        let (_work, session) = if idle_only {
             // A normal connection joins a restart after the previous
             // process retires. Claim admission before it can wait there.
             let Some(request) = self.work.try_request() else { return Ok(None) };
             self.store.ready().await;
-            // A dead process can also be replaced without a managed hold.
-            // Once a live session exists, listing its projects need not block.
-            if self.live_session().is_none() && self.restarting.try_lock().is_err() {
-                return Ok(None);
-            }
-            self.connect().await?;
-            request
+            // Use the observed connection. A source can end before the
+            // recovery loop takes the restart lock. Joining recovery then
+            // would deliver this message to a later process.
+            let current = self.current.lock().unwrap().clone();
+            let session = match current {
+                Some(live) if live.client.has_ended() => return Ok(None),
+                Some(live) if self.connected.ended().is_some() => live,
+                _ => {
+                    if self.restarting.try_lock().is_err() {
+                        return Ok(None);
+                    }
+                    self.connect().await?;
+                    self.session()?
+                }
+            };
+            (request, session)
         } else {
-            self.work.request().await
+            (self.work.request().await, self.session()?)
         };
-        let session = self.session()?;
         let entry = self.known_thread(thread)?;
         if entry.subagent.is_some() {
             return Err(EngineError::Invalid { message: "A subagent takes its messages from the agent that started it.".into() });
         }
-        if let Sending::IfIdle(required) = &sending {
-            if &entry.project != required {
-                return Err(EngineError::NotFound { what: "selected conversation".into() });
-            }
-            if session.client.pending_for(&thread.0) || entry.active_turn.is_some() || self.work.occupied(&thread.0) {
-                return Ok(None);
-            }
+        let idle = |required: &ProjectId, requested: Option<Access>| {
+            self.work.while_idle(&thread.0, || {
+                self.store.if_idle(thread, required, entry.last_ended.as_ref(), &session.client, |e| {
+                    // A racing turn cannot borrow an unconfirmed increase. A
+                    // previous higher ceiling is also uncertain until the reply.
+                    if let Some(access) = requested {
+                        e.access_known &= e.settings.as_ref().is_some_and(|old| old.access.within(access));
+                    }
+                })
+            })
+        };
+        if let Sending::IfIdle(required) = &sending && !idle(required, None)? {
+            return Ok(None);
         }
         let project = self.project(&entry.project)?;
         let workflow = match &message.workflow {
@@ -169,21 +183,6 @@ impl Inner {
             true => crate::codex::access::bounded_policy(settings.access),
             false => mapping::access_policy(settings.access),
         };
-        if let Sending::IfIdle(required) = &sending {
-            if session.client.pending_for(&thread.0) {
-                return Ok(None);
-            }
-            self.project(required)?;
-            let current = self.known_thread(thread)?;
-            if &current.project != required || current.subagent.is_some() {
-                return Err(EngineError::NotFound { what: "selected conversation".into() });
-            }
-            if current.last_ended != entry.last_ended || self.work.occupied(&thread.0)
-                || !self.store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Idle)
-            {
-                return Ok(None);
-            }
-        }
         let params = p::TurnStartParams {
             thread_id: thread.0.clone(),
             input,
@@ -193,10 +192,13 @@ impl Inner {
             approvals_reviewer: "user",
             sandbox_policy,
         };
-        // The summary shows the turn's settings from before Codex hears of it, so
-        // every summary the turn causes has them; they are kept only once Codex
-        // has taken the turn.
-        self.store.update_thread(thread, |e| e.starting = Some(settings));
+        if let Sending::IfIdle(required) = &sending {
+            if !idle(required, Some(settings.access))? {
+                return Ok(None);
+            }
+        } else {
+            self.store.update_thread(thread, |e| e.starting = Some(settings.clone()));
+        }
         let started: p::TurnResponse = match session.call("turn/start", params).await {
             Ok(started) => started,
             Err(e) => {
@@ -210,10 +212,9 @@ impl Inner {
                 e.starting = None;
                 return false;
             }
-            if let Some(settings) = e.starting.take() {
-                e.settings = Some(settings);
-                e.access_known = true;
-            }
+            e.starting = None;
+            e.settings = Some(settings);
+            e.access_known = true;
             if idle_only && e.last_ended.as_ref() == Some(&turn) {
                 return true;
             }

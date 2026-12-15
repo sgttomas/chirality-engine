@@ -141,10 +141,19 @@ impl CodexWork {
         !self.state.lock().unwrap().busy() && !threads_busy(store)
     }
 
-    /// The transport can know about activity before the public view does.
+    #[cfg(test)]
     pub(super) fn occupied(&self, thread: &str) -> bool {
+        !self.while_idle(thread, || Ok(true)).unwrap()
+    }
+
+    /// Keep notification processing on the same side of admission as
+    /// its update to the work tracker. Lock order matches `while_quiet`.
+    pub(super) fn while_idle(&self, thread: &str, check: impl FnOnce() -> crate::Result<bool>) -> crate::Result<bool> {
         let state = self.state.lock().unwrap();
-        state.active.contains(thread) || state.turns.iter().any(|(t, _)| t == thread) || state.items.iter().any(|(t, _)| t == thread)
+        if state.active.contains(thread) || state.turns.iter().any(|(t, _)| t == thread) || state.items.iter().any(|(t, _)| t == thread) {
+            return Ok(false);
+        }
+        check()
     }
 
     pub fn activity(&self) -> u64 {

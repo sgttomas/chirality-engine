@@ -4,6 +4,10 @@ pub mod adapter;
 #[cfg(not(feature = "testkit"))]
 pub(crate) mod adapter;
 #[cfg(feature = "testkit")]
+pub mod antigravity;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod antigravity;
+#[cfg(feature = "testkit")]
 pub mod claude;
 #[cfg(not(feature = "testkit"))]
 pub(crate) mod claude;
@@ -20,9 +24,7 @@ mod admission;
 pub mod port;
 #[cfg(not(feature = "testkit"))]
 pub(crate) mod port;
-
 reached! {
-    mod antigravity;
     mod fork;
     mod native_store;
     mod runtime;
@@ -31,7 +33,6 @@ reached! {
     #[cfg(any(test, feature = "testkit"))]
     mod supplied;
 }
-
 #[cfg(feature = "testkit")]
 mod reach;
 mod login;

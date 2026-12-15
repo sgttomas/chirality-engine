@@ -107,6 +107,7 @@ code_paths:
   - crates/core/src/engine_queue_tests.rs
   - crates/core/src/ports.rs
   - crates/core/src/queue.rs
+  - crates/core/src/queue_tests.rs
   - crates/core/src/store.rs
   - crates/core/src/store/queue.rs
   - crates/adapters/src/lib.rs
@@ -116,6 +117,7 @@ code_paths:
   - crates/adapters/src/codex/turns.rs
   - crates/adapters/src/codex/threads.rs
   - crates/adapters/src/codex/codex_port.rs
+  - crates/adapters/src/codex/codex_store.rs
   - crates/adapters/src/codex/codex_work.rs
   - crates/adapters/src/codex/session.rs
   - crates/adapters/src/codex/rpc.rs
@@ -123,6 +125,7 @@ code_paths:
   - crates/adapters/src/harness/adapter.rs
   - crates/adapters/src/harness/admission.rs
   - crates/adapters/src/harness/admission/tests.rs
+  - crates/adapters/src/harness/antigravity.rs
   - crates/adapters/src/harness/antigravity/wire.rs
   - crates/adapters/src/harness/port.rs
   - crates/adapters/src/harness/claude.rs

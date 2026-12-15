@@ -82,6 +82,8 @@ struct Gate {
     /// Only the most recent unhandled frame for each thread. An admission
     /// need not wait on an unrelated thread or an account read.
     threads: HashMap<String, u64>,
+    /// A request may be shown on an ancestor instead of its source thread.
+    requests: HashMap<String, u64>,
     closed: bool,
     frozen: bool,
 }
@@ -168,6 +170,9 @@ impl RpcClient {
                 g.routed += 1;
                 if let Some(thread) = incoming.thread() {
                     g.threads.insert(thread.to_owned(), g.routed);
+                    if matches!(incoming, Incoming::Request { .. }) {
+                        g.requests.insert(thread.to_owned(), g.routed);
+                    }
                 }
             }
             !g.frozen
@@ -178,16 +183,28 @@ impl RpcClient {
     pub(super) fn mark_handled(&self, thread: Option<String>) {
         self.change(|g| {
             g.handled += 1;
-            if let Some(thread) = thread && g.threads.get(&thread) == Some(&g.handled) {
-                g.threads.remove(&thread);
+            if let Some(thread) = thread {
+                for pending in [&mut g.threads, &mut g.requests] {
+                    if pending.get(&thread) == Some(&g.handled) {
+                        pending.remove(&thread);
+                    }
+                }
             }
         });
     }
 
     /// A notification or supplier request already reached the transport,
     /// but its effect is not yet known to the adapter.
+    #[cfg(test)]
     pub(super) fn pending_for(&self, thread: &str) -> bool {
-        self.gate.lock().unwrap().threads.contains_key(thread)
+        self.pending_on(thread, |_| false)
+    }
+
+    /// The caller already holds the thread map. Resolve outstanding requests
+    /// against that same view without dropping the transport lock.
+    pub(super) fn pending_on(&self, thread: &str, shown_here: impl Fn(&str) -> bool) -> bool {
+        let gate = self.gate.lock().unwrap();
+        gate.threads.contains_key(thread) || gate.requests.keys().any(|id| shown_here(id))
     }
 
     /// No more frames will be handled: whoever reads them has stopped (the
@@ -358,6 +375,32 @@ mod tests {
             client.mark_handled(frame.thread().map(str::to_owned));
             assert_eq!((client.pending_for("a"), client.pending_for("b")), (a, b));
         }
+        assert!(delivered(client.drained()).await);
+    }
+
+    #[tokio::test]
+    async fn a_request_keeps_its_recipient_occupied_through_later_source_notifications() {
+        let (client, mut events, _out, inbound) = pair();
+        for frame in [
+            json!({"id":1,"method":"item/tool/requestUserInput","params":{"threadId":"child"}}),
+            json!({"id":2,"method":"item/tool/requestUserInput","params":{"threadId":"child"}}),
+            json!({"method":"thread/status/changed","params":{"threadId":"child"}}),
+        ] {
+            inbound.send(frame.to_string()).unwrap();
+        }
+        let first = delivered(events.recv()).await.unwrap();
+        let second = delivered(events.recv()).await.unwrap();
+        let notice = delivered(events.recv()).await.unwrap();
+        let held = || client.pending_on("parent", |source| source == "child");
+        assert!(held());
+        assert!(!client.pending_on("sibling", |source| source == "other"));
+        client.mark_handled(first.thread().map(str::to_owned));
+        assert!(held());
+        client.mark_handled(second.thread().map(str::to_owned));
+        assert!(!held());
+        assert!(client.pending_for("child"));
+        client.mark_handled(notice.thread().map(str::to_owned));
+        assert!(!client.pending_for("child"));
         assert!(delivered(client.drained()).await);
     }
 

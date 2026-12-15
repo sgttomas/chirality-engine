@@ -29,9 +29,19 @@ impl Stopper for NoProcess {
 struct Wire {
     sent: mpsc::UnboundedReceiver<String>,
     reply: mpsc::UnboundedSender<String>,
+    ended: crate::transport::Ended,
 }
 
 impl Wire {
+    async fn routed(&self, adapter: &CodexAdapter, frame: Value) {
+        let session = adapter.0.session().unwrap();
+        let previous = session.client.routed();
+        self.reply.send(frame.to_string()).unwrap();
+        while session.client.routed() == previous {
+            tokio::task::yield_now().await;
+        }
+    }
+
     async fn read(&mut self, method: &str) -> Value {
         let frame: Value = serde_json::from_str(&self.sent.recv().await.unwrap()).unwrap();
         assert_eq!(frame["method"], method);
@@ -48,13 +58,16 @@ impl Wire {
     }
 
     async fn note(&self, adapter: &CodexAdapter, method: &str, params: Value) {
-        let session = adapter.0.session().unwrap();
-        let previous = session.client.routed();
-        self.reply.send(json!({"method":method,"params":params}).to_string()).unwrap();
-        while session.client.routed() == previous {
-            tokio::task::yield_now().await;
+        self.routed(adapter, json!({"method":method,"params":params})).await;
+        assert!(adapter.0.session().unwrap().client.drained().await);
+    }
+
+    async fn withheld(&mut self, adapter: &CodexAdapter, t: &ThreadSummary) {
+        tokio::select! {
+            result = adapter.try_start_turn(&t.project, &t.id, input(), settings()) => assert_eq!(result, Ok(NotIdle)),
+            frame = self.sent.recv() => panic!("unexpected supplier input during refusal: {frame:?}"),
         }
-        assert!(session.client.drained().await);
+        assert!(self.sent.is_empty());
     }
 }
 
@@ -68,11 +81,12 @@ async fn open() -> (CodexAdapter, Wire, ThreadSummary) {
         EngineConfig { harnesses: Default::default(), state_dir: Default::default(), workflow_roots: vec![], tools: None, external: vec![] };
     let (outgoing, sent) = mpsc::unbounded_channel();
     let (reply, incoming) = mpsc::unbounded_channel();
-    let connection = Connection { outgoing, incoming, stopper: Box::new(NoProcess), ended: Default::default() };
+    let ended = crate::transport::Ended::default();
+    let connection = Connection { outgoing, incoming, stopper: Box::new(NoProcess), ended: ended.clone() };
     let link = Arc::new(Link(Mutex::new(Some(connection))));
     let native = sessions(&gate, config.harnesses.clone());
     let adapter = CodexAdapter(Inner::new(config, native, Arc::new(NoInstalls(gate.observed())), store, link));
-    let mut wire = Wire { sent, reply };
+    let mut wire = Wire { sent, reply, ended };
     let (ready, ()) = tokio::join!(adapter.start(), async {
         wire.respond("initialize", json!({"userAgent":"chirality/0.174.0 (test)"})).await;
         wire.read("initialized").await;
@@ -94,6 +108,113 @@ fn load(status: &str) -> Value {
 
 fn turn(id: &str, state: &str) -> Value {
     json!({"id":id,"status":state,"items":[]})
+}
+
+#[tokio::test]
+async fn a_transport_that_ended_before_recovery_started_cannot_hold_a_conditional_send() {
+    within(async {
+        let (adapter, mut wire, t) = open().await;
+        wire.ended.mark();
+        assert!(adapter.0.live_session().is_none());
+        assert!(adapter.0.restarting.try_lock().is_ok());
+        wire.withheld(&adapter, &t).await;
+        adapter.shutdown().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_matching_reply_establishes_new_settings_and_assignment_access() {
+    within(async {
+        let (adapter, mut wire, t) = open().await;
+        let session = adapter.0.session().unwrap();
+        session.mark_loaded(&t.id, None);
+        let established = crate::codex_settings::CodexSettings { model: "old".into(), effort: None, access: Access::Ask };
+        adapter.0.store.update_thread(&t.id, |e| {
+            e.access_known = true;
+            e.settings = Some(established.clone());
+        });
+        let mut next = settings();
+        next.access = Access::FullAccess;
+        next.values.insert("model".into(), "new".into());
+        let offer = adapter.try_start_turn(&t.project, &t.id, input(), next.clone());
+        let (result, ()) = tokio::join!(offer, async {
+            let request = wire.read("turn/start").await;
+            let started = json!({"threadId":"thread","turn":turn("selected","inProgress")});
+            wire.note(&adapter, "turn/started", started).await;
+            assert_eq!(adapter.access_ceiling(&t.id), Some(Access::Ask));
+            assert_eq!(adapter.0.store.summary(&t.id).unwrap().settings, Some(established.told()));
+            wire.answer(request, json!({"turn":turn("selected","inProgress")}));
+        });
+        assert_eq!(result, Ok(Accepted { turn: TurnId("selected".into()) }));
+        assert_eq!(adapter.access_ceiling(&t.id), Some(Access::FullAccess));
+        assert_eq!(adapter.0.store.summary(&t.id).unwrap().settings, Some(next));
+        wire.note(&adapter, "turn/completed", json!({"threadId":"thread","turn":turn("selected","completed")})).await;
+
+        let lower = TurnSettings { access: Access::ReadOnly, ..settings() };
+        let offer = adapter.try_start_turn(&t.project, &t.id, input(), lower);
+        let (result, ()) = tokio::join!(offer, async {
+            let request = wire.read("turn/start").await;
+            assert_eq!(adapter.access_ceiling(&t.id), Some(Access::ReadOnly));
+            wire.answer(request, json!({"turn":turn("lower","inProgress")}));
+        });
+        assert!(matches!(result, Ok(Accepted { .. })));
+        adapter.shutdown().await;
+    })
+    .await;
+}
+
+fn approval(thread: &str) -> Value {
+    json!({"id":77, "method":"item/commandExecution/requestApproval",
+        "params":{"threadId":thread, "turnId":"prior", "itemId":"item", "command":"pwd", "cwd":"/project"}})
+}
+
+#[tokio::test]
+async fn a_known_request_or_failed_status_precludes_even_the_load() {
+    for (frame, status) in [
+        (approval("thread"), ThreadStatus::NeedsApproval),
+        (json!({"id":99,"method":"item/tool/requestUserInput","params":{"threadId":"thread","turnId":"prior","itemId":"item",
+            "questions":[{"id":"q","header":"Q","question":"Continue?","isOther":true,"options":[]}]}}), ThreadStatus::NeedsAnswer),
+        (json!({"method":"thread/status/changed","params":{"threadId":"thread","status":{"type":"systemError"}}}),
+            ThreadStatus::Failed { message: "Codex reported an error".into() }),
+    ] {
+        within(async {
+            let (adapter, mut wire, t) = open().await;
+            wire.routed(&adapter, frame).await;
+            let session = adapter.0.session().unwrap();
+            assert!(session.client.drained().await);
+            assert_eq!(adapter.0.store.summary(&t.id).unwrap().status, status);
+            assert!(!adapter.0.work.occupied(&t.id.0));
+            wire.withheld(&adapter, &t).await;
+            assert!(session.loaded(&t.id).is_none());
+            adapter.shutdown().await;
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_request_waiting_for_publication_holds_its_nearest_known_ancestor() {
+    within(async {
+        let (adapter, mut wire, t) = open().await;
+        let session = adapter.0.session().unwrap();
+        let store = &adapter.0.store;
+        let child = ThreadId("child".into());
+        store.set_parent(ThreadId("leaf".into()), child.clone());
+        store.set_parent(child, t.id.clone());
+        session.mark_loaded(&t.id, None);
+        wire.routed(&adapter, json!({"method":"account/updated","params":{}})).await;
+        let account = wire.read("account/read").await;
+        wire.routed(&adapter, approval("leaf")).await;
+        assert_eq!(store.summary(&t.id).unwrap().status, ThreadStatus::Idle);
+        wire.withheld(&adapter, &t).await;
+        wire.answer(account, json!({"account":null}));
+        assert!(session.client.drained().await);
+        assert_eq!(store.summary(&t.id).unwrap().status, ThreadStatus::NeedsApproval);
+        wire.withheld(&adapter, &t).await;
+        adapter.shutdown().await;
+    })
+    .await;
 }
 
 #[tokio::test]

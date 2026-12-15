@@ -228,6 +228,31 @@ impl CodexStore {
         state.threads.contains_key(id).then(|| summary(&state, id))
     }
 
+    /// Check before loading and again at dispatch. The reader cannot finish
+    /// handling a request between checking the store and checking the wire.
+    pub(super) fn if_idle(
+        &self,
+        id: &ThreadId,
+        project: &ProjectId,
+        previous: Option<&TurnId>,
+        client: &crate::rpc::RpcClient,
+        reserve: impl FnOnce(&mut ThreadEntry),
+    ) -> Result<bool> {
+        let mut state = self.state.lock().unwrap();
+        let Some(entry) = state.threads.get(id).filter(|e| &e.project == project && e.subagent.is_none())
+            .filter(|_| state.projects.iter().any(|p| &p.id == project))
+        else {
+            return Err(EngineError::NotFound { what: "selected conversation".into() });
+        };
+        if entry.last_ended.as_ref() != previous || summary(&state, id).status != ThreadStatus::Idle
+            || client.pending_on(&id.0, |source| shown_on(&state, ThreadId(source.into())) == *id)
+        {
+            return Ok(false);
+        }
+        reserve(state.threads.get_mut(id).unwrap());
+        Ok(true)
+    }
+
     /// The Codex threads, newest first, and the projects, as a snapshot shows them.
     pub fn snapshot(&self) -> CodexSnapshot {
         let mut threads = self.summaries();
@@ -351,8 +376,7 @@ impl CodexStore {
     /// The thread a request is shown on: its own, or for a subagent the engine
     /// does not have, the nearest ancestor it has.
     pub fn shown_on(&self, thread: ThreadId) -> ThreadId {
-        let state = self.state.lock().unwrap();
-        ancestors(&state.parents, thread.clone()).find(|t| state.threads.contains_key(t)).unwrap_or(thread)
+        shown_on(&self.state.lock().unwrap(), thread)
     }
 
     /// The thread an application's tool call shows on: its root ancestor.
@@ -379,6 +403,10 @@ impl CodexStore {
         }
         self.commit(&mut state, updates);
     }
+}
+
+fn shown_on(state: &State, thread: ThreadId) -> ThreadId {
+    ancestors(&state.parents, thread.clone()).find(|t| state.threads.contains_key(t)).unwrap_or(thread)
 }
 
 /// A thread, then each ancestor in turn; it ends at a thread seen before, so a cycle cannot hold it.

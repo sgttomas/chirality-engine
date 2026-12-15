@@ -20,11 +20,15 @@ pub mod rpc;
 #[cfg(not(feature = "testkit"))]
 pub(crate) mod rpc;
 
+#[cfg(feature = "testkit")]
+pub mod codex_store;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod codex_store;
+
 reached! {
     mod access;
     mod account;
     mod codex_settings;
-    mod codex_store;
     mod elicit;
     mod events;
     mod marker;

@@ -178,6 +178,55 @@ async fn a_start_reply_conflicting_with_the_running_turn_is_uncertain() {
 }
 
 #[tokio::test]
+async fn an_unconfirmed_conditional_start_cannot_lend_its_settings_to_another_turn() {
+    use crate::ports::HarnessAdapter;
+    for (prior, requested) in [(Access::ReadOnly, Access::FullAccess), (Access::FullAccess, Access::ReadOnly)] {
+        let mut site = Site::open().await;
+        let mut saved = settings("established");
+        saved.access = prior;
+        let first = site.submit(INPUT, saved.clone());
+        let prompt = site.prompt(INPUT).await;
+        site.accept(&prompt, "first");
+        site.started("first").await;
+        let turn = TurnId("first".into());
+        assert_eq!(first.await.unwrap().unwrap(), Accepted { turn: turn.clone() });
+        site.driver.finish(&turn).await;
+
+        let adapter = crate::codex::CodexAdapter(site.driver.engine.inner().codex.clone());
+        let target = site.driver.target.clone();
+        assert_eq!(adapter.access_ceiling(&target), Some(prior));
+        let mut events = site.driver.engine.subscribe();
+        let mut proposed = settings("proposed");
+        proposed.access = requested;
+        let job = site.submit(INPUT, proposed.clone());
+        let frame = site.prompt(INPUT).await;
+        site.started("other").await;
+        assert_eq!(adapter.access_ceiling(&target), Some(Access::ReadOnly));
+        assert_eq!(site.status().settings.as_ref(), Some(&saved));
+        site.accept(&frame, "conflict");
+        assert!(matches!(job.await.unwrap(), Err(EngineError::Supplier { .. })));
+        assert_eq!(site.status().settings.as_ref(), Some(&saved));
+        while let Ok(n) = events.try_recv() {
+            if let Event::Thread { thread } = n.event && thread.id == target {
+                assert_eq!(thread.settings.as_ref(), Some(&saved));
+            }
+        }
+        site.driver.finish(&TurnId("other".into())).await;
+        let fresh = site.submit(INPUT, proposed.clone());
+        let frame = site.prompt(INPUT).await;
+        site.started("confirmed").await;
+        assert_eq!(adapter.access_ceiling(&target), Some(Access::ReadOnly));
+        site.accept(&frame, "confirmed");
+        let turn = TurnId("confirmed".into());
+        assert_eq!(fresh.await.unwrap().unwrap(), Accepted { turn: turn.clone() });
+        assert_eq!(adapter.access_ceiling(&target), Some(requested));
+        assert_eq!(site.status().settings, Some(proposed));
+        site.driver.finish(&turn).await;
+        site.close().await;
+    }
+}
+
+#[tokio::test]
 async fn a_late_reply_cannot_erase_the_failure_of_an_admitted_turn() {
     let mut site = Site::open().await;
     let attempt = site.submit(INPUT, settings("m"));
@@ -304,6 +353,19 @@ async fn early_completion_or_a_missing_start_event_cannot_leave_a_phantom_turn()
         if !before_reply {
             assert_eq!(site.status().status, ThreadStatus::Working);
             site.busy().await;
+            // Codex normally announces idle before it sends the turn's
+            // completion. Even a turn without a start event still owns it.
+            let id = site.driver.target.0.clone();
+            site.driver.codex.send(json!({"method":"thread/status/changed","params":{"threadId":id,"status":{"type":"idle"}}}));
+            timeout(LIMIT, async {
+                while site.status().status != ThreadStatus::Idle {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            site.busy().await;
+            site.driver.codex.quiet().await;
             site.driver.finish(&turn).await;
         }
         assert_eq!(site.status().status, ThreadStatus::Idle);
