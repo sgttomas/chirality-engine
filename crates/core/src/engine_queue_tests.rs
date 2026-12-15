@@ -103,6 +103,10 @@ impl HarnessAdapter for Turns {
             self.release.notified().await;
             return Ok(());
         }
+        if message.text == "joined before confirmation" {
+            self.sink.commit(vec![Update::Thread(summary(thread, ThreadStatus::Working))]).unwrap();
+            return Ok(());
+        }
         if message.text.ends_with("pends") {
             std::future::pending::<()>().await;
         }

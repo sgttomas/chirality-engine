@@ -284,3 +284,31 @@ async fn a_late_steer_reply_cannot_recreate_an_ended_personal_turn() {
     assert!(matches!(attempt(&e, "following").await, Ok(Accepted { .. })));
     finish(e, root).await;
 }
+
+#[tokio::test]
+async fn an_early_steer_reply_keeps_the_conditional_turn_identity_for_later_deliveries() {
+    let (e, turns, root) = engine_over("conditional-early-steer", vec![HarnessAction::Send, HarnessAction::Steer]);
+    turns.sink.commit(vec![Update::Thread(summary(&id(), ThreadStatus::Idle))]).unwrap();
+    let first = submit(&e, "held");
+    given(&turns, &["conditional held"]).await;
+    // The adapter publishes working without a start event and accepts a
+    // steer into this turn before the first caller receives the turn ID.
+    e.send(&id(), message("joined before confirmation"), any_settings()).await.unwrap();
+    assert!(!first.is_finished());
+    turns.release.notify_one();
+    let turn = TurnId("held".into());
+    assert_eq!(first.await.unwrap(), Ok(Accepted { turn: turn.clone() }));
+    turns.end(&id(), "held");
+    let req = RequestId("later".into());
+    let pending = PendingRequest { id: req.clone(), thread: id(), request: Request::Permissions { reason: None } };
+    turns.sink.commit(vec![Update::Pending(pending), Update::Thread(summary(&id(), ThreadStatus::NeedsApproval))]).unwrap();
+    assert_eq!(attempt(&e, "blocked").await, Ok(NotIdle));
+    let peer = MessageFrom { thread: ThreadId("claudeCode:peer".into()), title: None, report: None };
+    let sent = e.deliver(&id(), peer, Delivery::Message, "next").await.unwrap();
+    turns.sink.commit(vec![Update::Resolved(req)]).unwrap();
+    e.core().gate.flush().await;
+    assert_eq!(sent, Posted::Now, "the completed turn cannot trap a later peer message");
+    assert!(e.core().store.turns().waiting(&id()).is_empty());
+    assert!(turns.calls().last().unwrap().ends_with("next"));
+    finish(e, root).await;
+}

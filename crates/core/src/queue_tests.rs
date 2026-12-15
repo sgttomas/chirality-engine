@@ -279,6 +279,55 @@ fn competing_sends_hold_a_peer_until_the_last_refusal_or_the_accepted_turns_end(
 }
 
 #[test]
+fn an_overlapping_acceptance_cannot_erase_the_original_confirmation() {
+    for early_end in [false, true] {
+        let queue = TurnQueue::new();
+        let mut due = queue.deliveries().unwrap();
+        let t = id("r");
+        let attempt = queue.starting(&t).unwrap();
+        let ordinary = queue.sending(&t).unwrap();
+        assert!(queue.offer(queued("r", Sender::Thread(id("peer")), Delivery::Message, "later"), false).is_none());
+        queue.delivered(&t, ordinary, true);
+        if early_end {
+            queue.ended(&t, &turn());
+            assert!(due.is_empty(), "wait for confirmation of the turn that ended");
+        }
+        queue.confirm(&t, attempt, &turn());
+        queue.delivered(&t, attempt, false);
+        assert_eq!(queue.last_turn(&t), Some(turn()));
+        if !early_end {
+            queue.ended(&t, &TurnId("unrelated".into()));
+            assert!(due.is_empty(), "an unrelated end cannot free the confirmed turn");
+            queue.ended(&t, &turn());
+        }
+        let (_, sender, token) = claimed(&queue, &mut due).unwrap();
+        assert_eq!(sender, Sender::Thread(id("peer")));
+        queue.delivered(&t, token, false);
+        assert!(queue.settled(&t));
+    }
+}
+
+#[test]
+fn a_send_accepted_after_the_first_turn_ended_retains_its_own_place() {
+    let queue = TurnQueue::new();
+    let mut due = queue.deliveries().unwrap();
+    let t = id("r");
+    let attempt = queue.starting(&t).unwrap();
+    let ordinary = queue.sending(&t).unwrap();
+    queue.ended(&t, &turn());
+    queue.delivered(&t, ordinary, true);
+    queue.confirm(&t, attempt, &turn());
+    queue.delivered(&t, attempt, false);
+    assert_eq!(queue.last_turn(&t), Some(turn()));
+    assert!(queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "after"), false).is_none());
+    let next = TurnId("second".into());
+    queue.started(&t, &next);
+    assert!(due.is_empty());
+    assert_eq!(queue.ended(&t, &next), None);
+    assert_eq!(claimed(&queue, &mut due).unwrap().0, "after");
+}
+
+#[test]
 fn an_earlier_due_notice_cannot_claim_a_peer_while_an_ordinary_send_starts() {
     let (queue, mut rx) = running("r");
     let t = id("r");

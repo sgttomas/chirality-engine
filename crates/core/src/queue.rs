@@ -52,6 +52,14 @@ impl Queued {
 /// Who started a delivered turn, and with what.
 type Origin = (Sender, Delivery);
 
+/// Evidence received before the original start resolves. A steer can be
+/// acknowledged first, but only the original reply identifies its turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PendingStart {
+    ended: HashSet<TurnId>,
+    overlap_running: bool,
+}
+
 /// A thread the queue is not idle on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
@@ -61,9 +69,7 @@ enum Phase {
     /// The first message waiting is delivered once the deliverer claims it.
     Due,
     /// A delivery is under way until its token ends it or its turn starts.
-    /// Several ends can precede a start reply. Keep their identities only
-    /// for this attempt, until the reply identifies the admitted turn.
-    Delivering(u64, Origin, HashSet<TurnId>),
+    Delivering(u64, Origin, PendingStart),
 }
 
 #[derive(Default)]
@@ -90,12 +96,12 @@ struct State {
 
 impl State {
     fn person(&mut self, thread: &ThreadId, token: u64) {
-        let start = Phase::Delivering(token, (Sender::Person, Delivery::Message), HashSet::new());
+        let start = Phase::Delivering(token, (Sender::Person, Delivery::Message), PendingStart::default());
         self.phases.insert(thread.clone(), start);
     }
 
     fn begin(&mut self, token: u64, entry: &Queued) {
-        self.phases.insert(entry.to.clone(), Phase::Delivering(token, (entry.from.clone(), entry.kind), HashSet::new()));
+        self.phases.insert(entry.to.clone(), Phase::Delivering(token, (entry.from.clone(), entry.kind), PendingStart::default()));
     }
 
     fn discard(&mut self, thread: &ThreadId) -> Vec<u64> {
@@ -311,8 +317,9 @@ impl TurnQueue {
             }
             Some(origin) => origin,
             None => {
-                if let Some(Phase::Delivering(_, _, ended)) = state.phases.get_mut(thread) {
-                    ended.insert(turn.clone());
+                if let Some(Phase::Delivering(_, _, start)) = state.phases.get_mut(thread) {
+                    start.ended.insert(turn.clone());
+                    start.overlap_running = false;
                     return None;
                 }
                 let Some(Phase::Running(running, origin)) = state.phases.get(thread).cloned() else { return None };
@@ -343,11 +350,11 @@ impl TurnQueue {
     /// releases a turn already over and cannot affect a newer reservation.
     pub fn confirm(&self, thread: &ThreadId, token: u64, turn: &TurnId) {
         let mut state = self.lock();
-        let Some(Phase::Delivering(at, origin, ended)) = state.phases.get(thread) else { return };
+        let Some(Phase::Delivering(at, origin, start)) = state.phases.get(thread) else { return };
         if *at != token {
             return;
         }
-        if !ended.contains(turn) {
+        if !start.ended.contains(turn) {
             let held = Phase::Running(Some(turn.clone()), Some(origin.clone()));
             state.phases.insert(thread.clone(), held);
         }
@@ -369,14 +376,15 @@ impl TurnQueue {
             if tokens.is_empty() {
                 state.overlapping.remove(thread);
             }
-            if accepted && matches!(state.phases.get(thread), Some(Phase::Delivering(_, (Sender::Person, _), _))) {
-                state.phases.insert(thread.clone(), Phase::Running(None, Some((Sender::Person, Delivery::Message))));
+            if accepted && let Some(Phase::Delivering(_, (Sender::Person, _), start)) = state.phases.get_mut(thread) {
+                start.overlap_running = true;
             }
             return None;
         }
-        if let Some(Phase::Delivering(at, origin, _)) = state.phases.get(thread)
+        if let Some(Phase::Delivering(at, origin, start)) = state.phases.get(thread)
             && *at == token
         {
+            let accepted = accepted || start.overlap_running;
             let origin = origin.clone();
             // Refused while a turn its supplier began runs: that turn holds the thread, and its end frees it.
             let beside = (!accepted).then(|| state.beside.get_mut(thread).and_then(Vec::pop)).flatten();
