@@ -25,7 +25,7 @@ enum Order {
     Abandoned,
 }
 
-async fn burst(order: Order) {
+async fn open() -> (Arc<dyn crate::harness::adapter::NativeSession>, chirality_engine_anchor::Double) {
     let (process, mut cli) = SupervisedChild::double().unwrap();
     let frames = piped(process, None, super::wire::MAX_FRAME);
     let mut requests = BufReader::new(&mut cli.stdin).lines();
@@ -36,13 +36,43 @@ async fn burst(order: Order) {
             "response":{"current_permission_mode":"default","models":[{"value":"default","displayName":"Default"}]}}});
         cli.stdout.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
     });
-    let session = opened.unwrap();
+    (opened.unwrap(), cli)
+}
+
+#[tokio::test]
+async fn activity_before_the_first_hosted_command_cannot_leave_a_reservation_behind() {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        let (session, mut cli) = open().await;
+        let init = json!({"type":"system","subtype":"init","session_id":"session"});
+        let end = json!({"type":"result","subtype":"success","is_error":false});
+        // A reply to the following request establishes that the between-turn
+        // reader has finished with the initialization, even without a host.
+        let request = json!({"type":"control_request","request_id":"after","request":{"subtype":"can_use_tool"}});
+        cli.stdout.write_all(format!("{init}\n{end}\n{request}\n").as_bytes()).await.unwrap();
+        let line = BufReader::new(&mut cli.stdin).lines().next_line().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["response"]["request_id"], "after");
+        assert_eq!(reply["response"]["error"], "No active Claude Code turn.");
+        let first = session.clone().reserve(&TurnId("first".into()), "new message".into());
+        assert!(first.is_some());
+        assert!(session.clone().reserve(&TurnId("second".into()), "competing message".into()).is_none());
+        cli.exit(0);
+        session.close().await;
+    })
+    .await
+    .expect("an unhosted supplier turn held up the session");
+}
+
+async fn burst(order: Order) {
+    let (session, mut cli) = open().await;
+    let mut requests = BufReader::new(&mut cli.stdin).lines();
     let (core, store) = native_store::detached();
     let thread = ThreadId("claudeCode:session".into());
     let project = ProjectId("project".into());
     let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
     let message = Message { text: "ask".into(), attachments: vec![], threads: vec![], workflow: None };
     let out = TurnOutput::begin(store, live, Arc::default(), thread.clone(), message).unwrap();
+    let mut ready = out.host().changes();
     let command = out.turn_id().clone();
     let catalog = chirality_engine_core::assignment::Binding::new().served(None);
     let tools = Arc::new(Bridge::serve(&catalog, Attribution::SessionBound).await.unwrap());
@@ -56,6 +86,9 @@ async fn burst(order: Order) {
     });
     let user: Value = serde_json::from_str(&requests.next_line().await.unwrap().unwrap()).unwrap();
     assert!(!tools.active(&thread, &command, &project));
+    // In a prepared session Stop can target the command once the prompt
+    // is written, before Claude Code starts it or grants its tools.
+    ready.wait_for(|written| *written).await.unwrap();
     let init = json!({"type":"system","subtype":"init","session_id":"session","permissionMode":"default"});
     let end = json!({"type":"result","subtype":"success","is_error":false});
     let start = json!({"type":"command_lifecycle","state":"started","command_uuid":user["uuid"],"session_id":"session"});
@@ -106,4 +139,38 @@ async fn burst(order: Order) {
     assert!(!tools.active(&thread, &command, &project));
     tools.close().await;
     cli.exit(0);
+}
+
+#[tokio::test]
+async fn a_request_waiting_between_turns_prevents_an_input_reservation_until_withdrawn() {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        let (session, mut cli) = open().await;
+        let (_core, store) = native_store::detached();
+        let live = Arc::new(Mutex::new(Live { turns: vec![], ready: tokio::sync::watch::channel(false).0 }));
+        let replies = Arc::new(crate::harness::output::Replies::default());
+        let message = Message { text: "go".into(), attachments: vec![], threads: vec![], workflow: None };
+        let out = TurnOutput::begin(store, live, replies.clone(), ThreadId("claudeCode:session".into()), message).unwrap();
+        let mut completion = Completion::new(out.clone(), session.clone());
+        completion.hosted(NativeThread { host: out.host(), tools: None, project: ProjectId("project".into()) }, out.turn_id()).unwrap();
+        completion.end(Ok(TurnState::Completed));
+
+        let request = json!({"type":"control_request","request_id":"pending","request":{
+            "subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo pending"}}});
+        cli.stdout.write_all(format!("{request}\n").as_bytes()).await.unwrap();
+        while replies.pending().is_none() {
+            tokio::task::yield_now().await;
+        }
+        let reserve = || session.clone().reserve(&TurnId("next".into()), "new request".into());
+        assert!(reserve().is_none());
+        let cancel = json!({"type":"control_cancel_request","request_id":"pending"});
+        cli.stdout.write_all(format!("{cancel}\n").as_bytes()).await.unwrap();
+        while replies.pending().is_some() || !session.can_reopen() {
+            tokio::task::yield_now().await;
+        }
+        assert!(reserve().is_some());
+        cli.exit(0);
+        session.close().await;
+    })
+    .await
+    .expect("the request did not settle");
 }

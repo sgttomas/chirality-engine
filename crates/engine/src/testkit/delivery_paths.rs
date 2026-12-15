@@ -3,6 +3,8 @@
 //! access lowered while a message waits, access not known after a restart, a
 //! fork and a project added back, and Codex stopping as a message is sent.
 
+mod admission;
+
 use std::time::Duration;
 
 use serde_json::{Value, json};

@@ -5,9 +5,12 @@ mod options;
 mod permission;
 mod projection;
 mod question;
+#[cfg(feature = "testkit")]
+pub mod wire;
+#[cfg(not(feature = "testkit"))]
+pub(crate) mod wire;
 reached! {
     mod access;
-    mod wire;
 }
 
 use serde_json::{Value, json};

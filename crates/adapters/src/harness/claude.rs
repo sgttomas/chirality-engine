@@ -295,19 +295,15 @@ impl NativeSession for Session {
         self.configure(settings).await?;
         let prompt_id = Uuid::new_v4().to_string();
         let rx = self.conn.turn_of(&prompt_id, Some(out.turn_id().clone()))?;
-        self.interrupted.store(false, Ordering::Release);
-        let frame = json!({"type":"user","uuid":prompt_id,"session_id":self.id,"message":{"role":"user","content":input},"parent_tool_use_id":null});
-        if let Err(error) = self.conn.writer.send(frame).await {
-            self.conn.close().await;
-            return Err(error);
-        }
-        // Cancelling a fresh CLI's first queued message before system/init leaves
-        // no session to resume. The first init precedes model output. Later turns
-        // already have a native session and can be cancelled in the queue.
-        if !self.awaiting_first_init.load(Ordering::Acquire) {
-            out.started();
-        }
-        self.run(rx, &out).await
+        self.write_prompt(input, prompt_id, rx, out).await
+    }
+    fn reserve(self: Arc<Self>, turn: &TurnId, input: String) -> Option<super::adapter::PreparedPrompt> {
+        let prompt = Uuid::new_v4().to_string();
+        let rx = self.conn.reserve(&prompt, turn, || {
+            self.handlers.try_lock().is_ok_and(|requests| requests.is_empty())
+                && self.subagents.try_lock().is_ok_and(|tasks| !tasks.any_running())
+        })?;
+        Some(Box::new(move |out| Box::pin(async move { self.write_prompt(input, prompt, rx, out).await })))
     }
     fn hosted(&self, thread: NativeThread, turn: &TurnId) -> Result<Option<crate::mcp::TurnLease>> {
         self.conn.hosted(thread, turn);
@@ -335,6 +331,24 @@ impl NativeSession for Session {
 }
 
 impl Session {
+    async fn write_prompt(
+        &self, input: String, prompt_id: String, rx: tokio::sync::mpsc::Receiver<Result<wire::TurnFrame>>, out: TurnOutput,
+    ) -> Result<TurnState> {
+        self.interrupted.store(false, Ordering::Release);
+        let frame = json!({"type":"user","uuid":prompt_id,"session_id":self.id,"message":{"role":"user","content":input},"parent_tool_use_id":null});
+        if let Err(error) = self.conn.writer.send(frame).await {
+            self.conn.close().await;
+            return Err(error);
+        }
+        // Cancelling a fresh CLI's first queued message before system/init leaves
+        // no session to resume. The first init precedes model output. Later turns
+        // already have a native session and can be cancelled in the queue.
+        if !self.awaiting_first_init.load(Ordering::Acquire) {
+            out.started();
+        }
+        self.run(rx, &out).await
+    }
+
     fn end(&self, frame: Frame) -> Result<TurnState> {
         if frame.is_error != Some(false) || frame.subtype.as_deref() != Some("success") {
             if self.interrupted.load(Ordering::Acquire) && frame.subtype.as_deref() == Some("error_during_execution") {

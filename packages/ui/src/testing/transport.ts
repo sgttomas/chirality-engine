@@ -108,6 +108,10 @@ export class ReplayTransport implements Transport {
         this.optionReads.push(structuredClone(args));
         if (!this.data.options) throw notRecorded;
         return structuredClone((args.thread || args.settings ? this.data.configuredOptions : undefined) ?? this.data.options);
+      case "try_start_turn":
+        // Existing recordings cannot distinguish an ordinary send from an
+        // explicit conditional start, even when the text and turn match.
+        throw notRecorded;
       case "start_thread":
         return this.startThread();
       case "fork": {

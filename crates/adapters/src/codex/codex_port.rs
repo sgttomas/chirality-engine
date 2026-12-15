@@ -19,7 +19,7 @@ use crate::session::Inner;
 pub(crate) fn capabilities() -> HarnessCapabilities {
     use HarnessAction::*;
     let actions = vec![Send, Stop, Approve, Question, Resume, Steer, Attach, Mention, Fork, Revert, Rename, Archive, SignIn, SignOut];
-    HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access], tool_pre_approval: true, external_mcp_auth: true }
+    HarnessCapabilities { actions, settings: vec![HarnessSetting::Model, HarnessSetting::Effort, HarnessSetting::Access], session_settings: false, tool_pre_approval: true, external_mcp_auth: true }
 }
 
 pub struct CodexAdapter(pub Arc<Inner>);
@@ -71,6 +71,15 @@ impl HarnessAdapter for CodexAdapter {
     async fn prompt(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         self.ready().await?;
         self.0.send(thread, message, CodexSettings::of(&settings)).await
+    }
+
+    async fn try_start_turn(&self, project: &ProjectId, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<TurnAdmission> {
+        let mode = crate::turns::Sending::IfIdle(project.clone());
+        let started = self.0.send_as(thread, message, CodexSettings::of(&settings), mode).await?;
+        Ok(match started {
+            Some(turn) => TurnAdmission::Accepted { turn },
+            None => TurnAdmission::NotIdle,
+        })
     }
 
     async fn steer(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {

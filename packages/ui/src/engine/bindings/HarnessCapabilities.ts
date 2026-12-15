@@ -11,5 +11,9 @@ import type { HarnessSetting } from "./HarnessSetting";
  * runs with no prompt. `external_mcp_auth`: the supplier, at its Tested
  * Version, keeps an external server's header no longer than the session it
  * was given for, so a session can take an authenticated `ExternalServer`.
+ *
+ * When `session_settings` is true, prepare the session's choices with
+ * [`crate::Engine::harness_options`] before a conditional start. Otherwise
+ * the adapter applies the selections to the requested turn.
  */
-export type HarnessCapabilities = { actions: Array<HarnessAction>, settings: Array<HarnessSetting>, toolPreApproval: boolean, externalMcpAuth: boolean, };
+export type HarnessCapabilities = { actions: Array<HarnessAction>, settings: Array<HarnessSetting>, sessionSettings: boolean, toolPreApproval: boolean, externalMcpAuth: boolean, };

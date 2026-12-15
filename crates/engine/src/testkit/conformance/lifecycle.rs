@@ -392,6 +392,11 @@ async fn sign_in_refreshes_only_its_idle_draft_and_keeps_a_running_turn_stoppabl
         assert_eq!(after.turns, before.turns);
         engine.interrupt(&thread).await.unwrap();
         ended(&mut events, TurnState::Interrupted).await;
+        // The scripted account change requires an explicit session refresh
+        // before another conditional start can use the existing conversation.
+        let outcome = engine.try_start_turn(&project, &thread, text("Hold this"), settings.sent()).await.unwrap();
+        assert_eq!(outcome, TurnAdmission::NeedsPreparation);
+        assert!(engine.snapshot().queued.is_none());
         engine.shutdown().await;
         assert_eq!(native.failure(), None);
     }

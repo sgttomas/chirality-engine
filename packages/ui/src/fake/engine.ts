@@ -25,13 +25,14 @@ import type {
   ThreadSummary,
   ThreadView,
   Turn,
+  TurnAdmission,
   TurnId,
   TurnSettings,
   WorkflowId,
 } from "../engine/types";
 import { harnessNames } from "../state/harness";
 import { completedFileDiffs, subtreeOf } from "../state/selectors";
-import { FakeHarnessOps, harnessStates } from "./harnesses";
+import { FakeHarnessOps, FakeSessions, harnessStates, savedSettings } from "./harnesses";
 import { files, libraryWorkflows, models, projectWorkflow, workflowText } from "./fixtures";
 import { scriptFor, type Run, type Script } from "./scripts";
 
@@ -75,6 +76,7 @@ export class FakeEngine implements EngineClient {
   private listeners = new Set<(event: Numbered) => void>();
   private seq = 0;
   private running = new Map<ThreadId, Running>();
+  private sessions = new FakeSessions();
   private waiting = new Map<RequestId, { thread: ThreadId; resolve: (a: Answer) => void }>();
   private marks = new Map<string, () => void>();
   /** Files the fake's turns wrote, by absolute path. */
@@ -160,9 +162,18 @@ export class FakeEngine implements EngineClient {
     if (harness !== "codex") return fail({ kind: "invalid", message: "This action is unavailable for this harness." });
     this.account(harness, { state: "signedOut" });
   }
-  /** Codex's models and the chosen model's reasoning levels, as the engine offers them. */
-  async harnessOptions(_project: ProjectId, harness: Harness, _thread: ThreadId | null, settings?: TurnSettings): Promise<HarnessOption[]> {
-    if (harness !== "codex") return fail({ kind: "invalid", message: "This action is unavailable for this harness." });
+  async harnessOptions(project: ProjectId, harness: Harness, thread: ThreadId | null, settings?: TurnSettings): Promise<HarnessOption[]> {
+    if (harness !== "codex") {
+      if (thread === null) return fail({ kind: "invalid", message: "This action is unavailable for this harness." });
+      const target = this.views.get(thread)?.summary;
+      if (!target || target.project !== project || target.harness !== harness || !this.snap.projects.some((p) => p.id === project)) {
+        return fail({ kind: "notFound", what: "selected conversation" });
+      }
+      if (settings && (target.subagent || this.running.has(thread))) return fail({ kind: "invalid", message: "The session cannot change now." });
+      const options = this.sessions.options(target, settings);
+      if (settings) this.emitThread(thread);
+      return options;
+    }
     const listed = this.codex().models;
     const model = listed.find((m) => m.id === settings?.values.model) ?? listed.find((m) => m.isDefault) ?? listed[0];
     const effort = model.efforts.find((e) => e === settings?.values.effort) ?? model.defaultEffort ?? model.efforts[0];
@@ -212,7 +223,7 @@ export class FakeEngine implements EngineClient {
       subagent: null,
       assignedBy: null,
       updatedAt: now(),
-      settings,
+      settings: savedSettings(harness, settings),
     };
     this.snap.threads.unshift(summary);
     this.views.set(summary.id, { summary, turns: [], seq: 0 });
@@ -246,9 +257,26 @@ export class FakeEngine implements EngineClient {
     if (!this.views.has(thread)) return fail({ kind: "notFound", what: `thread ${thread}` });
     if (this.summary(thread).subagent) return fail({ kind: "invalid", message: "A subagent takes its messages from the agent that started it." });
     const running = this.running.get(thread);
-    if (!running) return this.startTurn(thread, message, settings);
+    if (!running) {
+      this.startTurn(thread, message, settings);
+      return;
+    }
     running.steers.push(message);
     this.addItem(thread, running.turn, this.userItem(message));
+  }
+  async tryStartTurn(project: ProjectId, thread: ThreadId, message: Message, settings: TurnSettings): Promise<TurnAdmission> {
+    const target = this.views.get(thread)?.summary;
+    if (!target || target.project !== project || !this.snap.projects.some((p) => p.id === project)) {
+      return fail({ kind: "notFound", what: "selected conversation" });
+    }
+    if (target.subagent) return fail({ kind: "invalid", message: "A subagent takes its messages from the agent that started it." });
+    const { harness } = target;
+    const { actions, sessionSettings } = this.snap.harnesses.find((h) => h.harness === harness)!.capabilities;
+    const action = message.attachments.length && !actions.includes("attach") ? "attach" : message.threads.length && !actions.includes("mention") ? "mention" : null;
+    if (action) return fail({ kind: "unsupported", harness, action, message: `${harnessNames[harness]} does not offer ${action}.` });
+    if (this.running.has(thread) || target.status.state !== "idle") return { kind: "notIdle" };
+    if (sessionSettings && !this.sessions.matches(target, settings)) return { kind: "needsPreparation" };
+    return { kind: "accepted", turn: this.startTurn(thread, message, settings) };
   }
   async interrupt(thread: ThreadId) {
     const running = this.running.get(thread);
@@ -337,7 +365,7 @@ export class FakeEngine implements EngineClient {
     const script = given ?? scriptFor(message!);
     view.turns.push(turn);
     const summary = view.summary;
-    summary.settings = settings;
+    settings = this.sessions.begin(summary, settings);
     if (!summary.title && message) summary.title = titleOf(message.text);
     const running: Running = { turn, stopped: false, steers: [], done: Promise.resolve() };
     this.running.set(thread, running);
@@ -351,6 +379,7 @@ export class FakeEngine implements EngineClient {
         () => this.endTurn(thread, running, { state: "completed" }),
         (e) => this.endTurn(thread, running, e instanceof Stopped ? { state: "interrupted" } : { state: "failed", message: String(e) }),
       );
+    return turn.id;
   }
 
   private async answerSteers(run: Run, running: Running) {

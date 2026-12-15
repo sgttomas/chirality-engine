@@ -50,6 +50,13 @@ pub enum Incoming {
     Request { id: Value, method: String, params: Value },
 }
 
+impl Incoming {
+    pub(super) fn thread(&self) -> Option<&str> {
+        let (Self::Notification { params, .. } | Self::Request { params, .. }) = self;
+        params["threadId"].as_str().or_else(|| params["thread"]["id"].as_str())
+    }
+}
+
 type Reply = oneshot::Sender<Result<Value, RpcError>>;
 
 pub struct RpcClient {
@@ -72,6 +79,11 @@ pub struct RpcClient {
 struct Gate {
     routed: u64,
     handled: u64,
+    /// Only the most recent unhandled frame for each thread. An admission
+    /// need not wait on an unrelated thread or an account read.
+    threads: HashMap<String, u64>,
+    /// A request may be shown on an ancestor instead of its source thread.
+    requests: HashMap<String, u64>,
     closed: bool,
     frozen: bool,
 }
@@ -152,18 +164,47 @@ impl RpcClient {
 
     /// A frame Codex sent of its own accord is queued: counted, unless the
     /// session is frozen, when it is dropped (`false`) and never handled.
-    fn take(&self) -> bool {
+    fn take(&self, incoming: &Incoming) -> bool {
         self.change(|g| {
             if !g.frozen {
                 g.routed += 1;
+                if let Some(thread) = incoming.thread() {
+                    g.threads.insert(thread.to_owned(), g.routed);
+                    if matches!(incoming, Incoming::Request { .. }) {
+                        g.requests.insert(thread.to_owned(), g.routed);
+                    }
+                }
             }
             !g.frozen
         })
     }
 
     /// One frame Codex sent of its own accord has been handled.
-    pub fn mark_handled(&self) {
-        self.change(|g| g.handled += 1);
+    pub(super) fn mark_handled(&self, thread: Option<String>) {
+        self.change(|g| {
+            g.handled += 1;
+            if let Some(thread) = thread {
+                for pending in [&mut g.threads, &mut g.requests] {
+                    if pending.get(&thread) == Some(&g.handled) {
+                        pending.remove(&thread);
+                    }
+                }
+            }
+        });
+    }
+
+    /// A notification or supplier request already reached the transport,
+    /// but its effect is not yet known to the adapter.
+    #[cfg(test)]
+    pub(super) fn pending_for(&self, thread: &str) -> bool {
+        self.pending_on(thread, |_| false)
+    }
+
+    /// The caller already holds the thread map. Resolve outstanding requests
+    /// against that same view without dropping the transport lock.
+    pub(super) fn pending_on(&self, thread: &str, shown_here: impl Fn(&str) -> bool) -> bool {
+        let gate = self.gate.lock().unwrap();
+        gate.threads.contains_key(thread) || gate.requests.keys().any(|id| shown_here(id))
     }
 
     /// No more frames will be handled: whoever reads them has stopped (the
@@ -254,14 +295,13 @@ fn route(mut frame: Value, pending: &Mutex<HashMap<i64, Reply>>, events: &mpsc::
     let params = frame.get_mut("params").map(Value::take).unwrap_or(Value::Null);
     match (method, id) {
         // Of a frozen session (being stopped), nothing Codex sends of its own accord is queued.
-        (Some(method), Some(id)) => {
-            if client.take() {
-                let _ = events.send(Incoming::Request { id, method, params });
-            }
-        }
-        (Some(method), None) => {
-            if client.take() {
-                let _ = events.send(Incoming::Notification { method, params });
+        (Some(method), id) => {
+            let incoming = match id {
+                Some(id) => Incoming::Request { id, method, params },
+                None => Incoming::Notification { method, params },
+            };
+            if client.take(&incoming) {
+                let _ = events.send(incoming);
             }
         }
         (None, Some(id)) => {
@@ -298,6 +338,72 @@ mod tests {
         (client, events, out_rx, in_tx)
     }
 
+    async fn delivered<T>(delivery: impl Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(2), delivery)
+            .await
+            .expect("the RPC client stopped making progress")
+    }
+
+    /// Observe routing without taking the frame from the receiver.
+    async fn queue_one(client: &RpcClient, inbound: &mpsc::UnboundedSender<String>) {
+        let mut changed = client.changed.subscribe();
+        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
+        delivered(changed.changed()).await.unwrap();
+        assert_eq!(client.routed(), 1);
+    }
+
+    #[tokio::test]
+    async fn admission_tracks_only_its_threads_frames_until_the_last_is_handled() {
+        let (client, mut events, _out, inbound) = pair();
+        for frame in [
+            json!({"method":"thread/started","params":{"thread":{"id":"a"}}}),
+            json!({"method":"turn/started","params":{"threadId":"b"}}),
+            json!({"id":7,"method":"item/tool/requestUserInput","params":{"threadId":"a"}}),
+            json!({"method":"account/updated","params":{}}),
+        ] {
+            inbound.send(frame.to_string()).unwrap();
+        }
+        let mut ordered = vec![];
+        for _ in 0..4 {
+            ordered.push(delivered(events.recv()).await.unwrap());
+        }
+        for (frame, a, b) in [
+            (&ordered[0], true, true), (&ordered[1], true, false),
+            (&ordered[2], false, false), (&ordered[3], false, false),
+        ] {
+            assert!(!client.pending_for("other"));
+            client.mark_handled(frame.thread().map(str::to_owned));
+            assert_eq!((client.pending_for("a"), client.pending_for("b")), (a, b));
+        }
+        assert!(delivered(client.drained()).await);
+    }
+
+    #[tokio::test]
+    async fn a_request_keeps_its_recipient_occupied_through_later_source_notifications() {
+        let (client, mut events, _out, inbound) = pair();
+        for frame in [
+            json!({"id":1,"method":"item/tool/requestUserInput","params":{"threadId":"child"}}),
+            json!({"id":2,"method":"item/tool/requestUserInput","params":{"threadId":"child"}}),
+            json!({"method":"thread/status/changed","params":{"threadId":"child"}}),
+        ] {
+            inbound.send(frame.to_string()).unwrap();
+        }
+        let first = delivered(events.recv()).await.unwrap();
+        let second = delivered(events.recv()).await.unwrap();
+        let notice = delivered(events.recv()).await.unwrap();
+        let held = || client.pending_on("parent", |source| source == "child");
+        assert!(held());
+        assert!(!client.pending_on("sibling", |source| source == "other"));
+        client.mark_handled(first.thread().map(str::to_owned));
+        assert!(held());
+        client.mark_handled(second.thread().map(str::to_owned));
+        assert!(!held());
+        assert!(client.pending_for("child"));
+        client.mark_handled(notice.thread().map(str::to_owned));
+        assert!(!client.pending_for("child"));
+        assert!(delivered(client.drained()).await);
+    }
+
     #[tokio::test]
     async fn requests_are_correlated_and_server_frames_routed() {
         let (client, mut events, mut out, inbound) = pair();
@@ -305,14 +411,14 @@ mod tests {
             let client = client.clone();
             async move { client.request_value("a/b", json!({"x": 1})).await }
         });
-        let sent: Value = serde_json::from_str(&out.recv().await.unwrap()).unwrap();
+        let sent: Value = serde_json::from_str(&delivered(out.recv()).await.unwrap()).unwrap();
         assert_eq!(sent, json!({"id": 1, "method": "a/b", "params": {"x": 1}}));
         inbound.send(r#"{"method":"n","params":{"k":2}}"#.into()).unwrap();
         inbound.send(r#"{"id":"s1","method":"ask","params":{}}"#.into()).unwrap();
         inbound.send(r#"{"id":1,"result":{"ok":true}}"#.into()).unwrap();
-        assert_eq!(call.await.unwrap(), Ok(json!({"ok": true})));
-        assert!(matches!(events.recv().await, Some(Incoming::Notification { method, .. }) if method == "n"));
-        assert!(matches!(events.recv().await, Some(Incoming::Request { id, .. }) if id == json!("s1")));
+        assert_eq!(delivered(call).await.unwrap(), Ok(json!({"ok": true})));
+        assert!(matches!(delivered(events.recv()).await, Some(Incoming::Notification { method, .. }) if method == "n"));
+        assert!(matches!(delivered(events.recv()).await, Some(Incoming::Request { id, .. }) if id == json!("s1")));
     }
 
     #[tokio::test]
@@ -322,16 +428,16 @@ mod tests {
             let client = client.clone();
             async move { client.request_value("x", json!({})).await }
         });
-        out.recv().await.unwrap();
+        delivered(out.recv()).await.unwrap();
         inbound.send(r#"{"id":1,"error":{"code":-32600,"message":"no"}}"#.into()).unwrap();
-        assert_eq!(first.await.unwrap(), Err(RpcError::Server { code: -32600, message: "no".into() }));
+        assert_eq!(delivered(first).await.unwrap(), Err(RpcError::Server { code: -32600, message: "no".into() }));
         let second = tokio::spawn({
             let client = client.clone();
             async move { client.request_value("y", json!({})).await }
         });
-        out.recv().await.unwrap();
+        delivered(out.recv()).await.unwrap();
         drop(inbound);
-        assert_eq!(second.await.unwrap(), Err(RpcError::Closed));
+        assert_eq!(delivered(second).await.unwrap(), Err(RpcError::Closed));
         let third = tokio::time::timeout(std::time::Duration::from_millis(500), client.request_value("z", json!({})));
         assert_eq!(third.await.expect("failed at once, not left waiting"), Err(RpcError::Closed), "asked after the connection ended");
     }
@@ -341,11 +447,8 @@ mod tests {
     #[tokio::test]
     async fn drained_ends_when_frames_will_never_be_handled() {
         let (client, _events, _out, inbound) = pair();
-        assert!(client.drained().await, "nothing queued");
-        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed() == 0 {
-            tokio::task::yield_now().await;
-        }
+        assert!(delivered(client.drained()).await, "nothing queued");
+        queue_one(&client, &inbound).await;
         let waiting = tokio::spawn({
             let client = client.clone();
             async move { client.drained().await }
@@ -355,17 +458,14 @@ mod tests {
         client.close();
         let drained = tokio::time::timeout(std::time::Duration::from_secs(2), waiting).await.expect("not left waiting").unwrap();
         assert!(!drained);
-        assert!(!client.drained().await, "closed: never drained again");
+        assert!(!delivered(client.drained()).await, "closed: never drained again");
 
         let (client, _events, _out, inbound) = pair();
-        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed() == 0 {
-            tokio::task::yield_now().await;
-        }
-        client.mark_handled();
-        assert!(client.drained().await);
+        queue_one(&client, &inbound).await;
+        client.mark_handled(None);
+        assert!(delivered(client.drained()).await);
         client.stop_handling();
-        assert!(client.drained().await, "everything queued was handled before it stopped");
+        assert!(delivered(client.drained()).await, "everything queued was handled before it stopped");
     }
 
     /// The connection's end alone (no close, no shutdown) ends a wait for a
@@ -373,10 +473,7 @@ mod tests {
     #[tokio::test]
     async fn drained_ends_when_the_connection_ends() {
         let (client, events, _out, inbound) = pair();
-        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed() == 0 {
-            tokio::task::yield_now().await;
-        }
+        queue_one(&client, &inbound).await;
         drop(events);
         let waiting = tokio::spawn({
             let client = client.clone();
@@ -395,20 +492,17 @@ mod tests {
     #[tokio::test]
     async fn a_frozen_client_takes_no_more_frames() {
         let (client, mut events, _out, inbound) = pair();
-        inbound.send(r#"{"method":"n","params":{}}"#.into()).unwrap();
-        while client.routed() == 0 {
-            tokio::task::yield_now().await;
-        }
+        queue_one(&client, &inbound).await;
         assert!(!client.try_freeze(), "a frame is queued and not handled");
-        events.recv().await.unwrap();
+        delivered(events.recv()).await.unwrap();
         assert!(!client.try_freeze(), "a frame is being handled");
-        client.mark_handled();
+        client.mark_handled(None);
         assert!(client.try_freeze());
         inbound.send(r#"{"method":"turn/started","params":{}}"#.into()).unwrap();
         inbound.send(r#"{"id":"s2","method":"ask","params":{}}"#.into()).unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert_eq!(client.routed(), 1, "dropped, not counted");
         assert!(events.try_recv().is_err(), "nothing handed on");
-        assert!(client.drained().await);
+        assert!(delivered(client.drained()).await);
     }
 }

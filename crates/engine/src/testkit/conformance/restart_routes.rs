@@ -28,6 +28,7 @@ use crate::testkit::harness::{Run, run_isolated, scratch, text};
 use crate::testkit::transcript::Entry;
 
 const CHILD: &str = "CHIRALITY_ROUTES_CHILD";
+const REFUSALS: &str = "CHIRALITY_ROUTES_REFUSALS";
 const CASE: &str = "testkit::conformance::restart_routes::isolated_restart_routes";
 /// Text said in each conversation, after its first message (which titles it).
 const SAID: [&str; 4] = ["Survey sentinel 7Q-PLINTH", "Hello from the stub.", "Same settings.", "STUB[again] Once more."];
@@ -35,6 +36,15 @@ const NATIVE: [Harness; 2] = [Harness::Antigravity, Harness::ClaudeCode];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn threads_open_after_a_restart_on_their_harness_with_their_settings() {
+    restart_routes(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withheld_settings_cannot_replace_the_choices_restored_after_restart() {
+    restart_routes(true).await;
+}
+
+async fn restart_routes(attempt_changes: bool) {
     let run = Run::new(&scratch(), "routes");
     for harness in NATIVE {
         for name in ["model_and_settings", "restart"] {
@@ -42,7 +52,10 @@ async fn threads_open_after_a_restart_on_their_harness_with_their_settings() {
         }
     }
     let folder = |name: &str| std::ffi::OsString::from(run.root.join(name));
-    let env = [("HOME", folder("userhome")), ("TMPDIR", folder("tmp")), ("CLAUDE_CONFIG_DIR", folder("profile")), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), (CHILD, run.root.clone().into())];
+    let mut env = vec![("HOME", folder("userhome")), ("TMPDIR", folder("tmp")), ("CLAUDE_CONFIG_DIR", folder("profile")), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), (CHILD, run.root.clone().into())];
+    if attempt_changes {
+        env.push((REFUSALS, "1".into()));
+    }
     let test = std::env::current_exe().unwrap();
     assert!(run_isolated(&test, &run.root, CASE, &env, Duration::from_secs(90)).await, "the isolated run failed");
     std::fs::remove_dir_all(&run.root).unwrap();
@@ -200,8 +213,29 @@ async fn read_codex(engine: &Engine, wire: &mut Wire, thread: &ThreadId, cwd: &P
     reading.await.unwrap().expect("the Codex thread opens")
 }
 
+/// On the second run only, try one different offered value at a time
+/// before shutdown. Exactly the same supplier recordings must still fit.
+async fn withhold_changes(engine: &Engine, project: &ProjectId, thread: &ThreadId, harness: Harness) -> TurnSettings {
+    let selected = || engine.snapshot().threads.into_iter().find(|s| &s.id == thread).unwrap().settings.unwrap();
+    let before = selected();
+    let options = engine.harness_options(project, harness, Some(thread), None).await.unwrap();
+    let mut tried = Vec::new();
+    for option in &options {
+        let Some(other) = option.choices.iter().find(|c| c.id != option.current && c.id != "bypassPermissions") else { continue };
+        let expected = TurnSettings { access: Access::Unknown, values: [(option.id.clone(), other.id.clone())].into() };
+        let start = engine.try_start_turn(project, thread, text("Keep this with the host."), expected);
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), start).await.unwrap().unwrap(), TurnAdmission::NeedsPreparation);
+        assert_eq!(selected(), before);
+        assert_eq!(engine.harness_options(project, harness, Some(thread), None).await.unwrap(), options);
+        assert!(engine.snapshot().queued.is_none());
+        tried.push(option.id.as_str());
+    }
+    assert!(tried.contains(&"model") && tried.len() >= 2, "{harness:?}: {tried:?}");
+    before
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "run in isolation by threads_open_after_a_restart_on_their_harness_with_their_settings"]
+#[ignore = "run by each isolated restart comparison"]
 async fn isolated_restart_routes() {
     let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else { return };
     let chosen_sessions = NATIVE.map(|h| recording(&root, h, "model_and_settings").sessions.remove(0)).to_vec();
@@ -219,6 +253,12 @@ async fn isolated_restart_routes() {
     let codex = start_codex(&engine, &mut wire, &project).await;
     let (agy, agy_chosen) = start_native(&engine, Harness::Antigravity, &project.id).await;
     let (claude, claude_chosen) = start_native(&engine, Harness::ClaudeCode, &project.id).await;
+    let mut saved = Vec::new();
+    if std::env::var_os(REFUSALS).is_some() {
+        for (id, harness) in [(&agy, Harness::Antigravity), (&claude, Harness::ClaudeCode)] {
+            saved.push((id, withhold_changes(&engine, &project.id, id, harness).await));
+        }
+    }
     engine.shutdown().await;
     assert_eq!(native.failure(), None);
     native.finish();
@@ -231,6 +271,9 @@ async fn isolated_restart_routes() {
     let resumed_sessions = NATIVE.map(|h| resumed(&root, h)).to_vec();
     let (engine, _codex, mut wires, native) = made(&root, vec!["model=\"gpt-6.1-terra\"".into()], resumed_sessions);
     let summary = |engine: &Engine, id: &ThreadId| engine.snapshot().threads.into_iter().find(|t| &t.id == id).expect("listed from the index");
+    for (id, settings) in saved {
+        assert_eq!(summary(&engine, id).settings, Some(settings));
+    }
     assert_eq!((summary(&engine, &codex).harness, summary(&engine, &codex).settings), (Harness::Codex, Some(codex_settings())));
     for (thread, harness, chosen) in [(&agy, Harness::Antigravity, &agy_chosen), (&claude, Harness::ClaudeCode, &claude_chosen)] {
         let listed = summary(&engine, thread);

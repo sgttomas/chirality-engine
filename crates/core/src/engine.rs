@@ -336,6 +336,35 @@ impl Engine {
         self.message(thread, harness, message, settings).await
     }
 
+    /// Start a new turn on the selected existing thread only while idle.
+    /// Unlike [`Self::send`], this never steers or queues the message. Where
+    /// [`HarnessCapabilities::session_settings`] is true, prepare the session
+    /// separately. Supplied values must match and Full access must be explicit.
+    ///
+    /// A refusal leaves the message with the host. After a lost reply, check
+    /// the conversation and any host effect before deciding whether to retry.
+    /// A leased call can precede the reply. The ID identifies a turn in this
+    /// engine, without proving intent, exclusive use, authority or completion.
+    pub async fn try_start_turn(&self, project: &ProjectId, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<TurnAdmission> {
+        self.core().gate.flush().await;
+        let adapter = self.adapter_for(thread)?.clone();
+        self.core().admits(adapter.harness(), &message)?;
+        let Some(token) = self.core().store.reserve_turn(project, thread)? else { return Ok(TurnAdmission::NotIdle) };
+
+        // The reservation belongs to the attempt even when its caller leaves.
+        let (engine, project, thread) = (self.clone(), project.clone(), thread.clone());
+        tokio::spawn(async move {
+            let store = &engine.core().store;
+            let _reservation = Ending { store, thread: thread.clone(), token, accepted: false };
+            let result = adapter.try_start_turn(&project, &thread, message, settings).await;
+            engine.core().gate.flush().await;
+            if let Ok(TurnAdmission::Accepted { turn }) = &result {
+                store.turns().confirm(&thread, token, turn);
+            }
+            result
+        }).await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
+    }
+
     /// A message or report another thread sends, marked as from it: it starts
     /// a turn on an idle thread, or waits behind the running turn and what
     /// waits before it; it never steers.
@@ -380,14 +409,19 @@ impl Engine {
             return match self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
                 true => self.flushed(adapter.steer(thread, message, settings).await).await,
                 false => {
-                    let queue = self.core().store.turns();
-                    let mut ending = queue.starting(thread).map(|token| Ending { store: &self.core().store, thread: thread.clone(), token, accepted: false });
-                    let result = adapter.prompt(thread, message, settings).await;
-                    if let Some(ending) = &mut ending {
-                        ending.accepted = result.is_ok();
-                    }
-                    drop(ending);
-                    self.flushed(result).await
+                    let token = self.core().store.turns().sending(thread);
+                    let (engine, thread) = (self.clone(), thread.clone());
+                    tokio::spawn(async move {
+                        let mut ending = token.map(|token| Ending { store: &engine.core().store, thread: thread.clone(), token, accepted: false });
+                        let result = engine.adapter(harness).prompt(&thread, message, settings).await;
+                        engine.core().gate.flush().await;
+                        if let Some(ending) = &mut ending {
+                            // A successful steer can be acknowledged after
+                            // its turn ended. It starts no further turn.
+                            ending.accepted = result.is_ok() && engine.core().working(&thread);
+                        }
+                        result
+                    }).await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
                 }
             };
         }
@@ -554,3 +588,7 @@ mod neutral_tests;
 #[cfg(test)]
 #[path = "engine_queued_message_tests.rs"]
 mod queued_message_tests;
+
+#[cfg(test)]
+#[path = "engine_admission_tests.rs"]
+mod admission_tests;

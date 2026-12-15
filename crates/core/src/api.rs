@@ -546,7 +546,8 @@ pub struct Numbered {
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum EngineError {
-    /// The harness's supplier is not running, so nothing reached it.
+    /// The supplier is unavailable. If the connection failed during a call,
+    /// the supplier may already have received it.
     #[error("{} is not running: {message}", harness.name())]
     Unavailable { harness: Harness, message: String },
     /// The supplier refused or failed the call, in its own words.

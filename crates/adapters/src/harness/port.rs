@@ -29,7 +29,7 @@ pub(crate) fn capabilities(harness: Harness) -> HarnessCapabilities {
     };
     let settings = vec![HarnessSetting::Model, HarnessSetting::Effort, own];
     let actions = [Send, Stop, Approve, Question, Resume, SignIn].into_iter().chain(fork).collect();
-    HarnessCapabilities { actions, settings, tool_pre_approval, external_mcp_auth }
+    HarnessCapabilities { actions, settings, session_settings: true, tool_pre_approval, external_mcp_auth }
 }
 
 pub struct NativeAdapter {
@@ -105,6 +105,11 @@ impl HarnessAdapter for NativeAdapter {
     async fn prompt(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()> {
         let project = self.harnesses.project_of(thread).ok_or_else(|| EngineError::NotFound { what: format!("harness thread {}", thread.0) })?;
         self.send(project, Some(thread.clone()), message, settings, None).await.map(|_| ())
+    }
+
+    async fn try_start_turn(&self, project: &ProjectId, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<TurnAdmission> {
+        let input = super::prompt(&self.workflow_roots, || self.harnesses.find_project(project), &message)?;
+        self.harnesses.try_start(project, self.harness, thread, message, &settings.values, input)
     }
 
     async fn interrupt(&self, thread: &ThreadId) -> Result<()> {

@@ -50,9 +50,14 @@ try {
     "src/main.tsx",
     `import { createRoot } from "react-dom/client";
 import { EngineProvider, StandardLayout, Store } from "@chirality/engine-ui";
+import type { Message, ProjectId, ThreadId, TurnAdmission, TurnSettings } from "@chirality/engine-ui/state";
 import { tauriEngine, tauriHost } from "@chirality/engine-ui/tauri";
 import "@chirality/engine-ui/tokens.css";
 import "@chirality/engine-ui/page.css";
+
+export function ask(project: ProjectId, thread: ThreadId, input: Message, settings: TurnSettings): Promise<TurnAdmission> {
+  return tauriEngine.tryStartTurn(project, thread, input, settings);
+}
 
 const store = new Store(tauriEngine, tauriHost);
 createRoot(document.getElementById("root")!).render(

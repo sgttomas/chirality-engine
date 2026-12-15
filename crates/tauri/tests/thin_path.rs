@@ -10,7 +10,8 @@
 //! its Codex, which answers `--version` with the Tested Version and, as `app-server`,
 //! plays the transcript's frames back over stdio. No installed Codex, live model or outside connection.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -18,13 +19,16 @@ use std::time::{Duration, Instant};
 
 use chirality_engine_tauri::chirality_engine::{
     AppTool, AppTools, EngineConfig, Event, Harness, HarnessConfig, HarnessesConfig, InstallState, ItemBody, Numbered, Project, Snapshot,
-    ThreadId, ThreadView, ToolApproval, ToolCall, ToolCallStatus, ToolNamespace, ToolOutput, TurnState,
+    ThreadId, ThreadView, ToolApproval, ToolCall, ToolCallStatus, ToolNamespace, ToolOutput, TurnAdmission, TurnState,
 };
 use chirality_engine_tauri::{EVENT, commands, engine, plugin, shutdown};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::{Listener, WebviewWindowBuilder};
+use tauri_utils::acl::capability::Capability;
+use tauri_utils::acl::manifest::{Manifest, PermissionFile};
+use tauri_utils::acl::resolved::Resolved;
 
 mod webview;
 
@@ -106,6 +110,9 @@ async fn play_transcript() {
             Some("expect_outbound") => loop {
                 if let Some(at) = received.iter().position(|f| same_kind(&frame, f)) {
                     let actual = received.remove(at).unwrap();
+                    if frame["method"] == "turn/start" {
+                        assert_eq!(actual["params"]["input"], frame["params"]["input"], "wrong prompt reached Codex");
+                    }
                     plane.sent(&actual);
                     if is_request(&frame) {
                         ids.insert(frame["id"].to_string(), actual["id"].clone());
@@ -150,7 +157,7 @@ async fn play_transcript() {
 
 // ---------- the path ----------
 
-fn config(codex: PathBuf, root: &Path, calls: Arc<Mutex<Vec<ToolCall>>>) -> EngineConfig {
+fn config(codex: PathBuf, root: &Path, calls: Arc<Mutex<Vec<ToolCall>>>, release: Arc<tokio::sync::Notify>) -> EngineConfig {
     EngineConfig {
         harnesses: HarnessesConfig {
             managed_dir: Some(root.join("managed-harnesses")),
@@ -172,9 +179,14 @@ fn config(codex: PathBuf, root: &Path, calls: Arc<Mutex<Vec<ToolCall>>>) -> Engi
             }],
             handler: Arc::new(move |call: ToolCall| {
                 let calls = calls.clone();
+                let release = release.clone();
                 async move {
                     let total = call.arguments_json().unwrap()["total"].as_u64().unwrap();
                     calls.lock().unwrap().push(call);
+                    if total == 0 {
+                        release.notified().await;
+                        return ToolOutput::failure("The estimate has no total.");
+                    }
                     ToolOutput::text(format!("The estimate of {total} checks out."))
                 }
             }),
@@ -226,13 +238,32 @@ fn the_thin_path() {
     }
     let codex = std::env::current_exe().unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
+    let release = Arc::new(tokio::sync::Notify::new());
+    let entries = Arc::new(AtomicUsize::new(0));
+    let permissions: PermissionFile = toml::from_str(include_str!("../permissions/engine.toml")).unwrap();
+    let acl = BTreeMap::from([(tauri_utils::acl::APP_ACL_KEY.to_owned(), Manifest::new(vec![permissions], None))]);
+    let main: Capability = toml::from_str("identifier = \"main\"\nwindows = [\"main\"]\npermissions = [\"allow-engine\"]").unwrap();
+    let resolved = Resolved::resolve(&acl, BTreeMap::from([("main".into(), main)]), tauri_utils::platform::Target::current()).unwrap();
+    assert!(resolved.has_app_acl);
+    let mut context = mock_context(noop_assets());
+    *context.runtime_authority_mut() = tauri::runtime_authority!(acl, resolved);
     let app = mock_builder().plugin(plugin({
         let root = root.clone();
         let calls = calls.clone();
-        move |_| Ok(config(codex, &root, calls))
+        let release = release.clone();
+        move |_| Ok(config(codex, &root, calls, release))
     }))
-    .invoke_handler(commands(|_| false))
-    .build(mock_context(noop_assets()))
+    .invoke_handler({
+        let entries = entries.clone();
+        let handle = commands(|_| false);
+        move |invoke| {
+            if invoke.message.command() == "engine:try_start_turn" {
+                entries.fetch_add(1, Ordering::SeqCst);
+            }
+            handle(invoke)
+        }
+    })
+    .build(context)
     .unwrap();
     let forwarded = Arc::new(Mutex::new(Vec::<Value>::new()));
     let seen = forwarded.clone();
@@ -325,7 +356,6 @@ fn the_thin_path() {
     let after = engine.snapshot();
     assert_eq!(after.seq, numbered.last().unwrap().seq, "mod04-tauri: the snapshot holds the last event");
     let ipc_after: Snapshot = client.invoke(&webview, "engine:snapshot").expect("mod04-tauri: engine:snapshot");
-    client.finish();
     assert_eq!(serde_json::to_value(&ipc_after).unwrap(), serde_json::to_value(&after).unwrap(), "mod04-tauri: the snapshot as the engine has it");
     let sent = forwarded.lock().unwrap().clone();
     let carried: Vec<Value> = sent.iter().filter(|v| v.get("event").is_some() && v["seq"].as_u64().is_some_and(|s| s >= first && s <= after.seq)).cloned().collect();
@@ -333,6 +363,65 @@ fn the_thin_path() {
     assert_eq!(carried, expected, "mod04-tauri: every event forwarded, in order, as the engine numbered it");
     let marked = sent.iter().rev().find_map(|v| v.get("last").and_then(Value::as_u64));
     assert!(marked.is_some_and(|m| m >= after.seq), "mod04-tauri: a mark follows the events");
+
+    // Keep the first turn's complete UI replay. Drive the next recorded
+    // turn separately, once through each side of the application's ACL.
+    let blocked = WebviewWindowBuilder::new(&app, "ungranted", Default::default()).build().unwrap();
+    let denied = client.invoke::<TurnAdmission>(&blocked, "engine:try_start_turn").unwrap_err();
+    assert!(denied.to_string().contains("not allowed"), "{denied}");
+    assert_eq!(entries.load(Ordering::SeqCst), 0);
+    let missing = client
+        .invoke_after::<TurnAdmission>(&webview, "engine:try_start_turn", |args| {
+            assert!(args.remove("settings").is_some());
+        })
+        .unwrap_err();
+    assert!(missing.to_string().contains("settings"), "{missing}");
+    assert_eq!(entries.load(Ordering::SeqCst), 1);
+    assert_eq!(engine.snapshot().seq, after.seq);
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    let admitted: TurnAdmission = client.invoke(&webview, "engine:try_start_turn").unwrap();
+    let TurnAdmission::Accepted { turn: second } = admitted else { panic!("missing admission") };
+    assert_ne!(second, turn.id);
+    let declined: TurnAdmission = client.invoke(&webview, "engine:try_start_turn").unwrap();
+    assert_eq!(declined, TurnAdmission::NotIdle);
+    assert_eq!(entries.load(Ordering::SeqCst), 3);
+    assert!(engine.snapshot().queued.is_none());
+    release.notify_one();
+    let inputs = tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            let mut messages = vec![];
+            let mut starts = Vec::new();
+            loop {
+                match events.recv().await.unwrap().event {
+                    Event::Queued { .. } | Event::Dequeued { .. } => panic!("unexpected queued input"),
+                    Event::TurnStarted { thread, turn } => starts.push((thread, turn)),
+                    Event::TurnEnded { thread: target, turn, state } => {
+                        assert_eq!((&target, &turn, state), (&thread, &second, TurnState::Completed));
+                        break;
+                    }
+                    Event::Item { item, .. } if item.done => {
+                        if let ItemBody::UserMessage { text, .. } = item.body {
+                            messages.push(text);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(starts, [(thread.clone(), second.clone())]);
+            messages
+        }).await.unwrap()
+    });
+    assert_eq!(inputs, ["STUB[none] check the estimate"]);
+    let two: ThreadView = client.invoke(&webview, "engine:read_thread").unwrap();
+    client.finish();
+    assert_eq!(two.turns.len(), 2);
+    assert_eq!(two.turns[1].id, second);
+    let invoked = calls.lock().unwrap().clone();
+    assert_eq!(invoked.len(), 2);
+    assert_eq!((&invoked[1].project, &invoked[1].thread, &invoked[1].turn), (&project.id, &thread, &second));
+    assert!(two.turns[1].items.iter().any(|item| matches!(&item.body,
+        ItemBody::ToolCall { result: Some(detail), status: ToolCallStatus::Failed, .. } if detail == "The estimate has no total.")));
+    println!("thin-path: conditional command denied before entry, admitted once, refused while busy, application failure preserved");
     stage_ok("mod04-tauri");
 
     // The data the adapter carried, as the interface's replay reads it.

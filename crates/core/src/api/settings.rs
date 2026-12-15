@@ -55,6 +55,21 @@ impl Access {
     }
 }
 
+/// The outcome of [`crate::Engine::try_start_turn`]. The two refusals leave the
+/// message with the host. An error can mean that the supplier received it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TurnAdmission {
+    /// Engine admitted the message to this turn. The turn can still fail or
+    /// receive later instructions. Reloaded history can use different IDs.
+    Accepted { turn: super::TurnId },
+    /// Work already holds the thread or the thread is not idle.
+    NotIdle,
+    /// Prepare the session and its settings with [`crate::Engine::harness_options`].
+    NeedsPreparation,
+}
+
 /// What a thread's turns run with, sent with every message so a thread can
 /// change them. `values` holds the supplier's own selections by the ids of
 /// [`crate::Engine::harness_options`] (a model, a reasoning level, a mode).

@@ -120,7 +120,10 @@ impl Session {
     /// through, with that thread's tools admitted while it runs. Begun as the
     /// engine's own turn begins, it runs before that command.
     async fn own_turn(&self, rx: mpsc::Receiver<Result<TurnFrame>>, source: mpsc::WeakSender<Result<TurnFrame>>, after: Option<TurnId>) {
-        let Some(thread) = self.conn.thread() else { return };
+        let Some(thread) = self.conn.thread() else {
+            self.conn.published();
+            return;
+        };
         // Once the preceding result has been told, any running user turn
         // is the command waiting behind this one, even if the wire has
         // already received this turn's result.
@@ -135,6 +138,7 @@ impl Session {
             // A command ended between the two attempts.
             let Ok(()) = changes.changed().await else { return };
         };
+        self.conn.published();
         if let Err(error) = self.conn.own_is(&source, out.turn_id().clone()) {
             drop(rx);
             out.finish(TurnState::Failed { message: error.to_string() }, current_settings(&self.options.lock().unwrap().view()));
@@ -201,7 +205,11 @@ pub(super) async fn between(session: Weak<Session>, mut rx: mpsc::UnboundedRecei
                 if let Some(host) = host {
                     host.told(after.as_ref()).await;
                 }
+                let held = frame.occupies_thread();
                 session.between(frame);
+                if held {
+                    session.conn.published();
+                }
             }
         }
     }

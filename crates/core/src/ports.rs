@@ -98,6 +98,12 @@ pub trait HarnessAdapter: Send + Sync {
     /// A message to a thread: a new turn, or for a supplier that takes it, the running turn steered.
     async fn prompt(&self, thread: &ThreadId, message: Message, settings: TurnSettings) -> Result<()>;
 
+    /// Check again at the supplier boundary. A refusal leaves no prompt or
+    /// settings change behind. Only an accepted start carries a turn ID.
+    async fn try_start_turn(&self, _project: &ProjectId, _thread: &ThreadId, _message: Message, _settings: TurnSettings) -> Result<TurnAdmission> {
+        Err(unavailable())
+    }
+
     /// A message to the running turn only.
     async fn steer(&self, _thread: &ThreadId, _message: Message, _settings: TurnSettings) -> Result<()> {
         Err(unavailable())

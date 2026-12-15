@@ -146,7 +146,11 @@ impl TurnOutput {
     }
 
     pub fn begin(store: Arc<NativeStore>, live: Arc<Mutex<Live>>, replies: Arc<Replies>, thread: ThreadId, message: Message) -> Result<Self> {
-        let item = Item {
+        Self::begin_with(Host { store, live, replies, thread }, Some(Self::message(message)), false)
+    }
+
+    fn message(message: Message) -> Item {
+        Item {
             id: ItemId(next_id("user")),
             done: true,
             body: ItemBody::UserMessage {
@@ -156,21 +160,34 @@ impl TurnOutput {
                 threads: message.threads,
                 from: None,
             },
-        };
-        Self::begin_with(Host { store, live, replies, thread }, Some(item), false)
+        }
+    }
+
+    pub(super) fn try_begin<T>(
+        store: Arc<NativeStore>, live: Arc<Mutex<Live>>, replies: Arc<Replies>, thread: ThreadId, message: Message,
+        reserve: impl FnOnce(&TurnId) -> Option<T>,
+    ) -> Option<(Self, T)> {
+        Self::admit(Host { store, live, replies, thread }, Some(Self::message(message)), false, reserve)
     }
 
     /// A turn that begins with `first`, or, one its supplier began, with
     /// nothing the person sent; `beside` the engine's turn running, one its
     /// supplier began first though the engine's began before it was told.
     fn begin_with(host: Host, first: Option<Item>, beside: bool) -> Result<Self> {
+        Self::admit(host, first, beside, |_| Some(())).map(|(out, ())| out).ok_or_else(|| invalid("A turn is already running."))
+    }
+
+    /// Reserve the transport while the view is still idle. Nothing is
+    /// published until both agree, and no transport lock spans publication.
+    fn admit<T>(host: Host, first: Option<Item>, beside: bool, reserve: impl FnOnce(&TurnId) -> Option<T>) -> Option<(Self, T)> {
         let Host { store, live, replies, thread } = host;
         let mut view = live.lock().unwrap();
         if view.running() != beside {
-            return Err(invalid("A turn is already running."));
+            return None;
         }
         // A resumed history may use different turn identifiers or have come from a prior engine.
         let turn = std::iter::repeat_with(|| TurnId(next_id("turn"))).find(|candidate| !view.turns.iter().any(|t| t.id == *candidate)).expect("an unused turn id");
+        let reserved = reserve(&turn)?;
         if !beside {
             view.ready.send_replace(false);
         }
@@ -192,13 +209,7 @@ impl TurnOutput {
         let told = first.map(|item| StreamEvent::Item { thread: thread.clone(), turn: turn.clone(), item });
         told.into_iter().for_each(|event| store.emit(event));
         drop(view);
-        Ok(Self {
-            store,
-            live,
-            replies,
-            thread,
-            turn,
-        })
+        Some((Self { store, live, replies, thread, turn }, reserved))
     }
 
     fn current<'a>(&self, view: &'a mut Live) -> Option<&'a mut Turn> {

@@ -1,16 +1,17 @@
 // Harness states as the engine gives them, for the fake engine, scenes and tests.
-import type { Harness, HarnessCapabilities, HarnessState, InstallState } from "../engine/types";
+import type { EngineError, Harness, HarnessCapabilities, HarnessOption, HarnessState, InstallState, ThreadSummary, TurnSettings } from "../engine/types";
 import { harnessNames } from "../state/harness";
 
 const capabilities: Record<Harness, HarnessCapabilities> = {
   codex: {
     actions: ["send", "stop", "approve", "question", "resume", "steer", "attach", "mention", "fork", "revert", "rename", "archive", "signIn", "signOut"],
     settings: ["model", "effort", "access"],
+    sessionSettings: false,
     toolPreApproval: true,
     externalMcpAuth: true,
   },
-  antigravity: { actions: ["send", "stop", "approve", "question", "resume", "signIn"], settings: ["model", "effort", "mode"], toolPreApproval: false, externalMcpAuth: false },
-  claudeCode: { actions: ["send", "stop", "approve", "question", "resume", "signIn"], settings: ["model", "effort", "permissionMode"], toolPreApproval: true, externalMcpAuth: true },
+  antigravity: { actions: ["send", "stop", "approve", "question", "resume", "signIn"], settings: ["model", "effort", "mode"], sessionSettings: true, toolPreApproval: false, externalMcpAuth: false },
+  claudeCode: { actions: ["send", "stop", "approve", "question", "resume", "signIn"], settings: ["model", "effort", "permissionMode"], sessionSettings: true, toolPreApproval: true, externalMcpAuth: true },
 };
 
 const versions: Record<Harness, string> = { codex: "0.174.0", antigravity: "1.5.22", claudeCode: "2.1.337" };
@@ -50,6 +51,55 @@ export function harnessStates(ready: Harness[] = ["codex"], patch: Partial<Recor
 const offered: Record<Harness, string> = { codex: "0.175.0", antigravity: "1.5.23", claudeCode: "2.1.338" };
 
 const invalid = (message: string) => Promise.reject({ kind: "invalid", message });
+
+/** Scripted selections live with the session. The ordinary thread summary
+ * omits Claude Code's Full access, including in the first thread event. */
+export function savedSettings(harness: Harness, settings: TurnSettings): TurnSettings {
+  if (!capabilities[harness].sessionSettings) return structuredClone(settings);
+  const values = { ...settings.values };
+  if (values.permissionMode === "bypassPermissions") delete values.permissionMode;
+  return { access: "unknown", values };
+}
+
+export class FakeSessions {
+  private live = new WeakMap<ThreadSummary, TurnSettings>();
+
+  private select(thread: ThreadSummary, settings: TurnSettings, sending: boolean) {
+    const previous = this.live.get(thread) ?? thread.settings;
+    const values = { ...previous?.values, ...settings.values };
+    if (thread.harness === "claudeCode" && sending && values.permissionMode === "bypassPermissions" && !settings.values.permissionMode) {
+      values.permissionMode = "default";
+    }
+    const full = thread.harness === "claudeCode" && values.permissionMode === "bypassPermissions";
+    const selected: TurnSettings = { access: full ? "fullAccess" : "unknown", values };
+    this.live.set(thread, selected);
+    thread.settings = savedSettings(thread.harness, selected);
+    return selected;
+  }
+
+  begin(thread: ThreadSummary, settings: TurnSettings): TurnSettings {
+    if (capabilities[thread.harness].sessionSettings) return this.select(thread, settings, true);
+    thread.settings = savedSettings(thread.harness, settings);
+    return settings;
+  }
+
+  options(thread: ThreadSummary, settings?: TurnSettings): HarnessOption[] {
+    const supported = capabilities[thread.harness].settings;
+    if (settings && Object.keys(settings.values).some((key) => !supported.some((s) => s === key))) {
+      throw { kind: "invalid", message: "This setting is unavailable for the selected harness." } satisfies EngineError;
+    }
+    const current = settings ? this.select(thread, settings, false) : this.live.get(thread) ?? thread.settings;
+    return Object.entries(current?.values ?? {}).flatMap(([id, value]) =>
+      value === undefined ? [] : [{ id, label: id, current: value, choices: [{ id: value, label: value }] }],
+    );
+  }
+
+  matches(thread: ThreadSummary, settings: TurnSettings): boolean {
+    const current = this.live.get(thread);
+    if (!current || Object.entries(settings.values).some(([key, value]) => current.values[key] !== value)) return false;
+    return current.values.permissionMode !== "bypassPermissions" || settings.values.permissionMode === "bypassPermissions";
+  }
+}
 
 /** The fake engine's install, update, cancel, roll back and apply: each changes the harness
  * as the engine does, published through `publish`. */

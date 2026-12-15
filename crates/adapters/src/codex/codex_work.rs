@@ -96,24 +96,27 @@ impl CodexWork {
         self.changed.subscribe()
     }
 
+    /// A conditional start must never wait for a restart to release admission.
+    pub(super) fn try_request(&self) -> Option<Request<'_>> {
+        let mut state = self.state.lock().unwrap();
+        if state.held {
+            return None;
+        }
+        state.requests += 1;
+        drop(state);
+        self.bump();
+        Some(Request(self))
+    }
+
     /// Waits while a restart holds admission, then counts a request until the guard is dropped.
     pub async fn request(&self) -> Request<'_> {
         let mut admitted = self.admitted.subscribe();
         loop {
-            {
-                let mut state = self.state.lock().unwrap();
-                if !state.held {
-                    state.requests += 1;
-                    break;
-                }
+            if let Some(request) = self.try_request() {
+                return request;
             }
-            if admitted.changed().await.is_err() {
-                // The sender lives as long as `self`.
-                unreachable!("the work tracker outlives its requests");
-            }
+            admitted.changed().await.expect("the work tracker outlives its requests");
         }
-        self.bump();
-        Request(self)
     }
 
     /// Holds admission when no work runs, by this tracker and by the
@@ -136,6 +139,21 @@ impl CodexWork {
     /// No work runs.
     pub fn quiet(&self, store: &CodexStore) -> bool {
         !self.state.lock().unwrap().busy() && !threads_busy(store)
+    }
+
+    #[cfg(test)]
+    pub(super) fn occupied(&self, thread: &str) -> bool {
+        !self.while_idle(thread, || Ok(true)).unwrap()
+    }
+
+    /// Keep notification processing on the same side of admission as
+    /// its update to the work tracker. Lock order matches `while_quiet`.
+    pub(super) fn while_idle(&self, thread: &str, check: impl FnOnce() -> crate::Result<bool>) -> crate::Result<bool> {
+        let state = self.state.lock().unwrap();
+        if state.active.contains(thread) || state.turns.iter().any(|(t, _)| t == thread) || state.items.iter().any(|(t, _)| t == thread) {
+            return Ok(false);
+        }
+        check()
     }
 
     pub fn activity(&self) -> u64 {
@@ -251,11 +269,48 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn only_the_selected_threads_ongoing_activity_precludes_an_idle_start() {
+        let work = CodexWork::default();
+        for (begin, end, body) in [
+            ("turn/started", "turn/completed", json!({"threadId":"busy","turn":{"id":"one"}})),
+            ("item/started", "item/completed", json!({"threadId":"busy","item":{"id":"activity","type":"subAgentActivity"}})),
+        ] {
+            assert!(!work.occupied("busy"));
+            work.note(begin, &body);
+            assert!(work.occupied("busy"));
+            assert!(!work.occupied("other"));
+            work.note(end, &body);
+            assert!(!work.occupied("busy"));
+        }
+        work.note("thread/status/changed", &json!({"threadId":"busy","status":{"type":"active"}}));
+        assert!(work.occupied("busy"));
+        assert!(!work.occupied("other"));
+        work.note("thread/status/changed", &json!({"threadId":"busy","status":{"type":"idle"}}));
+        assert!(!work.occupied("busy"));
+    }
+
+    #[tokio::test]
+    async fn conditional_work_never_waits_for_a_restart() {
+        let (work, store) = (CodexWork::default(), crate::codex_store::tests::detached().1);
+        let held = work.hold(&store).unwrap();
+        assert!(work.try_request().is_none());
+        drop(held);
+        let claim = work.try_request().unwrap();
+        assert!(work.hold(&store).is_none());
+        drop(claim);
+        assert!(work.hold(&store).is_some());
+    }
+
+    async fn idle_request(work: &CodexWork) -> Request<'_> {
+        tokio::time::timeout(std::time::Duration::from_secs(2), work.request()).await.expect("idle Codex did not admit work")
+    }
+
     #[tokio::test]
     async fn work_is_followed_from_requests_threads_turns_items_and_announced_subagents() {
         let (work, store) = (CodexWork::default(), crate::codex_store::tests::detached().1);
         assert!(work.quiet(&store));
-        let request = work.request().await;
+        let request = idle_request(&work).await;
         assert!(work.hold(&store).is_none(), "a request is out");
         drop(request);
         work.note("turn/started", &json!({ "threadId": "p", "turn": { "id": "t1" } }));
@@ -355,7 +410,7 @@ mod tests {
         let changed = work.subscribe();
         drop(work.hold(&store).expect("nothing runs"));
         assert!(!changed.has_changed().unwrap());
-        drop(work.request().await);
+        drop(idle_request(&work).await);
         assert!(changed.has_changed().unwrap());
     }
 

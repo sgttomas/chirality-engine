@@ -22,10 +22,18 @@ pub struct Channel {
 }
 
 impl Channel {
-    fn offered(config: &Value, headers: &str) -> Self {
+    pub(in crate::testkit) fn offered(config: &Value, headers: &str) -> Self {
         Self {
             url: config["url"].as_str().expect("offered server").into(),
             authorization: config[headers]["Authorization"].as_str().expect("server authorization").into(),
+        }
+    }
+
+    pub(in crate::testkit) fn acp(server: &Value) -> Self {
+        assert_eq!(server["headers"][0]["name"], "Authorization");
+        Self {
+            url: server["url"].as_str().unwrap().into(),
+            authorization: server["headers"][0]["value"].as_str().unwrap().into(),
         }
     }
 
@@ -71,7 +79,7 @@ pub struct Driver {
     pub events: Vec<Event>,
     pub host: Shared,
     pub codex: fake::Wire,
-    native: Option<frames::StandIn>,
+    pub(in crate::testkit) native: Option<frames::StandIn>,
     server: Option<Channel>,
     signals: broadcast::Receiver<Numbered>,
     pub calls: mpsc::UnboundedReceiver<ToolCall>,

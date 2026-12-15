@@ -218,7 +218,7 @@ async fn a_harness_without_its_own_bounded_open_refuses_it() {
             Harness::Codex
         }
         fn capabilities(&self) -> HarnessCapabilities {
-            HarnessCapabilities { actions: vec![], settings: vec![], tool_pre_approval: false, external_mcp_auth: false }
+            HarnessCapabilities { actions: vec![], settings: vec![], tool_pre_approval: false, session_settings: false, external_mcp_auth: false }
         }
         async fn open(&self, _: &ProjectId, _: Message, _: TurnSettings) -> Result<ThreadId> {
             panic!("a bounded open never opens unbounded")

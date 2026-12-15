@@ -11,6 +11,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
+#[path = "admission.rs"]
+mod admission;
 #[path = "capable.rs"]
 mod capable;
 

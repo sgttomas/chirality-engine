@@ -2,6 +2,7 @@
 //! resumed, forked, reverted, renamed and archived.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
@@ -10,10 +11,17 @@ use crate::codex_settings::CodexSettings;
 use crate::ports::{AssignmentCeiling, History, TurnsPage};
 use crate::protocol as p;
 use crate::rpc::RpcError;
-use crate::session::{Inner, Session, engine_error};
+use crate::session::{Inner, Loaded, Session, engine_error};
 use crate::turns::Sending;
 
 const PAGE: u32 = 100;
+
+/// The settings ceiling of a load, or activity the conditional caller
+/// must see before any prompt can be dispatched.
+pub(super) enum Load {
+    Ready(Arc<Loaded>),
+    NotIdle,
+}
 /// Turns asked of Codex at a time by a reader who wants only the latest.
 const READ_PAGE: u32 = 5;
 
@@ -30,6 +38,13 @@ pub(crate) async fn list_turns(session: &Session, thread: &ThreadId) -> std::res
             _ => return Ok(turns),
         }
     }
+}
+
+fn idle_response(selected: &ThreadId, response: &p::Thread) -> Result<bool> {
+    if response.id != selected.0 {
+        return Err(EngineError::Supplier { harness: Harness::Codex, message: "Codex returned another thread.".into() });
+    }
+    Ok(matches!(response.status, p::ThreadStatus::Idle))
 }
 
 /// The turn Codex runs on a thread it lists as active: a listing leaves its turns out.
@@ -124,7 +139,7 @@ impl Inner {
 
     /// Loads a thread into this Codex process if it is not yet, so turns can run on it.
     pub(crate) async fn ensure_loaded(self: &Arc<Self>, session: &Arc<Session>, thread: &ThreadId) -> Result<()> {
-        self.load(session, thread).await.map(|_| ())
+        self.load(session, thread, false).await.map(|_| ())
     }
 
     /// Loads a thread as [`Inner::ensure_loaded`] does, and gives the access
@@ -133,27 +148,44 @@ impl Inner {
     /// Concurrent loads of one thread wait for the first, which alone resumes
     /// it; each runs as a task of its own, so a caller that stops waiting
     /// leaves its load to finish, and the next caller finds the thread loaded.
-    pub(crate) async fn load(self: &Arc<Self>, session: &Arc<Session>, thread: &ThreadId) -> Result<Option<Access>> {
+    pub(super) async fn load(self: &Arc<Self>, session: &Arc<Session>, thread: &ThreadId, idle_only: bool) -> Result<Load> {
         let (inner, session, thread, loading) = (self.clone(), session.clone(), thread.clone(), session.loading(thread));
         let load = tokio::spawn(async move {
-            let _loading = loading.lock_owned().await;
-            inner.resume(&session, &thread).await
+            let _loading = if idle_only {
+                let Ok(guard) = loading.try_lock_owned() else { return Ok(Load::NotIdle) };
+                guard
+            } else {
+                loading.lock_owned().await
+            };
+            inner.resume(&session, &thread, idle_only).await
         });
         load.await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
     }
 
     /// Resumes a thread this Codex has not loaded, under its load's lock.
-    async fn resume(&self, session: &Session, thread: &ThreadId) -> Result<Option<Access>> {
-        if let Some(access) = session.loaded_access(thread) {
-            return Ok(access);
+    async fn resume(&self, session: &Session, thread: &ThreadId, idle_only: bool) -> Result<Load> {
+        if let Some(loaded) = session.loaded(thread) {
+            if idle_only && loaded.awaiting_end.lock().unwrap().is_some() {
+                return Ok(Load::NotIdle);
+            }
+            if idle_only && !loaded.idle_seen.load(Ordering::Acquire) {
+                // Recheck on the same connection without issuing external headers twice.
+                let read: p::ThreadResponse = session.call("thread/read", json!({"threadId":thread.0})).await?;
+                if !idle_response(thread, &read.thread)? {
+                    return Ok(Load::NotIdle);
+                }
+                loaded.idle_seen.store(true, Ordering::Release);
+            }
+            return Ok(Load::Ready(loaded));
         }
         let entry = self.known_thread(thread)?;
         let config = self.thread_config(session.generation, &entry.project, Some(thread), None).await?;
         let params = p::ThreadResumeParams { thread_id: thread.0.clone(), cwd: entry.cwd, exclude_turns: true, config };
         let resumed: p::LoadResponse = session.call("thread/resume", params).await?;
-        let access = resumed.access();
-        session.mark_loaded(thread, Some(access));
-        Ok(Some(access))
+        let idle_seen = idle_response(thread, &resumed.thread)?;
+        let access = Some(resumed.access());
+        let loaded = session.remember_load(thread, access, idle_seen);
+        Ok(if idle_only && !idle_seen { Load::NotIdle } else { Load::Ready(loaded) })
     }
 
     /// The thread's history as Codex keeps it; for a thread Codex has not kept
@@ -290,7 +322,7 @@ impl Inner {
                 }
             }
         });
-        session.mark_loaded(&id, Some(forked.access()));
+        session.remember_load(&id, Some(forked.access()), matches!(forked.thread.status, p::ThreadStatus::Idle));
         Ok(id)
     }
 
@@ -339,5 +371,26 @@ impl Inner {
 
     pub(crate) fn mark_read(&self, thread: &ThreadId) {
         self.store.update_thread(thread, |e| e.unread = false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_load_can_confirm_idle_only_for_the_requested_thread() {
+        let chosen = ThreadId("chosen".into());
+        let status = |thread: &str, state: &str| {
+            let response = serde_json::from_value(json!({"id":thread,"cwd":"/project","status":{"type":state}})).unwrap();
+            idle_response(&chosen, &response)
+        };
+        assert_eq!(status("chosen", "idle"), Ok(true));
+        for busy in ["notLoaded", "active", "systemError"] {
+            assert_eq!(status("chosen", busy), Ok(false));
+        }
+        for state in ["idle", "active"] {
+            assert!(matches!(status("other", state), Err(EngineError::Supplier { harness: Harness::Codex, .. })));
+        }
     }
 }

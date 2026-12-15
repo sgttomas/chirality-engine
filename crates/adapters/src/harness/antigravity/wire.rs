@@ -157,7 +157,7 @@ impl Connection {
     }
 
     pub fn alive(&self) -> bool {
-        self.state.lock().unwrap().ended.is_none()
+        self.state.lock().unwrap().ended.is_none() && !self.supplier.is_reaped()
     }
 
     /// Gives the agent the end of its input to flush its session. If its
@@ -239,4 +239,34 @@ async fn next_frame(source: &mut dyn FrameSource) -> Result<Frame> {
         return Err(invalid("Sign in to Antigravity in Harnesses, then try again."));
     }
     serde_json::from_slice(&bytes).map_err(|_| invalid("Antigravity sent an invalid ACP frame"))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn either_process_exit_or_end_of_output_makes_a_session_unavailable() {
+    use crate::port_tests::within;
+    use chirality_engine_anchor::SupervisedChild;
+
+    for exit_first in [true, false] {
+        let (child, double) = SupervisedChild::double().unwrap();
+        let conn = Connection::over(frames::piped(child, None, MAX_FRAME));
+        assert!(conn.alive());
+        if exit_first {
+            double.exit(0);
+            within(conn.exited()).await;
+            assert!(conn.state.lock().unwrap().ended.is_none(), "the output pipe is still open");
+        } else {
+            drop(double.stdout);
+            within(async {
+                while conn.state.lock().unwrap().ended.is_none() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(!conn.supplier.is_reaped());
+        }
+        assert!(!conn.alive());
+        conn.supplier.stop();
+        within(conn.exited()).await;
+    }
 }

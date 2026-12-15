@@ -107,6 +107,10 @@ let harnesses = HarnessesConfig {
 For live sign-in and acceptance steps, see [Running a Library workflow](docs/harnesses.md).
 A Rust host outside Tauri uses `chirality_engine::new(config)`.
 
+A host that needs to keep a request withdrawable while a thread is busy
+can [start a turn only when idle](docs/harnesses.md#starting-a-turn-only-when-idle)
+with `Engine::try_start_turn` or `EngineClient.tryStartTurn`.
+
 The engine starts with the app and never waits for Codex: Codex starts in the
 background when it is installed and projects exist, otherwise when a project
 is added, the person signs in or a Codex thread is started; quitting ends

@@ -171,7 +171,7 @@ describe("the client", () => {
       ["check_harness_updates", undefined],
       ...["install_harness", "update_harness", "cancel_harness_install", "rollback_harness", "apply_harness_update"].map((c) => [c, { harness: "codex" }]),
     ]);
-    expect(engineCommands).toHaveLength(27);
+    expect(engineCommands).toHaveLength(28);
   });
 
   it("names the harness for every harness's account, thread and options", async () => {
@@ -186,6 +186,7 @@ describe("the client", () => {
     await client.startThread("p", "claudeCode", message, settings);
     await client.harnessOptions("p", "antigravity", null, settings);
     await client.send("t", message, settings);
+    await client.tryStartTurn("p", "t", message, settings);
     expect(calls).toEqual([
       ["sign_in", { harness: "claudeCode" }],
       ["cancel_sign_in", { harness: "claudeCode" }],
@@ -193,6 +194,7 @@ describe("the client", () => {
       ["start_thread", { project: "p", harness: "claudeCode", message, settings }],
       ["harness_options", { project: "p", harness: "antigravity", thread: null, settings }],
       ["send", { thread: "t", message, settings }],
+      ["try_start_turn", { project: "p", thread: "t", message, settings }],
     ]);
   });
 

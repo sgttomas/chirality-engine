@@ -37,10 +37,21 @@ impl Client {
     }
 
     pub fn invoke<T: DeserializeOwned>(&mut self, window: &WebviewWindow<MockRuntime>, expected: &str) -> Result<T, Value> {
+        self.invoke_after(window, expected, |_| {})
+    }
+
+    /// A transport fault can remove an argument after the typed client supplied it.
+    pub fn invoke_after<T: DeserializeOwned>(
+        &mut self,
+        window: &WebviewWindow<MockRuntime>,
+        expected: &str,
+        change: impl FnOnce(&mut Map<String, Value>),
+    ) -> Result<T, Value> {
         let mut line = String::new();
         self.requests.read_line(&mut line).unwrap();
-        let request: Invocation = serde_json::from_str(&line).expect("the client's invocation");
+        let mut request: Invocation = serde_json::from_str(&line).expect("the client's invocation");
         assert_eq!(request.command, expected);
+        change(&mut request.args);
         let response = get_ipc_response(window, InvokeRequest {
             cmd: request.command,
             callback: CallbackFn(0),

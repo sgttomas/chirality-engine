@@ -39,7 +39,7 @@ impl HarnessAdapter for Recording {
     fn capabilities(&self) -> HarnessCapabilities {
         let sign_in = (self.harness != Harness::Antigravity).then_some(HarnessAction::SignIn);
         let sign_out = (self.harness == Harness::Codex).then_some(HarnessAction::SignOut);
-        HarnessCapabilities { actions: [Some(HarnessAction::Send), sign_in, sign_out].into_iter().flatten().collect(), settings: Vec::new(), tool_pre_approval: false, external_mcp_auth: false }
+        HarnessCapabilities { actions: [Some(HarnessAction::Send), sign_in, sign_out].into_iter().flatten().collect(), settings: Vec::new(), tool_pre_approval: false, session_settings: false, external_mcp_auth: false }
     }
 
     async fn start(&self) -> Result<()> {

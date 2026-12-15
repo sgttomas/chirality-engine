@@ -96,7 +96,7 @@ It serves SOW-009 and SOW-010 under OBJ-004 and OBJ-010
 |---|---|---|---|---|---|
 | OUT-001 | SOW-009 OBJ-004 | REQ-001 REQ-003 | AC-001 | VER-001 | No listed Codex-specific name in the Rust API or bindings |
 | OUT-001 | SOW-009 OBJ-004 | REQ-001 | AC-002 | VER-002 | No public item that applies to one harness, by search and by reading |
-| OUT-002 | SOW-009 OBJ-004 | REQ-002 REQ-004 | AC-003 | VER-003 | Each harness starts and sends through the same operations with the access type |
+| OUT-002 | SOW-009 OBJ-004 | REQ-002 REQ-004 | AC-003 | VER-003 | Each harness starts, sends and conditionally admits or withholds a turn through the same operations with the access type |
 | OUT-001 | SOW-009 OBJ-004 | REQ-005 | AC-004 | VER-004 | `Harness::ALL` compiles against the public API |
 | OUT-003 | SOW-010 OBJ-010 | REQ-006 | AC-005 | VER-005 | Bindings without drift; typecheck and consumer check pass |
 | OUT-003 | SOW-010 OBJ-010 | REQ-007 | AC-006 | VER-006 | The four command lists agree and the thin path passes |
