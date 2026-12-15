@@ -99,6 +99,10 @@ impl HarnessAdapter for Turns {
         if message.text == "refused" {
             return Err(EngineError::Invalid { message: "refused".into() });
         }
+        if message.text == "late steer" {
+            self.release.notified().await;
+            return Ok(());
+        }
         if message.text.ends_with("pends") {
             std::future::pending::<()>().await;
         }

@@ -387,7 +387,10 @@ each specified value with the prepared session. Omitted choices retain
 their current values, except that Claude Code Full access requires explicit
 selection and confirmation and must be requested again. A refusal leaves
 the prepared session as it was. With turn-local choices, Codex can resume
-the thread and applies the settings to the new turn.
+the thread and applies the settings to the new turn. Engine publishes those
+choices only after Codex confirms the turn. An unconfirmed choice cannot
+raise the thread's assignment ceiling. If it makes the previous level
+uncertain, Engine limits assignments to read-only until the level is known.
 
 An invalid destination or an unsupported input fails before prompt
 dispatch. An error after submission can mean the reply was lost. Inspect

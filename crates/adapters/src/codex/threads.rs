@@ -164,6 +164,9 @@ impl Inner {
     /// Resumes a thread this Codex has not loaded, under its load's lock.
     async fn resume(&self, session: &Session, thread: &ThreadId, idle_only: bool) -> Result<Load> {
         if let Some(loaded) = session.loaded(thread) {
+            if idle_only && loaded.awaiting_end.is_some() {
+                return Ok(Load::NotIdle);
+            }
             if idle_only && !loaded.idle_seen {
                 // Recheck on the same connection without issuing external headers twice.
                 let read: p::ThreadResponse = session.call("thread/read", json!({"threadId":thread.0})).await?;
@@ -180,7 +183,7 @@ impl Inner {
         let resumed: p::LoadResponse = session.call("thread/resume", params).await?;
         let idle_seen = idle_response(thread, &resumed.thread)?;
         let access = Some(resumed.access());
-        session.remember_load(thread, Loaded { access, idle_seen });
+        session.remember_load(thread, Loaded { access, idle_seen, awaiting_end: None });
         Ok(if idle_only && !idle_seen { Load::NotIdle } else { Load::Ready(access) })
     }
 
@@ -318,7 +321,11 @@ impl Inner {
                 }
             }
         });
-        session.remember_load(&id, Loaded { access: Some(forked.access()), idle_seen: matches!(forked.thread.status, p::ThreadStatus::Idle) });
+        session.remember_load(&id, Loaded {
+            access: Some(forked.access()),
+            idle_seen: matches!(forked.thread.status, p::ThreadStatus::Idle),
+            awaiting_end: None,
+        });
         Ok(id)
     }
 

@@ -71,7 +71,7 @@ impl Wire {
     }
 }
 
-async fn open() -> (CodexAdapter, Wire, ThreadSummary) {
+fn unopened() -> (CodexAdapter, Wire) {
     let gate = Gate::empty();
     let sink = gate.sink(Harness::Codex, SinkMode::Standard);
     let install = InstallState::Ready { version: "0.174.0".into(), path: "codex".into(), update_available: None, rollback_version: None };
@@ -86,7 +86,11 @@ async fn open() -> (CodexAdapter, Wire, ThreadSummary) {
     let link = Arc::new(Link(Mutex::new(Some(connection))));
     let native = sessions(&gate, config.harnesses.clone());
     let adapter = CodexAdapter(Inner::new(config, native, Arc::new(NoInstalls(gate.observed())), store, link));
-    let mut wire = Wire { sent, reply, ended };
+    (adapter, Wire { sent, reply, ended })
+}
+
+async fn open() -> (CodexAdapter, Wire, ThreadSummary) {
+    let (adapter, mut wire) = unopened();
     let (ready, ()) = tokio::join!(adapter.start(), async {
         wire.respond("initialize", json!({"userAgent":"chirality/0.174.0 (test)"})).await;
         wire.read("initialized").await;
@@ -324,6 +328,64 @@ async fn a_pending_notification_and_an_active_status_each_prevent_a_load() {
         });
         drop(listing);
         assert_eq!(result, Ok(Accepted { turn: TurnId("bounded".into()) }));
+        adapter.shutdown().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_first_conditional_send_can_connect_but_cannot_skip_startup() {
+    within(async {
+        let (adapter, mut wire) = unopened();
+        let first = thread(Harness::Codex);
+        let other = ThreadSummary { id: ThreadId("other".into()), ..first.clone() };
+        adapter.projects_changed(&[project()]);
+        adapter.recorded(vec![first.clone(), other.clone()]);
+        let offer = adapter.try_start_turn(&first.project, &first.id, input(), settings());
+        let (result, ()) = tokio::join!(offer, async {
+            wire.respond("initialize", json!({"userAgent":"chirality/0.174.0 (test)"})).await;
+            wire.read("initialized").await;
+            let account = wire.read("account/read").await;
+            assert!(adapter.0.live_session().is_some());
+            assert!(adapter.0.connected.ended().is_none());
+            // A replacement is still starting. Its event consumer is not ready.
+            let replacement = adapter.0.restarting.lock().await;
+            wire.withheld(&adapter, &other).await;
+            drop(replacement);
+            wire.answer(account, json!({"account":null}));
+            wire.respond("model/list", json!({"data":[], "nextCursor":null})).await;
+            // The initial listing also asks about the children of both recorded roots.
+            for _ in 0..3 {
+                wire.respond("thread/list", json!({"data":[], "nextCursor":null})).await;
+            }
+            wire.respond("thread/resume", load("idle")).await;
+            let request = wire.read("turn/start").await;
+            assert_eq!(request["params"]["threadId"], first.id.0);
+            wire.answer(request, json!({"turn":turn("admitted","inProgress")}));
+        });
+        assert_eq!(result, Ok(Accepted { turn: TurnId("admitted".into()) }));
+        adapter.shutdown().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_receipt_without_a_start_notification_holds_until_its_own_completion() {
+    within(async {
+        let (adapter, mut wire, t) = open().await;
+        let session = adapter.0.session().unwrap();
+        session.mark_loaded(&t.id, None);
+        let offer = || adapter.try_start_turn(&t.project, &t.id, input(), settings());
+        let (answer, ()) = tokio::join!(offer(), wire.respond("turn/start", json!({"turn":turn("first","inProgress")})));
+        assert_eq!(answer, Ok(Accepted { turn: TurnId("first".into()) }));
+        wire.note(&adapter, "thread/status/changed", json!({"threadId":"thread","status":{"type":"idle"}})).await;
+        assert_eq!(adapter.0.store.summary(&t.id).unwrap().status, ThreadStatus::Idle);
+        wire.withheld(&adapter, &t).await;
+        wire.note(&adapter, "turn/completed", json!({"threadId":"thread","turn":turn("other","completed")})).await;
+        wire.withheld(&adapter, &t).await;
+        wire.note(&adapter, "turn/completed", json!({"threadId":"thread","turn":turn("first","completed")})).await;
+        let (answer, ()) = tokio::join!(offer(), wire.respond("turn/start", json!({"turn":turn("next","inProgress")})));
+        assert_eq!(answer, Ok(Accepted { turn: TurnId("next".into()) }));
         adapter.shutdown().await;
     })
     .await;

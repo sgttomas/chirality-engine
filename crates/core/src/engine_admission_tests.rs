@@ -261,3 +261,26 @@ async fn a_late_success_does_not_claim_a_newer_attempts_token() {
     assert!(matches!(attempt(&e, "fresh").await, Ok(Accepted { .. })));
     finish(e, root).await;
 }
+
+#[tokio::test]
+async fn a_late_steer_reply_cannot_recreate_an_ended_personal_turn() {
+    let (e, turns, root) = engine_over("conditional-late-steer", vec![HarnessAction::Send, HarnessAction::Steer]);
+    turns.sink.commit(vec![Update::Thread(summary(&id(), ThreadStatus::Idle))]).unwrap();
+    let first = submit(&e, "held");
+    given(&turns, &["conditional held"]).await;
+    let person = tokio::spawn({
+        let e = e.clone();
+        async move { e.send(&id(), message("late steer"), any_settings()).await }
+    });
+    given(&turns, &["conditional held", "prompt late steer"]).await;
+    turns.begin(&id(), "held");
+    turns.release.notify_one();
+    assert_eq!(first.await.unwrap(), Ok(Accepted { turn: TurnId("held".into()) }));
+    turns.end(&id(), "held");
+    e.core().gate.flush().await;
+    assert_eq!(attempt(&e, "too early").await, Ok(NotIdle));
+    turns.release.notify_one();
+    person.await.unwrap().unwrap();
+    assert!(matches!(attempt(&e, "following").await, Ok(Accepted { .. })));
+    finish(e, root).await;
+}

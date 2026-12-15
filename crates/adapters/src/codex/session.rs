@@ -34,10 +34,13 @@ const SHUT_DOWN: &str = "the engine has shut down";
 
 /// Resuming an active thread establishes its session, but not idleness.
 /// Keep the observation even when a different operation did the loading.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Loaded {
     pub access: Option<Access>,
     pub idle_seen: bool,
+    /// Codex answered a conditional start before announcing the turn.
+    /// An idle status can precede its actual completion.
+    pub awaiting_end: Option<TurnId>,
 }
 
 /// One connection to one Codex process.
@@ -69,15 +72,29 @@ impl Session {
     }
 
     pub(super) fn loaded(&self, thread: &ThreadId) -> Option<Loaded> {
-        self.loaded.lock().unwrap().get(thread).copied()
+        self.loaded.lock().unwrap().get(thread).cloned()
     }
 
     pub fn mark_loaded(&self, thread: &ThreadId, access: Option<Access>) {
-        self.remember_load(thread, Loaded { access, idle_seen: true });
+        self.remember_load(thread, Loaded { access, idle_seen: true, awaiting_end: None });
     }
 
     pub(super) fn remember_load(&self, thread: &ThreadId, loaded: Loaded) {
         self.loaded.lock().unwrap().insert(thread.clone(), loaded);
+    }
+
+    pub(super) fn admitted(&self, thread: &ThreadId, turn: &TurnId) {
+        if let Some(loaded) = self.loaded.lock().unwrap().get_mut(thread) {
+            loaded.awaiting_end = Some(turn.clone());
+        }
+    }
+
+    pub(super) fn completed(&self, thread: &ThreadId, turn: &TurnId) {
+        if let Some(loaded) = self.loaded.lock().unwrap().get_mut(thread)
+            && loaded.awaiting_end.as_ref() == Some(turn)
+        {
+            loaded.awaiting_end = None;
+        }
     }
 
     /// Codex has unloaded the thread; the next turn resumes it.

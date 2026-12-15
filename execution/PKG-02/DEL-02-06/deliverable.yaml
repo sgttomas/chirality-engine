@@ -119,6 +119,7 @@ code_paths:
   - crates/adapters/src/codex/codex_port.rs
   - crates/adapters/src/codex/codex_store.rs
   - crates/adapters/src/codex/codex_work.rs
+  - crates/adapters/src/codex/events.rs
   - crates/adapters/src/codex/session.rs
   - crates/adapters/src/codex/rpc.rs
   - crates/adapters/src/harness/mod.rs

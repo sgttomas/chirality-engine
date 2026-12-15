@@ -7,6 +7,7 @@ pub(crate) mod mapping;
 pub(crate) mod protocol;
 pub(crate) mod codex_port;
 pub(crate) mod codex_work;
+pub(crate) mod events;
 pub(crate) mod threads;
 pub(crate) mod turns;
 
@@ -30,7 +31,6 @@ reached! {
     mod account;
     mod codex_settings;
     mod elicit;
-    mod events;
     mod marker;
     mod once;
     mod plane;

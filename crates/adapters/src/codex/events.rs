@@ -106,6 +106,9 @@ impl Inner {
                     e.unread |= e.subagent.is_none();
                     e.updated_at = now();
                 });
+                if let Ok(session) = self.session() {
+                    session.completed(&thread, &turn);
+                }
                 if known.is_some() {
                     self.store.emit(StreamEvent::TurnEnded { thread, turn, state });
                 }

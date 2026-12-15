@@ -221,6 +221,9 @@ impl Inner {
             e.failed = None;
             if e.active_turn.is_none() && e.last_ended.as_ref() != Some(&turn) {
                 e.active_turn = Some(turn.clone());
+                if idle_only {
+                    session.admitted(thread, &turn);
+                }
             }
             true
         });

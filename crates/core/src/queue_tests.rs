@@ -292,6 +292,24 @@ fn an_earlier_due_notice_cannot_claim_a_peer_while_an_ordinary_send_starts() {
 }
 
 #[test]
+fn a_peer_waits_through_each_consecutive_handoff_to_a_personal_send() {
+    let queue = TurnQueue::new();
+    let t = id("r");
+    let mut rx = queue.deliveries().unwrap();
+    let earlier = queue.starting(&t).unwrap();
+    let one = queue.sending(&t).unwrap();
+    let two = queue.sending(&t).unwrap();
+    assert!(queue.offer(queued("r", Sender::Thread(id("peer")), Delivery::Message, "later"), false).is_none());
+    for refused in [earlier, one] {
+        queue.delivered(&t, refused, false);
+        assert!(rx.is_empty());
+        assert!(queue.starting(&t).is_none());
+    }
+    queue.delivered(&t, two, false);
+    assert_eq!(claimed(&queue, &mut rx).unwrap().0, "later");
+}
+
+#[test]
 fn removing_a_thread_drops_its_overlapping_sends_without_affecting_other_threads() {
     let queue = TurnQueue::new();
     let mut due = queue.deliveries().unwrap();
