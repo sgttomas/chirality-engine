@@ -7,7 +7,7 @@
 
 #![deny(clippy::await_holding_lock)]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 
 use tokio::sync::mpsc;
@@ -61,9 +61,9 @@ enum Phase {
     /// The first message waiting is delivered once the deliverer claims it.
     Due,
     /// A delivery is under way until its token ends it or its turn starts.
-    /// An end can arrive first. Retain it only until the start reply can
-    /// identify whether that was the admitted turn.
-    Delivering(u64, Origin, Option<TurnId>),
+    /// Several ends can precede a start reply. Keep their identities only
+    /// for this attempt, until the reply identifies the admitted turn.
+    Delivering(u64, Origin, HashSet<TurnId>),
 }
 
 #[derive(Default)]
@@ -73,6 +73,10 @@ struct State {
     /// until its turn starts or the delivery resolves, whichever comes first.
     claimed: HashMap<ThreadId, QueuedMessage>,
     phases: HashMap<ThreadId, Phase>,
+    /// Ordinary sends that reached a steering adapter during an earlier
+    /// personal start. Each already has its own caller and carries no queued
+    /// input here. A peer must wait for the result of each such send.
+    overlapping: HashMap<ThreadId, VecDeque<u64>>,
     /// Turns still running when a newer one of their thread started, as a
     /// Stop their supplier never settled leaves them, with their origins.
     older: HashMap<ThreadId, HashMap<TurnId, Option<Origin>>>,
@@ -85,8 +89,13 @@ struct State {
 }
 
 impl State {
+    fn person(&mut self, thread: &ThreadId, token: u64) {
+        let start = Phase::Delivering(token, (Sender::Person, Delivery::Message), HashSet::new());
+        self.phases.insert(thread.clone(), start);
+    }
+
     fn begin(&mut self, token: u64, entry: &Queued) {
-        self.phases.insert(entry.to.clone(), Phase::Delivering(token, (entry.from.clone(), entry.kind), None));
+        self.phases.insert(entry.to.clone(), Phase::Delivering(token, (entry.from.clone(), entry.kind), HashSet::new()));
     }
 
     fn discard(&mut self, thread: &ThreadId) -> Vec<u64> {
@@ -173,13 +182,39 @@ impl TurnQueue {
         }
         state.tokens += 1;
         let token = state.tokens;
-        state.phases.insert(thread.clone(), Phase::Delivering(token, (Sender::Person, Delivery::Message), None));
+        state.person(thread, token);
+        Some(token)
+    }
+
+    /// The person may send immediately even if the adapter will have to
+    /// decide whether this is a new turn or a steer. Record that decision
+    /// as outstanding before the earlier start can free the thread.
+    pub fn sending(&self, thread: &ThreadId) -> Option<u64> {
+        let mut state = self.lock();
+        let overlapping = match state.phases.get(thread) {
+            None | Some(Phase::Due) => false,
+            Some(Phase::Delivering(_, (Sender::Person, _), _)) => true,
+            _ => return None,
+        };
+        state.tokens += 1;
+        let token = state.tokens;
+        if overlapping {
+            state.overlapping.entry(thread.clone()).or_default().push_back(token);
+        } else {
+            state.person(thread, token);
+        }
         Some(token)
     }
 
     /// An idle thread with a message waiting is due for its delivery.
     fn due(&self, state: &mut State, thread: &ThreadId) {
-        if state.waiting.contains_key(thread) {
+        if let Some(tokens) = state.overlapping.get_mut(thread) {
+            let token = tokens.pop_front().expect("an overlapping send");
+            if tokens.is_empty() {
+                state.overlapping.remove(thread);
+            }
+            state.person(thread, token);
+        } else if state.waiting.contains_key(thread) {
             state.phases.insert(thread.clone(), Phase::Due);
             let _ = self.due.send(thread.clone());
         }
@@ -277,7 +312,7 @@ impl TurnQueue {
             Some(origin) => origin,
             None => {
                 if let Some(Phase::Delivering(_, _, ended)) = state.phases.get_mut(thread) {
-                    *ended = Some(turn.clone());
+                    ended.insert(turn.clone());
                     return None;
                 }
                 let Some(Phase::Running(running, origin)) = state.phases.get(thread).cloned() else { return None };
@@ -308,12 +343,15 @@ impl TurnQueue {
     /// releases a turn already over and cannot affect a newer reservation.
     pub fn confirm(&self, thread: &ThreadId, token: u64, turn: &TurnId) {
         let mut state = self.lock();
-        if let Some(Phase::Delivering(at, origin, ended)) = state.phases.get(thread)
-            && *at == token && ended.as_ref() != Some(turn)
-        {
+        let Some(Phase::Delivering(at, origin, ended)) = state.phases.get(thread) else { return };
+        if *at != token {
+            return;
+        }
+        if !ended.contains(turn) {
             let held = Phase::Running(Some(turn.clone()), Some(origin.clone()));
             state.phases.insert(thread.clone(), held);
         }
+        state.last.insert(thread.clone(), turn.clone());
     }
 
     /// The delivery `token` ended: unless its turn started, the thread is free
@@ -321,9 +359,25 @@ impl TurnQueue {
     /// origin, though its supplier has not told of its start yet.
     pub fn delivered(&self, thread: &ThreadId, token: u64, accepted: bool) -> Option<u64> {
         let mut state = self.lock();
-        if let Some(Phase::Delivering(at, origin, _)) = state.phases.get(thread).cloned()
-            && at == token
+        // The adapter can answer a later send before the earlier caller's
+        // task resumes. A refusal removes just that send. An acceptance
+        // keeps the thread occupied even before the start notification.
+        if let Some(tokens) = state.overlapping.get_mut(thread)
+            && let Some(at) = tokens.iter().position(|t| *t == token)
         {
+            tokens.remove(at);
+            if tokens.is_empty() {
+                state.overlapping.remove(thread);
+            }
+            if accepted && matches!(state.phases.get(thread), Some(Phase::Delivering(_, (Sender::Person, _), _))) {
+                state.phases.insert(thread.clone(), Phase::Running(None, Some((Sender::Person, Delivery::Message))));
+            }
+            return None;
+        }
+        if let Some(Phase::Delivering(at, origin, _)) = state.phases.get(thread)
+            && *at == token
+        {
+            let origin = origin.clone();
             // Refused while a turn its supplier began runs: that turn holds the thread, and its end frees it.
             let beside = (!accepted).then(|| state.beside.get_mut(thread).and_then(Vec::pop)).flatten();
             state.beside.retain(|_, turns| !turns.is_empty());
@@ -369,6 +423,7 @@ impl TurnQueue {
     pub fn archived(&self, thread: &ThreadId) -> Vec<u64> {
         let mut state = self.lock();
         let discarded = state.discard(thread);
+        state.overlapping.remove(thread);
         state.phases.remove(thread);
         state.older.remove(thread);
         state.beside.remove(thread);

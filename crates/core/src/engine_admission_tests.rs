@@ -204,6 +204,48 @@ async fn only_the_confirmed_turns_end_releases_a_start_without_a_start_notificat
 }
 
 #[tokio::test]
+async fn an_unrelated_end_cannot_hide_the_admitted_turns_early_end() {
+    for ends in [["held", "unrelated"], ["unrelated", "held"]] {
+        let (e, turns, root) = setup("conditional-ends").await;
+        let job = submit(&e, "held");
+        given(&turns, &["conditional held"]).await;
+        for turn in ends {
+            turns.end(&id(), turn);
+        }
+        assert_eq!(attempt(&e, "early").await, Ok(NotIdle));
+        turns.release.notify_one();
+        assert_eq!(job.await.unwrap(), Ok(Accepted { turn: TurnId("held".into()) }));
+        expect_idle(&e);
+        assert_eq!(e.core().store.turns().last_turn(&id()), Some(TurnId("held".into())));
+        assert_eq!(attempt(&e, "next").await, Ok(Accepted { turn: TurnId("next".into()) }));
+        finish(e, root).await;
+    }
+}
+
+#[tokio::test]
+async fn a_request_after_a_confirmed_turn_without_a_start_event_is_between_turns() {
+    let (e, turns, root) = setup("conditional-between").await;
+    let first = "before notification";
+    assert_eq!(attempt(&e, first).await, Ok(Accepted { turn: TurnId(first.into()) }));
+    turns.end(&id(), first);
+    let req = RequestId("between".into());
+    let pending = PendingRequest { id: req.clone(), thread: id(), request: Request::Permissions { reason: None } };
+    turns.sink.commit(vec![Update::Pending(pending), Update::Thread(summary(&id(), ThreadStatus::NeedsApproval))]).unwrap();
+    assert_eq!(attempt(&e, "too soon").await, Ok(NotIdle));
+    assert!(!e.core().working(&id()));
+    e.send(&id(), message("ordinary"), any_settings()).await.unwrap();
+    assert_eq!(turns.calls(), ["conditional before notification", "prompt ordinary"]);
+    assert!(e.snapshot().queued.is_none());
+    turns.sink.commit(vec![Update::Resolved(req), Update::Thread(summary(&id(), ThreadStatus::Idle))]).unwrap();
+    // Resolving the request does not end the ordinary turn it overlapped.
+    assert_eq!(attempt(&e, "still running").await, Ok(NotIdle));
+    expect_idle(&e);
+    turns.end(&id(), "ordinary");
+    assert_eq!(attempt(&e, "next").await, Ok(Accepted { turn: TurnId("next".into()) }));
+    finish(e, root).await;
+}
+
+#[tokio::test]
 async fn a_late_success_does_not_claim_a_newer_attempts_token() {
     let (e, turns, root) = setup("conditional-older-success").await;
     let old = submit(&e, "held");

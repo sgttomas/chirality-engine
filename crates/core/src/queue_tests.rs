@@ -240,6 +240,80 @@ fn the_persons_turn_takes_the_thread_before_its_start_is_told() {
     assert!(queue.offer(queued("s", Sender::Thread(id("a")), Delivery::Message, "two"), false).is_some(), "a refused start leaves the thread free");
 }
 
+#[test]
+fn competing_sends_hold_a_peer_until_the_last_refusal_or_the_accepted_turns_end() {
+    let (t, peer) = (id("r"), Sender::Thread(id("peer")));
+    for earlier_first in [false, true] {
+        for accepted in [false, true] {
+            let queue = TurnQueue::new();
+            let mut due = queue.deliveries().unwrap();
+            let attempt = queue.starting(&t).unwrap();
+            let ordinary = queue.sending(&t).unwrap();
+            let second = queue.sending(&t).unwrap();
+            assert_ne!(attempt, ordinary);
+            assert_ne!(ordinary, second);
+            assert!(queue.offer(queued("r", peer.clone(), Delivery::Message, "peer"), false).is_none());
+            queue.delivered(&t, second, false);
+            assert!(due.is_empty());
+            let (a, b) = ((attempt, false), (ordinary, accepted));
+            let [first, last] = if earlier_first { [a, b] } else { [b, a] };
+            queue.delivered(&t, first.0, first.1);
+            assert!(queue.starting(&t).is_none());
+            assert!(due.is_empty());
+            queue.delivered(&t, last.0, last.1);
+            if accepted {
+                assert!(due.is_empty());
+                queue.started(&t, &turn());
+                assert!(queue.sending(&t).is_none());
+                assert_eq!(queue.ended(&t, &turn()), None);
+            }
+            let (text, sender, token) = claimed(&queue, &mut due).unwrap();
+            assert_eq!((text.as_str(), sender), ("peer", peer.clone()));
+            assert!(queue.sending(&t).is_none());
+            queue.delivered(&t, token, true);
+            assert_eq!(queue.ended(&t, &turn()), Some(id("peer")));
+            assert!(due.is_empty());
+            assert!(queue.starting(&t).is_some());
+        }
+    }
+}
+
+#[test]
+fn an_earlier_due_notice_cannot_claim_a_peer_while_an_ordinary_send_starts() {
+    let (queue, mut rx) = running("r");
+    let t = id("r");
+    assert!(queue.offer(queued("r", Sender::Thread(id("a")), Delivery::Message, "one"), false).is_none());
+    queue.ended(&t, &turn());
+    let send = queue.sending(&t).unwrap();
+    assert_eq!(rx.try_recv(), Ok(t.clone()));
+    assert!(queue.claim(&t).is_none());
+    queue.delivered(&t, send, false);
+    assert_eq!(claimed(&queue, &mut rx).unwrap().0, "one");
+}
+
+#[test]
+fn removing_a_thread_drops_its_overlapping_sends_without_affecting_other_threads() {
+    let queue = TurnQueue::new();
+    let mut due = queue.deliveries().unwrap();
+    let (a, b) = (id("a"), id("b"));
+    let mut starts = vec![];
+    for t in [&a, &b] {
+        starts.push((queue.starting(t).unwrap(), queue.sending(t).unwrap()));
+        assert!(queue.offer(queued(&t.0, Sender::Thread(id("peer")), Delivery::Message, "next"), false).is_none());
+    }
+    queue.archived(&a);
+    let fresh = queue.starting(&a).unwrap();
+    queue.delivered(&a, starts[0].0, false);
+    queue.delivered(&a, starts[0].1, true);
+    queue.delivered(&a, fresh, false);
+    assert!(queue.starting(&a).is_some());
+    queue.delivered(&b, starts[1].0, false);
+    assert!(due.is_empty());
+    queue.delivered(&b, starts[1].1, false);
+    assert_eq!(due.try_recv(), Ok(b));
+    assert!(due.is_empty());
+}
+
 /// The same two turns ending the other way round: the newer first. The older
 /// turn still runs, so nothing comes due until it ends, owing what it owed.
 #[test]

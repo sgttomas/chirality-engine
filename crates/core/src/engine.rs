@@ -409,14 +409,19 @@ impl Engine {
             return match self.core().store.summary(thread).is_some_and(|s| s.status == ThreadStatus::Working) {
                 true => self.flushed(adapter.steer(thread, message, settings).await).await,
                 false => {
-                    let queue = self.core().store.turns();
-                    let mut ending = queue.starting(thread).map(|token| Ending { store: &self.core().store, thread: thread.clone(), token, accepted: false });
-                    let result = adapter.prompt(thread, message, settings).await;
-                    if let Some(ending) = &mut ending {
-                        ending.accepted = result.is_ok();
-                    }
-                    drop(ending);
-                    self.flushed(result).await
+                    let token = self.core().store.turns().sending(thread);
+                    let (engine, thread) = (self.clone(), thread.clone());
+                    tokio::spawn(async move {
+                        let mut ending = token.map(|token| Ending { store: &engine.core().store, thread: thread.clone(), token, accepted: false });
+                        let result = engine.adapter(harness).prompt(&thread, message, settings).await;
+                        engine.core().gate.flush().await;
+                        if let Some(ending) = &mut ending {
+                            // A successful steer can be acknowledged after
+                            // its turn ended. It starts no further turn.
+                            ending.accepted = result.is_ok() && engine.core().working(&thread);
+                        }
+                        result
+                    }).await.map_err(|e| EngineError::Invalid { message: e.to_string() })?
                 }
             };
         }
