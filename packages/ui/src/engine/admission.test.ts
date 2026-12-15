@@ -52,6 +52,10 @@ describe("conditional starts", () => {
     const engine = new FakeEngine({ instant: true, harnesses: ["claudeCode"] });
     engine.seedProject(bridge);
     const full = { ...settings, values: { permissionMode: "bypassPermissions", model: "selected" } };
+    const published: TurnSettings[] = [];
+    await engine.subscribe(({ event }) => {
+      if (event.type === "thread" && event.thread.settings) published.push(event.thread.settings);
+    });
     const thread = await engine.startThread(bridge.id, "claudeCode", message, full);
     await engine.settled(thread);
     const start = (values: TurnSettings, input = message) => engine.tryStartTurn(bridge.id, thread, input, values);
@@ -62,6 +66,42 @@ describe("conditional starts", () => {
     expect((await engine.readThread(thread)).turns).toHaveLength(1);
     expect((await start(full)).kind).toBe("accepted");
     await engine.settled(thread);
+    expect(published.length).toBeGreaterThan(0);
+    for (const saved of published) expect(saved).toEqual({ access: "unknown", values: { model: "selected" } });
+    expect((await engine.readThread(thread)).summary.settings).toEqual(published[0]);
+    expect((await engine.harnessOptions(bridge.id, "claudeCode", thread)).find((o) => o.id === "permissionMode")?.current).toBe("bypassPermissions");
+    await engine.send(thread, message, settings);
+    await engine.settled(thread);
+    expect((await start(full)).kind).toBe("needsPreparation");
+    await engine.harnessOptions(bridge.id, "claudeCode", thread, full);
+    expect((await start(full)).kind).toBe("accepted");
+    await engine.settled(thread);
+  });
+
+  it.each(["claudeCode", "antigravity"] as const)("can prepare a withheld %s request and offer it again", async (harness) => {
+    const engine = new FakeEngine({ instant: true, harnesses: [harness] });
+    engine.seedProject(bridge);
+    const thread = await engine.startThread(bridge.id, harness, message, { access: "unknown", values: { model: "first" } });
+    await engine.settled(thread);
+    const mode = harness === "claudeCode" ? "permissionMode" : "mode";
+    const target: TurnSettings = { access: "unknown", values: { model: "second", [mode]: "plan" } };
+    const offer = () => engine.tryStartTurn(bridge.id, thread, { ...message, text: "Write the scope." }, target);
+    const original = await engine.readThread(thread);
+    expect((await offer()).kind).toBe("needsPreparation");
+    await expect(engine.harnessOptions("wrong", harness, thread, target)).rejects.toMatchObject({ kind: "notFound" });
+    const foreign = harness === "claudeCode" ? "mode" : "permissionMode";
+    await expect(engine.harnessOptions(bridge.id, harness, thread, { access: "unknown", values: { [foreign]: "plan" } })).rejects.toMatchObject({ kind: "invalid" });
+    expect(await engine.readThread(thread)).toEqual(original);
+    const options = await engine.harnessOptions(bridge.id, harness, thread, target);
+    expect(Object.fromEntries(options.map((o) => [o.id, o.current]))).toMatchObject(target.values);
+    expect((await engine.readThread(thread)).summary.settings).toEqual(target);
+    const held = engine.stopAtMark("streamed");
+    expect((await offer()).kind).toBe("accepted");
+    await held;
+    await expect(engine.harnessOptions(bridge.id, harness, thread, settings)).rejects.toMatchObject({ kind: "invalid" });
+    await engine.interrupt(thread);
+    await engine.settled(thread);
+    expect((await engine.readThread(thread)).turns).toHaveLength(2);
   });
 
   it("never infers conditional acceptance from missing data or an ordinary recorded turn", async () => {
