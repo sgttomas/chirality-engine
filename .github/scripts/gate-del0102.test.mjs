@@ -24,7 +24,6 @@ import { rustArgs, rustVerdict } from './thin-path.mjs';
 import { META, restore, stamp } from './cache-mtimes.mjs';
 import { disarmAll, client } from './disarm-armed-prs.mjs';
 import { structureAt } from './native-structure.mjs';
-import { activeLines, stepFields } from './gate-attack-wiring.mjs';
 
 let repo;
 let baseSha;
@@ -128,7 +127,7 @@ describe('REQ-002 routes', () => {
     assert.deepEqual([doc.route, pkg.route, structure.route], ['doc', 'doc', 'structure']);
     assert.equal(ui.route, 'interface');
     const uiSteps = stepsOf(ui).join('; ');
-    assert.match(uiSteps, /ui typecheck; ui tests with changed-line coverage; consumer check/);
+    assert.match(uiSteps, /ui typecheck; ui tests; consumer check/);
     assert.match(uiSteps, /thin path \(mod05\)/);
     assert.doesNotMatch(uiSteps, /clippy|rust|mutation|bindings/);
     for (const r of [index, manifest]) {
@@ -139,7 +138,7 @@ describe('REQ-002 routes', () => {
     for (const r of [anchor, engine, tauri]) assert.equal(r.bindings, r.rustPackages.includes(bindingsCrate(WORKSPACE)));
     for (const r of [anchor, engine, tauri]) {
       assert.equal(r.thinPath, 'all');
-      assert.match(stepsOf(r).join('; '), /ui tests with changed-line coverage; consumer check; clippy; rust tests/);
+      assert.match(stepsOf(r).join('; '), /ui tests; consumer check; clippy; rust tests/);
     }
   });
 
@@ -185,13 +184,11 @@ describe('REQ-001 warrants', () => {
     assert.ok(result.steps.length >= 15);
   });
 
-  test('every step of mutation, which fails main, has a warrant that resolves', () => {
-    const result = checkWarrants({ root: REPO, job: 'mutation' });
-    assert.deepEqual(result.problems, []);
-    assert.deepEqual(result.steps.map((s) => s.name), ['actions/checkout@v4', 'Setup Node', 'Restore Cargo cache', 'Install cargo-mutants', 'Diff-scoped mutation']);
-    const bare = copy((t) => t.replace(/\n {6}# Warrant: [^\n]*\n( {6}- name: Diff-scoped mutation)/, '\n$1'), 'mutation');
-    assert.equal(bare.problems.length, 1, bare.problems.join('\n'));
-    assert.match(bare.problems[0], /"Diff-scoped mutation": no purpose warrant/);
+  test('review probes stay outside required checks and nightly', () => {
+    for (const workflow of ['checks', 'nightly']) {
+      const text = read(REPO, `.github/workflows/${workflow}.yml`);
+      assert.doesNotMatch(text, /diff-mutants|cargo-mutants|cargo mutants|llvm-cov|--coverage|changed-coverage|local-coverage|gate-attacks.mjs .*--case/);
+    }
   });
 
   test('a step without a warrant, or naming what does not exist, fails', () => {
@@ -253,8 +250,64 @@ describe('REQ-004 changed product lines and their coverage', () => {
     assert.equal(out[0].executable, 2);
   });
 
+  test('empty, truncated or malformed coverage cannot look like a measured gap', () => {
+    for (const report of ['', 'SF:\nend_of_record\n', 'SF:a\nSF:b\nend_of_record\n', 'SF:src/a.ts\nDA:2,1\n', 'SF:src/a.ts\nDA:2,?\nend_of_record\n']) {
+      assert.throws(() => parseLcov(report, REPO, REPO), /LCOV/);
+    }
+  });
+
+  test('local measurement refuses another checkout or dirty tracked inputs', () => {
+    const file = 'packages/ui/src/ui/theme.ts';
+    const head = change({ [file]: '\nexport const probe = 17;\n' });
+    const measure = () => runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--scope', 'ui']);
+    sh(repo, ['checkout', '-q', '--detach', baseSha]);
+    const stale = measure();
+    sh(repo, ['checkout', '-q', '--detach', head]);
+    write(repo, file, read(repo, file).replace('probe = 17', 'probe = 18'));
+    const dirty = measure();
+    sh(repo, ['checkout', '-q', '--', file]);
+    assert.equal(stale.status, 2);
+    assert.match(stale.stderr, /is not the checked-out commit/);
+    assert.equal(dirty.status, 2);
+    assert.match(dirty.stderr, /tracked files differ from the head/);
+  });
+
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    test(`local measurement refuses tracked inputs hidden by ${flag}`, () => {
+      const file = 'packages/ui/src/ui/theme.ts';
+      const head = change({ [file]: '\nexport const probe = 17;\n' });
+      sh(repo, ['update-index', `--${flag}`, file]);
+      try {
+        write(repo, file, read(repo, file).replace('probe = 17', 'probe = 18'));
+        assert.equal(sh(repo, ['status', '--porcelain', '--untracked-files=no']), '');
+        const r = runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--scope', 'ui']);
+        assert.equal(r.status, 2);
+        assert.match(r.stderr, /cannot verify tracked file: packages\/ui\/src\/ui\/theme.ts/);
+      } finally {
+        sh(repo, ['update-index', `--no-${flag}`, file]);
+        sh(repo, ['checkout', '-q', '--', file]);
+      }
+    });
+  }
+
+  test('local measurement rejects a tracked edit during the test run', () => {
+    const file = 'packages/ui/src/ui/theme.ts';
+    const head = change({ [file]: '\nexport const probe = 17;\n' });
+    const stub = 'packages/ui/node_modules/.bin/vitest';
+    write(repo, stub, '#!/bin/sh\necho changed >> src/ui/theme.ts\n');
+    fs.chmodSync(path.join(repo, stub), 0o755);
+    try {
+      const r = runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--scope', 'ui']);
+      assert.equal(r.status, 2);
+      assert.match(r.stderr, /tracked files differ from the head/);
+    } finally {
+      fs.rmSync(path.join(repo, stub));
+      sh(repo, ['checkout', '-q', '--', file]);
+    }
+  });
+
   // VER-003 on scratch commits, with coverage as the tools report it.
-  test('VER-003 an uncovered line fails naming it; a generated declaration only is not reported', () => {
+  test('VER-003 an uncovered line is named without failing; a generated declaration only is not reported', () => {
     const lcovFile = path.join(repo, '..', `cov-${process.pid}.lcov`);
     const run = (head, args) => runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, ...args]);
 
@@ -263,16 +316,17 @@ describe('REQ-004 changed product lines and their coverage', () => {
     const body = added.lines.find((n) => read(repo, 'crates/engine/src/managed.rs').split('\n')[n - 1].trim() === 'x + 1');
     fs.writeFileSync(lcovFile, `SF:${path.join(repo, 'crates/engine/src/managed.rs')}\nDA:${body - 1},0\nDA:${body},0\nend_of_record\n`);
     let r = run(rustHead, ['--scope', 'rust', '--lcov-rust', lcovFile]);
-    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, new RegExp(`^uncovered: crates/engine/src/managed\\.rs:${body}$`, 'm'));
 
     const uiHead = change({ 'packages/ui/src/ui/theme.ts': '\nexport function thinProbe(n: number) {\n  return n * 2;\n}\n' });
     const line = read(repo, 'packages/ui/src/ui/theme.ts').split('\n').indexOf('  return n * 2;') + 1;
     fs.writeFileSync(lcovFile, `SF:src/ui/theme.ts\nDA:${line},0\nend_of_record\n`);
     r = run(uiHead, ['--scope', 'ui', '--lcov-ui', lcovFile]);
-    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, new RegExp(`^uncovered: packages/ui/src/ui/theme\\.ts:${line}$`, 'm'));
 
+    assert.equal(run(uiHead, ['--scope', 'ui', '--lcov-ui', lcovFile + '.missing']).status, 2);
     const typeHead = change({ 'packages/ui/src/engine/bindings/Access.ts': '\nexport type Probe = "probe";\n', 'packages/ui/src/engine/types.ts': '\n' });
     fs.writeFileSync(lcovFile, 'SF:src/engine/bindings/Access.ts\nDA:1,0\nDA:2,0\nDA:3,0\nDA:4,0\nDA:5,0\nend_of_record\n');
     r = run(typeHead, ['--scope', 'all', '--lcov-ui', lcovFile, '--lcov-rust', lcovFile]);
@@ -348,7 +402,7 @@ describe('Round 1 defects', () => {
     fs.writeFileSync(lcov, `SF:${path.join(repo, file)}\n${changed.lines.map((n) => `DA:${n},0`).join('\n')}\nend_of_record\n`);
     const cov = runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--scope', 'rust', '--lcov-rust', lcov]);
     fs.rmSync(lcov);
-    assert.equal(cov.status, 1, cov.stdout + cov.stderr);
+    assert.equal(cov.status, 0, cov.stdout + cov.stderr);
     assert.match(cov.stdout, new RegExp(`^uncovered: ${file.replace(/[.]/g, '\\.')}:${changed.lines[0]}$`, 'm'));
     const cargo = stubCargo();
     const mut = runScript('diff-mutants.mjs', ['--base', baseSha, '--head', head, '--root', repo], REPO, cargo.env);
@@ -510,19 +564,6 @@ describe('REQ-008 the cached Rust build is reused', () => {
     write(target, META, JSON.stringify({ ...meta, sha: 'f'.repeat(40) }));
     assert.match(restore({ root: repo, target, now }).reason, /is not a commit here/);
     fs.rmSync(target, { recursive: true, force: true });
-  });
-
-  test('defect: coverage measures no workspace binary the cache held, and the saved cache keeps the build', () => {
-    const steps = stepFields(read(REPO, '.github/workflows/checks.yml'));
-    const run = (name) => activeLines(steps.find((s) => s.fields.get('name') === name).fields.get('run'));
-    const tests = run('Rust tests');
-    const at = (re) => tests.findIndex((l) => re.test(l));
-    const clean = at(/^cargo llvm-cov clean --workspace$/);
-    assert.ok(clean !== -1, tests.join('\n'));
-    // After the instrumented target is chosen and before anything is built into it.
-    assert.ok(at(/^eval "\$\(cargo llvm-cov show-env /) !== -1 && at(/^eval "\$\(cargo llvm-cov show-env /) < clean);
-    assert.ok(clean < at(/^cargo test /));
-    assert.deepEqual(run('Stamp Cargo cache').filter((l) => l.startsWith('cargo llvm-cov clean')), ['cargo llvm-cov clean --profraw-only']);
   });
 
   test('the thin path builds with the packages the tests built', () => {

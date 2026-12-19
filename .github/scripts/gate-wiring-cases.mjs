@@ -43,13 +43,13 @@ export const OFF_CONDITIONS = [
 ];
 
 export function wiringCases({ WORKFLOW, CONTROLS, editStep, scratch }) {
-  it('case 5 requires active UI coverage, executed code and the uncovered probe line', () => {
-    const control = CONTROLS.find((c) => c.id === 5 && c.step === 'UI changed-line coverage');
-    assert.ok(control);
-    const off = editStep(WORKFLOW, control.step, (block) => block.map((l) => l.replace(/if: .*/, 'if: false')));
-    assert.equal(wired(off, control.step, control.wiring).ok, false);
+  it('case 5 requires executable code and an advisory finding at the probe line', () => {
+    const control = selectCases('5')[0].controls.find((c) => c.step === 'UI changed-line coverage');
     assert.equal(control.pass({ status: 0, out: 'changed-coverage ui: 3 changed product lines in 1 files, 0 executable, 0 not executed by any test' }), null);
-    assert.equal(control.caught({ status: 1, out: 'uncovered: packages/ui/src/ui/another.ts:2' }), null);
+    assert.equal(control.caught({ status: 0, out: 'uncovered: packages/ui/src/ui/another.ts:2' }), null);
+    const out = 'uncovered: packages/ui/src/ui/coverageProbe.ts:2';
+    assert.equal(control.caught({ status: 1, out }), null);
+    assert.equal(control.caught({ status: 0, out }), out);
   });
 
   describe('the router must name each trigger on its own case', () => {
@@ -148,13 +148,13 @@ export function wiringCases({ WORKFLOW, CONTROLS, editStep, scratch }) {
       const text = editStep(WORKFLOW, k.step, quote);
       assert.notEqual(text, WORKFLOW);
       assert.equal(wired(text, k.step, k.wiring).ok, true, wired(text, k.step, k.wiring).reason);
-      assert.equal(jobFields(jobIf('mutation', `"github.event_name == 'push'" # quoted`), 'mutation').get('if'), "github.event_name == 'push'");
+      assert.equal(jobFields(jobIf('harness', `"github.event_name == 'push'" # quoted`), 'harness').get('if'), "github.event_name == 'push'");
     });
 
     it('finds a job not wired when its id is given twice', () => {
-      const k = CONTROLS.find((c) => jobOf(c) === 'mutation');
-      const twice = WORKFLOW.replace('\n  report-main-failure:\n', '\n  "mutation":\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n\n  report-main-failure:\n');
-      assert.match(wired(twice, k.step, k.wiring).reason, /cannot be read: mutation is given twice at line \d+$/);
+      const k = CONTROLS.find((c) => jobOf(c) === 'harness');
+      const twice = WORKFLOW.replace('\n  report-main-failure:\n', '\n  "harness":\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n\n  report-main-failure:\n');
+      assert.match(wired(twice, k.step, k.wiring).reason, /cannot be read: harness is given twice at line \d+$/);
     });
   });
 

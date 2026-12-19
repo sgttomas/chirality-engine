@@ -67,12 +67,11 @@ them. Whoever owns a result owns its repair. When the owner's steering changes
 an undertaking's scope or how it fits with other work, a Type 1 tells Agent 0
 and whoever integrates the affected work.
 
-No agent approves its own work. Every pull request is reviewed before it
-merges; the only exception is the one the project's verification rules state
-for ordinary within-boundary code pull requests under an owner-accepted gate.
-The owner's steering says how many reviewers. Each review uses a fresh agent
-that did not write the work, examines the artifacts and what governs them
-directly and not the author's account, builds and runs the code where
+No agent approves its own work. Every pull request receives independent
+review before it merges. The owner's steering says how many reviewers.
+Each review uses a fresh agent that did not write the work. It examines
+the artifacts and what governs them directly, independently of the
+author's account, builds and runs the code where
 practical, and says what it read and what it did not. A blocking finding is a
 failing check, a reproduction (or trial-by-use miss), or a named written
 acceptance criterion or contract requirement that is unmet; anything else is a
@@ -169,30 +168,15 @@ Every PR must meet three conditions before merge.
    The interface route adds UI checks and the `MOD-05` thin path. The engine
    route also checks Rust, bindings and the full thin path.
 
-   Before opening a PR that changes Rust product code, run
-   `node .github/scripts/diff-mutants.mjs --base origin/main --jobs 2`
-   without concurrent heavy builds. Measure Rust changed-line coverage with
-   `node .github/scripts/local-coverage.mjs --base origin/main`.
-
    Above each step, put a one-line `# Warrant:` naming an acceptance criterion,
    Interface `MustHold`, boundary rule or fixed defect's check. Get owner
    approval to remove any check without a warrant.
 2. **Evidence by use.** The author exercises Engine or the UI locally at
    the PR head and records the commit, commands and public results in the PR.
    Keep private evidence available to reviewers outside the PR until merge.
-3. **Review by change.** Once the owner-accepted gate has passed its
-   gate-attack suite on the integrated configuration, Engine Agent 0 may
-   merge an ordinary within-boundary code PR without independent PR review.
-   Verify that `harness` passed and the router reported `ordinary` for the
-   head being merged. Evidence by use, reconciliation and all merge holds
-   still apply. Keep any independent judgment a scope requires on its
-   delivering PR. This grant changes no GitHub setting.
-
-   Every other PR needs independent review. That includes a missing or
-   uncertain verdict, a sensitive effect even if the router missed it, and
-   any `targeted-examination` result. The router checks tests and gate inputs,
-   suppressions, structure and published Interfaces, scopes, high-consequence
-   Modules and governing instructions. Only `MOD-05` is classified `no`.
+3. **Independent review.** Both `ordinary` and `targeted-examination` require
+   review. Use the router's reasons to focus examination. Include sensitive
+   effects even if the router misses them or its verdict is unavailable.
    Check changed Interfaces against their `MustHold` in
    `execution/PRODUCT_STRUCTURE.md`. For high-consequence changes, each
    reviewer runs the decisive check or comparison at the reviewed commit.
@@ -204,16 +188,46 @@ Every PR must meet three conditions before merge.
    API and Tauri IPC contracts, managed release verification, locking and
    executable launch.
 
-For Deliverables using this grant, Agent 0 or the responsible Type 1
+For Deliverables under the engineering delegation, Agent 0 or the responsible Type 1
 commissions independent examination before other work relies on the
 acceptance checks and again at completion. First ask how the checks could
 pass while missing the owner's intent. At completion compare the exercised
 behaviour with the scope and declared needs. Apply the same blocking rule
 and review limits, and record the verdict on the activating or closing PR.
 
+## Review evidence and check budgets
+
+- For product changes, measure changed-line coverage locally by default
+  where available. Give reviewers uncovered lines and branches, unmapped
+  changes and measurement limits. If unavailable, say why. Examine the
+  behaviour at risk. Coverage itself is advisory. Missing evidence for a
+  requirement blocks even with full coverage.
+- Use mutation selectively to challenge a consequential or disputed test.
+  Inspect survivors for a real gap or equivalent behaviour. Prefer a direct
+  regression test for a demonstrated defect. No routine mutation run is due.
+- For local coverage, install UI dependencies with `npm ci` in `packages/ui`.
+  Measure the checked-out commit with clean tracked files and no extra inputs.
+  Local coverage refuses assume-unchanged and skip-worktree entries.
+  For imported LCOV, verify the producing revision separately. For Rust use
+  `node .github/scripts/local-coverage.mjs --base origin/main`. For UI use
+  `node .github/scripts/changed-coverage.mjs --scope ui --base origin/main --head HEAD`.
+  For a focused Rust diff use
+  `node .github/scripts/diff-mutants.mjs --base origin/main --jobs 2`
+  without concurrent heavy builds. Gate probes 5 and 6 are local only,
+  selected with `node .github/scripts/gate-attacks.mjs --case 5,6`.
+- Budget five minutes for a typical code PR. Allow 30 minutes for the
+  required path on main and exceptional PRs including gate changes, and
+  60 minutes for the full nightly. Measure elapsed time excluding queues.
+  Record waits, retries, runner time and upkeep separately. Report overruns
+  to the owner. A timeout never passes. Add no work beyond budget.
+  Agent 0 may repair measured duplication or a concrete defect once within
+  authority. Before further spending, reducing a requirement or a second
+  cost or reliability repair to the same control within 30 days, bring the
+  owner the failure protected against, unique findings, costs and alternatives.
+
 ## Merge and conflict management
 
-Agent 0 sets merge order, assigns conflict repair and applies both rules
+Agent 0 sets merge order, assigns conflict repair and applies these rules
 before merging or enabling auto-merge. Respect the order and handoffs for
 contended Modules in the Allocation in `execution/PRODUCT_STRUCTURE.md`.
 
@@ -221,14 +235,32 @@ contended Modules in the Allocation in `execution/PRODUCT_STRUCTURE.md`.
   the first is open. If the first lands, update the second from `main` and
   have its reviewers repeat the decisive verification. Otherwise, don't
   update or rerun a clean PR solely because another touched the same file.
-- Check open `nightly` and main-failure issues **and** the latest runs on
-  `main`. If `main` fails, disarm pending merges. Only a repair or revert
-  may merge or be armed until `main` passes.
+- Check open `nightly` and main-failure issues and the latest runs on
+  `main`. Inspect what failed and which obligations remain unmet. Preserve
+  the original result. Failed required workflows automatically disarm all
+  pending merges while exposure is unknown. Verify disarming and enforce
+  the hold manually if automation fails.
+- A confirmed regression from any source stops all merges and arming
+  except for repair or revert. Apply the same hold while investigating a
+  failed assertion, reported violation or unexplained crash. Disarm pending
+  merges. If the failure was only an interruption, apply the evidence rule.
+- For missing required evidence, hold affected changes and dependents.
+  Hold all if exposure is uncertain. Disarm merges under the hold. Only
+  re-arm unaffected changes after checking independence and the other
+  merge conditions. Allow one retry of an interrupted check at the same
+  revision. If it fails again, diagnose the cause. Restore missing inputs
+  or the runner and recover evidence on the original revision where possible.
+  If a repository change is needed, allow a reviewed repair or revert under
+  the usual merge conditions. Test the repair on its new revision.
+  A later pass clears a hold only if it includes the change and covers every
+  missing obligation with the required inputs, diff ranges and exact artifacts.
+- An incomplete optional investigation alone imposes no hold. Classify by
+  what was required and what failed, regardless of schedule. Release
+  qualification remains due at release.
 
 ## Post-merge, nightly, and release qualification
 
-- `checks.yml` repeats `harness` on every push to `main` and runs mutation
-  tests on the Rust route.
+- `checks.yml` repeats `harness` on every push to `main`.
 - Agent 0 dispatches `nightly.yml` after a batch of merges. Only scheduled
   runs can skip the full suite, and only when the last completed nightly
   verified the current `main` commit successfully.

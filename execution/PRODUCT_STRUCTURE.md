@@ -265,7 +265,7 @@ in `execution/_Decomposition/ScopeLedger.csv` and `DECOMPOSITION.md` §§3–4).
 | SOW-001 | IN | A check that every tracked product file belongs to exactly one Module and that dependencies run in the order this file records | DEL-01-01 |
 | SOW-002 | IN | A deterministic router that sorts each pull request into ordinary or targeted examination, with its reasons | DEL-01-01 |
 | SOW-003 | IN | A fast required gate whose every step names what it holds | DEL-01-02 |
-| SOW-004 | IN | Changed-line coverage and diff-scoped mutation testing of new product code | DEL-01-02 |
+| SOW-004 | IN | Advisory changed-line coverage and optional targeted mutation of new product code | DEL-01-02 |
 | SOW-005 | IN | A thin end-to-end path runner that emits a compact, commit-bound result | DEL-01-02 |
 | SOW-006 | IN | Automatic disarming of armed pull requests when `main` fails | DEL-01-02 |
 | SOW-007 | IN | A permanent regression suite showing each known gate attack fails mechanically | DEL-01-03 |

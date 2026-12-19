@@ -135,7 +135,7 @@ jobs:
   report-failure:
     name: report-failure
     needs: nightly
-    if: failure() && github.ref == 'refs/heads/main'
+    if: always() && needs.nightly.result != 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -146,6 +146,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESULT: ${{ needs.nightly.result }}
           TARGET_SHA: ${{ needs.nightly.outputs.head_sha }}
         run: |
           set -euo pipefail
@@ -153,7 +154,7 @@ jobs:
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           SHORT_SHA="${SHA:0:7}"
           PREFIX="Nightly failure: nightly"
-          BODY="$(printf 'Workflow **nightly** failed on `main`.\n\n- Commit: `%s`\n- Run: %s\n' "$SHA" "$RUN_URL")"
+          BODY="$(printf 'Workflow **nightly** did not verify `main` (%s).\n\n- Commit: `%s`\n- Run: %s\n' "$RESULT" "$SHA" "$RUN_URL")"
 
           gh label create nightly \
             --repo "$GITHUB_REPOSITORY" \

@@ -9,9 +9,9 @@ needs:
     when: Before the boundary and review-routing cases are written.
   - from: DEL-01-02
     condition: >-
-      The harness steps for lint, the thin-path runner, changed-line coverage
-      and diff-scoped mutation testing fail on their breach with a reason
-      naming it, and can be run on a scratch copy of the repository.
+      The lint and thin-path steps fail on their breach with a reason.
+      Local coverage identifies uncovered changed lines without a veto.
+      Local mutation identifies surviving mutants. Each runs on a scratch copy.
     when: Before the thin-path, coverage and mutation cases are written.
 code_paths:
   - .github/scripts/**

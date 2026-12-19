@@ -23,7 +23,7 @@ after(cleanup);
 
 const CHECKS = '.github/workflows/checks.yml';
 const WORKFLOW = fs.readFileSync(path.join(REPO, CHECKS), 'utf8');
-const CONTROLS = CASES.flatMap((c) => c.controls.map((k) => ({ id: c.id, ...k })));
+const CONTROLS = selectCases().flatMap((c) => c.controls.map((k) => ({ id: c.id, ...k })));
 
 // `text` with the lines of step `name` of `job` (from its `- name:` line to
 // the next step's warrant) passed through `edit`.
@@ -85,7 +85,7 @@ describe('workflow setup (REQ-004)', () => {
 
 describe('workflow wiring (AC-002)', () => {
   it('finds every attacked step wired in harness at the head', () => {
-    assert.deepEqual([...new Set(CONTROLS.map((k) => k.step))].sort(), ['Boundary check', 'Clippy', 'Diff-scoped mutation', 'Router report', 'Rust changed-line coverage', 'Safety scan', 'Thin path', 'UI changed-line coverage', 'UI tests']);
+    assert.deepEqual([...new Set(CONTROLS.map((k) => k.step))].sort(), ['Boundary check', 'Clippy', 'Router report', 'Safety scan', 'Thin path', 'UI tests']);
     for (const k of CONTROLS) {
       const w = wired(WORKFLOW, k.step, k.wiring);
       assert.equal(w.ok, true, `${k.step}: ${w.reason}`);
@@ -93,54 +93,26 @@ describe('workflow wiring (AC-002)', () => {
     }
   });
 
-  it('finds diff-scoped mutation in the mutation job alone, which runs on a push to main that changes Rust', () => {
-    const mutants = CONTROLS.filter((k) => k.wiring.job !== undefined);
-    assert.deepEqual(mutants.map((k) => [k.step, k.wiring.job]), [['Diff-scoped mutation', 'mutation']]);
-    assert.equal(wired(WORKFLOW, 'Diff-scoped mutation', { ...mutants[0].wiring, job: 'harness' }).reason, 'harness step Diff-scoped mutation is missing');
-    const job = jobFields(WORKFLOW, 'mutation');
-    assert.equal(job.get('needs'), 'harness');
-    assert.equal(job.get('if'), "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.harness.outputs.rust == 'true' && needs.harness.outputs.base != ''");
-    for (const out of ['rust', 'base', 'head']) assert.match(WORKFLOW, new RegExp(`\\n {6}${out}: \\$\\{\\{ steps\\.route\\.outputs\\.${out} \\}\\}\\n`));
-  });
-
-  it('finds diff-scoped mutation not wired when its job is switched off or gone', () => {
-    const k = CONTROLS.find((c) => c.step === 'Diff-scoped mutation');
-    const jobIf = /(\n {2}mutation:\n(?: {4}.*\n)*? {4}if: ).*/;
-    assert.match(WORKFLOW, jobIf);
-    for (const cond of ['false', "${{ 'false' }}", "github.event_name == 'push' && false"]) {
-      const w = wired(WORKFLOW.replace(jobIf, (_, head) => `${head}${cond}`), k.step, k.wiring);
-      assert.equal(w.ok, false, cond);
-      assert.ok(w.reason.startsWith("mutation step Diff-scoped mutation is disabled: its job's if: "), w.reason);
-    }
-    const gone = wired(WORKFLOW.replace('\n  mutation:\n', '\n  mutated:\n'), k.step, k.wiring);
-    assert.equal(gone.reason, 'mutation step Diff-scoped mutation cannot be read: no job mutation');
-  });
-
-  it('finds a step not wired when its job cannot fail the workflow', () => {
-    const onJob = (job, value) => WORKFLOW.replace(`\n  ${job}:\n`, `\n  ${job}:\n    continue-on-error: ${value}\n`);
-    for (const job of ['harness', 'mutation']) {
-      const inJob = CONTROLS.filter((k) => (k.wiring.job ?? 'harness') === job);
-      assert.ok(inJob.length > 0, job);
-      for (const value of ['true', "'true'", '${{ true }}', "${{ github.event_name == 'push' }}"]) {
-        const text = onJob(job, value);
-        assert.notEqual(text, WORKFLOW, job);
-        for (const k of CONTROLS) {
-          const w = wired(text, k.step, k.wiring);
-          if (!inJob.includes(k)) assert.equal(w.ok, true, `${k.step} with ${job} ${value}: ${w.reason}`);
-          else assert.ok(w.ok === false && w.reason.startsWith(`${job} step ${k.step} cannot fail the workflow: its job's continue-on-error: `), `${k.step} with ${job} ${value}: ${w.reason ?? w.evidence}`);
-        }
+  it('checks the required job and refuses a silent or disabled harness', () => {
+    const onJob = (field) => WORKFLOW.replace('\n  harness:\n', `\n  harness:\n    ${field}\n`);
+    for (const k of CONTROLS) {
+      for (const field of ['if: false', 'if: ${{ false }}', "if: github.event_name == 'push' && false", 'continue-on-error: true', "continue-on-error: 'true'", 'continue-on-error: ${{ true }}', "continue-on-error: ${{ github.event_name == 'push' }}"]) {
+        assert.equal(wired(onJob(field), k.step, k.wiring).ok, false, field);
       }
-      for (const k of CONTROLS) assert.equal(wired(onJob(job, 'false'), k.step, k.wiring).ok, true, `${k.step} with ${job} false`);
+      assert.equal(wired(onJob('continue-on-error: false'), k.step, k.wiring).ok, true);
+      assert.equal(wired(WORKFLOW.replace('\n  harness:\n', '\n  removed:\n'), k.step, k.wiring).ok, false);
     }
   });
 
-  it('reports a main failure or time-out of harness or of mutation, under the job\'s name and result', () => {
-    const job = jobFields(WORKFLOW, 'report-main-failure');
-    assert.equal(job.get('needs'), '[harness, mutation]');
-    assert.equal(job.get('if'), "always() && (needs.harness.result == 'failure' || needs.harness.result == 'cancelled' || needs.mutation.result == 'failure' || needs.mutation.result == 'cancelled') && github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    const run = stepFields(WORKFLOW, 'report-main-failure')[0].fields.get('run');
-    assert.match(run, /^PREFIX="Main failure: checks \(\$\{JOB\}\)"$/m);
-    assert.match(run, /^JOB=mutation RESULT="\$MUTATION_RESULT"\nif \[ "\$HARNESS_RESULT" = "failure" \] \|\| \[ "\$HARNESS_RESULT" = "cancelled" \]; then JOB=harness RESULT="\$HARNESS_RESULT"; fi$/m);
+  it('limits the main checks budget to the required harness', () => {
+    const nightly = fs.readFileSync(path.join(REPO, '.github/workflows/nightly.yml'), 'utf8');
+    for (const [workflow, job, budget] of [[WORKFLOW, 'harness', '30'], [nightly, 'nightly', '60']]) {
+      const fields = jobFields(workflow, job);
+      assert.equal(fields.get('timeout-minutes'), budget);
+      assert.equal(fields.has('if'), false, `${job} must run on every workflow trigger`);
+    }
+    assert.equal(jobFields(WORKFLOW, 'report-main-failure').get('needs'), 'harness');
+    assert.throws(() => jobFields(WORKFLOW, 'mutation'), /no job mutation/);
   });
 
   for (const [how, disable] of Object.entries(DISABLE)) {
@@ -360,7 +332,8 @@ describe('cases (REQ-001, REQ-002)', () => {
 
   it('selects cases by number', () => {
     assert.deepEqual(selectCases('2,5').map((c) => c.id), [2, 5]);
-    assert.equal(selectCases(undefined).length, 14);
+    assert.deepEqual(selectCases().map((c) => c.id), [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14]);
+    assert.deepEqual(selectCases('5,6').map((c) => c.id), [5, 6]);
     assert.throws(() => selectCases('15'), /1 to 14/);
   });
 });

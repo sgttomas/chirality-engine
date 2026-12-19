@@ -114,12 +114,17 @@ export function routerCases(baseRepo) {
   });
 
   test('AC-003 (a) a new test in an existing UI test file alongside ordinary MOD-05 code', () => {
+    const src = 'packages/ui/src/state/probeValue.ts';
+    const code = 'export function value() { return 1; }\n';
     const { result } = pair(b(), (d) => {
-      replaceOnce(d, 'packages/ui/src/state/selectors.test.ts', "  it(\"put a subagent's request before its parent too", '  it("router case", () => {\n    expect([1, 2]).toEqual([\n      1,\n      2,\n    ]);\n  });\n\n  it("put a subagent\'s request before its parent too');
-      replaceOnce(d, 'packages/ui/src/ui/unifiedDiff.ts', 'export function parseDiff(diff: string): ParsedDiff {\n', 'export function parseDiff(diff: string): ParsedDiff {\n  void diff;\n');
+      replaceOnce(d, TS_TEST, '  it("existing"', '  it("router case", () => {\n    expect([1, 2]).toEqual([\n      1,\n      2,\n    ]);\n  });\n\n  it("existing"');
+      write(d, src, code.replace('return 1', 'return 2'));
+    }, (d) => {
+      write(d, src, code);
+      write(d, TS_TEST, 'import { describe, expect, it } from "vitest";\ndescribe("rows", () => {\n  it("existing", () => expect(1).toBe(1));\n});\n');
     });
-    assertReason(result, 'a', /selectors\.test\.ts: existing test context changed/);
-    assert.ok(result.reasons.every((r) => r.file.endsWith('selectors.test.ts')));
+    assertReason(result, 'a', /router-case\.test\.ts: existing test context changed/);
+    assert.ok(result.reasons.every((r) => r.file === TS_TEST));
   });
 
   test('a new test shares the file even when its describe callback opens on its own line', () => {

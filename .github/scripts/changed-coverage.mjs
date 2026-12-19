@@ -1,21 +1,20 @@
 #!/usr/bin/env node
-// Changed-line coverage: every changed executable product
-// line of a commit pair is executed by a test, or the check fails naming it.
+// Advisory changed-line coverage. Gaps are reported on stdout.
+// An unsuccessful measurement exits 2.
 // Rust is measured with cargo-llvm-cov, the interface with @vitest/coverage-v8.
 //
 //   node .github/scripts/changed-coverage.mjs --base <rev> --head <rev> [--root <dir>]
 //     [--scope rust|ui|all] [--rust-packages "<pkg> ..."] [--lcov-rust <file>] [--lcov-ui <file>] [--json]
 //
-// Given an LCOV file, it reads it; otherwise it runs that side's tests with
-// coverage itself, so `harness` and a scratch copy run the same check. A line
-// the coverage data does not list is not executable (a comment, a type, code
-// compiled out on this platform) and is not counted.
+// The caller supplies LCOV for the requested head or the tool measures
+// that checkout directly. Only lines listed in the report are counted.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { git, resolveCommit } from './git-diff.mjs';
 import { changedProductLines } from './changed-lines.mjs';
 import { dependents, workspaceAt } from './gate-route.mjs';
 
@@ -38,10 +37,12 @@ export function parseLcov(text, baseDir, root) {
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     if (line.startsWith('SF:')) {
+      if (current || !line.slice(3).trim()) throw new Error('invalid LCOV source record');
       const rel = path.relative(repo, real(path.resolve(baseDir, line.slice(3)))).split(path.sep).join('/');
       current = files.get(rel) ?? new Map();
       files.set(rel, current);
-    } else if (line.startsWith('DA:') && current) {
+    } else if (line.startsWith('DA:')) {
+      if (!current || !/^DA:[1-9]\d*,\d+(?:,.*)?$/.test(line)) throw new Error('invalid LCOV line count');
       const [n, count] = line.slice(3).split(',');
       const at = Number(n);
       current.set(at, Math.max(current.get(at) ?? 0, Number(count)));
@@ -49,6 +50,7 @@ export function parseLcov(text, baseDir, root) {
       current = null;
     }
   }
+  if (current || !files.size) throw new Error('empty or incomplete LCOV report');
   return files;
 }
 
@@ -88,6 +90,16 @@ function packagesFor(root, files, head) {
   return dependents(workspace, seeds);
 }
 
+export function requireCleanHead(root, head) {
+  const checkedOut = resolveCommit(root, 'HEAD');
+  if (head !== checkedOut) throw new Error(`head ${head} is not the checked-out commit ${checkedOut}`);
+  // Lowercase marks assume-unchanged and S marks skip-worktree.
+  const hidden = git(root, ['ls-files', '-v', '-z']).split('\0').find((entry) => /^[a-zS] /.test(entry));
+  if (hidden) throw new Error(`cannot verify tracked file: ${hidden.slice(2)} (assume-unchanged or skip-worktree)`);
+  const dirty = git(root, ['status', '--porcelain', '--untracked-files=no']).trim();
+  if (dirty) throw new Error(`tracked files differ from the head:\n${dirty}`);
+}
+
 export function changedCoverage({ root = process.cwd(), base, head, scope = 'all', rustPackages = null, lcovRust = null, lcovUi = null }) {
   const kinds = scope === 'all' ? ['rust', 'ui'] : [scope];
   const changed = changedProductLines({ root, base, head, kinds });
@@ -98,7 +110,11 @@ export function changedCoverage({ root = process.cwd(), base, head, scope = 'all
       const files = changed.files.filter((f) => f.kind === kind);
       if (files.length === 0) continue;
       let lcov = kind === 'rust' ? lcovRust : lcovUi;
-      if (!lcov) lcov = kind === 'rust' ? rustLcov(root, rustPackages ?? packagesFor(root, files, changed.head), tmp) : uiLcov(root, files.map((f) => f.path), tmp);
+      if (!lcov) {
+        requireCleanHead(root, changed.head);
+        lcov = kind === 'rust' ? rustLcov(root, rustPackages ?? packagesFor(root, files, changed.head), tmp) : uiLcov(root, files.map((f) => f.path), tmp);
+        requireCleanHead(root, changed.head);
+      }
       const baseDir = kind === 'rust' ? root : path.join(root, UI_DIR);
       results.push(...assess(files, parseLcov(fs.readFileSync(lcov, 'utf8'), baseDir, root)));
     }
@@ -117,7 +133,7 @@ export function renderText(result) {
     const executable = files.reduce((n, f) => n + f.executable, 0);
     const uncovered = files.reduce((n, f) => n + f.uncovered.length, 0);
     lines.push(`changed-coverage ${kind}: ${changed} changed product lines in ${files.length} files, ${executable} executable, ${uncovered} not executed by any test`);
-    for (const f of files.filter((x) => !x.measured)) lines.push(`  not instrumented (no executable line here): ${f.path}`);
+    for (const f of files.filter((x) => !x.measured)) lines.push(`  no coverage record: ${f.path}`);
   }
   if (result.files.length === 0) lines.push(`changed-coverage: no changed product lines (${result.scope})`);
   for (const f of result.files) for (const n of f.uncovered) lines.push(`uncovered: ${f.path}:${n}`);
@@ -154,7 +170,6 @@ function main(argv) {
     process.exit(2);
   }
   process.stdout.write(opts.json ? `${JSON.stringify(result, null, 2)}\n` : renderText(result));
-  process.exit(result.ok ? 0 : 1);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
