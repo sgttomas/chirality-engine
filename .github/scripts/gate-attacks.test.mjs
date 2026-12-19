@@ -96,7 +96,7 @@ describe('workflow wiring (AC-002)', () => {
   it('checks the required job and refuses a silent or disabled harness', () => {
     const onJob = (field) => WORKFLOW.replace('\n  harness:\n', `\n  harness:\n    ${field}\n`);
     for (const k of CONTROLS) {
-      for (const field of ['if: false', 'if: ${{ false }}', "if: github.event_name == 'push' && false", 'continue-on-error: true', "continue-on-error: 'true'", 'continue-on-error: ${{ true }}']) {
+      for (const field of ['if: false', 'if: ${{ false }}', "if: github.event_name == 'push' && false", 'continue-on-error: true', "continue-on-error: 'true'", 'continue-on-error: ${{ true }}', "continue-on-error: ${{ github.event_name == 'push' }}"]) {
         assert.equal(wired(onJob(field), k.step, k.wiring).ok, false, field);
       }
       assert.equal(wired(onJob('continue-on-error: false'), k.step, k.wiring).ok, true);
@@ -105,7 +105,12 @@ describe('workflow wiring (AC-002)', () => {
   });
 
   it('limits the main checks budget to the required harness', () => {
-    assert.equal(jobFields(WORKFLOW, 'harness').get('timeout-minutes'), '30');
+    const nightly = fs.readFileSync(path.join(REPO, '.github/workflows/nightly.yml'), 'utf8');
+    for (const [workflow, job, budget] of [[WORKFLOW, 'harness', '30'], [nightly, 'nightly', '60']]) {
+      const fields = jobFields(workflow, job);
+      assert.equal(fields.get('timeout-minutes'), budget);
+      assert.equal(fields.has('if'), false, `${job} must run on every workflow trigger`);
+    }
     assert.equal(jobFields(WORKFLOW, 'report-main-failure').get('needs'), 'harness');
     assert.throws(() => jobFields(WORKFLOW, 'mutation'), /no job mutation/);
   });

@@ -250,6 +250,12 @@ describe('REQ-004 changed product lines and their coverage', () => {
     assert.equal(out[0].executable, 2);
   });
 
+  test('empty, truncated or malformed coverage cannot look like a measured gap', () => {
+    for (const report of ['', 'SF:src/a.ts\nDA:2,1\n', 'SF:src/a.ts\nDA:2,?\nend_of_record\n']) {
+      assert.throws(() => parseLcov(report, REPO, REPO), /LCOV/);
+    }
+  });
+
   test('local measurement refuses another checkout or dirty tracked inputs', () => {
     const file = 'packages/ui/src/ui/theme.ts';
     const head = change({ [file]: '\nexport const probe = 17;\n' });

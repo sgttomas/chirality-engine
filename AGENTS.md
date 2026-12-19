@@ -197,15 +197,14 @@ and review limits, and record the verdict on the activating or closing PR.
 
 ## Review evidence and check budgets
 
-- Use changed-line coverage to inform review where available. Share uncovered
-  lines and branches, unmapped changes and measurement limits with reviewers.
-  Identify the behaviour at risk and how it was examined. A coverage gap
-  alone is advisory. Missing evidence for a requirement blocks even with
-  full coverage.
+- For product changes, measure changed-line coverage locally by default
+  where available. Give reviewers uncovered lines and branches, unmapped
+  changes and measurement limits. If unavailable, say why. Examine the
+  behaviour at risk. Coverage itself is advisory. Missing evidence for a
+  requirement blocks even with full coverage.
 - Use mutation selectively to challenge a consequential or disputed test.
   Inspect survivors for a real gap or equivalent behaviour. Prefer a direct
-  regression test for a demonstrated defect. Neither coverage nor mutation
-  is a routine prerequisite for opening, reviewing or merging a PR.
+  regression test for a demonstrated defect. No routine mutation run is due.
 - For local coverage, install UI dependencies with `npm ci` in `packages/ui`.
   Measure the checked-out commit with clean tracked files and no extra inputs.
   For imported LCOV, verify the producing revision separately. For Rust use
@@ -227,7 +226,7 @@ and review limits, and record the verdict on the activating or closing PR.
 
 ## Merge and conflict management
 
-Agent 0 sets merge order, assigns conflict repair and applies both rules
+Agent 0 sets merge order, assigns conflict repair and applies these rules
 before merging or enabling auto-merge. Respect the order and handoffs for
 contended Modules in the Allocation in `execution/PRODUCT_STRUCTURE.md`.
 

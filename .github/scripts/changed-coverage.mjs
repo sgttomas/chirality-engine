@@ -37,10 +37,12 @@ export function parseLcov(text, baseDir, root) {
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     if (line.startsWith('SF:')) {
+      if (current || !line.slice(3).trim()) throw new Error('invalid LCOV source record');
       const rel = path.relative(repo, real(path.resolve(baseDir, line.slice(3)))).split(path.sep).join('/');
       current = files.get(rel) ?? new Map();
       files.set(rel, current);
-    } else if (line.startsWith('DA:') && current) {
+    } else if (line.startsWith('DA:')) {
+      if (!current || !/^DA:[1-9]\d*,\d+(?:,.*)?$/.test(line)) throw new Error('invalid LCOV line count');
       const [n, count] = line.slice(3).split(',');
       const at = Number(n);
       current.set(at, Math.max(current.get(at) ?? 0, Number(count)));
@@ -48,6 +50,7 @@ export function parseLcov(text, baseDir, root) {
       current = null;
     }
   }
+  if (current || !files.size) throw new Error('empty or incomplete LCOV report');
   return files;
 }
 
