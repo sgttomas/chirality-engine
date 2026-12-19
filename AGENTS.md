@@ -70,8 +70,8 @@ and whoever integrates the affected work.
 No agent approves its own work. Every pull request receives independent
 review before it merges. The owner's steering says how many reviewers.
 Each review uses a fresh agent that did not write the work. It examines
-the artifacts and what governs them
-directly and not the author's account, builds and runs the code where
+the artifacts and what governs them directly, independently of the
+author's account, builds and runs the code where
 practical, and says what it read and what it did not. A blocking finding is a
 failing check, a reproduction (or trial-by-use miss), or a named written
 acceptance criterion or contract requirement that is unmet; anything else is a
@@ -198,7 +198,7 @@ and review limits, and record the verdict on the activating or closing PR.
 ## Review evidence and check budgets
 
 - Use changed-line coverage to inform review where available. Share uncovered
-  lines and measurement limits with reviewers. Identify the behaviour at risk
+  lines and branches, unmapped changes and measurement limits with reviewers. Identify the behaviour at risk
   and how it was examined. A coverage gap alone is advisory. Missing evidence
   for a requirement blocks even with full coverage.
 - Use mutation selectively to challenge a consequential or disputed test.
@@ -237,17 +237,20 @@ contended Modules in the Allocation in `execution/PRODUCT_STRUCTURE.md`.
   the original result. Failed required workflows automatically disarm all
   pending merges while exposure is unknown. Verify disarming and enforce
   the hold manually if automation fails.
-- A confirmed regression from any source or a failing assertion under
-  investigation stops all merges and arming except for repair or revert.
-  Disarm existing merges under that hold.
+- A confirmed regression from any source stops all merges and arming
+  except for repair or revert. Apply the same hold while investigating a
+  failed assertion, reported violation or unexplained crash. Disarm pending
+  merges. If the failure was only an interruption, apply the evidence rule.
 - For missing required evidence, hold affected changes and dependents.
-  Hold all if exposure is uncertain. Only re-arm unaffected changes after
-  checking independence and the other merge conditions. An interrupted
-  required check may be retried once at the same revision. If it still
-  cannot complete, retain the hold and bring the missing evidence and
-  recovery options to the owner. A later pass
-  clears a hold only if it includes the change and covers every missing
-  obligation with the required inputs, diff ranges and exact artifacts.
+  Hold all if exposure is uncertain. Disarm merges under the hold. Only
+  re-arm unaffected changes after checking independence and the other
+  merge conditions. Allow one retry of an interrupted check at the same
+  revision. If it fails again, diagnose the cause. Restore missing inputs
+  or the runner and recover evidence on the original revision where possible.
+  If a repository change is needed, allow a reviewed repair or revert under
+  the usual merge conditions. Test the repair on its new revision.
+  A later pass clears a hold only if it includes the change and covers every
+  missing obligation with the required inputs, diff ranges and exact artifacts.
 - An incomplete optional investigation alone imposes no hold. Classify by
   what was required and what failed, regardless of schedule. Release
   qualification remains due at release.

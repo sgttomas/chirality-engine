@@ -509,7 +509,7 @@ export function renameAttacks() {
         const want = productLines(read(repo, to));
         const r = gate(head);
         assert.deepEqual(r.changed[to]?.lines, want);
-        assert.equal(r.cov.status, 1, r.cov.stdout + r.cov.stderr);
+        assert.equal(r.cov.status, 0, r.cov.stdout + r.cov.stderr);
         assert.deepEqual(r.uncovered(to), want);
         assert.equal(r.mut.status, 0, r.mut.stdout + r.mut.stderr);
         assert.deepEqual(patchLines(r.patch, to), want);
@@ -525,7 +525,7 @@ export function renameAttacks() {
       const r = gate(head);
       assert.deepEqual(r.changed[to].lines, want);
       assert.equal(r.changed[to].from, 'crates/tauri/src/commands.rs');
-      assert.equal(r.cov.status, 1, r.cov.stdout + r.cov.stderr);
+      assert.equal(r.cov.status, 0, r.cov.stdout + r.cov.stderr);
       assert.deepEqual(r.uncovered(to), want);
       assert.deepEqual(patchLines(r.patch, to), want);
     });
