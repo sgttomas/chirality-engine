@@ -250,6 +250,22 @@ describe('REQ-004 changed product lines and their coverage', () => {
     assert.equal(out[0].executable, 2);
   });
 
+  test('local measurement refuses another checkout or dirty tracked inputs', () => {
+    const file = 'packages/ui/src/ui/theme.ts';
+    const head = change({ [file]: '\nexport const probe = 17;\n' });
+    const measure = () => runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--scope', 'ui']);
+    sh(repo, ['checkout', '-q', '--detach', baseSha]);
+    const stale = measure();
+    sh(repo, ['checkout', '-q', '--detach', head]);
+    write(repo, file, read(repo, file).replace('probe = 17', 'probe = 18'));
+    const dirty = measure();
+    sh(repo, ['checkout', '-q', '--', file]);
+    assert.equal(stale.status, 2);
+    assert.match(stale.stderr, /is not the checked-out commit/);
+    assert.equal(dirty.status, 2);
+    assert.match(dirty.stderr, /tracked files differ from the head/);
+  });
+
   // VER-003 on scratch commits, with coverage as the tools report it.
   test('VER-003 an uncovered line is named without failing; a generated declaration only is not reported', () => {
     const lcovFile = path.join(repo, '..', `cov-${process.pid}.lcov`);

@@ -69,7 +69,7 @@ its scope.
 - **AC-001** — Each failing step of `harness` shows a purpose warrant, and every warrant resolves to an existing criterion, `MustHold`, boundary rule or defect check.
 - **AC-002** — A doc-route pull request (including one under `execution/PKG-*/`) runs the safety scan, boundary check and router report and nothing that needs a build; a structure-route pull request runs those steps and no Rust or interface build of this deliverable's; an engine-route pull request runs every gate step.
 - **AC-003** — An interface-route pull request runs no Rust step (no `cargo clippy`, Rust test, Rust coverage, Rust mutation or `npm run bindings`) and runs the interface typecheck, tests, consumer check and the thin path's `MOD-05` stage; one changing `crates/engine` runs the fast tests of `MOD-02` to `MOD-05` and bindings zero-drift.
-- **AC-004** — The local coverage command reports an uncovered Rust or UI line by file and line, exits successfully for a gap, excludes generated declarations and signals a failed measurement separately.
+- **AC-004** — The local coverage command reports an uncovered Rust or UI line by file and line, exits successfully for a gap, excludes generated declarations and signals a failed measurement separately. When running tests it refuses a different checkout or changes to tracked inputs. The caller verifies the source of an imported report.
 - **AC-005** — A local probe names a surviving mutant and distinguishes a test that catches it. Neither coverage nor mutation runs in the required gate or nightly.
 - **AC-006** — Breaking any stage of the thin end-to-end path fails the job, and a passing run leaves a result that names the commit.
 - **AC-007** — On main a failed or interrupted required workflow leaves no armed pull request pending classification. A later pass clears a hold only when it covers the missing obligations.
@@ -90,7 +90,7 @@ its scope.
 
 - **VER-001** — AC-001, executable check: observes each step of `checks.yml` for a purpose warrant and resolves each warrant against the scopes, `execution/PRODUCT_STRUCTURE.md` and the named defect checks.
 - **VER-002** — AC-002 and AC-003, executable check: observes the steps and tests that run on pull requests built to touch only docs, only `execution/PKG-*/`, only `execution/PRODUCT_STRUCTURE.md`, only `packages/ui` ordinary code and only `crates/engine`.
-- **VER-003** — AC-004, AC-005 and AC-008, executable check. Exercise the local tools on uncovered lines, generated declarations, a missing report and a vacuous test. Check the required workflows exclude both tools. Verify drifted bindings fail the gate.
+- **VER-003** — AC-004, AC-005 and AC-008, executable check. Exercise the local tools on uncovered lines, generated declarations, a missing report, a mismatched checkout, dirty tracked inputs and a vacuous test. Check the required workflows exclude both tools. Verify drifted bindings fail the gate.
 - **VER-004** — AC-006, executable check: observes the runner's result on the head commit and its failure with each stage broken in turn.
 - **VER-005** — AC-007, executable check: observes the armed state of a test pull request after a failure is forced on `main` of a scratch fork.
 - **VER-006** — AC-009, executable check: observes the hosted runner's job durations.

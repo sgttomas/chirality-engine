@@ -198,14 +198,17 @@ and review limits, and record the verdict on the activating or closing PR.
 ## Review evidence and check budgets
 
 - Use changed-line coverage to inform review where available. Share uncovered
-  lines and branches, unmapped changes and measurement limits with reviewers. Identify the behaviour at risk
-  and how it was examined. A coverage gap alone is advisory. Missing evidence
-  for a requirement blocks even with full coverage.
+  lines and branches, unmapped changes and measurement limits with reviewers.
+  Identify the behaviour at risk and how it was examined. A coverage gap
+  alone is advisory. Missing evidence for a requirement blocks even with
+  full coverage.
 - Use mutation selectively to challenge a consequential or disputed test.
   Inspect survivors for a real gap or equivalent behaviour. Prefer a direct
   regression test for a demonstrated defect. Neither coverage nor mutation
   is a routine prerequisite for opening, reviewing or merging a PR.
-- Local tools take a committed change against a chosen base. For Rust use
+- For local coverage, install UI dependencies with `npm ci` in `packages/ui`.
+  Measure the checked-out commit with clean tracked files and no extra inputs.
+  For imported LCOV, verify the producing revision separately. For Rust use
   `node .github/scripts/local-coverage.mjs --base origin/main`. For UI use
   `node .github/scripts/changed-coverage.mjs --scope ui --base origin/main --head HEAD`.
   For a focused Rust diff use

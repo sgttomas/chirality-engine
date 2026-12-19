@@ -14,20 +14,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classify } from './gate-route.mjs';
-import { git, resolveCommit } from './git-diff.mjs';
+import { requireCleanHead } from './changed-coverage.mjs';
 
 const SCRIPTS = path.dirname(fileURLToPath(import.meta.url));
-
-class StepFailed extends Error {}
 
 // The environment `cargo llvm-cov show-env` gives, as `eval` in a shell sets
 // it, over harness's own job environment.
 function coverageEnv(root) {
   const env = { ...process.env, CARGO_TERM_COLOR: 'never', CARGO_INCREMENTAL: '0' };
   const shown = spawnSync('cargo', ['llvm-cov', 'show-env', '--sh'], { cwd: root, env, encoding: 'utf8' });
-  if (shown.status !== 0) throw new StepFailed(`cargo llvm-cov show-env exited ${shown.status ?? shown.signal}: ${(shown.stderr ?? '').trim()}`);
+  if (shown.status !== 0) throw new Error(`cargo llvm-cov show-env exited ${shown.status ?? shown.signal}: ${(shown.stderr ?? '').trim()}`);
   const r = spawnSync('bash', ['-c', 'set -euo pipefail; eval "$1"; node -e "process.stdout.write(JSON.stringify(process.env))"', 'show-env', shown.stdout], { cwd: root, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  if (r.status !== 0) throw new StepFailed(`the environment cargo llvm-cov show-env gives does not evaluate: ${r.stderr.trim()}`);
+  if (r.status !== 0) throw new Error(`the environment cargo llvm-cov show-env gives does not evaluate: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout);
 }
 
@@ -39,11 +37,8 @@ function step(label, cmd, args, { root, env }) {
 
 export function localCoverage({ root = process.cwd(), base, head = 'HEAD' }) {
   const route = classify({ root, base, head });
-  if (!route.base) throw new StepFailed(`commits ${base} and ${head} cannot both be read`);
-  const checkedOut = resolveCommit(root, 'HEAD');
-  if (route.head !== checkedOut) throw new StepFailed(`head ${route.head} is not the checked-out commit ${checkedOut}`);
-  const dirty = git(root, ['status', '--porcelain', '--untracked-files=no']).trim();
-  if (dirty) throw new StepFailed(`tracked files differ from the head:\n${dirty}`);
+  if (!route.base) throw new Error(`commits ${base} and ${head} cannot both be read`);
+  requireCleanHead(root, route.head);
   if (!route.rust) {
     console.log(`local-coverage: route ${route.route} runs no Rust coverage`);
     return 0;
@@ -55,7 +50,7 @@ export function localCoverage({ root = process.cwd(), base, head = 'HEAD' }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'local-coverage-'));
   const must = (label, cmd, args, o = opts) => {
     const status = step(label, cmd, args, o);
-    if (status !== 0) throw new StepFailed(`${label} exited ${status}`);
+    if (status !== 0) throw new Error(`${label} exited ${status}`);
   };
   try {
     must('clean', 'cargo', ['llvm-cov', 'clean', '--workspace']);
@@ -68,6 +63,7 @@ export function localCoverage({ root = process.cwd(), base, head = 'HEAD' }) {
     }
     const lcov = path.join(tmp, 'rust.lcov');
     must('report', 'cargo', ['llvm-cov', 'report', '--lcov', '--output-path', lcov]);
+    requireCleanHead(root, route.head);
     return step('changed-line coverage', process.execPath, [path.join(SCRIPTS, 'changed-coverage.mjs'), '--base', route.base, '--head', route.head, '--root', root, '--scope', 'rust', '--lcov-rust', lcov], opts);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -93,7 +89,6 @@ function main(argv) {
   try {
     process.exit(localCoverage(opts));
   } catch (err) {
-    if (!(err instanceof StepFailed)) throw err;
     console.error(`local-coverage: ${err.message}`);
     process.exit(2);
   }

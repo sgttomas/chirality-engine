@@ -6,16 +6,15 @@
 //   node .github/scripts/changed-coverage.mjs --base <rev> --head <rev> [--root <dir>]
 //     [--scope rust|ui|all] [--rust-packages "<pkg> ..."] [--lcov-rust <file>] [--lcov-ui <file>] [--json]
 //
-// Given an LCOV file, it reads it; otherwise it runs that side's tests with
-// coverage itself. A line
-// the coverage data does not list is not executable (a comment, a type, code
-// compiled out on this platform) and is not counted.
+// The caller supplies LCOV for the requested head or the tool measures
+// that checkout directly. Only lines listed in the report are counted.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { git, resolveCommit } from './git-diff.mjs';
 import { changedProductLines } from './changed-lines.mjs';
 import { dependents, workspaceAt } from './gate-route.mjs';
 
@@ -88,6 +87,13 @@ function packagesFor(root, files, head) {
   return dependents(workspace, seeds);
 }
 
+export function requireCleanHead(root, head) {
+  const checkedOut = resolveCommit(root, 'HEAD');
+  if (head !== checkedOut) throw new Error(`head ${head} is not the checked-out commit ${checkedOut}`);
+  const dirty = git(root, ['status', '--porcelain', '--untracked-files=no']).trim();
+  if (dirty) throw new Error(`tracked files differ from the head:\n${dirty}`);
+}
+
 export function changedCoverage({ root = process.cwd(), base, head, scope = 'all', rustPackages = null, lcovRust = null, lcovUi = null }) {
   const kinds = scope === 'all' ? ['rust', 'ui'] : [scope];
   const changed = changedProductLines({ root, base, head, kinds });
@@ -98,7 +104,11 @@ export function changedCoverage({ root = process.cwd(), base, head, scope = 'all
       const files = changed.files.filter((f) => f.kind === kind);
       if (files.length === 0) continue;
       let lcov = kind === 'rust' ? lcovRust : lcovUi;
-      if (!lcov) lcov = kind === 'rust' ? rustLcov(root, rustPackages ?? packagesFor(root, files, changed.head), tmp) : uiLcov(root, files.map((f) => f.path), tmp);
+      if (!lcov) {
+        requireCleanHead(root, changed.head);
+        lcov = kind === 'rust' ? rustLcov(root, rustPackages ?? packagesFor(root, files, changed.head), tmp) : uiLcov(root, files.map((f) => f.path), tmp);
+        requireCleanHead(root, changed.head);
+      }
       const baseDir = kind === 'rust' ? root : path.join(root, UI_DIR);
       results.push(...assess(files, parseLcov(fs.readFileSync(lcov, 'utf8'), baseDir, root)));
     }
