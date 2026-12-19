@@ -93,6 +93,9 @@ function packagesFor(root, files, head) {
 export function requireCleanHead(root, head) {
   const checkedOut = resolveCommit(root, 'HEAD');
   if (head !== checkedOut) throw new Error(`head ${head} is not the checked-out commit ${checkedOut}`);
+  // Lowercase marks assume-unchanged and S marks skip-worktree.
+  const hidden = git(root, ['ls-files', '-v', '-z']).split('\0').find((entry) => /^[a-zS] /.test(entry));
+  if (hidden) throw new Error(`cannot verify tracked file: ${hidden.slice(2)} (assume-unchanged or skip-worktree)`);
   const dirty = git(root, ['status', '--porcelain', '--untracked-files=no']).trim();
   if (dirty) throw new Error(`tracked files differ from the head:\n${dirty}`);
 }

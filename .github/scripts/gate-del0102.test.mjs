@@ -251,7 +251,7 @@ describe('REQ-004 changed product lines and their coverage', () => {
   });
 
   test('empty, truncated or malformed coverage cannot look like a measured gap', () => {
-    for (const report of ['', 'SF:src/a.ts\nDA:2,1\n', 'SF:src/a.ts\nDA:2,?\nend_of_record\n']) {
+    for (const report of ['', 'SF:\nend_of_record\n', 'SF:a\nSF:b\nend_of_record\n', 'SF:src/a.ts\nDA:2,1\n', 'SF:src/a.ts\nDA:2,?\nend_of_record\n']) {
       assert.throws(() => parseLcov(report, REPO, REPO), /LCOV/);
     }
   });
@@ -270,6 +270,40 @@ describe('REQ-004 changed product lines and their coverage', () => {
     assert.match(stale.stderr, /is not the checked-out commit/);
     assert.equal(dirty.status, 2);
     assert.match(dirty.stderr, /tracked files differ from the head/);
+  });
+
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    test(`local measurement refuses tracked inputs hidden by ${flag}`, () => {
+      const file = 'packages/ui/src/ui/theme.ts';
+      const head = change({ [file]: '\nexport const probe = 17;\n' });
+      sh(repo, ['update-index', `--${flag}`, file]);
+      try {
+        write(repo, file, read(repo, file).replace('probe = 17', 'probe = 18'));
+        assert.equal(sh(repo, ['status', '--porcelain', '--untracked-files=no']), '');
+        const r = runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--scope', 'ui']);
+        assert.equal(r.status, 2);
+        assert.match(r.stderr, /cannot verify tracked file: packages\/ui\/src\/ui\/theme.ts/);
+      } finally {
+        sh(repo, ['update-index', `--no-${flag}`, file]);
+        sh(repo, ['checkout', '-q', '--', file]);
+      }
+    });
+  }
+
+  test('local measurement rejects a tracked edit during the test run', () => {
+    const file = 'packages/ui/src/ui/theme.ts';
+    const head = change({ [file]: '\nexport const probe = 17;\n' });
+    const stub = 'packages/ui/node_modules/.bin/vitest';
+    write(repo, stub, '#!/bin/sh\necho changed >> src/ui/theme.ts\n');
+    fs.chmodSync(path.join(repo, stub), 0o755);
+    try {
+      const r = runScript('changed-coverage.mjs', ['--base', baseSha, '--head', head, '--root', repo, '--scope', 'ui']);
+      assert.equal(r.status, 2);
+      assert.match(r.stderr, /tracked files differ from the head/);
+    } finally {
+      fs.rmSync(path.join(repo, stub));
+      sh(repo, ['checkout', '-q', '--', file]);
+    }
   });
 
   // VER-003 on scratch commits, with coverage as the tools report it.

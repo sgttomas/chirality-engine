@@ -207,6 +207,7 @@ and review limits, and record the verdict on the activating or closing PR.
   regression test for a demonstrated defect. No routine mutation run is due.
 - For local coverage, install UI dependencies with `npm ci` in `packages/ui`.
   Measure the checked-out commit with clean tracked files and no extra inputs.
+  Local coverage refuses assume-unchanged and skip-worktree entries.
   For imported LCOV, verify the producing revision separately. For Rust use
   `node .github/scripts/local-coverage.mjs --base origin/main`. For UI use
   `node .github/scripts/changed-coverage.mjs --scope ui --base origin/main --head HEAD`.
