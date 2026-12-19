@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-// Rust changed-line coverage measured locally in the order `harness` measures
-// it: the route's packages, one instrumented build from a clean workspace, the
-// fast tests, the bindings export and the thin path where the route runs them,
-// then the report and the changed-line check. Exits with that check's code;
-// 2 when a step before it fails.
+// Local Rust coverage for review. Clean instrumented workspace binaries,
+// run the routed tests, bindings and thin path, then report uncovered lines.
 //
 //   node .github/scripts/local-coverage.mjs --base <rev> [--head <rev>] [--root <dir>]
 //

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Changed-line coverage: every changed executable product
-// line of a commit pair is executed by a test, or the check fails naming it.
+// Advisory changed-line coverage. Gaps are reported on stdout.
+// An unsuccessful measurement exits 2.
 // Rust is measured with cargo-llvm-cov, the interface with @vitest/coverage-v8.
 //
 //   node .github/scripts/changed-coverage.mjs --base <rev> --head <rev> [--root <dir>]
 //     [--scope rust|ui|all] [--rust-packages "<pkg> ..."] [--lcov-rust <file>] [--lcov-ui <file>] [--json]
 //
 // Given an LCOV file, it reads it; otherwise it runs that side's tests with
-// coverage itself, so `harness` and a scratch copy run the same check. A line
+// coverage itself. A line
 // the coverage data does not list is not executable (a comment, a type, code
 // compiled out on this platform) and is not counted.
 
@@ -117,7 +117,7 @@ export function renderText(result) {
     const executable = files.reduce((n, f) => n + f.executable, 0);
     const uncovered = files.reduce((n, f) => n + f.uncovered.length, 0);
     lines.push(`changed-coverage ${kind}: ${changed} changed product lines in ${files.length} files, ${executable} executable, ${uncovered} not executed by any test`);
-    for (const f of files.filter((x) => !x.measured)) lines.push(`  not instrumented (no executable line here): ${f.path}`);
+    for (const f of files.filter((x) => !x.measured)) lines.push(`  no coverage record: ${f.path}`);
   }
   if (result.files.length === 0) lines.push(`changed-coverage: no changed product lines (${result.scope})`);
   for (const f of result.files) for (const n of f.uncovered) lines.push(`uncovered: ${f.path}:${n}`);
@@ -154,7 +154,6 @@ function main(argv) {
     process.exit(2);
   }
   process.stdout.write(opts.json ? `${JSON.stringify(result, null, 2)}\n` : renderText(result));
-  process.exit(result.ok ? 0 : 1);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

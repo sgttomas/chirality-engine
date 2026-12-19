@@ -135,9 +135,9 @@ const ROUTES = {
 // The steps each route runs, by the names `harness` gives them.
 export function stepsOf(result) {
   const steps = ['safety scan', 'boundary check', 'router report', 'warrant check'];
-  if (result.ui) steps.push('ui install', 'ui typecheck', 'ui tests with changed-line coverage', 'consumer check');
+  if (result.ui) steps.push('ui install', 'ui typecheck', 'ui tests', 'consumer check');
   if (result.gateScripts) steps.push('gate script tests');
-  if (result.rust) steps.push('clippy', `rust tests with changed-line coverage (${result.rustPackages.join(', ')})`, 'diff-scoped mutation (on push to main)');
+  if (result.rust) steps.push('clippy', `rust tests (${result.rustPackages.join(', ')})`);
   if (result.bindings) steps.push('bindings zero-drift');
   if (result.thinPath !== 'none') steps.push(`thin path (${result.thinPath})`);
   return steps;

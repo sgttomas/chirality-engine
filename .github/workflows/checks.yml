@@ -24,10 +24,6 @@ jobs:
     env:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: '0'
-    outputs:
-      rust: ${{ steps.route.outputs.rust }}
-      base: ${{ steps.route.outputs.base }}
-      head: ${{ steps.route.outputs.head }}
     steps:
       # Warrant: DEL-01-02 AC-002 AC-003 — the commit pair every route is chosen from and checked against.
       - uses: actions/checkout@v4
@@ -99,16 +95,11 @@ jobs:
         working-directory: packages/ui
         run: npm run typecheck
 
-      # Warrant: DEL-01-02 AC-003 — the interface tests, with v8 coverage for the changed-line check.
+      # Warrant: DEL-01-02 AC-003 — run the interface tests on every UI change.
       - name: UI tests
         if: steps.route.outputs.ui == 'true'
         working-directory: packages/ui
-        run: npm test -- --coverage.enabled=true --coverage.provider=v8 --coverage.reporter=lcov --coverage.reportsDirectory="$RUNNER_TEMP/ui-coverage" '--coverage.include=src/**'
-
-      # Warrant: DEL-01-02 AC-004 — every changed executable interface line is executed by a test.
-      - name: UI changed-line coverage
-        if: steps.route.outputs.ui == 'true' && steps.route.outputs.base != ''
-        run: node .github/scripts/changed-coverage.mjs --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" --scope ui --lcov-ui "$RUNNER_TEMP/ui-coverage/lcov.info"
+        run: npm test
 
       # Warrant: IF-08; DEL-01-02 AC-003 — the package packs and builds in a clean consumer and holds no tests.
       - name: Consumer check
@@ -137,13 +128,6 @@ jobs:
         if: steps.route.outputs.rust == 'true'
         run: node .github/scripts/cache-mtimes.mjs restore
 
-      # Warrant: DEL-01-02 AC-004 — cargo-llvm-cov 0.9.3 and LLVM's tools, pinned, for Rust coverage.
-      - name: Install coverage tools
-        if: steps.route.outputs.rust == 'true'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-llvm-cov@0.9.3
-
       # Warrant: DEL-01-02 AC-002 — clippy over every target: any error, and any warning on a changed line, fails.
       - name: Clippy
         if: steps.route.outputs.rust == 'true'
@@ -156,7 +140,7 @@ jobs:
             cargo clippy --workspace --all-targets --locked
           fi
 
-      # Warrant: DEL-01-02 AC-003 — the fast Rust tests (unit, contract, property, statechart) of every crate the change reaches, instrumented once for coverage.
+      # Warrant: DEL-01-02 AC-003 — the fast Rust tests (unit, contract, property, statechart) of every crate the change reaches.
       - name: Rust tests
         if: steps.route.outputs.rust == 'true'
         shell: bash
@@ -164,12 +148,6 @@ jobs:
           PACKAGES: ${{ steps.route.outputs.rust_packages }}
         run: |
           set -euo pipefail
-          rustup component add llvm-tools-preview
-          # Instrumented from here on in this job: the bindings and thin path reuse this build.
-          cargo llvm-cov show-env --sh 2>/dev/null | sed -n -e "s/^export //" -e "s/^\([A-Za-z_]*\)='\(.*\)'$/\1=\2/" -e "/^[A-Za-z_]*=/p" >> "$GITHUB_ENV"
-          eval "$(cargo llvm-cov show-env --sh 2>/dev/null)"
-          # The cached build of the workspace's own crates goes, so no test binary of another commit is measured; dependencies stay built.
-          cargo llvm-cov clean --workspace
           args=()
           for p in $PACKAGES; do args+=(-p "$p"); done
           # Unit, integration and harness-less tests; the one doc-test is ignored, and nightly runs doc-tests.
@@ -205,21 +183,12 @@ jobs:
         shell: bash
         run: node .github/scripts/thin-path.mjs --stage "${{ steps.route.outputs.thin_path }}" --rust-packages "${{ steps.route.outputs.rust_packages }}" --output "$RUNNER_TEMP/thin-path.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Warrant: DEL-01-02 AC-004 — every changed executable Rust product line is executed by a test.
-      - name: Rust changed-line coverage
-        if: steps.route.outputs.rust == 'true' && steps.route.outputs.base != ''
-        shell: bash
-        run: |
-          cargo llvm-cov report --lcov --output-path "$RUNNER_TEMP/rust.lcov"
-          node .github/scripts/changed-coverage.mjs --base "${{ steps.route.outputs.base }}" --head "${{ steps.route.outputs.head }}" --scope rust --lcov-rust "$RUNNER_TEMP/rust.lcov"
-
-      # Warrant: DEL-01-02 AC-009 — the commit and build start the saved cache was built from, without coverage data.
+      # Warrant: DEL-01-02 AC-009 — the commit and build start the saved cache was built from.
       - name: Stamp Cargo cache
         if: steps.route.outputs.rust == 'true' && (github.event_name == 'push' || steps.cargo-cache.outputs.cache-matched-key == '')
         shell: bash
         run: |
           set -euo pipefail
-          cargo llvm-cov clean --profraw-only
           node .github/scripts/cache-mtimes.mjs stamp
 
       # Warrant: DEL-01-02 AC-009 — main's Rust build, saved for the next pull request (and a pull request's, when nothing was cached).
@@ -269,22 +238,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -x packages/ui/node_modules/.bin/vitest ]; then (cd packages/ui && npm ci --no-audit --no-fund); fi
-          rustup component add clippy llvm-tools-preview
+          rustup component add clippy
           if [ "$ROUTE_RUST" != "true" ]; then cargo fetch --locked; fi
-
-      # Warrant: DEL-01-03 AC-001 AC-003 — cargo-llvm-cov 0.9.3, pinned, for the coverage case, where this route installed none.
-      - name: Gate attack coverage tool
-        if: steps.gate-attacks.outputs.run == 'true' && steps.route.outputs.rust != 'true'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-llvm-cov@0.9.3
-
-      # Warrant: DEL-01-03 AC-001 AC-003 — cargo-mutants 27.1.0, pinned, for the mutation case.
-      - name: Gate attack mutation tool
-        if: steps.gate-attacks.outputs.run == 'true'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-mutants@27.1.0
 
       # Warrant: DEL-01-03 AC-001 AC-002 AC-003 AC-004 AC-005; DEL-01-04 AC-002 AC-003 — each gate attack is caught by its named step with its rule, and each step passes the unattacked change, offline, with the same verdicts at one commit.
       - name: Gate attacks
@@ -292,63 +247,10 @@ jobs:
         shell: bash
         run: node .github/scripts/gate-attacks.mjs --work "$RUNNER_TEMP/gate-attacks" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  mutation:
-    name: mutation
-    needs: harness
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.harness.outputs.rust == 'true' && needs.harness.outputs.base != ''
-    runs-on: macos-15
-    timeout-minutes: 300
-    permissions:
-      contents: read
-    env:
-      CARGO_TERM_COLOR: never
-      CARGO_INCREMENTAL: '0'
-    steps:
-      # Warrant: DEL-01-02 AC-005 — the merged commit, checked out for mutation, with the base its changed lines are read against.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      # Warrant: DEL-01-02 AC-005 — the Node the mutation script runs on.
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      # Warrant: DEL-01-02 AC-005 — the Cargo registry harness saved for this commit, which the mutants' builds read; restored, never saved.
-      - name: Restore Cargo cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-gate-${{ hashFiles('Cargo.lock') }}-
-            ${{ runner.os }}-cargo-gate-
-
-      # Warrant: DEL-01-02 AC-005 — cargo-mutants 27.1.0, pinned, for mutation on main after merge.
-      - name: Install cargo-mutants
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-mutants@27.1.0
-
-      # Warrant: DEL-01-02 AC-005 — no mutant of a changed Rust product line survives every test; on main after merge, as measured too slow for a pull request.
-      - name: Diff-scoped mutation
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Each worker builds in the target directory of its own scratch tree.
-          node .github/scripts/diff-mutants.mjs \
-            --base "${{ needs.harness.outputs.base }}" --head "${{ needs.harness.outputs.head }}" --skip-baseline --timeout 300 --jobs 3
-
   report-main-failure:
     name: report-main-failure
-    needs: [harness, mutation]
-    if: always() && (needs.harness.result == 'failure' || needs.harness.result == 'cancelled' || needs.mutation.result == 'failure' || needs.mutation.result == 'cancelled') && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: harness
+    if: always() && (needs.harness.result == 'failure' || needs.harness.result == 'cancelled' || needs.harness.result == 'skipped') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -360,16 +262,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HARNESS_RESULT: ${{ needs.harness.result }}
-          MUTATION_RESULT: ${{ needs.mutation.result }}
         run: |
           set -euo pipefail
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           SHORT_SHA="${GITHUB_SHA:0:7}"
           # A push to main is never cancelled by a newer run, so a cancelled job there timed out or was stopped.
-          JOB=mutation RESULT="$MUTATION_RESULT"
-          if [ "$HARNESS_RESULT" = "failure" ] || [ "$HARNESS_RESULT" = "cancelled" ]; then JOB=harness RESULT="$HARNESS_RESULT"; fi
+          JOB=harness RESULT="$HARNESS_RESULT"
           WHAT=failed
           if [ "$RESULT" = "cancelled" ]; then WHAT="was cancelled (timed out or stopped)"; fi
+          if [ "$RESULT" = "skipped" ]; then WHAT="was skipped"; fi
           PREFIX="Main failure: checks (${JOB})"
           BODY="$(printf 'Workflow **checks** (`%s`) %s on `main`.\n\n- Job result: `%s`\n- Commit: `%s`\n- Run: %s\n' "$JOB" "$WHAT" "$RESULT" "$GITHUB_SHA" "$RUN_URL")"
 

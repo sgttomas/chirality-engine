@@ -1,5 +1,5 @@
 // Cases for gate-del0102.test.mjs on the gate's hardening: diff-scoped
-// mutation in two stages, local coverage in harness's order, and a main run
+// mutation in two stages, local coverage, and a main run
 // that failed or was cancelled reported and disarming. `ctx` gives the
 // scratch repository, its base commit and `change` (a commit on the base).
 
@@ -239,7 +239,7 @@ export function hardeningCases(ctx) {
     });
   });
 
-  // A GitHub expression of `needs.*.result`, `github.*`, `always()`, `==`,
+  // A GitHub expression of `needs.*.result`, `github.*`, `always()`, `==`, `!=`,
   // `&&`, `||` and parentheses, evaluated.
   function evaluate(expression, values) {
     const js = expression
@@ -248,8 +248,8 @@ export function hardeningCases(ctx) {
       .replace(/github\.event_name/g, JSON.stringify(values.event))
       .replace(/github\.ref/g, JSON.stringify(values.ref))
       .replace(/'([^']*)'/g, '"$1"')
-      .replace(/==/g, '===');
-    assert.match(js, /^(?:\s|"[\w/]*"|true|===|&&|\|\||[()])+$/, js);
+      .replace(/([!=])=/g, '$1==');
+    assert.match(js, /^(?:\s|"[\w/]*"|true|===|!==|&&|\|\||[()])+$/, js);
     return new Function(`return ${js};`)();
   }
 
@@ -257,13 +257,17 @@ export function hardeningCases(ctx) {
     const checks = read(REPO, '.github/workflows/checks.yml');
     const RESULTS = ['success', 'failure', 'cancelled', 'skipped'];
 
-    test('report-main-failure runs when harness or mutation failed or was cancelled on a push to main', () => {
-      const cond = jobFields(checks, 'report-main-failure').get('if');
-      for (const harness of RESULTS) {
-        for (const mutation of RESULTS) {
-          const bad = [harness, mutation].some((r) => r === 'failure' || r === 'cancelled');
-          assert.equal(evaluate(cond, { harness, mutation, event: 'push', ref: 'refs/heads/main' }), bad, `${harness} ${mutation}`);
-          assert.equal(evaluate(cond, { harness, mutation, event: 'pull_request', ref: 'refs/heads/main' }), false);
+    test('report every missing required main result, including cancellations and skips', () => {
+      const nightly = read(REPO, '.github/workflows/nightly.yml');
+      const jobs = [jobFields(checks, 'report-main-failure'), jobFields(nightly, 'report-failure')];
+      for (const job of jobs) {
+        for (const result of RESULTS) {
+          for (const event of ['push', 'workflow_dispatch', 'schedule', 'pull_request']) {
+            const scope = { [job.get('needs')]: result, event, ref: 'refs/heads/main' };
+            if (event === 'pull_request' && job.get('needs') === 'nightly') continue;
+            assert.equal(evaluate(job.get('if'), scope), result !== 'success' && event !== 'pull_request', JSON.stringify(scope));
+            assert.equal(evaluate(job.get('if'), { ...scope, ref: 'refs/heads/other' }), false);
+          }
         }
       }
     });
@@ -274,9 +278,9 @@ export function hardeningCases(ctx) {
       write(dir, 'gh', `#!/bin/sh\nprintf '%s\\0' "$@" >> "${dir}/log"\nprintf '\\001' >> "${dir}/log"\nif [ "$1 $2" = "issue list" ]; then echo '[]'; fi\n`);
       write(dir, 'jq', '#!/bin/sh\ncat > /dev/null\n');
       for (const f of ['gh', 'jq']) fs.chmodSync(path.join(dir, f), 0o755);
-      const report = (HARNESS_RESULT, MUTATION_RESULT) => {
+      const report = (HARNESS_RESULT) => {
         fs.rmSync(path.join(dir, 'log'), { force: true });
-        const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, HARNESS_RESULT, MUTATION_RESULT, GITHUB_SERVER_URL: 'https://github.example', GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '7', GITHUB_SHA: 'abcdef0123456789abcdef0123456789abcdef01', GH_TOKEN: 't' };
+        const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, HARNESS_RESULT, GITHUB_SERVER_URL: 'https://github.example', GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '7', GITHUB_SHA: 'abcdef0123456789abcdef0123456789abcdef01', GH_TOKEN: 't' };
         const r = spawnSync('bash', ['-c', body], { env, encoding: 'utf8' });
         assert.equal(r.status, 0, r.stderr);
         const create = read(dir, 'log').split('\x01').map((l) => l.split('\0').filter(Boolean)).find((a) => a[0] === 'issue' && a[1] === 'create');
@@ -284,16 +288,12 @@ export function hardeningCases(ctx) {
         return { title: at('--title'), body: at('--body') };
       };
       try {
-        let r = report('success', 'cancelled');
-        assert.equal(r.title, 'Main failure: checks (mutation) at abcdef0');
-        assert.match(r.body, /^Workflow \*\*checks\*\* \(`mutation`\) was cancelled \(timed out or stopped\) on `main`\.$/m);
-        assert.match(r.body, /^- Job result: `cancelled`$/m);
-        r = report('cancelled', 'skipped');
-        assert.equal(r.title, 'Main failure: checks (harness) at abcdef0');
-        assert.match(r.body, /^- Job result: `cancelled`$/m);
-        r = report('failure', 'skipped');
-        assert.match(r.body, /^Workflow \*\*checks\*\* \(`harness`\) failed on `main`\.$/m);
-        assert.match(report('success', 'failure').body, /\(`mutation`\) failed on `main`[\s\S]*- Job result: `failure`/);
+        const cancelled = report('cancelled');
+        assert.equal(cancelled.title, 'Main failure: checks (harness) at abcdef0');
+        assert.match(cancelled.body, /was cancelled \(timed out or stopped\)/);
+        assert.match(cancelled.body, /^- Job result: `cancelled`$/m);
+        assert.match(report('failure').body, /\(`harness`\) failed on `main`/);
+        assert.match(report('skipped').body, /was skipped on `main`/);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
@@ -302,9 +302,8 @@ export function hardeningCases(ctx) {
     test('disarm runs on a main run of checks or nightly that failed, timed out, was cancelled or did not start', () => {
       const disarm = read(REPO, '.github/workflows/disarm-on-main-failure.yml');
       const cond = jobFields(disarm, 'disarm').get('if');
-      const list = /contains\(fromJSON\('(\[[^']*\])'\), github\.event\.workflow_run\.conclusion\)/.exec(cond);
-      assert.ok(list, cond);
-      assert.deepEqual(JSON.parse(list[1]).sort(), ['cancelled', 'failure', 'startup_failure', 'timed_out']);
+      assert.match(disarm, /workflows: \[checks, nightly\]/);
+      assert.match(cond, /github\.event\.workflow_run\.conclusion != 'success'/);
       assert.match(cond, /github\.event\.workflow_run\.event != 'pull_request'/);
       for (const wf of ['checks.yml', 'nightly.yml']) {
         assert.match(read(REPO, `.github/workflows/${wf}`), /cancel-in-progress: (?:false|\$\{\{ github\.event_name == 'pull_request' \}\})\n/, `${wf} never cancels a main run for a newer one`);
@@ -312,7 +311,7 @@ export function hardeningCases(ctx) {
     });
   });
 
-  describe('REQ-004 local coverage runs in the order harness runs it', () => {
+  describe('REQ-004 local coverage cleans the instrumented workspace before testing', () => {
     const run = (head, extra = []) => {
       const cargo = stubCargo();
       const r = runScript('local-coverage.mjs', ['--base', ctx.base(), '--head', head, '--root', ctx.repo(), ...extra], REPO, cargo.env);

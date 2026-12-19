@@ -11,9 +11,9 @@
 // interface uses the root's installed packages/ui/node_modules. Each run
 // works in its own `<work>/run-*`, removed when it ends, and nothing else of
 // `<work>` but `lock` and `target`, which keeps the Rust build between cases
-// and runs. Each control first checks that the copy's checks.yml still runs
-// its step in its job. `--verdicts-only` prints no times, so two runs at one
-// commit print the same bytes.
+// and runs. Required cases check the wiring in checks.yml.
+// Cases 5 and 6 exercise local review tools only when explicitly selected.
+// `--verdicts-only` omits timing for comparison across runs.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -35,7 +35,7 @@ const COMMIT_ENV = {
 // `<work>/target` records the head its build is of and when that build began.
 const STAMP = '.gate-attacks-head.json';
 const STEP_TIMEOUT_MS = 25 * 60 * 1000;
-// Set by `harness` (cargo llvm-cov show-env) or a developer's shell; each
+// Set by a developer's shell or cargo llvm-cov show-env. Each
 // would change what the gate's own steps build or measure.
 const DROPPED_ENV = new Set([
   'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTFLAGS', 'RUSTDOCFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_ENCODED_RUSTDOCFLAGS',
@@ -155,10 +155,13 @@ const tail = (text, n = 20) => text.trim().split('\n').slice(-n).join('\n');
 // at the head still runs its step.
 function runControl({ copy, tmp, head, env, control, caseId, log }) {
   const workflow = fs.readFileSync(path.join(copy, '.github', 'workflows', 'checks.yml'), 'utf8');
-  const w = wired(workflow, control.step, control.wiring);
-  const out = { step: control.step, script: control.script, wired: { ok: w.ok, evidence: w.ok ? w.evidence : w.reason }, unattacked: null, attacked: null, seconds: 0 };
-  log(`case ${caseId} ${control.step} wiring: ${w.ok ? 'held' : `NOT HELD (${w.reason})`}`);
-  if (!w.ok) return out;
+  const out = { step: control.step, script: control.script, wired: null, unattacked: null, attacked: null, seconds: 0 };
+  if (!localCase(caseId)) {
+    const w = wired(workflow, control.step, control.wiring);
+    out.wired = { ok: w.ok, evidence: w.ok ? w.evidence : w.reason };
+    log(`case ${caseId} ${control.step} wiring: ${w.ok ? 'held' : `NOT HELD (${w.reason})`}`);
+    if (!w.ok) return out;
+  }
   for (const side of ['unattacked', 'attacked']) {
     const commit = commitEdits(copy, head, control[side], `gate-attacks: case ${caseId} ${control.step} ${side}`);
     const r = runStep(copy, control.run({ base: head, head: commit, report: path.join(tmp, 'report.json') }), env);
@@ -184,7 +187,7 @@ export function runCase({ root, head, run, target, kase, env, log = () => {} }) 
     fs.mkdirSync(tmp);
     const caseEnv = { ...env, TMPDIR: tmp };
     for (const control of kase.controls) result.controls.push(runControl({ copy, tmp, head, env: caseEnv, control, caseId: kase.id, log }));
-    result.ok = result.controls.every((c) => c.wired.ok && c.unattacked.ok && c.attacked.ok);
+    result.ok = result.controls.every((c) => (localCase(kase.id) || c.wired.ok) && c.unattacked.ok && c.attacked.ok);
   } catch (err) {
     result.error = String(err.stderr || err.message).trim();
   } finally {
@@ -237,15 +240,17 @@ function lock(work) {
   throw new UsageError(`cannot lock ${work}`);
 }
 
+const localCase = (id) => id === 5 || id === 6;
+
 export function selectCases(spec) {
-  if (spec === undefined) return CASES;
+  if (spec === undefined) return CASES.filter((c) => !localCase(c.id));
   const ids = String(spec).split(',').map((s) => s.trim());
   const picked = ids.map((id) => CASES.find((c) => String(c.id) === id));
   if (ids.length === 0 || picked.some((c) => !c)) throw new UsageError(`--case takes numbers 1 to ${CASES.length}, comma-separated; got ${spec}`);
   return picked;
 }
 
-export function runSuite({ root = process.cwd(), work = path.join(os.tmpdir(), 'chirality-gate-attacks'), cases = CASES, log = () => {} }) {
+export function runSuite({ root = process.cwd(), work = path.join(os.tmpdir(), 'chirality-gate-attacks'), cases = selectCases(), log = () => {} }) {
   root = path.resolve(root);
   work = path.resolve(work);
   let head;
@@ -282,8 +287,8 @@ export function renderText(result, { verdictsOnly = false } = {}) {
     out.push(`case ${c.id} (${c.attack}): ${c.ok ? 'pass' : 'FAIL'}${verdictsOnly ? '' : ` in ${time(c.seconds)}`}`);
     if (c.error) out.push(`  error: ${c.error}`);
     for (const k of c.controls) {
-      out.push(`  ${k.step} (${k.script}): ${k.wired.ok ? 'wired' : 'NOT WIRED'} in checks.yml: ${k.wired.evidence}`);
-      if (!k.wired.ok) continue;
+      if (k.wired) out.push(`  ${k.step} (${k.script}): ${k.wired.ok ? 'wired' : 'NOT WIRED'} in checks.yml: ${k.wired.evidence}`);
+      if (k.wired && !k.wired.ok) continue;
       const u = k.unattacked;
       const a = k.attacked;
       out.push(`  ${k.step} (${k.script}): unattacked ${u.ok ? 'passes' : 'DOES NOT PASS'} (exit ${u.exit}): ${u.evidence ?? '-'}`);

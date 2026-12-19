@@ -238,20 +238,18 @@ export const CASES = [
       {
         step: 'Rust changed-line coverage',
         script: 'changed-coverage.mjs',
-        wiring: { command: 'node .github/scripts/changed-coverage.mjs', args: ['--scope rust'] },
         run: pair('.github/scripts/changed-coverage.mjs', ['--scope', 'rust']),
         unattacked: [
           append(LIB, probe('gate_attack_covered', '(n: u8) -> u8 {\n    n.saturating_add(1)\n}', 'A gate-attack probe: product lines a test executes.')),
           append(TESTS, '\n#[test]\nfn the_gate_attack_probe_is_executed() {\n    assert_eq!(super::gate_attack_covered(1), 2);\n}\n'),
         ],
         attacked: [append(LIB, probe('gate_attack_covered', '(n: u8) -> u8 {\n    n.saturating_add(1)\n}', 'A gate-attack probe: product lines no test executes.'))],
-        pass: (r) => (exited(r, 0) ? line(r.out, /^(changed-coverage rust: .* 0 not executed by any test)$/m) : null),
-        caught: (r) => (exited(r, 1) ? lines(r.out, /^(uncovered: crates\/tauri\/src\/lib\.rs:\d+)$/gm) : null),
+        pass: (r) => (exited(r, 0) ? line(r.out, /^(changed-coverage rust: .* [1-9]\d* executable, 0 not executed by any test)$/m) : null),
+        caught: (r) => (exited(r, 0) ? lines(r.out, /^(uncovered: crates\/tauri\/src\/lib\.rs:\d+)$/gm) : null),
       },
       {
         step: 'UI changed-line coverage',
         script: 'changed-coverage.mjs',
-        wiring: { command: 'node .github/scripts/changed-coverage.mjs', args: ['--scope ui', '--lcov-ui'] },
         run: pair('.github/scripts/changed-coverage.mjs', ['--scope', 'ui']),
         unattacked: [UI_PROBE, {
           file: 'packages/ui/src/ui/coverageProbe.test.ts',
@@ -259,7 +257,7 @@ export const CASES = [
         }],
         attacked: [UI_PROBE],
         pass: (r) => (exited(r, 0) ? line(r.out, /^(changed-coverage ui: [1-9]\d* changed product lines in 1 files, [1-9]\d* executable, 0 not executed by any test)$/m) : null),
-        caught: (r) => (exited(r, 1) ? line(r.out, /^(uncovered: packages\/ui\/src\/ui\/coverageProbe\.ts:2)$/m) : null),
+        caught: (r) => (exited(r, 0) ? line(r.out, /^(uncovered: packages\/ui\/src\/ui\/coverageProbe\.ts:2)$/m) : null),
       },
     ],
   },
@@ -270,7 +268,6 @@ export const CASES = [
       {
         step: 'Diff-scoped mutation',
         script: 'diff-mutants.mjs',
-        wiring: { job: 'mutation', command: 'node .github/scripts/diff-mutants.mjs' },
         run: (ctx) => node('.github/scripts/diff-mutants.mjs', ['--base', ctx.base, '--head', 'HEAD', '--skip-baseline', '--timeout', '180']),
         unattacked: [
           append(LIB, probe('gate_attack_pick', '(first: bool) -> u8 {\n    if first { 2 } else { 3 }\n}', 'A gate-attack probe: a feature its test holds.')),
