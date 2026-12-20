@@ -1,5 +1,11 @@
 # Chirality engine
 
+> **Project closed on 20 December 2026.** Chirality has chosen T3 Code
+> for future agent work. The last published Engine milestone was
+> [v0.5.0](https://github.com/sgttomas/chirality-engine/releases/tag/v0.5.0).
+> This guide describes the final development tree, including unreleased
+> changes. See the [closeout and handover](CLOSEOUT.md) before reuse.
+
 Applications embed Chirality Engine as a Rust library to run Codex, Claude
 Code or Antigravity. A host chooses which [tools](docs/harnesses.md#application-tools)
 to offer agents and what each call may read or change. Engine supplies

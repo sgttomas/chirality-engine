@@ -1,5 +1,9 @@
 # chirality-engine — Product Structure, Interface Register and Allocation
 
+> **Historical allocation.** This register describes the final Engine
+> implementation and the plans that led to it. See the [closeout](../CLOSEOUT.md)
+> for the project's standing and the limits of verification.
+
 **Current allocation.** See [§6](#6-conditional-turn-admission) for conditional
 turn admission and [§5](#5-current-allocation-for-the-eight-comparisons)
 for the test-only work accepted in [#107](https://github.com/sgttomas/chirality-engine/pull/107).
