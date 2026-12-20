@@ -1,5 +1,10 @@
 # Working in chirality-engine
 
+Engine's independent development has concluded. Read [the closeout](CLOSEOUT.md)
+after the PRD. The engineering delegation and workflows below record the
+project's practice. They confer no standing assignment to resume development.
+The closeout PR and its final checks remain subject to the existing rules.
+
 Read `docs/PRD.md` first. Engine gives applications access to agent harnesses,
 agents access to application operations, and people and agents reusable ways
 to interact over shared work.

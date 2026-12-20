@@ -1,5 +1,10 @@
 # Chirality Engine product requirements
 
+> **Historical requirements.** The owner ended independent Engine
+> development on 20 December 2026. The direction toward v1.0 below is
+> superseded. See the [closeout](../CLOSEOUT.md) for the final baselines,
+> limitations and handover.
+
 [v0.5.0](https://github.com/sgttomas/chirality-engine/releases/tag/v0.5.0)
 is the starting point. The [product intentions](#product-intentions)
 describe the direction toward v1.0. The [experiments](#experiments-for-the-next-direction)

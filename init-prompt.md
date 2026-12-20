@@ -31,6 +31,10 @@ use local `HEAD` and report that its currency is unverified. Read `AGENTS.md`,
 then `docs/PRD.md` and `README.md` with `git show <revision>:<path>`.
 Check this prompt at that revision too if it differs locally.
 
+If the accepted revision contains `CLOSEOUT.md`, read it. Report the
+project's closed status, baselines and qualification limits, then stop.
+The earlier startup steps below apply only to an active undertaking.
+
 Resolve the Chirality Library (`sgttomas/chirality-library`) edition named
 in that revision's `AGENTS.md`. Read `agents/AGENT_HELP_HUMAN.md` at that
 exact revision.

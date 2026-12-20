@@ -1,5 +1,9 @@
 # Chirality Engine toward v1.0
 
+> **Historical decomposition.** The [closeout decision](../../CLOSEOUT.md)
+> supersedes the plan for further development. The original scopes,
+> evidence and unresolved items remain available for reference.
+
 ## Conditional turn admission
 
 The [eight comparisons](https://github.com/sgttomas/chirality-engine/pull/122) are integrated
